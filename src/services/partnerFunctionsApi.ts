@@ -573,6 +573,22 @@ async function apiGet<T>(endpoint: string): Promise<T> {
 
 export const partnerFunctionsApi = {
   /**
+   * Closed-outlet directory saves are resolved by the server, never by a
+   * paired client write: the staff-close gate is server authority. The caller
+   * sends only the id and the discovery projection; the server re-reads the
+   * gate and decides what may be persisted.
+   *
+   * No blind retry: a replayed directory save must not be able to re-apply a
+   * stale closure decision after a staff reopen.
+   */
+  async resolveAdminStoreWrite(input: {
+    storeId: string;
+    publicDoc: Record<string, unknown>;
+  }): Promise<Record<string, unknown>> {
+    return apiRequest('/admin/stores/resolveWrite', input, { retries: 0 });
+  },
+
+  /**
    * Coupons: the server-side authority (audit 2026-11-20 §1.7). The Partner app
    * never computes a discount and never writes a coupon document directly —
    * Firestore rules deny client writes to `coupons` and `coupon_redemptions`.

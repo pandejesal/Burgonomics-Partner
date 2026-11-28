@@ -2,6 +2,7 @@ import { db } from "@/core/config/firebase";
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   runTransaction,
   writeBatch,
@@ -638,6 +639,48 @@ export interface ListStoresOptions {
   mode?: StoreDirectoryReadMode;
 }
 
+/**
+ * Canonical branch resolution, mirrored from the server's resolveWrite route:
+ * `partnerBranchId` (the link orders are booked against) wins; the legacy
+ * `branchId` is only a fallback. Both sides must pick the SAME branch or the
+ * client preflight and the server gate can disagree about closure.
+ */
+function canonicalBranchId(existing: Record<string, any>): string | null {
+  if (typeof existing.partnerBranchId === "string" && existing.partnerBranchId) {
+    return existing.partnerBranchId;
+  }
+  if (typeof existing.branchId === "string" && existing.branchId) {
+    return existing.branchId;
+  }
+  return null;
+}
+
+/**
+ * The full CANONICAL staff-close predicate, mirrored from the server resolver.
+ * Legacy evidence (`acceptingOrdersStatus: "closed"`, `active === false`) is
+ * closure just as `storeStatusOverride` is — the server used to honour only the
+ * override, which let a locally closed outlet take the open-client-write path.
+ */
+function isClosedByStaffCanonical(
+  existing: Record<string, any>,
+  branch: Record<string, any> | null,
+): boolean {
+  if (existing.storeStatusOverride === true) return true;
+  if (!branch) return false;
+  return (
+    branch.storeStatusOverride === true ||
+    branch.acceptingOrdersStatus === "closed" ||
+    branch.active === false
+  );
+}
+
+/** Two branch links agree when both are absent/empty or exactly equal. */
+function sameBranchLink(before: unknown, after: unknown): boolean {
+  const normalized = (value: unknown): string =>
+    typeof value === "string" && value.length > 0 ? value : "";
+  return normalized(before) === normalized(after);
+}
+
 export const adminStoresService = {
   /**
    * Fetch all rich stores from Firestore.
@@ -701,9 +744,11 @@ export const adminStoresService = {
   /**
    * Bulk insert/update stores (used by the directory's whole-array save).
    *
-   * Exactly ONE writeBatch for every store and exactly two documents per store:
-   * the public projection cannot be committed without its private half, and the
-   * private half cannot be committed without the sanitized public document.
+   * A staff-closed outlet is SERVER state (rule C). The directory's full-
+   * replacement batch would delete the closure keys the rules protect, so the
+   * array is partitioned against the cached authority: closed stores take the
+   * single-store server route, open stores keep ONE paired writeBatch (two
+   * documents each: sanitized public projection + merged private companion).
    */
   async bulkUpsert(stores: RichStore[]): Promise<ApiResult<void>> {
     // Validate the ARGUMENT before reading `.length` from it: a non-array is a
@@ -715,7 +760,41 @@ export const adminStoresService = {
       });
       return fail("INVALID_INPUT", "Stores must be provided as an array.", false);
     }
-    const writeCount = stores.length * WRITES_PER_STORE;
+
+    // Classify BEFORE any write. The predicate is the same canonical one the
+    // single-store route uses (an explicit cached storeStatusOverride is part
+    // of it). A failed authority read must never read as "open": fail closed
+    // with zero backend effects.
+    const closedStores: RichStore[] = [];
+    const openStores: RichStore[] = [];
+    try {
+      for (const store of stores) {
+        let closed = false;
+        if (store && typeof store.id === "string" && store.id) {
+          const cachedSnap = await getDoc(doc(db, STORES_COLLECTION, store.id));
+          const existing = cachedSnap.exists()
+            ? (cachedSnap.data() ?? {}) as Record<string, any>
+            : {};
+          const branchId = canonicalBranchId(existing);
+          let branch: Record<string, any> | null = null;
+          if (branchId) {
+            const branchSnap = await getDoc(doc(db, "branches", branchId));
+            if (branchSnap.exists()) {
+              branch = (branchSnap.data() ?? {}) as Record<string, any>;
+            }
+          }
+          closed = isClosedByStaffCanonical(existing, branch);
+        }
+        (closed ? closedStores : openStores).push(store);
+      }
+    } catch (err) {
+      logger.error("adminStoresService.bulkUpsert_failed", err);
+      return fail("UPSERT_FAILED", "Failed to check store closure state; nothing was saved.");
+    }
+
+    // The 500-write cap applies to the OPEN subset only: a closed outlet takes
+    // one server call and stages no client batch writes.
+    const writeCount = openStores.length * WRITES_PER_STORE;
     if (writeCount > MAX_BATCH_WRITES) {
       // Preflight BEFORE a batch object exists: zero writes, zero commits.
       logger.error("adminStoresService.bulkUpsert_failed", {
@@ -724,21 +803,60 @@ export const adminStoresService = {
       });
       return fail(
         "BATCH_TOO_LARGE",
-        `Saving ${stores.length} stores needs ${writeCount} writes; a single commit allows ${MAX_BATCH_WRITES}.`,
+        `Saving ${openStores.length} open stores needs ${writeCount} writes; a single commit allows ${MAX_BATCH_WRITES}.`,
         false,
       );
     }
-    try {
-      const batch = writeBatch(db);
-      for (const store of stores) {
-        stageStoreWrite(batch, store, store.id);
+
+    let succeeded = 0;
+    // Closed stores FIRST, deliberately: a resolver refusal or failure leaves
+    // the untouched open subset unbatched, so updateStore's "nothing was saved"
+    // relink refusal stays truthful. This bulk operation is NOT atomic; every
+    // write that did succeed is counted and never rolled back.
+    for (const store of closedStores) {
+      let result: ApiResult<void>;
+      try {
+        // Reuses updateStore exactly: it re-reads the authority, pins both
+        // branch links, strips storeStatus*/private keys with toPublicStoreDoc
+        // and calls resolveAdminStoreWrite - one store per server call.
+        result = await adminStoresService.updateStore(store.id, store);
+      } catch (err) {
+        logger.error("adminStoresService.bulkUpsert_failed", err);
+        return fail(
+          "UPSERT_FAILED",
+          `${succeeded} of ${stores.length} store writes succeeded before a closed-outlet write threw. Successful writes were not rolled back.`,
+        );
       }
-      await batch.commit();
-      return ok(undefined);
-    } catch (err: any) {
-      logger.error("adminStoresService.bulkUpsert_failed", err);
-      return fail("UPSERT_FAILED", "Failed to upsert stores");
+      if (!result.success) {
+        logger.error("adminStoresService.bulkUpsert_failed", {
+          code: result.error.code,
+          storeId: store.id,
+        });
+        return fail(
+          "UPSERT_FAILED",
+          `${succeeded} of ${stores.length} store writes succeeded before a closed-outlet server write failed (${result.error.message}). Successful writes were not rolled back.`,
+        );
+      }
+      succeeded += 1;
     }
+
+    if (openStores.length > 0) {
+      try {
+        const batch = writeBatch(db);
+        for (const store of openStores) {
+          stageStoreWrite(batch, store, store.id);
+        }
+        await batch.commit();
+        succeeded += openStores.length;
+      } catch (err: any) {
+        logger.error("adminStoresService.bulkUpsert_failed", err);
+        return fail(
+          "UPSERT_FAILED",
+          `${succeeded} of ${stores.length} store writes succeeded before the open-store batch failed. Successful writes were not rolled back.`,
+        );
+      }
+    }
+    return ok(undefined);
   },
 
   /**
@@ -755,6 +873,82 @@ export const adminStoresService = {
    */
   async updateStore(storeId: string, updates: Partial<RichStore>): Promise<ApiResult<void>> {
     const patch = (isObject(updates) ? updates : {}) as Record<string, any>;
+
+    // Rule C: a staff close is SERVER state. Mirror the CANONICAL resolver
+    // contract exactly — resolve the linked branch partnerBranchId-first, then
+    // branchId, and read closure from the full predicate (override on either
+    // document or legacy branch evidence). The server alone decides what is
+    // persisted; this preflight only chooses resolver vs. paired client write.
+    let existing: Record<string, any> = {};
+    let branch: Record<string, any> | null = null;
+    try {
+      const cachedSnap = await getDoc(doc(db, STORES_COLLECTION, storeId));
+      if (cachedSnap.exists()) {
+        existing = (cachedSnap.data() ?? {}) as Record<string, any>;
+      }
+      const branchId = canonicalBranchId(existing);
+      if (branchId) {
+        const branchSnap = await getDoc(doc(db, "branches", branchId));
+        if (branchSnap.exists()) {
+          branch = (branchSnap.data() ?? {}) as Record<string, any>;
+        }
+      }
+    } catch (err) {
+      // A failed authority read can never be read as "open": that would hand a
+      // possibly closed outlet back to the client writer. Fail with NO writes.
+      logger.error("adminStoresService.updateStore_failed", err);
+      return fail("UPDATE_FAILED", "Failed to update store");
+    }
+
+    if (isClosedByStaffCanonical(existing, branch)) {
+      // A branch link is server-owned on this path. The caller may NOT relink
+      // or clear it: that would re-point a staff-closed store at a different
+      // branch after the server authorised the write. Refuse with zero writes
+      // before any transport call, and pin the links to their pre-write values
+      // so the server resolves the SAME branch this preflight just did.
+      for (const key of ["partnerBranchId", "branchId"] as const) {
+        if (!(key in patch)) continue;
+        if (!sameBranchLink(existing[key], patch[key])) {
+          logger.error("adminStoresService.updateStore_relink_refused", { key });
+          return fail(
+            "UPDATE_FAILED",
+            "A store's branch link cannot be changed here; nothing was saved.",
+            false,
+          );
+        }
+      }
+
+      // toPublicStoreDoc is the exact anonymous-read whitelist: `storeStatus*`,
+      // private fields and any closure flag the caller attached are dropped
+      // before the payload leaves the device. Branch links are never taken from
+      // the caller — they stay pinned to the cached pre-write values; gate
+      // fields stay as evidence, never as caller-supplied authority.
+      const publicPatch: Record<string, any> = {};
+      for (const key of Object.keys(patch)) {
+        if (
+          PUBLIC_KEY_SET.has(key) &&
+          !key.startsWith("storeStatus") &&
+          key !== "isOpen" &&
+          key !== "status" &&
+          key !== "acceptingOrdersStatus" &&
+          key !== "active" &&
+          key !== "branchId" &&
+          key !== "partnerBranchId"
+        ) {
+          publicPatch[key] = patch[key];
+        }
+      }
+      const publicDoc = toPublicStoreDoc({ ...existing, ...publicPatch });
+      try {
+        const { partnerFunctionsApi } = await import("@/services/partnerFunctionsApi");
+        await partnerFunctionsApi.resolveAdminStoreWrite({ storeId, publicDoc });
+        return ok(undefined);
+      } catch (err) {
+        logger.error("adminStoresService.updateStore_failed", err);
+        return fail("UPDATE_FAILED", "Failed to update store");
+      }
+    }
+
     try {
       return await runTransaction(db, async (tx) => {
         const publicSnap = await tx.get(doc(db, STORES_COLLECTION, storeId));

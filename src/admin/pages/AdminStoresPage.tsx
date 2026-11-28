@@ -491,8 +491,8 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
     // undo anything the backend already committed.
     setStores(updated);
     try {
-      // In a real app we'd update specific stores, but for this prototype we'll bulk update
-      // or we can just update the ones that changed. Let's do bulk for now since it mirrors the localstorage behavior
+      // Closed outlets are routed through the server writer inside bulkUpsert;
+      // open outlets stay in the single, non-atomic batch save.
       // Loop 6/120: return the real persist outcome so money/honesty-critical
       // callers can report truthfully; fire-and-forget callers ignore it.
       const res = await adminStoresService.bulkUpsert(updated);
