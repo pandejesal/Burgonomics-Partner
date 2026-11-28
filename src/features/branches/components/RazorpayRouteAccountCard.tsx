@@ -44,7 +44,7 @@ export function isValidRouteAccountId(raw: string): boolean {
 export function RazorpayRouteAccountCard({
   accountId,
   onChange,
-  monthlyFee = 2000,
+  monthlyFee = 2500,
   onMonthlyFeeChange,
   canEditMonthlyFee = true,
   isSuperAdmin = true,
@@ -54,7 +54,7 @@ export function RazorpayRouteAccountCard({
   const normalizedAccountId = normalizeRouteAccountId(accountId);
   const isLinked = isValidRouteAccountId(normalizedAccountId);
   const showFormatError = normalizedAccountId.length > 0 && !isLinked;
-  const fee = Number.isFinite(monthlyFee) && monthlyFee >= 0 ? monthlyFee : 2000;
+  const fee = Number.isFinite(monthlyFee) && monthlyFee >= 0 ? monthlyFee : 2500;
 
   return (
     <div className="p-4 bg-[#0A0A0A] border border-[#1E3A24] rounded-2xl space-y-3">
@@ -64,13 +64,9 @@ export function RazorpayRouteAccountCard({
             <CreditCard className="w-4 h-4" />
           </div>
           <div>
-            <h4 className="text-xs font-bold text-white">
-              {monthlyFeeOnly ? 'Fixed Monthly Branch Fee' : 'Razorpay Route Settlement'}
-            </h4>
+            <h4 className="text-xs font-bold text-white">Razorpay Route Settlement</h4>
             <p className="text-[10px] text-zinc-400">
-              {monthlyFeeOnly
-                ? 'Brand-level fee the outlet owes each month — no per-order split'
-                : 'Linked account and the fixed monthly branch fee — no per-order split'}
+              Linked account and the fixed monthly branch fee — no per-order split
             </p>
           </div>
         </div>
@@ -156,9 +152,8 @@ export function RazorpayRouteAccountCard({
           )}
         </div>
         <p className="text-[10px] text-zinc-400 leading-relaxed">
-          {monthlyFeeOnly
-            ? `The outlet is billed ₹${fee.toLocaleString()} each month on the statement; order revenue settles directly to the outlet.`
-            : `The first ₹${fee.toLocaleString()} of Razorpay money each month stays with the brand.`}
+          The first ₹{fee.toLocaleString()} of Razorpay money each month stays with the brand.
+          After that, each order goes to the branch in full.
         </p>
       </div>
     </div>

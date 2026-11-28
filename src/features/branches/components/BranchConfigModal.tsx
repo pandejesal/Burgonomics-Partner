@@ -42,7 +42,7 @@ export function BranchConfigModal({
     bannerImage:
       'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?w=800&auto=format&fit=crop&q=80',
     petpoojaStoreId: '',
-    monthlyFee: 2000,
+    monthlyFee: 2500,
     deliveryRadiusKm: 7,
     prepTimeMinutes: 20,
     operatingHours: { open: '11:00 AM', close: '11:30 PM' },
@@ -115,7 +115,7 @@ export function BranchConfigModal({
                 {initialData ? 'Configure Store Outlet' : 'Onboard New Store Outlet'}
               </h2>
               <p className="text-xs text-zinc-400">
-                Manage delivery geofencing, the Petpooja POS bridge & the fixed monthly fee
+                Manage delivery geofencing, Petpooja POS bridge & Razorpay Route settlements
               </p>
             </div>
           </div>
@@ -277,7 +277,7 @@ export function BranchConfigModal({
             monthlyFeeOnly
             accountId=""
             onChange={() => {}}
-            monthlyFee={formData.monthlyFee ?? 2000}
+            monthlyFee={formData.monthlyFee ?? 2500}
             onMonthlyFeeChange={(monthlyFee) => setFormData({ ...formData, monthlyFee })}
             canEditMonthlyFee={canEditMonthlyFee ?? isSuperAdmin}
             isSuperAdmin={isSuperAdmin}

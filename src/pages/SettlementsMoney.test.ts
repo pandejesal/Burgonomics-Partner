@@ -3,7 +3,6 @@ import { describe, it, expect } from 'vitest';
 /**
  * Cycle 11 settlement money rules (owner decisions 2026-11-20 and 2026-11-25):
  *
- *  - the fee is a flat ₹2,000 GST-inclusive, whatever a branch document says;
  *  - a part payment leaves the balance visible instead of reading "Paid";
  *  - the brand footer reports gross collections, refunds, what is payable and
  *    what branches owe as separate figures, never one netted number.

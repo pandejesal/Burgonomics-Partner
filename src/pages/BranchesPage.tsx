@@ -211,7 +211,7 @@ export function BranchesPage() {
       // SEC-11: the retired Route account id is never seeded — it is not a
       // concept any more. The POS store id is entered on the new outlet's
       // branch_secrets record, not on the directory document.
-      monthlyFee: 2000,
+      monthlyFee: 2500,
     });
     setShowAddBranchModal(true);
   };
@@ -239,7 +239,7 @@ export function BranchesPage() {
             </span>
           </div>
           <p className="text-xs text-zinc-400 mt-0.5">
-            Configure live restaurant outlet delivery settings, geofence radius, fixed monthly fee, and franchise CRM
+            Configure live restaurant outlet delivery settings, geofence radius, Razorpay Route settlements, and franchise CRM
           </p>
         </div>
 
@@ -431,7 +431,7 @@ export function BranchesPage() {
                           <div className="font-mono font-bold text-white mt-0.5">
                             {branch.monthlyFee != null
                               ? `₹${branch.monthlyFee.toLocaleString()} / month`
-                              : '₹2,000 / month (default)'}
+                              : '₹2,500 / month (default)'}
                           </div>
                         </div>
                       </div>
