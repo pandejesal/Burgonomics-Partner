@@ -12,7 +12,7 @@ import {
   Clock,
   Play,
   Pause,
-  Eye,
+
   AlertTriangle,
   MinusCircle,
   PlusCircle,
@@ -273,12 +273,10 @@ export function PetpoojaWebhooksPage() {
                         {wh.executionTimeMs}ms
                       </td>
                       <td className="py-4 px-4 text-right">
-                        <button
-                          type="button"
-                          className="p-1 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-400 hover:text-gray-800 dark:hover:text-white"
-                        >
-                          <Eye size={13} />
-                        </button>
+                        {/* I4 (session 20261129): the former Eye button had no
+                            accessible name and no handler - a control that did
+                            nothing. Removed rather than labelled: a webhook
+                            detail view does not exist yet. */}
                       </td>
                     </tr>
                   ))
