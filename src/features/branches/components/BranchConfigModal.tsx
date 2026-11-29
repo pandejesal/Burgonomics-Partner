@@ -123,7 +123,7 @@ export function BranchConfigModal({
             type="button"
             onClick={onClose}
             className="p-2 text-zinc-400 hover:text-white rounded-lg hover:bg-[#0A0A0A] cursor-pointer"
-          >
+           aria-label="Close">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -312,7 +312,7 @@ export function BranchConfigModal({
               type="button"
               onClick={onClose}
               className="px-4 py-2 text-xs font-semibold rounded-xl bg-[#0A0A0A] text-zinc-300 hover:text-white border border-[#1E3A24] cursor-pointer"
-            >
+             aria-label="Close">
               Cancel
             </button>
             <button

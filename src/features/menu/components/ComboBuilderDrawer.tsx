@@ -96,7 +96,7 @@ export function ComboBuilderDrawer({
             <button
               onClick={onClose}
               className="text-zinc-400 hover:text-white p-1 rounded-lg transition-colors cursor-pointer"
-            >
+             aria-label="Close" type="button">
               <X className="w-5 h-5" />
             </button>
           </div>
@@ -212,7 +212,7 @@ export function ComboBuilderDrawer({
               type="button"
               onClick={onClose}
               className="px-4 py-2 bg-[#112415] text-zinc-300 hover:text-white rounded-xl text-xs font-bold border border-[#1E3A24] transition-colors cursor-pointer"
-            >
+             aria-label="Close">
               Cancel
             </button>
             <button

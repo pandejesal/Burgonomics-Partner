@@ -145,7 +145,7 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
           <button
             onClick={onClose}
             className="p-2 text-zinc-400 hover:text-white rounded-lg hover:bg-surface-hover transition-colors"
-          >
+           aria-label="Close" type="button">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -360,7 +360,7 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
               type="button"
               onClick={onClose}
               className="px-4 py-2 text-xs font-semibold rounded-xl bg-surface-hover text-zinc-300 hover:text-white"
-            >
+             aria-label="Close">
               Cancel
             </button>
             <button

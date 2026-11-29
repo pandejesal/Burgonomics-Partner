@@ -123,7 +123,7 @@ export function TicketResolutionModal({
             type="button"
             onClick={onClose}
             className="p-1.5 text-neutral-400 hover:text-white rounded-lg hover:bg-neutral-800 cursor-pointer"
-          >
+           aria-label="Close">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -188,7 +188,7 @@ export function TicketResolutionModal({
               type="button"
               onClick={onClose}
               className="px-4 py-2 rounded-xl bg-neutral-900 text-neutral-300 hover:text-white font-bold cursor-pointer"
-            >
+             aria-label="Close">
               Cancel
             </button>
 
