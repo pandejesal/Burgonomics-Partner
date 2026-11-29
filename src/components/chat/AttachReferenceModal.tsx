@@ -58,7 +58,7 @@ export const AttachReferenceModal: React.FC<AttachReferenceModalProps> = ({
           <button
             onClick={onClose}
             className="p-1.5 text-zinc-400 hover:text-white rounded-lg hover:bg-surface-hover cursor-pointer"
-          >
+           aria-label="Close" type="button">
             <X className="w-5 h-5" />
           </button>
         </div>

@@ -18,6 +18,13 @@ import {
 
 export function UsersPage() {
   const { user: currentUser } = useAuthStore();
+  // E3 (session 20261129): the server accepts every staff mutation
+  // (`/staff/invite`, `/auth/assignRole`, `/auth/revokeRole`,
+  // `/auth/suspendStaff`) only from a brand owner or developer. `support` and
+  // `regional_manager` may read this page, so they get the roster without
+  // controls that would answer 403.
+  const canManageStaff =
+    currentUser?.role === 'brand_owner' || currentUser?.role === 'developer';
   const { users, isLoading, error, inviteUser, updateUser, toggleUserStatus, revokeUser } = useUsers();
   const { branches } = useBranches();
 
@@ -110,13 +117,16 @@ export function UsersPage() {
           </p>
         </div>
 
-        <button
-          onClick={() => setShowInviteModal(true)}
-          className="flex items-center gap-2 px-4 py-2.5 bg-[#0E4825] hover:bg-[#155e32] text-white rounded-xl font-bold text-xs transition-colors shadow-md border border-[#4ADE80]/30 cursor-pointer"
-        >
-          <UserPlus className="w-4 h-4 text-[#4ADE80]" />
-          <span>Onboard Team Member</span>
-        </button>
+        {canManageStaff && (
+          <button
+            type="button"
+            onClick={() => setShowInviteModal(true)}
+            className="flex items-center gap-2 px-4 py-2.5 bg-[#0E4825] hover:bg-[#155e32] text-white rounded-xl font-bold text-xs transition-colors shadow-md border border-[#4ADE80]/30 cursor-pointer"
+          >
+            <UserPlus className="w-4 h-4 text-[#4ADE80]" />
+            <span>Onboard Team Member</span>
+          </button>
+        )}
       </div>
 
       {/* KPI Cards */}
@@ -233,6 +243,7 @@ export function UsersPage() {
         <StaffMemberTable
           users={filteredUsers}
           branches={branches}
+          canManage={canManageStaff}
           onEdit={(user) => setEditingUser(user)}
           onToggleStatus={(userId, active) =>
             // L4: a rejected toggle used to leave the roster unchanged with no

@@ -132,7 +132,7 @@ export function DevDiagnosticsModal({ isOpen, onClose }: DevDiagnosticsModalProp
           <button
             onClick={onClose}
             className="p-2 text-zinc-400 hover:text-white rounded-xl hover:bg-surface-hover transition-colors"
-          >
+           aria-label="Close" type="button">
             <X className="w-5 h-5" />
           </button>
         </div>

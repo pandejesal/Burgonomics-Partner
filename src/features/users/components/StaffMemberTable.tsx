@@ -19,6 +19,14 @@ interface StaffMemberTableProps {
   onEdit: (user: TeamUser) => void;
   onToggleStatus: (userId: string, active: boolean) => void;
   onRevoke: (user: TeamUser) => void;
+  /**
+   * E3 (session 20261129): every staff mutation on the server requires
+   * `brand_owner` or `developer` (`/staff/invite`, `/auth/assignRole`,
+   * `/auth/revokeRole`, `/auth/suspendStaff`). Showing the controls to a
+   * `support` or `regional_manager` account only produced a 403 after the tap.
+   * The page passes false for those roles and the actions are not rendered.
+   */
+  canManage?: boolean;
 }
 
 export function StaffMemberTable({
@@ -27,6 +35,7 @@ export function StaffMemberTable({
   onEdit,
   onToggleStatus,
   onRevoke,
+  canManage = true,
 }: StaffMemberTableProps) {
   const getBranchName = (branchId: string) => {
     const branch = branches.find((b) => b.id === branchId);
@@ -136,40 +145,42 @@ export function StaffMemberTable({
             </div>
 
             {/* Actions */}
-            <div className="flex items-center gap-2.5 w-full lg:w-auto justify-between lg:justify-end pt-2 lg:pt-0 border-t lg:border-t-0 border-[#1E3A24]">
-              <button
-                type="button"
-                onClick={() => onEdit(member)}
-                className="px-3 py-1.5 rounded-xl bg-[#0A0A0A] hover:bg-[#162E1B] text-zinc-200 hover:text-white border border-[#1E3A24] font-bold text-xs transition-colors flex items-center gap-1 cursor-pointer"
-              >
-                <Edit2 className="w-3.5 h-3.5 text-[#4ADE80]" />
-                <span>Edit</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onToggleStatus(member.id, !isActive)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors flex items-center gap-1 cursor-pointer ${
-                  isActive
-                    ? 'bg-amber-950/40 text-amber-300 border-amber-800/60 hover:bg-amber-900/60'
-                    : 'bg-emerald-950/40 text-emerald-300 border-emerald-800/60 hover:bg-emerald-900/60'
-                }`}
-              >
-                <Power className="w-3.5 h-3.5" />
-                <span>{isActive ? 'Suspend' : 'Re-activate'}</span>
-              </button>
-
-              {member.role !== 'brand_owner' && (
+            {canManage && (
+              <div className="flex items-center gap-2.5 w-full lg:w-auto justify-between lg:justify-end pt-2 lg:pt-0 border-t lg:border-t-0 border-[#1E3A24]">
                 <button
                   type="button"
-                  onClick={() => onRevoke(member)}
-                  className="p-2 rounded-xl bg-rose-950/40 text-rose-300 border border-rose-800/40 hover:bg-rose-900/60 transition-colors cursor-pointer"
-                  title="Revoke User Access"
+                  onClick={() => onEdit(member)}
+                  className="px-3 py-1.5 rounded-xl bg-[#0A0A0A] hover:bg-[#162E1B] text-zinc-200 hover:text-white border border-[#1E3A24] font-bold text-xs transition-colors flex items-center gap-1 cursor-pointer"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <Edit2 className="w-3.5 h-3.5 text-[#4ADE80]" />
+                  <span>Edit</span>
                 </button>
-              )}
-            </div>
+
+                <button
+                  type="button"
+                  onClick={() => onToggleStatus(member.id, !isActive)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors flex items-center gap-1 cursor-pointer ${
+                    isActive
+                      ? 'bg-amber-950/40 text-amber-300 border-amber-800/60 hover:bg-amber-900/60'
+                      : 'bg-emerald-950/40 text-emerald-300 border-emerald-800/60 hover:bg-emerald-900/60'
+                  }`}
+                >
+                  <Power className="w-3.5 h-3.5" />
+                  <span>{isActive ? 'Suspend' : 'Re-activate'}</span>
+                </button>
+
+                {member.role !== 'brand_owner' && (
+                  <button
+                    type="button"
+                    onClick={() => onRevoke(member)}
+                    className="p-2 rounded-xl bg-rose-950/40 text-rose-300 border border-rose-800/40 hover:bg-rose-900/60 transition-colors cursor-pointer"
+                    title="Revoke User Access"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         );
       })}

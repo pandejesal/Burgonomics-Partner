@@ -137,7 +137,7 @@ export function KOTPrintPreview({ order, isOpen, onClose }: KOTPrintPreviewProps
                 type="button"
                 onClick={onClose}
                 className="p-1.5 text-neutral-400 hover:text-white rounded-lg hover:bg-neutral-800"
-              >
+               aria-label="Close">
                 <X className="w-5 h-5" />
               </button>
             </div>
