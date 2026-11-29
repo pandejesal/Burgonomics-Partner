@@ -121,6 +121,18 @@ describe('B01 partner: readable CTA pair (accent fill + on-accent label)', () =>
   });
 });
 
+describe('B01 partner: error text on the dark operational canvas', () => {
+  it('declares --color-error and clears 4.5:1 on every dark surface (I3)', () => {
+    // Round-2 verification: #DC2626 measured 4.10:1 on #0A0A0A and 3.60:1 on
+    // #1A1A1A, under the 4.5:1 normal-text bar. Error copy (and the icon that
+    // uses the same token) must clear it on the surfaces the console renders.
+    const error = token(themeBlock, '--color-error');
+    for (const [name, bg] of darkSurfaces) {
+      expect(contrast(error, bg), `--color-error on ${name}`).toBeGreaterThanOrEqual(TEXT_AA);
+    }
+  });
+});
+
 describe('B01 partner: accent text on dark surfaces (--color-accent-light)', () => {
   it('clears 4.5:1 on every dark surface', () => {
     for (const [name, bg] of darkSurfaces) {

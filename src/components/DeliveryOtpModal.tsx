@@ -51,8 +51,13 @@ export function DeliveryOtpModal({
             <ShieldCheck className="w-5 h-5 text-emerald-500" />
             <span>Verify Handover OTP</span>
           </h2>
-          <button onClick={onClose} className="p-1 hover:bg-primary/5 rounded-lg text-text-secondary cursor-pointer">
-            <X className="w-5 h-5" />
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close handover OTP dialog"
+            className="p-1 hover:bg-primary/5 rounded-lg text-text-secondary cursor-pointer"
+          >
+            <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
 
