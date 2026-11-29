@@ -24,6 +24,7 @@ import { AdminCard } from "../components/Cards";
 import { AdminButton } from "../components/Buttons";
 import { StatusBadge } from "../components/Badges";
 import { paymentStorage, DiscrepancyDetails, DuplicateAttempt } from "./paymentsData";
+import { demoFixturesAllowed } from "../demoSurface";
 import { adminPaymentsService } from "../services/adminPaymentsService";
 import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
 import { useAdmin } from "../hooks/useAdmin";
@@ -126,7 +127,12 @@ export const AdminReconciliationPage: React.FC = () => {
   // LIVE server-parked queue (payment_discrepancies), never local fixtures.
   // (Duplicates below stay a labeled local demo queue: no live source.)
   const [discrepancies, setDiscrepancies] = useState<DiscrepancyDetails[]>([]);
-  const [duplicates, setDuplicates] = useState<DuplicateAttempt[]>(paymentStorage.getDuplicates());
+  // E9 (session 20261129): the duplicate queue has no live source. It may be
+  // seeded from the demo store in a dev build only; production starts empty and
+  // says so, rather than presenting fabricated matches as operational rows.
+  const [duplicates, setDuplicates] = useState<DuplicateAttempt[]>(() =>
+    demoFixturesAllowed(import.meta.env.PROD) ? paymentStorage.getDuplicates() : [],
+  );
   // M8: track whether the queue has actually been read and whether the live
   // listener failed, so neither state can masquerade as ledger coherence.
   const [isLoadingDiscrepancies, setIsLoadingDiscrepancies] = useState(true);
