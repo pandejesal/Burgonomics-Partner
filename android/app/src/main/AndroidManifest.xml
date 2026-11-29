@@ -49,4 +49,19 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- D1 (session 20261129): the merged manifest carried advertising-id,
+         ads-attribution, install-referrer, boot, wake-lock and exact-alarm
+         permissions contributed by transitive Play Services / push artifacts.
+         No shipped partner code reads an advertising id, attributes installs,
+         schedules an exact alarm or needs a boot receiver, and the store data
+         safety form must not claim data the app never collects. Strip them so
+         the release APK requests only what the app uses (FCM delivery does not
+         need the app to hold WAKE_LOCK; Play Services holds its own). -->
+    <uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_ADSERVICES_AD_ID" tools:node="remove" />
+    <uses-permission android:name="com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" tools:node="remove" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" tools:node="remove" />
 </manifest>
