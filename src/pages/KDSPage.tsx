@@ -12,6 +12,7 @@ import {
   useKDSRealtimeStream,
 } from '@/features/kds';
 import { kds86BranchName, resolveKds86BranchId } from '@/features/kds/utils/kds86Outlet';
+import { useKeepAwake } from '@/features/kds/hooks/keepAwake';
 import {
   isKDSAudioMuted,
   setKDSAudioMuted,
@@ -141,6 +142,9 @@ export function KDSPage() {
     readsCompleteScope,
     windowTruncationNotice,
   } = useKDSRealtimeStream();
+  // D10 (session 20261129): a kitchen tablet must not sleep mid-service. The
+  // wake lock is scoped to this screen and is a no-op where the API is absent.
+  useKeepAwake();
   // F6: the Firestore `in` cap covers only the first 10 assigned outlets —
   // state that on the header instead of silently hiding the remaining ones.
   // A feed that queries every assigned chunk has nothing to disclose.

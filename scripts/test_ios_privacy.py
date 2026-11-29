@@ -119,11 +119,41 @@ class TrackingAndCollectedData(unittest.TestCase):
         # Pinned so a later edit to the accessed-API section cannot quietly
         # change Nutrition Label claims. The expected digest is recorded from
         # the pre-change manifest.
+        #
+        # Re-reviewed 2026-11-29 (D14): PhysicalAddress, PreciseLocation and
+        # PurchaseHistory were added after the round-2 verifier showed the app
+        # renders them. Digest updated with that intentional change.
         self.assertEqual(
             collected_data_digest(self.manifest),
-            "b4466b5d91115432fc13ab0064b9c54c89b2ddd3a9e2efc089448906c41ec1c1",
+            "665f4c0f8bc9285bc305c14e74f2b0bed7e056bcfcce02d2f02c0333446af99a",
             "collected-data declarations changed; re-review them explicitly",
         )
+
+    def test_customer_order_data_types_are_declared(self):
+        # D14 (session 20261129): the partner app renders the customer's delivery
+        # address, the drop-off coordinates the rider navigates to, and the order
+        # history with its payment references (OrderDetailPage). Apple's labels
+        # and this manifest are what the store and the operator see, so those
+        # three categories must be declared, app-functionality, linked, and not
+        # used for tracking.
+        declared = {
+            entry["NSPrivacyCollectedDataType"]: entry
+            for entry in self.manifest.get("NSPrivacyCollectedDataTypes", [])
+        }
+        for data_type in (
+            "NSPrivacyCollectedDataTypePhysicalAddress",
+            "NSPrivacyCollectedDataTypePreciseLocation",
+            "NSPrivacyCollectedDataTypePurchaseHistory",
+        ):
+            with self.subTest(data_type=data_type):
+                self.assertIn(data_type, declared, f"{data_type} is processed but not declared")
+                entry = declared[data_type]
+                self.assertIs(entry["NSPrivacyCollectedDataTypeLinked"], True)
+                self.assertIs(entry["NSPrivacyCollectedDataTypeTracking"], False)
+                self.assertIn(
+                    "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+                    entry["NSPrivacyCollectedDataTypePurposes"],
+                )
 
 
 class AppBundleConfiguration(unittest.TestCase):
