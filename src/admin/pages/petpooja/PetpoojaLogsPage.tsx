@@ -41,6 +41,7 @@ export function PetpoojaLogsPage() {
   const {
     data: logs = [],
     isLoading,
+    isError,
     refetch,
   } = useQuery({
     queryKey: ["petpooja-gateway-sync-logs"],
@@ -231,9 +232,11 @@ export function PetpoojaLogsPage() {
               {filteredLogs.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-8 text-center text-gray-400 font-semibold">
-                    {isLoading
-                      ? "Loading sync logs from Firestore..."
-                      : "No sync logs recorded yet. Trigger a sync from Connected Stores to create logs."}
+                    {isError
+                      ? "Could not load sync logs. Check your connection and access, then refresh — this is not an empty ledger."
+                      : isLoading
+                        ? "Loading sync logs from Firestore..."
+                        : "No sync logs recorded yet. Trigger a sync from Connected Stores to create logs."}
                   </td>
                 </tr>
               ) : (

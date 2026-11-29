@@ -104,14 +104,20 @@ describe('settlement month picker', () => {
 });
 
 describe('settlement display maths', () => {
-  it('formats paise as whole rupees with the sign kept for a negative payable', () => {
+  it('formats paise exactly, keeping the sign for a negative payable (E6)', () => {
+    // Whole-rupee amounts keep the compact form...
     expect(settlementMoney(1080000)).toBe('₹10,800');
     expect(settlementMoney(-200000)).toBe('-₹2,000');
     expect(settlementMoney(0)).toBe('₹0');
     expect(settlementMoney(null)).toBe('—');
     expect(settlementMoney(undefined)).toBe('—');
-    // Paise are rounded, never truncated into a wrong rupee.
-    expect(settlementMoney(123456)).toBe('₹1,235');
+    // ...and an amount with paise keeps them. E6 (2026-11-29): this used to
+    // round to ₹1,235 while the payment form on the same screen showed
+    // ₹1,234.56, so copying the row value overstated the payment.
+    expect(settlementMoney(123456)).toBe('₹1,234.56');
+    expect(settlementMoney(123400)).toBe('₹1,234');
+    expect(settlementMoney(-123456)).toBe('-₹1,234.56');
+    expect(settlementMoney(5)).toBe('₹0.05');
   });
 
   it('says who owes whom instead of showing a bare minus sign', () => {

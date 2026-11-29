@@ -548,8 +548,11 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         };
       });
     } catch (err) {
+      // E10 (session 20261129): a failed read must not look like an empty
+      // ledger. Returning [] here made a denied/offline read render as
+      // "No sync logs recorded yet", hiding an outage from the operator.
       console.warn("HttpPetpoojaGateway: sync log read failed:", err);
-      return [];
+      throw err instanceof Error ? err : new Error(String(err));
     }
   }
 
