@@ -154,18 +154,26 @@ export function defaultSettlementMonth(now: Date = new Date()): string {
 }
 
 /**
- * `₹` formatting for statement amounts. Paise in, a whole-rupee string out —
- * a statement never shows fractions of a rupee, and a negative amount keeps its
- * sign (the branch owes money). `null`/`undefined` render as an em dash so a
- * missing value never reads as a zero balance.
+ * `₹` formatting for statement amounts. Paise in, and the paise are KEPT when
+ * the amount has any (E6, session 20261129): the payment form on the same screen
+ * shows the exact balance (e.g. ₹1,234.56), so rounding a row to ₹1,235 made the
+ * two disagree and copying the row value into the form overstated the payment.
+ * A whole-rupee amount still renders without a decimal tail. A negative amount
+ * keeps its sign (the branch owes money). `null`/`undefined` render as an em
+ * dash so a missing value never reads as a zero balance.
  */
 export function settlementMoney(paise: number | null | undefined): string {
   if (paise === null || paise === undefined) return '—';
   const value = Number(paise);
   if (!Number.isFinite(value)) return '—';
-  const rupees = Math.round(value / 100);
-  const sign = rupees < 0 ? '-' : '';
-  return `${sign}₹${Math.abs(rupees).toLocaleString('en-IN')}`;
+  const sign = value < 0 ? '-' : '';
+  const rupees = Math.abs(value) / 100;
+  const hasPaise = Math.round(Math.abs(value)) % 100 !== 0;
+  const formatted = rupees.toLocaleString('en-IN', {
+    minimumFractionDigits: hasPaise ? 2 : 0,
+    maximumFractionDigits: 2,
+  });
+  return `${sign}₹${formatted}`;
 }
 
 /** Date label for a stored epoch-ms instant, in IST. */
