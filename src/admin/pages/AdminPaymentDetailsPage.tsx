@@ -28,6 +28,8 @@ import { AdminCard } from "../components/Cards";
 import { AdminButton } from "../components/Buttons";
 import { StatusBadge } from "../components/Badges";
 import { paymentStorage, PaymentTransaction } from "./paymentsData";
+import { demoFixturesAllowed } from "../demoSurface";
+import { DemoSurfaceUnavailable } from "../components/DemoSurfaceUnavailable";
 import { useAdmin } from "../hooks/useAdmin";
 import { canReleaseRefund } from "./refundRoles";
 import { toast } from "sonner";
@@ -188,6 +190,14 @@ export const AdminPaymentDetailsPage: React.FC = () => {
   else if (txn.status === "REFUNDED" || txn.status === "PARTIALLY_REFUNDED") statusType = "warning";
 
   const totalRefundedPaise = txn.refunds.reduce((sum, r) => sum + r.amountPaise, 0);
+
+  // E9 (session 20261129): this board is an in-memory fixture ledger. A
+  // production bundle must not render fabricated payments at all. The guard sits
+  // after every hook (so hook order never changes) and before the fixture UI;
+  // `import.meta.env.PROD` is inlined by Vite, so this branch is what ships.
+  if (!demoFixturesAllowed(import.meta.env.PROD)) {
+    return <DemoSurfaceUnavailable what="Payment detail" />;
+  }
 
   return (
     <div className="space-y-6 font-sans">
