@@ -29,6 +29,10 @@ on:
         description: 'Create a signed iOS IPA artifact (requires IOS_DISTRIBUTION_ENABLED=true)'
         type: boolean
         default: false
+      upload_to_testflight:
+        description: 'Also upload the signed IPA to App Store Connect (TestFlight). Does not submit for review.'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -177,3 +181,32 @@ jobs:
           path: build/ipa/*.ipa
           if-no-files-found: error
           retention-days: 14
+
+      # Optional store upload (2026-11-30). OFF unless the dispatcher also ticks
+      # upload_to_testflight, and it runs inside this already approval-gated job.
+      # It sends exactly the IPA archived above to App Store Connect, where it
+      # appears in TestFlight for testers; it does NOT submit for review or
+      # release. This is the step that makes iOS releasable without a Mac.
+      # The API key is written to a directory owned by this step (altool reads
+      # ./private_keys) and removed on exit, success or failure.
+      - name: Upload to App Store Connect (TestFlight)
+        if: ${{ inputs.upload_to_testflight == true }}
+        env:
+          ASC_API_KEY_BASE64: ${{ secrets.ASC_API_KEY_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          ipas=(build/ipa/*.ipa)
+          if [ "${#ipas[@]}" -ne 1 ]; then
+            echo "Expected exactly one exported IPA, found ${#ipas[@]}" >&2
+            exit 1
+          fi
+          keys_dir="$PWD/private_keys"
+          trap 'rm -rf "$keys_dir"' EXIT
+          mkdir -p "$keys_dir"
+          umask 077
+          printf '%s' "$ASC_API_KEY_BASE64" | base64 --decode > "$keys_dir/AuthKey_${ASC_KEY_ID}.p8"
+          xcrun altool --upload-app --type ios --file "${ipas[0]}" \
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"

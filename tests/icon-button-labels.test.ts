@@ -32,24 +32,83 @@ function tsxFiles(dir: string, out: string[] = []): string[] {
   return out;
 }
 
+/**
+ * Index just past the `>` that closes the JSX tag opening at `start`, honouring
+ * `{...}` expressions and quoted strings. A plain regex stops at the first `>`,
+ * and the `=>` of `onClick={() => ...}` contains one: the round-3 scanner read
+ * the rest of the tag as button TEXT and passed unnamed icon buttons (the
+ * order-stepper circles were missed exactly this way).
+ */
+function tagEnd(source: string, start: number): { end: number; selfClosing: boolean } {
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = start; i < source.length; i++) {
+    const ch = source[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") quote = ch;
+    else if (ch === "{") depth++;
+    else if (ch === "}") depth--;
+    else if (ch === ">" && depth === 0) {
+      return { end: i + 1, selfClosing: source[i - 1] === "/" };
+    }
+  }
+  return { end: source.length, selfClosing: false };
+}
+
+/** Removes JSX comments and every tag (brace-aware), leaving text and `{expr}`. */
+function visibleText(inner: string): string {
+  const noComments = inner.replace(/\{\s*\/\*[\s\S]*?\*\/\s*\}/g, "");
+  let out = "";
+  for (let i = 0; i < noComments.length; ) {
+    if (noComments[i] === "<") {
+      i = tagEnd(noComments, i).end;
+    } else {
+      out += noComments[i];
+      i++;
+    }
+  }
+  return out.replace(/&[a-z]+;/g, "").trim();
+}
+
 function unnamedButtons(source: string): number[] {
   const lines: number[] = [];
-  const re = /<button\b([\s\S]*?)>([\s\S]*?)<\/button>|<button\b([^>]*?)\/>/g;
+  const open = /<button\b/g;
   let match: RegExpExecArray | null;
-  while ((match = re.exec(source))) {
-    const attrs = match[1] ?? match[3] ?? "";
-    const inner = match[2] ?? "";
+  while ((match = open.exec(source))) {
+    const { end, selfClosing } = tagEnd(source, match.index);
+    const attrs = source.slice(match.index + "<button".length, end - 1);
+    let inner = "";
+    if (!selfClosing) {
+      const close = source.indexOf("</button>", end);
+      inner = close === -1 ? "" : source.slice(end, close);
+    }
     if (attrs.includes("{...")) continue; // caller-supplied props
     if (/aria-label|aria-labelledby|\btitle=/.test(attrs)) continue;
-    const text = inner
-      .replace(/<[^>]*>/g, "")
-      .replace(/&[a-z]+;/g, "")
-      .trim();
-    if (text === "")
-      lines.push(source.slice(0, match.index).split("\n").length);
+    if (visibleText(inner) === "") lines.push(source.slice(0, match.index).split("\n").length);
   }
   return lines;
 }
+
+describe("the scanner itself (regression for its round-3 blind spot)", () => {
+  it("does not let an arrow function inside onClick pass as button text", () => {
+    const sample = `<button onClick={() => go(x)} className="p-2">\n  <Icon />\n</button>`;
+    expect(unnamedButtons(sample)).toEqual([1]);
+  });
+
+  it("accepts visible text, a {label} expression, aria-label and spread props", () => {
+    expect(unnamedButtons(`<button onClick={() => a()}>Save</button>`)).toEqual([]);
+    expect(unnamedButtons(`<button onClick={() => a()}>{label}</button>`)).toEqual([]);
+    expect(unnamedButtons(`<button aria-label="Close" onClick={() => a()}><X /></button>`)).toEqual([]);
+    expect(unnamedButtons(`<button {...props} />`)).toEqual([]);
+  });
+
+  it("ignores JSX comments when deciding whether a button has text", () => {
+    expect(unnamedButtons(`<button onClick={f}>{/* icon only */}<X /></button>`)).toEqual([1]);
+  });
+});
 
 describe("icon-only buttons have an accessible name (I4)", () => {
   it("finds none unnamed in src", () => {

@@ -22,6 +22,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Static guards for the native/release tooling (2026-11-30): the iOS and
+      # Android workflow validators, AASA generator, native-config preflight and
+      # dependency guards. They ran in no CI, so a broken pin sat unnoticed on
+      # main. No build, network or secrets: pure node --test on the repo files.
+      - run: node --test "scripts/*.test.cjs" "scripts/*.test.mjs"
       - run: npm run build
       - run: npm run typecheck
       - run: npm run lint

@@ -60,6 +60,7 @@ export function CustomerDetailPage() {
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           <button
+            aria-label="Back to customers"
             type="button"
             onClick={() => navigate('/customers')}
             className="p-2 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 rounded-xl text-neutral-300 hover:text-white transition-colors cursor-pointer"

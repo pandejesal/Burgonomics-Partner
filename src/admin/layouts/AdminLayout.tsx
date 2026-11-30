@@ -158,6 +158,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
                   </div>
                 </div>
                 <button
+                  type="button" aria-label="Close navigation menu"
                   onClick={() => setIsSidebarOpen(false)}
                   className="flex h-8 w-8 items-center justify-center rounded-full bg-gray-100 dark:bg-gray-800 text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-700 dark:text-gray-400"
                 >
@@ -393,6 +394,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
         <header className="flex h-[80px] items-center justify-between border-b border-[#EAEAEA] dark:border-gray-800 bg-white dark:bg-[#1A1A1A] px-6 md:px-8 shrink-0">
           <div className="flex items-center gap-4">
             <button
+              type="button" aria-label="Toggle navigation menu"
               onClick={() => setIsSidebarOpen(!isSidebarOpen)}
               className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[#EAEAEA] dark:border-gray-800 text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-900 lg:hidden"
             >

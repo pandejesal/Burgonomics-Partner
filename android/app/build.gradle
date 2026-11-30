@@ -189,7 +189,12 @@ dependencies {
 
     // Firebase BOM + Core (required for FirebaseApp.initializeApp in MainActivity)
     implementation platform('com.google.firebase:firebase-bom:33.4.0')
-    implementation 'com.google.firebase:firebase-analytics'
+    // H5 (2026-11-30): firebase-analytics removed. Nothing in the partner app
+    // logs an Analytics event (no firebase/analytics import, no FirebaseAnalytics
+    // in native code); MainActivity needs only FirebaseApp, which firebase-common
+    // provides through messaging/app-check below. The SDK made the store's
+    // "no analytics" data-safety answer false and contributed the AD_ID and
+    // ad-attribution permissions D1 had to strip.
     implementation 'com.google.firebase:firebase-appcheck'
     implementation 'com.google.firebase:firebase-appcheck-playintegrity'
     implementation 'com.google.firebase:firebase-messaging'

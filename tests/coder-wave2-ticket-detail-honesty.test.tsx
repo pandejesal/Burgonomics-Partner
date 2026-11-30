@@ -51,6 +51,13 @@ vi.mock('@tanstack/react-query', () => ({
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
 
+// E5 (2026-11-30): the page reads the linked order's refundable balance through
+// its own hook; this harness is about copy/reply honesty, so the balance is the
+// "unknown" state the page already handles.
+vi.mock('@/hooks/useRefundableBalance', () => ({
+  useRefundableBalance: () => ({ balance: null, isLoading: false, unavailable: true }),
+}));
+
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: () => ({ user: { role: 'developer', name: 'Dev Lane' } }),
 }));

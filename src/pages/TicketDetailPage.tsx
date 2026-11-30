@@ -6,6 +6,7 @@ import { useTicket } from '@/hooks/useTicket';
 import { useAuthStore } from '@/stores/authStore';
 import { partnerFunctionsApi } from '@/services/partnerFunctionsApi';
 import { validatePartialRefundAmount } from '@/utils/refundValidation';
+import { useRefundableBalance } from '@/hooks/useRefundableBalance';
 import {
   normalizeTimeline,
   resolveTicketTier,
@@ -43,6 +44,9 @@ export function TicketDetailPage() {
   const { user } = useAuthStore();
   const { ticket, isLoading, error, addMessage } = useTicket(id || '');
   const queryClient = useQueryClient();
+  // E5 (session 20261129): what the linked order can still have refunded, so
+  // the partial-refund form bounds by it instead of learning it from a 400.
+  const refundable = useRefundableBalance(ticket?.orderId);
 
   // 5 Tabs: 'refund' | 'goodwill' | 'escalate_brand' | 'escalate_dev' | 'standard'
   const [activeActionTab, setActiveActionTab] = useState<
@@ -168,8 +172,14 @@ export function TicketDetailPage() {
   // invalid input blocks execution with an inline error — never a fake refund.
   const partialRefundError: string | null =
     activeActionTab === 'refund' && refundType === 'partial'
-      ? validatePartialRefundAmount(refundAmountInput)
+      ? validatePartialRefundAmount(refundAmountInput, refundable.balance)
       : null;
+  const fullyRefunded = refundable.balance !== null && refundable.balance.remainingPaise <= 0;
+  const rupees = (paise: number) =>
+    `₹${(paise / 100).toLocaleString('en-IN', {
+      minimumFractionDigits: paise % 100 === 0 ? 0 : 2,
+      maximumFractionDigits: 2,
+    })}`;
 
   const handleExecuteAction = async () => {
     setSuccessMessage('');
@@ -186,6 +196,10 @@ export function TicketDetailPage() {
     // status flip moves no money — success is claimed only on server proof.
     if (activeActionTab === 'refund') {
       if (partialRefundError) return;
+      if (fullyRefunded) {
+        setActionError('This order is already fully refunded — nothing left to refund.');
+        return;
+      }
       const action = refundType === 'full' ? 'full_refund' : 'partial_refund';
       const amount = refundType === 'partial' ? Number(refundAmountInput) : undefined;
       setIsResolving(true);
@@ -646,6 +660,14 @@ export function TicketDetailPage() {
                     )}
                   </div>
                 )}
+
+                <p className="text-[11px] text-zinc-300" data-testid="refund-balance">
+                  {refundable.isLoading
+                    ? 'Loading the refundable balance…'
+                    : refundable.balance
+                      ? `Captured ${rupees(refundable.balance.capturedPaise)} · already refunded ${rupees(refundable.balance.refundedPaise)} · ${rupees(refundable.balance.remainingPaise)} left to refund`
+                      : 'Refundable balance unavailable for this order — the server still refuses anything above what was captured.'}
+                </p>
 
                 <p className="text-[11px] text-zinc-400">
                   Refunds are processed server-side. Nothing moves until the server confirms, and the result appears in this ticket's audit trail.

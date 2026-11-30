@@ -1890,6 +1890,7 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                 REGISTER NEW BURGONOMICS OUTLET
               </h2>
               <button
+                type="button" aria-label="Close new outlet form"
                 onClick={() => setIsCreating(false)}
                 className="rounded-lg bg-gray-50 p-1.5 text-gray-500 hover:text-gray-900 dark:bg-gray-800 dark:text-gray-400"
               >
@@ -2745,6 +2746,7 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                 <h3 className="font-black text-sm text-gray-900 dark:text-white">{viewDoc.name}</h3>
               </div>
               <button
+                type="button" aria-label="Close document preview"
                 onClick={() => setViewDoc(null)}
                 className="rounded-lg bg-gray-50 p-1 text-gray-400 hover:text-gray-900 dark:bg-gray-800 dark:text-gray-300"
               >
@@ -2809,6 +2811,7 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                 ASSIGN NEW KITCHEN STAFF
               </h3>
               <button
+                type="button" aria-label="Close assign staff dialog"
                 onClick={() => setShowAddStaffModal(false)}
                 className="rounded-lg bg-gray-50 p-1 text-gray-400 hover:text-gray-900 dark:bg-gray-800 dark:text-gray-300"
               >

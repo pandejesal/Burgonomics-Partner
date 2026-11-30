@@ -688,6 +688,7 @@ export const AdminPaymentDetailsPage: React.FC = () => {
                   Initiate Razorpay Refund Payout
                 </h3>
                 <button
+                  type="button" aria-label="Close refund dialog"
                   onClick={() => setShowRefundModal(false)}
                   className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors"
                 >
