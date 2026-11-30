@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -48,19 +48,44 @@ export function TicketDetailPage() {
   // the partial-refund form bounds by it instead of learning it from a 400.
   const refundable = useRefundableBalance(ticket?.orderId);
 
+  // A captured order that already carries a partial refund CANNOT take
+  // `full_refund`: the server refuses it with REFUND_PARTIALS_EXIST. When the
+  // balance is known, open the form on an explicit partial for the remainder
+  // instead of offering a full refund that can only fail. A null balance keeps
+  // the original behaviour — we cannot know, so the server stays authoritative.
+  const priorPartial =
+    refundable.balance !== null &&
+    refundable.balance.refundedPaise > 0 &&
+    refundable.balance.remainingPaise > 0
+      ? refundable.balance
+      : null;
+  const defaultRefundAmount = priorPartial ? String(priorPartial.remainingPaise / 100) : '99';
+
   // 5 Tabs: 'refund' | 'goodwill' | 'escalate_brand' | 'escalate_dev' | 'standard'
   const [activeActionTab, setActiveActionTab] = useState<
     'refund' | 'goodwill' | 'escalate_brand' | 'escalate_dev' | 'standard'
   >('refund');
 
-  const [refundType, setRefundType] = useState<'full' | 'partial'>('full');
-  const [refundAmountInput, setRefundAmountInput] = useState('99');
+  const [refundType, setRefundType] = useState<'full' | 'partial'>(
+    priorPartial ? 'partial' : 'full'
+  );
+  const [refundAmountInput, setRefundAmountInput] = useState(defaultRefundAmount);
   const [resolutionNotes, setResolutionNotes] = useState('');
   const [replyText, setReplyText] = useState('');
   const [copiedPayload, setCopiedPayload] = useState(false);
   const [successMessage, setSuccessMessage] = useState('');
   const [actionError, setActionError] = useState('');
   const [isResolving, setIsResolving] = useState(false);
+
+  // The balance is read from Firestore and can arrive after the first render;
+  // adopt the remainder default as soon as it does. The dependency is the
+  // balance itself, so a later operator edit to the amount is not overwritten.
+  useEffect(() => {
+    if (priorPartial) {
+      setRefundType('partial');
+      setRefundAmountInput(String(priorPartial.remainingPaise / 100));
+    }
+  }, [priorPartial]);
 
   if (isLoading) {
     return (
@@ -198,6 +223,12 @@ export function TicketDetailPage() {
       if (partialRefundError) return;
       if (fullyRefunded) {
         setActionError('This order is already fully refunded — nothing left to refund.');
+        return;
+      }
+      if (priorPartial && refundType === 'full') {
+        setActionError(
+          `A partial refund of ${rupees(priorPartial.refundedPaise)} already exists — refund the remaining ${rupees(priorPartial.remainingPaise)} with the partial option; the server refuses a full refund (REFUND_PARTIALS_EXIST).`
+        );
         return;
       }
       const action = refundType === 'full' ? 'full_refund' : 'partial_refund';
@@ -615,11 +646,22 @@ export function TicketDetailPage() {
             {activeActionTab === 'refund' && (
               <div className="bg-[#112415] p-4 rounded-xl border border-border space-y-3">
                 <div className="flex items-center gap-3 text-xs">
-                  <label className="flex items-center gap-1.5 cursor-pointer text-white font-bold">
+                  <label
+                    className={`flex items-center gap-1.5 text-white font-bold ${
+                      priorPartial ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'
+                    }`}
+                  >
                     <input
                       type="radio"
                       name="refundType"
                       checked={refundType === 'full'}
+                      disabled={priorPartial !== null}
+                      aria-disabled={priorPartial !== null}
+                      title={
+                        priorPartial
+                          ? 'A partial refund already exists — the server refuses a full refund (REFUND_PARTIALS_EXIST).'
+                          : undefined
+                      }
                       onChange={() => setRefundType('full')}
                       className="accent-[#D95D0F]"
                     />
@@ -637,6 +679,12 @@ export function TicketDetailPage() {
                     <span>Custom Partial Refund (INR)</span>
                   </label>
                 </div>
+
+                {priorPartial && (
+                  <p role="note" className="text-[11px] font-bold text-amber-300">
+                    A partial refund of {rupees(priorPartial.refundedPaise)} was already issued — a full refund is refused. Refund only the remaining {rupees(priorPartial.remainingPaise)} explicitly.
+                  </p>
+                )}
 
                 {refundType === 'partial' && (
                   <div className="max-w-xs space-y-1.5">
