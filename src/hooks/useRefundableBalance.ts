@@ -28,7 +28,7 @@ export function useRefundableBalance(orderId: string | null | undefined): {
     staleTime: 15_000,
   });
   return {
-    balance: data ?? null,
+    balance: isError ? null : (data ?? null),
     isLoading: id.length > 0 && isLoading,
     unavailable: id.length === 0 || isError || (!isLoading && !data),
   };

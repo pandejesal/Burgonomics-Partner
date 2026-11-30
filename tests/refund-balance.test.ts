@@ -14,15 +14,18 @@ import {
  * shown the ₹200 already returned or the ₹300 remainder.
  *
  * `refundableBalance` mirrors the server's own arithmetic in
- * `razorpay.service.ts` (autoRefund): captured = `payment.capturedAmountPaise`
- * (either storage shape), falling back to the priced total; refunded =
- * max(`refundedTotalPaise`, sum of `refundLedger`). The server stays
- * authoritative - this only stops the screen from offering what it will refuse.
+ * `razorpay.service.ts` (autoRefund): a captured Razorpay payment id is required;
+ * captured = `payment.capturedAmountPaise` (either storage shape), falling back
+ * to `pricing.grandTotal`; refunded = max(`refundedTotalPaise`, the ledger plus
+ * any unrepresented legacy scalar receipt). A full-intent terminal receipt
+ * consumes the whole capture. The server stays authoritative - this only stops
+ * the screen from offering what it will refuse.
  */
 describe('refundableBalance mirrors the server cap (E5)', () => {
   it('uses the gateway capture and the larger of the scalar total and the ledger', () => {
     const balance = refundableBalance({
-      payment: { capturedAmountPaise: 50000 },
+      payment: { razorpayPaymentId: 'pay_1', capturedAmountPaise: 50000 },
+      pricing: { grandTotal: 600 },
       refundedTotalPaise: 15000,
       refundLedger: { r1: 10000, r2: 10000 },
     });
@@ -30,14 +33,23 @@ describe('refundableBalance mirrors the server cap (E5)', () => {
   });
 
   it('reads the dotted capture field and falls back to the priced total', () => {
-    expect(refundableBalance({ 'payment.capturedAmountPaise': 12000 })?.capturedPaise).toBe(12000);
-    expect(refundableBalance({ pricing: { grandTotal: 199.5 } })?.capturedPaise).toBe(19950);
-    expect(refundableBalance({ totals: { grandTotal: 250 } })?.capturedPaise).toBe(25000);
+    expect(
+      refundableBalance({
+        'payment.razorpayPaymentId': 'pay_dotted',
+        'payment.capturedAmountPaise': 12000,
+      })?.capturedPaise,
+    ).toBe(12000);
+    expect(
+      refundableBalance({
+        payment: { razorpayPaymentId: 'pay_1' },
+        pricing: { grandTotal: 199.5 },
+      })?.capturedPaise,
+    ).toBe(19950);
   });
 
   it('never reports a negative remainder', () => {
     const balance = refundableBalance({
-      payment: { capturedAmountPaise: 10000 },
+      payment: { razorpayPaymentId: 'pay_1', capturedAmountPaise: 10000 },
       refundedTotalPaise: 12000,
     });
     expect(balance?.remainingPaise).toBe(0);
@@ -46,7 +58,56 @@ describe('refundableBalance mirrors the server cap (E5)', () => {
   it('answers null when the capture cannot be determined', () => {
     expect(refundableBalance(null)).toBeNull();
     expect(refundableBalance({})).toBeNull();
-    expect(refundableBalance({ payment: { capturedAmountPaise: 'abc' } })).toBeNull();
+    expect(
+      refundableBalance({ payment: { razorpayPaymentId: 'pay_1', capturedAmountPaise: 'abc' } }),
+    ).toBeNull();
+  });
+
+  it('returns null for a COD-shaped order without a captured payment id', () => {
+    expect(refundableBalance({ pricing: { grandTotal: 500 } })).toBeNull();
+  });
+
+  it('returns null when only totals.grandTotal could supply a capture amount', () => {
+    expect(
+      refundableBalance({
+        totals: { grandTotal: 250 },
+        payment: { razorpayPaymentId: 'pay_1' },
+      }),
+    ).toBeNull();
+  });
+
+  it('folds an unrepresented legacy scalar receipt into the ledger sum', () => {
+    expect(
+      refundableBalance({
+        payment: { razorpayPaymentId: 'pay_1', capturedAmountPaise: 50000 },
+        refundId: 'rfnd_legacy',
+        refundAmount: 200,
+        refundLedger: { r1: 10000 },
+      }),
+    ).toEqual({ capturedPaise: 50000, refundedPaise: 30000, remainingPaise: 20000 });
+  });
+
+  it('does not double-count a legacy receipt already present in the ledger', () => {
+    expect(
+      refundableBalance({
+        payment: { razorpayPaymentId: 'pay_1', capturedAmountPaise: 50000 },
+        refundId: ' rfnd_legacy ',
+        refundAmount: 200,
+        refundLedger: { r1: 10000, rfnd_legacy: 20000 },
+      }),
+    ).toEqual({ capturedPaise: 50000, refundedPaise: 30000, remainingPaise: 20000 });
+  });
+
+  it('treats a full-intent terminal receipt as the entire capture being refunded', () => {
+    expect(
+      refundableBalance({
+        payment: { razorpayPaymentId: 'pay_1', capturedAmountPaise: 50000 },
+        refundStatus: 'refunded',
+        refundId: 'rfnd_full',
+        refundAmount: null,
+        refundLedger: { r1: 10000 },
+      }),
+    ).toEqual({ capturedPaise: 50000, refundedPaise: 50000, remainingPaise: 0 });
   });
 });
 

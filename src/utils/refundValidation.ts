@@ -25,11 +25,15 @@ const formatRupees = (paise: number): string => {
  * E5 (session 20261129): the refundable remainder of an order, computed the way
  * the server computes it in `autoRefund` (functions razorpay.service.ts):
  *
+ *  - a captured Razorpay payment id (nested or dotted storage shape) is required
+ *    before any cap math, so COD and unpaid orders never show a balance;
  *  - captured = `payment.capturedAmountPaise` (nested or dotted storage shape) -
- *    the gateway truth - falling back to the priced total for docs written
+ *    the gateway truth - falling back to `pricing.grandTotal` for docs written
  *    before the capture stamp existed;
- *  - refunded = max(`refundedTotalPaise`, sum of `refundLedger`), because the
- *    scalar total can lag a webhook-updated ledger.
+ *  - refunded = max(`refundedTotalPaise`, sum of `refundLedger` plus any legacy
+ *    scalar receipt not already represented in that ledger), because the scalar
+ *    total can lag a webhook-updated ledger;
+ *  - a full-intent terminal receipt consumes the entire capture.
  *
  * Returns null when the capture cannot be determined; callers then show the
  * balance as unknown and leave enforcement to the server, which always has it.
@@ -40,13 +44,22 @@ export function refundableBalance(
   if (!order || typeof order !== 'object') return null;
   const payment = (order.payment ?? {}) as Record<string, unknown>;
   const pricing = (order.pricing ?? {}) as Record<string, unknown>;
-  const totals = (order.totals ?? {}) as Record<string, unknown>;
 
-  const pricedRupees = finitePositive(pricing.grandTotal) ?? finitePositive(totals.grandTotal);
+  const capturedPaymentId =
+    payment.razorpayPaymentId ?? order['payment.razorpayPaymentId'];
+  if (typeof capturedPaymentId !== 'string' || !capturedPaymentId.trim()) return null;
+
+  const recorded =
+    Number(payment.capturedAmountPaise) ||
+    Number(order['payment.capturedAmountPaise']) ||
+    0;
+  const pricedRupees = finitePositive(pricing.grandTotal);
   const capturedPaise =
-    finitePositive(payment.capturedAmountPaise) ??
-    finitePositive(order['payment.capturedAmountPaise']) ??
-    (pricedRupees !== null ? Math.round(pricedRupees * 100) : null);
+    Number.isFinite(recorded) && recorded > 0
+      ? recorded
+      : pricedRupees !== null
+        ? Math.round(pricedRupees * 100)
+        : null;
   if (capturedPaise === null) return null;
 
   const ledger = order.refundLedger;
@@ -58,7 +71,35 @@ export function refundableBalance(
         )
       : 0;
   const scalar = Number(order.refundedTotalPaise) || 0;
-  const refundedPaise = Math.max(scalar, ledgerSum, 0);
+
+  const scalarRefundId =
+    typeof order.refundId === 'string' && order.refundId.trim()
+      ? order.refundId.trim()
+      : null;
+  const scalarRefundAmountPaise =
+    typeof order.refundAmount === 'number' && Number.isFinite(order.refundAmount)
+      ? Math.round(order.refundAmount * 100)
+      : null;
+  const ledgerHasScalarReceipt =
+    !!scalarRefundId &&
+    !!ledger &&
+    typeof ledger === 'object' &&
+    !Array.isArray(ledger) &&
+    Object.prototype.hasOwnProperty.call(ledger, scalarRefundId);
+  const scalarReceiptUnrepresented =
+    !!scalarRefundId && scalarRefundAmountPaise !== null && !ledgerHasScalarReceipt;
+  const fullIntentShape =
+    order.refundStatus === 'refunded' &&
+    !!order.refundId &&
+    (order.refundAmount ?? null) === null;
+  const refundedPaise = fullIntentShape
+    ? capturedPaise
+    : Math.max(
+        scalar,
+        ledgerSum +
+          (scalarReceiptUnrepresented ? (scalarRefundAmountPaise as number) : 0),
+        0,
+      );
 
   return {
     capturedPaise,
