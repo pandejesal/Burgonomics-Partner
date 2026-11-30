@@ -100,6 +100,7 @@ vi.mock('@/utils/ticketContract', async (importOriginal) => {
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { TicketDetailPage } from '@/pages/TicketDetailPage';
+import { validatePartialRefundAmount } from '@/utils/refundValidation';
 
 function walk(node: ReactNode, visit: (el: ReactElement<any>) => void): void {
   if (Array.isArray(node)) {
@@ -189,6 +190,25 @@ describe('TicketDetailPage: partial refund already exists', () => {
     expect(note).toContain('already issued');
     expect(note).toContain('Refund only the remaining ₹300 explicitly');
     expect(flattenText(tree)).toContain('already refunded ₹200');
+  });
+
+  it('floors a fractional remainder to whole rupees and explains the paise', () => {
+    // captured 50000, refunded 30050 -> remaining 19950 (199.50 rupees).
+    balanceState.balance = {
+      capturedPaise: 50000,
+      refundedPaise: 30050,
+      remainingPaise: 19950,
+    };
+
+    const { amountInputs, note } = snapshot();
+
+    expect(amountInputs).toHaveLength(1);
+    expect(amountInputs[0].props.value).toBe('199');
+    expect(validatePartialRefundAmount('199', balanceState.balance)).toBeNull();
+    // The 50 paise cannot be entered through the whole-rupee field; the note
+    // must say so rather than leave a silently unsubmittable form.
+    expect(note).toContain('below one rupee');
+    expect(note).toContain('0.50');
   });
 
   it('an unknown (null) balance keeps the original full-refund default', () => {

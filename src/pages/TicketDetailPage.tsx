@@ -59,7 +59,10 @@ export function TicketDetailPage() {
     refundable.balance.remainingPaise > 0
       ? refundable.balance
       : null;
-  const defaultRefundAmount = priorPartial ? String(priorPartial.remainingPaise / 100) : '99';
+  const priorPartialRemainingPaise = priorPartial?.remainingPaise ?? null;
+  const defaultRefundAmount = priorPartial
+    ? String(Math.floor(priorPartial.remainingPaise / 100))
+    : '99';
 
   // 5 Tabs: 'refund' | 'goodwill' | 'escalate_brand' | 'escalate_dev' | 'standard'
   const [activeActionTab, setActiveActionTab] = useState<
@@ -78,14 +81,15 @@ export function TicketDetailPage() {
   const [isResolving, setIsResolving] = useState(false);
 
   // The balance is read from Firestore and can arrive after the first render;
-  // adopt the remainder default as soon as it does. The dependency is the
-  // balance itself, so a later operator edit to the amount is not overwritten.
+  // adopt the remainder default as soon as it does. Depend on the scalar, not
+  // the balance object: a refetch that returns the same remainder must not
+  // overwrite what the operator has typed.
   useEffect(() => {
-    if (priorPartial) {
+    if (priorPartialRemainingPaise !== null) {
       setRefundType('partial');
-      setRefundAmountInput(String(priorPartial.remainingPaise / 100));
+      setRefundAmountInput(String(Math.floor(priorPartialRemainingPaise / 100)));
     }
-  }, [priorPartial]);
+  }, [priorPartialRemainingPaise]);
 
   if (isLoading) {
     return (
@@ -682,7 +686,10 @@ export function TicketDetailPage() {
 
                 {priorPartial && (
                   <p role="note" className="text-[11px] font-bold text-amber-300">
-                    A partial refund of {rupees(priorPartial.refundedPaise)} was already issued — a full refund is refused. Refund only the remaining {rupees(priorPartial.remainingPaise)} explicitly.
+                    A partial refund of {rupees(priorPartial.refundedPaise)} was already issued - a full refund is refused. Refund only the remaining {rupees(priorPartial.remainingPaise)} explicitly.
+                    {priorPartial.remainingPaise % 100 !== 0 && (
+                      <> The {rupees(priorPartial.remainingPaise % 100)} below one rupee cannot be entered here - refund the whole rupees and escalate that remainder.</>
+                    )}
                   </p>
                 )}
 

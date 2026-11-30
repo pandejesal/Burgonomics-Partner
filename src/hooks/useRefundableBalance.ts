@@ -18,7 +18,7 @@ export function useRefundableBalance(orderId: string | null | undefined): {
   unavailable: boolean;
 } {
   const id = typeof orderId === 'string' ? orderId.trim() : '';
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, isRefetchError } = useQuery({
     queryKey: ['order-refundable-balance', id],
     enabled: id.length > 0,
     queryFn: async () => {
@@ -27,9 +27,10 @@ export function useRefundableBalance(orderId: string | null | undefined): {
     },
     staleTime: 15_000,
   });
+  const failed = isError || isRefetchError;
   return {
-    balance: isError ? null : (data ?? null),
+    balance: failed ? null : (data ?? null),
     isLoading: id.length > 0 && isLoading,
-    unavailable: id.length === 0 || isError || (!isLoading && !data),
+    unavailable: id.length === 0 || failed || (!isLoading && !data),
   };
 }
