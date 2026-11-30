@@ -311,11 +311,13 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
 
   // -- POS-critical paths --------------------------------------------------
 
-  async pushOrder(orderId: string, customOrder?: any): Promise<PetpoojaOrderPushResult> {
-    if (!orderId && !customOrder) {
-      throw new Error("Order id is required to push an order.");
+  async pushOrder(orderId: string, customOrder?: any, store?: any): Promise<PetpoojaOrderPushResult> {
+    if (!customOrder || !store) {
+      throw new Error(
+        "pushOrder requires the full order and store; an order id alone cannot build a Petpooja payload."
+      );
     }
-    const payload = mapOrderToPetpoojaSaveOrder(customOrder || { id: orderId });
+    const payload = mapOrderToPetpoojaSaveOrder(customOrder, store);
     try {
       // The server answers `{ success: boolean }` and nothing else
       // (functions/src/index.ts:715-729). It has no KOT number or Petpooja

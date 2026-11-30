@@ -67,13 +67,138 @@ export interface PetpoojaCredentials {
   accessToken?: string;
 }
 
+export class PetpoojaValidationError extends Error {
+  readonly missingFields: string[];
+
+  constructor(missingFields: string[]) {
+    super(`Missing required Petpooja order fields: ${missingFields.join(", ")}`);
+    this.name = "PetpoojaValidationError";
+    this.missingFields = missingFields;
+    Object.setPrototypeOf(this, PetpoojaValidationError.prototype);
+  }
+}
+
 export function mapOrderToPetpoojaSaveOrder(
   order: any,
   store?: any,
   creds?: PetpoojaCredentials,
 ): PetpoojaSaveOrderPayload {
+  if (!order || typeof order !== "object") {
+    throw new PetpoojaValidationError(["order"]);
+  }
+
+  const missingFields: string[] = [];
+
+  // 1. Order ID
+  const orderId = order.id || order.orderId || order.orderID;
+  if (!orderId || (typeof orderId === "string" && !orderId.trim())) {
+    missingFields.push("order.id");
+  }
+
+  // 2. Store info: name, address, phone
+  const storeName = store?.name;
+  if (!storeName || (typeof storeName === "string" && !storeName.trim())) {
+    missingFields.push("store.name");
+  }
+
+  const storeAddress = store?.address;
+  if (!storeAddress || (typeof storeAddress === "string" && !storeAddress.trim())) {
+    missingFields.push("store.address");
+  }
+
+  const storePhone = store?.phone;
+  if (!storePhone || (typeof storePhone === "string" && !storePhone.trim())) {
+    missingFields.push("store.phone");
+  }
+
+  if (!store?.petpoojaRestId) {
+    missingFields.push("store.petpoojaRestId");
+  }
+
+  // 3. Customer: name and phone
+  const customerName = order.deliveryAddress?.contactName || order.customerName || order.customer?.name;
+  if (!customerName || (typeof customerName === "string" && !customerName.trim())) {
+    missingFields.push("order.customer.name");
+  }
+
+  const customerPhone = order.deliveryAddress?.contactPhone || order.customerPhone || order.customer?.phone;
+  if (!customerPhone || (typeof customerPhone === "string" && !customerPhone.trim())) {
+    missingFields.push("order.customer.phone");
+  }
+
+  // 4. Order items: at least one item with a real id, name, positive price, positive integer quantity
+  const items = order.items;
+  if (!Array.isArray(items) || items.length === 0) {
+    missingFields.push("order.items");
+  } else {
+    items.forEach((item: any, index: number) => {
+      if (!item?.productId && !item?.id) {
+        missingFields.push(`order.items[${index}].id`);
+      }
+
+      const itemName = item?.productName || item?.name;
+      if (!itemName || (typeof itemName === "string" && !itemName.trim())) {
+        missingFields.push(`order.items[${index}].name`);
+      }
+
+      const itemPrice = Number(item?.price ?? item?.unitPrice);
+      if (
+        (item?.price === undefined || item?.price === null) &&
+        (item?.unitPrice === undefined || item?.unitPrice === null)
+      ) {
+        missingFields.push(`order.items[${index}].price`);
+      } else if (isNaN(itemPrice) || itemPrice <= 0) {
+        missingFields.push(`order.items[${index}].price`);
+      }
+
+      const itemQty = Number(item?.quantity ?? item?.qty);
+      if (
+        (item?.quantity === undefined && item?.qty === undefined) ||
+        item?.quantity === null ||
+        item?.qty === null ||
+        isNaN(itemQty) ||
+        !Number.isInteger(itemQty) ||
+        itemQty <= 0
+      ) {
+        missingFields.push(`order.items[${index}].quantity`);
+      }
+    });
+  }
+
+  // 6. A delivery KOT without a drop address is not a deliverable order.
+  const isDeliveryOrder =
+    order.orderType === "delivery" || order.fulfillment === "delivery";
+  const customerAddress =
+    order.deliveryAddress?.street ||
+    order.deliveryAddress?.formattedAddress ||
+    order.deliveryAddress?.address ||
+    order.customerAddress ||
+    "";
+  if (isDeliveryOrder && !String(customerAddress).trim()) {
+    missingFields.push("order.customer.address");
+  }
+
+  // 5. Tax / pricing
+  const taxVal = order.pricing?.tax ?? order.tax;
+  if (taxVal === undefined || taxVal === null || isNaN(Number(taxVal)) || Number(taxVal) < 0) {
+    missingFields.push("order.pricing.tax");
+  }
+
+  const discountVal = order.pricing?.discount;
+  if (
+    discountVal !== undefined &&
+    discountVal !== null &&
+    (isNaN(Number(discountVal)) || Number(discountVal) < 0)
+  ) {
+    missingFields.push("order.pricing.discount");
+  }
+
+  if (missingFields.length > 0) {
+    throw new PetpoojaValidationError(missingFields);
+  }
+
   const isCod = order.paymentMethod === "cod" || order.paymentMethod === "COD";
-  const restId = store?.petpoojaRestId || `rest_${order.storeId || order.branchId || "001"}`;
+  const restId = store.petpoojaRestId;
 
   return {
     // Secrets are NEVER hardcoded here. The server proxy injects live
@@ -81,35 +206,41 @@ export function mapOrderToPetpoojaSaveOrder(
     app_key: creds?.appKey || "",
     app_secret: creds?.appSecret || "",
     access_token: creds?.accessToken || "",
-    res_name: store?.name || "Burgonomics Express",
-    address: store?.address || "Connaught Place, New Delhi",
-    Contact_information: store?.phone || "+91 11 4151 8899",
+    res_name: storeName,
+    address: storeAddress,
+    Contact_information: storePhone,
     restID: restId,
     OrderInfo: {
       Customer: {
-        name: order.deliveryAddress?.contactName || order.customerName || "Walk-in Guest",
-        email: order.deliveryAddress?.contactEmail || order.customerEmail || "guest@burgonomics.local",
-        address: order.deliveryAddress?.street || order.deliveryAddress?.formattedAddress || "Store Counter",
-        phone: order.deliveryAddress?.contactPhone || order.customerPhone || "+91 99999 00000",
+        name: customerName,
+        email: order.deliveryAddress?.contactEmail || order.customerEmail || order.customer?.email || "",
+        address: customerAddress,
+        phone: customerPhone,
       },
       Order: {
-        orderID: order.id || `ord_${Date.now()}`,
-        preorder_date: new Date().toISOString().split("T")[0],
+        orderID: String(orderId),
+        // IST calendar date, not UTC: 00:00–05:29 IST must not send yesterday.
+        preorder_date: new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Asia/Kolkata",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).format(new Date()),
         minimum_prep_time: "15",
         collect_cash: isCod ? "1" : "0",
-        details: order.specialInstructions || "Customer requested contact-free packaging",
+        details: order.specialInstructions || "",
       },
-      OrderItem: (order.items || []).map((item: any) => ({
-        id: item.productId || item.id || "item_1",
-        name: item.productName || item.name || "Special Burger",
-        price: String(item.price || 199),
-        qty: String(item.quantity || 1),
+      OrderItem: items.map((item: any) => ({
+        id: String(item.productId || item.id),
+        name: String(item.productName || item.name),
+        price: String(item.price ?? item.unitPrice),
+        qty: String(item.quantity ?? item.qty),
         tax_inclusive: "1",
-        addonitem: (item.selectedModifiers || item.modifiers || []).map((mod: any) => ({
-          id: mod.id || "mod_1",
-          name: mod.name || "Extra Cheese",
-          group_name: mod.groupName || "Addons",
-          price: String(mod.price || 0),
+        addonitem: (item.selectedModifiers || item.modifiers || []).map((mod: any, mIdx: number) => ({
+          id: String(mod.id || `mod_${mIdx + 1}`),
+          name: String(mod.name || "Addon"),
+          group_name: String(mod.groupName || mod.group_name || "Addons"),
+          price: String(mod.price ?? 0),
         })),
       })),
       Tax: [
@@ -117,20 +248,21 @@ export function mapOrderToPetpoojaSaveOrder(
           id: "tax_gst",
           title: "GST (5%)",
           type: "P",
-          price: String(order.pricing?.tax || 15),
+          price: String(taxVal),
           tax: "5.0",
         },
       ],
-      Discount: order.pricing?.discount
-        ? [
-            {
-              id: "disc_coupon",
-              title: order.couponCode ? `Coupon ${order.couponCode}` : "Promotional Discount",
-              type: "F",
-              price: String(order.pricing.discount),
-            },
-          ]
-        : [],
+      Discount:
+        discountVal !== undefined && discountVal !== null && Number(discountVal) > 0
+          ? [
+              {
+                id: "disc_coupon",
+                title: order.couponCode ? `Coupon ${order.couponCode}` : "Promotional Discount",
+                type: "F",
+                price: String(discountVal),
+              },
+            ]
+          : [],
     },
   };
 }

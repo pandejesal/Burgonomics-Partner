@@ -38,6 +38,20 @@ const okFetch = (body: unknown) =>
       headers: { 'Content-Type': 'application/json' },
     })) as typeof fetch;
 
+const KOT_ORDER = {
+  id: 'ord_1',
+  customerName: 'Aarav Sharma',
+  customerPhone: '+91 98765 43210',
+  items: [{ id: 'item_1', name: 'Classic Burger', price: 199, quantity: 1 }],
+  pricing: { tax: 10 },
+};
+const KOT_STORE = {
+  petpoojaRestId: 'rest_1',
+  name: 'Burgonomics Indiranagar',
+  address: '100ft Road, Indiranagar, Bengaluru',
+  phone: '+91 80 4123 4567',
+};
+
 describe('pushOrder parses the server body it really returns', () => {
   it('reports success from { success: true } and invents no KOT number', async () => {
     const gw = new HttpPetpoojaGateway({
@@ -46,7 +60,7 @@ describe('pushOrder parses the server body it really returns', () => {
       outboxKey: 'test.outbox.real',
     });
 
-    const res = await gw.pushOrder('ord_1', { id: 'ord_1', items: [] } as any);
+    const res = await gw.pushOrder('ord_1', KOT_ORDER as any, KOT_STORE as any);
 
     expect(res.acknowledged).toBe(true);
     // The server sends NO kotNumber and NO petpoojaOrderId. The client must
@@ -64,7 +78,7 @@ describe('pushOrder parses the server body it really returns', () => {
       outboxKey: 'test.outbox.refused',
     });
 
-    const res = await gw.pushOrder('ord_2', { id: 'ord_2', items: [] } as any);
+    const res = await gw.pushOrder('ord_2', { ...KOT_ORDER, id: 'ord_2' } as any, KOT_STORE as any);
 
     expect(res.acknowledged).toBe(false);
     expect('kotNumber' in res).toBe(false);
