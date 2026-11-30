@@ -49,8 +49,8 @@ interface PorterDispatchCardProps {
   onOpenAssignModal: (order: Order) => void;
   /**
    * Owner operation 2026-11-30: the pilot has no in-house riders (Borzo and
-   * Shadowfax only). The queue passes false; the component default stays true
-   * for branches that do have their own riders.
+   * Shadowfax only). Default closed so a caller that forgets the prop cannot
+   * re-enable the manual path; a branch with its own riders opts in explicitly.
    */
   allowInHouse?: boolean;
   onCancelPorter: (orderId: string) => void;
@@ -259,7 +259,7 @@ export function PorterDispatchCard({
   onFetchQuote,
   onDispatchPorter,
   onOpenAssignModal,
-  allowInHouse = true,
+  allowInHouse = false,
   onCancelPorter,
   onRebookPorter,
   onConfirmFare,

@@ -179,6 +179,23 @@ describe('OrderDetailPage Cancel / Refund affordance matches the modal gate', ()
     expect(container!.querySelector('[role="dialog"]')).toBeNull();
   });
 
+  it('does not expose the Petpooja Test Lab in a production bundle', async () => {
+    await mount('branch_owner');
+    expect(container!.textContent).toContain('Petpooja Test Lab');
+    await act(async () => root!.unmount());
+    root = null;
+    container!.remove();
+    container = null;
+
+    vi.stubEnv('DEV', false);
+    try {
+      await mount('branch_owner');
+      expect(container!.textContent).not.toContain('Petpooja Test Lab');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('keeps cancel and refund as distinct, stricter-separate role matrices', () => {
     // branch staff may cancel but may never release money…
     expect(canCancelOrder('branch_staff')).toBe(true);
