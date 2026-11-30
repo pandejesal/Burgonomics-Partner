@@ -213,5 +213,5 @@ export interface PetpoojaGateway {
   getMetrics(): Promise<GatewayMetrics>;
   getAlerts(): Promise<GatewayAlert[]>;
   pushMenu(storeId: string): Promise<PetpoojaMenuSyncResult>;
-  pushOrder(orderId: string, customOrder?: any): Promise<PetpoojaOrderPushResult>;
+  pushOrder(orderId: string, customOrder?: any, store?: any): Promise<PetpoojaOrderPushResult>;
 }
