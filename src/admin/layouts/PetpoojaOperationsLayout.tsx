@@ -99,6 +99,7 @@ export function PetpoojaIncidentAlerts({
                 </p>
               </div>
               <button
+                aria-label="Dismiss alert"
                 type="button"
                 onClick={() => onDismiss(alert.id)}
                 className="p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer text-current"

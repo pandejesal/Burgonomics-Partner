@@ -320,6 +320,7 @@ export const SystemHealth: React.FC = () => {
           </span>
         </div>
         <button
+          type="button" aria-label="Refresh system health"
           onClick={() => refetch()}
           className="p-2 rounded-xl border border-gray-100 dark:border-gray-800 hover:border-primary dark:hover:border-emerald-800 text-gray-400 hover:text-gray-900 dark:hover:text-white transition-all cursor-pointer"
         >

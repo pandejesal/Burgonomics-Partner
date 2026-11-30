@@ -91,6 +91,7 @@ export function OrderFiltersBar({
           />
           {searchQuery && (
             <button
+              aria-label="Clear search"
               type="button"
               onClick={() => onSearchChange('')}
               className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-neutral-400 hover:text-white"

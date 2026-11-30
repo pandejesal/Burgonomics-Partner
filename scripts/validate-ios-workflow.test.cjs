@@ -1,4 +1,4 @@
-﻿// validate-ios-workflow.test.cjs â€” partner CI guard (A07 continuation, 2026-10-14).
+// validate-ios-workflow.test.cjs â€” partner CI guard (A07 continuation, 2026-10-14).
 //
 // Charter: no full build, no network, no CI trigger, no native project edit,
 // no dependency change. This test only READS workflow YAML and the toolchain
@@ -499,6 +499,20 @@ test('distribution gate: workflow file encodes the same conjuncts', (t) => {
     const env = step.env || {};
     const hasKeyMaterial = Object.keys(env).some((key) => SIGNING_SECRET_NAMES.includes(key));
     if (!hasKeyMaterial) continue;
+    // 2026-11-30: the opt-in TestFlight upload is the one sanctioned store path.
+    // It may hold only the App Store Connect key, and only behind its input.
+    if (/TestFlight/.test(String(step.name || ''))) {
+      assert.ok(
+        String(step.if || '').includes('inputs.upload_to_testflight'),
+        'the store upload must be gated on the upload_to_testflight input'
+      );
+      assert.deepStrictEqual(
+        Object.keys(env).sort(),
+        ['ASC_API_KEY_BASE64', 'ASC_ISSUER_ID', 'ASC_KEY_ID'],
+        'the store upload may hold only the App Store Connect key'
+      );
+      continue;
+    }
     assert.match(
       String(step.name || ''),
       /Require signing material|Archive and export signed IPA/,
@@ -527,9 +541,19 @@ test('distribution artifact is accurately named with bounded retention', (t) => 
     assert.match(String(withBlock.path || ''), /\.ipa$|ipa\//, 'only the IPA path may be uploaded here');
     assert.ok(!/store|publish|submit/i.test(String(withBlock.name || '')), 'artifact name must not imply store submission');
   }
-  const text = fs.readFileSync(DISTRIBUTION_WORKFLOW, 'utf8');
+  // Store tooling is forbidden everywhere EXCEPT the gated TestFlight step
+  // (2026-11-30). Parsing drops comments, so this scans what actually runs.
+  const outsideUpload = JSON.stringify({
+    ...doc,
+    jobs: {
+      [Object.keys(doc.jobs)[0]]: {
+        ...job,
+        steps: (job.steps || []).filter((s) => !/TestFlight/.test(String(s.name || ''))),
+      },
+    },
+  });
   for (const forbidden of ['altool', 'notarytool', 'fastlane', 'xcrun altool', 'app-store-connect']) {
-    assert.ok(!text.includes(forbidden), `distribution must not upload to a store: ${forbidden}`);
+    assert.ok(!outsideUpload.includes(forbidden), `distribution must not upload to a store: ${forbidden}`);
   }
 });
 
@@ -815,4 +839,31 @@ test('signing completeness preflight: complete passes, each missing key fails by
     assert.ok(result.out.includes(missing), `failure must name ${missing}`);
     assert.ok(!result.out.includes('synthetic-value'), 'must never print values');
   }
+});
+
+// 2026-11-30: the store-upload step that makes iOS releasable without a Mac.
+// It must stay opt-in, gated, single-IPA, and must not leave the API key behind.
+test("distribution: TestFlight upload is opt-in, gated and cleans up its key", () => {
+  const doc = loadYaml(DISTRIBUTION_WORKFLOW);
+  const input = doc.on.workflow_dispatch.inputs.upload_to_testflight;
+  assert.ok(input, "upload_to_testflight input missing");
+  assert.equal(input.type, "boolean");
+  assert.equal(input.default, false, "the store upload must default to OFF");
+
+  const job = Object.values(doc.jobs)[0];
+  const step = job.steps.find((s) => /TestFlight/.test(s.name || ""));
+  assert.ok(step, "TestFlight upload step missing");
+  assert.equal(step.if, "${{ inputs.upload_to_testflight == true }}");
+
+  // It uploads the IPA the archive step exported - after the archive ran.
+  const archiveIdx = job.steps.findIndex((s) => (s.run || "").includes("archive_ios.py"));
+  assert.ok(job.steps.indexOf(step) > archiveIdx, "upload must run after the archive step");
+  assert.ok(step.run.includes("xcrun altool --upload-app --type ios"));
+  assert.ok(step.run.includes('"${#ipas[@]}" -ne 1'), "must refuse zero or several IPAs");
+
+  // The key is removed on exit, success or failure.
+  assert.ok(/trap 'rm -rf "\$keys_dir"' EXIT/.test(step.run), "key directory must be trapped for removal");
+
+  // Only the App Store Connect key is exposed to this step.
+  assert.deepEqual(Object.keys(step.env).sort(), ["ASC_API_KEY_BASE64", "ASC_ISSUER_ID", "ASC_KEY_ID"]);
 });

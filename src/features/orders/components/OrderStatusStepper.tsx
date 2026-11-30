@@ -111,13 +111,33 @@ export function OrderStatusStepper({
           const isCompleted = !isCancelled && idx <= effectiveIndex;
           const isCurrent = !isCancelled && idx === effectiveIndex;
           const Icon = step.icon;
+          // E2 (session 20261129): a circle acts only for the step right
+          // before (recall) or right after (advance) the current one - the
+          // same moves the Previous/Next controls offer - and the forward
+          // circle obeys the same rider check. A far circle used to jump a
+          // placed order straight to "Picked Up", and the Dispatched circle
+          // skipped the rider check entirely.
+          const isPrevious = idx === effectiveIndex - 1;
+          const isNext = idx === effectiveIndex + 1;
+          const actionable =
+            !isCancelled && !isSubmitting && (isPrevious || (isNext && riderReady));
+          const stepName = isCurrent
+            ? `${step.label} (current status)`
+            : actionable
+              ? `${step.label} - ${isPrevious ? 'move back to this status' : 'advance to this status'}`
+              : `${step.label} (not available from the current status)`;
 
           return (
             <div key={step.key} className="flex flex-col items-center text-center relative z-10">
               <button
                 type="button"
-                disabled={isCancelled || isSubmitting}
-                onClick={() => onUpdateStatus(step.key)}
+                data-step={step.key}
+                aria-label={stepName}
+                title={stepName}
+                disabled={!actionable}
+                onClick={() => {
+                  if (actionable) void onUpdateStatus(step.key);
+                }}
                 className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center border transition-all cursor-pointer ${
                   isCurrent
                     ? 'bg-[#FF6600] border-[#FF6600] text-white shadow-md scale-105'

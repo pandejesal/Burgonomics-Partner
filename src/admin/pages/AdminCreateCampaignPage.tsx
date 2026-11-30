@@ -168,6 +168,7 @@ export const AdminCreateCampaignPage: React.FC = () => {
     <div className="space-y-6">
       <div className="flex items-center gap-3">
         <button
+          type="button" aria-label="Back to campaigns"
           onClick={() => void navigate("/admin/campaigns" )}
           className="flex h-10 w-10 items-center justify-center rounded-xl border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] hover:bg-gray-50 dark:hover:bg-gray-900 text-gray-500 transition-all cursor-pointer"
         >
@@ -616,6 +617,7 @@ export const AdminCreateCampaignPage: React.FC = () => {
                       </p>
                     </div>
                     <button
+                      role="switch" aria-checked={abTestingEnabled} aria-label="A/B testing"
                       type="button"
                       onClick={() => setAbTestingEnabled(!abTestingEnabled)}
                       className={`w-12 h-6 rounded-full p-0.5 transition-all cursor-pointer ${

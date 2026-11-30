@@ -1150,6 +1150,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                   </div>
                 </div>
                 <button
+                  type="button" aria-label="Close order details"
                   onClick={() => setSelectedOrder(null)}
                   className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-xl text-gray-400 hover:text-gray-600 transition-colors"
                 >
@@ -1893,6 +1894,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                 Thermal Ticket Preview
               </span>
               <button
+                type="button" aria-label="Close ticket preview"
                 onClick={() => setPrintReceiptData(null)}
                 className="p-1 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg text-gray-400"
               >
