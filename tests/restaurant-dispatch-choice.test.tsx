@@ -296,7 +296,7 @@ function deliveryOrder(shape: Record<string, unknown>): Order {
   } as unknown as Order;
 }
 
-function renderCard(order: Order): string {
+function renderCard(order: Order, allowInHouse = true): string {
   return renderToStaticMarkup(
     <PorterDispatchCard
       order={order}
@@ -304,6 +304,7 @@ function renderCard(order: Order): string {
       onDispatchPorter={() => {}}
       onOpenAssignModal={() => {}}
       onCancelPorter={() => {}}
+      allowInHouse={allowInHouse}
     />
   );
 }
@@ -317,7 +318,13 @@ function enclosingTag(html: string, marker: string, startTag: string): string {
   return html.slice(start, end + 1);
 }
 
-describe('PorterDispatchCard — delivery choice rendering', () => {
+describe('PorterDispatchCard - delivery choice rendering', () => {
+  it('hides the in-house controls when the branch has no riders', () => {
+    const html = renderCard(deliveryOrder({ status: 'ready' }), false);
+    expect(html).not.toContain('Switch to In-House Delivery');
+    expect(html).not.toContain('>In-House<');
+  });
+
   it('renders the real server in-house shape without any Porter claim or cancel booking', () => {
     const html = renderCard(
       deliveryOrder({
