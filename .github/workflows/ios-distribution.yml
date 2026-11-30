@@ -207,6 +207,6 @@ jobs:
           trap 'rm -rf "$keys_dir"' EXIT
           mkdir -p "$keys_dir"
           umask 077
-          printf '%s' "$ASC_API_KEY_BASE64" | base64 --decode > "$keys_dir/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s' "$ASC_API_KEY_BASE64" | base64 -d > "$keys_dir/AuthKey_${ASC_KEY_ID}.p8"
           xcrun altool --upload-app --type ios --file "${ipas[0]}" \
             --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
