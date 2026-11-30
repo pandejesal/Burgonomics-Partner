@@ -276,8 +276,8 @@ export function OrderTableList({
 
                     {/* Dispatch view for delivery — the old row button booked
                         a paid Porter courier straight from the table. Porter
-                        is retired; staff choose the courier or in-house rider
-                        in the existing delivery queue. */}
+                        is retired; staff book Borzo/Shadowfax in the existing
+                        delivery queue. */}
                     {isDelivery && order.status === 'ready' && (
                       <Link
                         to={deliveryQueuePath}

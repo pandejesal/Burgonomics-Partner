@@ -47,6 +47,12 @@ interface PorterDispatchCardProps {
   onFetchQuote: (order: Order) => void;
   onDispatchPorter: (order: Order) => void;
   onOpenAssignModal: (order: Order) => void;
+  /**
+   * Owner operation 2026-11-30: the pilot has no in-house riders (Borzo and
+   * Shadowfax only). The queue passes false; the component default stays true
+   * for branches that do have their own riders.
+   */
+  allowInHouse?: boolean;
   onCancelPorter: (orderId: string) => void;
   onRebookPorter?: (order: Order) => void;
   /** DR7: book at the NEW fare the staff just confirmed. */
@@ -253,6 +259,7 @@ export function PorterDispatchCard({
   onFetchQuote,
   onDispatchPorter,
   onOpenAssignModal,
+  allowInHouse = true,
   onCancelPorter,
   onRebookPorter,
   onConfirmFare,
@@ -643,16 +650,18 @@ export function PorterDispatchCard({
               <span>{isRebooking ? 'Booking New Rider...' : '1-Click Rebook'}</span>
             </button>
 
-            {/* Fallback: Switch to In-House Delivery */}
-            <button
-              type="button"
-              onClick={() => onOpenAssignModal(order)}
-              className="py-2.5 px-3.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-emerald-700/60 text-emerald-300 hover:text-emerald-200 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-              title="Assign In-House Store Rider"
-            >
-              <UserCheck className="w-3.5 h-3.5" />
-              <span>Switch to In-House Delivery</span>
-            </button>
+            {/* Fallback: Switch to In-House Delivery (only where riders exist) */}
+            {allowInHouse && (
+              <button
+                type="button"
+                onClick={() => onOpenAssignModal(order)}
+                className="py-2.5 px-3.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-emerald-700/60 text-emerald-300 hover:text-emerald-200 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                title="Assign In-House Store Rider"
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                <span>Switch to In-House Delivery</span>
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -845,16 +854,18 @@ export function PorterDispatchCard({
               />
             )}
 
-            {/* Fallback Action: In-House Staff Assignment */}
-            <button
-              type="button"
-              onClick={() => onOpenAssignModal(order)}
-              className="py-2.5 px-3.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-neutral-300 hover:text-white font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-              title="Assign In-House Store Rider"
-            >
-              <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
-              <span>In-House</span>
-            </button>
+            {/* Fallback Action: In-House Staff Assignment (only where riders exist) */}
+            {allowInHouse && (
+              <button
+                type="button"
+                onClick={() => onOpenAssignModal(order)}
+                className="py-2.5 px-3.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-neutral-300 hover:text-white font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                title="Assign In-House Store Rider"
+              >
+                <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
+                <span>In-House</span>
+              </button>
+            )}
           </>
         ) : isInHouseTerminal ? (
           // An in-house rider was assigned from this branch terminal — there

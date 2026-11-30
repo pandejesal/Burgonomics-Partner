@@ -21,6 +21,10 @@ import {
 import type { Order } from '@/types';
 
 export function DeliveryQueuePage() {
+  // Owner operation 2026-11-30: the pilot has no in-house riders. Keep the
+  // component support for branches that later have them, but do not offer the
+  // manual path in the live queue.
+  const INHOUSE_RIDERS_ENABLED = false;
   const {
     deliveryOrders,
     isLoading,
@@ -115,7 +119,7 @@ export function DeliveryQueuePage() {
             </span>
           </h1>
           <p className="text-xs text-neutral-400">
-            Automated multi-provider courier allocation (Borzo / Shadowfax), live fare quotes, and in-house rider assignment
+            Automated multi-provider courier allocation (Borzo / Shadowfax) and live fare quotes
           </p>
         </div>
 
@@ -286,6 +290,7 @@ export function DeliveryQueuePage() {
                   onFetchQuote={fetchOrderQuote}
                   onDispatchPorter={dispatchPorter}
                   onOpenAssignModal={setAssigningOrder}
+                  allowInHouse={INHOUSE_RIDERS_ENABLED}
                   onCancelPorter={cancelPorter}
                   onRebookPorter={rebookPorter}
                   onConfirmFare={confirmFareDispatch}
@@ -313,13 +318,15 @@ export function DeliveryQueuePage() {
         </>
       )}
 
-      {/* In-House Rider Assignment Modal */}
-      <RiderAssignmentModal
-        order={assigningOrder}
-        isOpen={!!assigningOrder}
-        onClose={() => setAssigningOrder(null)}
-        onConfirmAssign={assignInHouseRider}
-      />
+      {/* In-House Rider Assignment Modal (only where riders exist) */}
+      {INHOUSE_RIDERS_ENABLED && (
+        <RiderAssignmentModal
+          order={assigningOrder}
+          isOpen={!!assigningOrder}
+          onClose={() => setAssigningOrder(null)}
+          onConfirmAssign={assignInHouseRider}
+        />
+      )}
     </div>
   );
 }

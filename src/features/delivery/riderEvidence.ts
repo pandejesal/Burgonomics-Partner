@@ -115,4 +115,4 @@ export function canAdvanceToDispatched(
 
 /** Copy telling the operator what to do instead of advancing. */
 export const NO_RIDER_DISPATCH_COPY =
-  'No courier or in-house rider is assigned yet. Book a courier from the Delivery Queue (or assign an in-house rider) before marking this order dispatched — otherwise the customer is told the food is on the way with nobody coming.';
+  'No courier is assigned yet. Book a courier from the Delivery Queue before marking this order dispatched - otherwise the customer is told the food is on the way with nobody coming.';
