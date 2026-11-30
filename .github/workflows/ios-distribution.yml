@@ -19,8 +19,9 @@ name: iOS Distribution (approved releases only)
 #
 # FAIL-CLOSED: missing production/signing configuration HARD FAILS the job.
 # There is deliberately no "skip cleanly" path, unlike the simulator workflows.
-# This workflow creates a CI artifact only. It does not upload to, submit to, or
-# publish anything with the App Store.
+# This workflow creates a signed CI artifact. It uploads that IPA to App Store
+# Connect TestFlight ONLY when the optional `upload_to_testflight` input is
+# ticked; it never submits the build for review or releases it.
 
 on:
   workflow_dispatch:
@@ -205,8 +206,10 @@ jobs:
           fi
           keys_dir="$PWD/private_keys"
           trap 'rm -rf "$keys_dir"' EXIT
-          mkdir -p "$keys_dir"
+          # Set the private mask BEFORE creating the directory so the directory
+          # itself (not just the key file) is owner-only.
           umask 077
+          mkdir -p "$keys_dir"
           printf '%s' "$ASC_API_KEY_BASE64" | base64 -d > "$keys_dir/AuthKey_${ASC_KEY_ID}.p8"
           xcrun altool --upload-app --type ios --file "${ipas[0]}" \
             --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"

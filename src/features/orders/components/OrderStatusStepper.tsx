@@ -15,6 +15,18 @@ import {
   NO_RIDER_DISPATCH_COPY,
 } from '@/features/delivery/riderEvidence';
 
+/**
+ * Server statuses that name a step this stepper already models.
+ *
+ * `accepted` is the server's alias for a confirmed order — the just-placed
+ * state, which this stepper shows as `pending`. Mapping it explicitly keeps a
+ * real accepted order actionable instead of treating it as an unmapped status
+ * with no controls (see `isUnmapped` in the component below).
+ */
+const STATUS_ALIASES: Record<string, string> = {
+  accepted: 'pending',
+};
+
 interface OrderStatusStepperProps {
   currentStatus: OrderStatus | string;
   orderType?: OrderType;
@@ -64,19 +76,25 @@ export function OrderStatusStepper({
   order = null,
 }: OrderStatusStepperProps) {
   const steps = getSteps(orderType);
-  const normalizedStatus = (currentStatus as string).toLowerCase();
+  const rawStatus = (currentStatus as string).toLowerCase();
+  const normalizedStatus = STATUS_ALIASES[rawStatus] ?? rawStatus;
   const isCancelled = normalizedStatus === 'cancelled' || normalizedStatus === 'failed';
 
   const currentIndex = steps.findIndex((s) => s.key === normalizedStatus);
-  const effectiveIndex = currentIndex === -1 ? 0 : currentIndex;
+  // Fail closed: a status with no step here (e.g. quarantine) is NOT silently
+  // treated as "Placed". No circle is current or actionable, every circle is
+  // labelled unavailable, and neither progression control is offered — an
+  // operator must not move an order whose state this workflow does not model.
+  const isUnmapped = currentIndex === -1;
+  const effectiveIndex = isUnmapped ? 0 : currentIndex;
 
   const getNextStatus = (): OrderStatus | null => {
-    if (isCancelled || effectiveIndex >= steps.length - 1) return null;
+    if (isCancelled || isUnmapped || effectiveIndex >= steps.length - 1) return null;
     return steps[effectiveIndex + 1].key;
   };
 
   const getPreviousStatus = (): OrderStatus | null => {
-    if (isCancelled || effectiveIndex <= 0) return null;
+    if (isCancelled || isUnmapped || effectiveIndex <= 0) return null;
     return steps[effectiveIndex - 1].key;
   };
 
@@ -103,13 +121,19 @@ export function OrderStatusStepper({
             <span>Order Cancelled</span>
           </span>
         )}
+        {isUnmapped && (
+          <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-400">
+            <XCircle className="w-3.5 h-3.5" />
+            <span>Status unavailable</span>
+          </span>
+        )}
       </div>
 
       {/* Visual Stepper */}
       <div className={`grid gap-2 relative ${steps.length === 4 ? 'grid-cols-4' : 'grid-cols-5'}`}>
         {steps.map((step, idx) => {
-          const isCompleted = !isCancelled && idx <= effectiveIndex;
-          const isCurrent = !isCancelled && idx === effectiveIndex;
+          const isCompleted = !isCancelled && !isUnmapped && idx <= effectiveIndex;
+          const isCurrent = !isCancelled && !isUnmapped && idx === effectiveIndex;
           const Icon = step.icon;
           // E2 (session 20261129): a circle acts only for the step right
           // before (recall) or right after (advance) the current one - the
@@ -120,12 +144,14 @@ export function OrderStatusStepper({
           const isPrevious = idx === effectiveIndex - 1;
           const isNext = idx === effectiveIndex + 1;
           const actionable =
-            !isCancelled && !isSubmitting && (isPrevious || (isNext && riderReady));
-          const stepName = isCurrent
-            ? `${step.label} (current status)`
-            : actionable
-              ? `${step.label} - ${isPrevious ? 'move back to this status' : 'advance to this status'}`
-              : `${step.label} (not available from the current status)`;
+            !isCancelled && !isUnmapped && !isSubmitting && (isPrevious || (isNext && riderReady));
+          const stepName = isUnmapped
+            ? `${step.label} (unavailable — status not in this workflow)`
+            : isCurrent
+              ? `${step.label} (current status)`
+              : actionable
+                ? `${step.label} - ${isPrevious ? 'move back to this status' : 'advance to this status'}`
+                : `${step.label} (not available from the current status)`;
 
           return (
             <div key={step.key} className="flex flex-col items-center text-center relative z-10">
@@ -164,8 +190,9 @@ export function OrderStatusStepper({
         })}
       </div>
 
-      {/* Quick Action Progression Controls */}
-      {!isCancelled && (
+      {/* Quick Action Progression Controls — withheld entirely for an unmapped
+          status, so neither Rollback nor Advance can act on it. */}
+      {!isCancelled && !isUnmapped && (
         <div className="flex items-center justify-between pt-2 border-t border-neutral-800">
           {prevStatus ? (
             <button
