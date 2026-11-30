@@ -57,7 +57,9 @@ function todayIso(): string {
  *
  * One statement per branch per Asia/Kolkata calendar month:
  *
- *   net payable = online collected - online refunds - ONE flat monthly fee
+ *   net payable = online collected - online refunds
+ *                 - customer-paid courier fees
+ *                 - brand commission (5% of pre-GST net food + 18% GST)
  *
  * Cash and counter money is what the branch already holds: it is displayed for
  * information and never added to the payable. Every amount on this screen comes
@@ -306,7 +308,7 @@ export function SettlementsPage({
                 <th scope="col" className="px-4 py-3">Branch</th>
                 <th scope="col" className="px-4 py-3 text-right">Online collected</th>
                 <th scope="col" className="px-4 py-3 text-right">Online refunds</th>
-                <th scope="col" className="px-4 py-3 text-right">Flat fee</th>
+                <th scope="col" className="px-4 py-3 text-right">Commission</th>
                 <th scope="col" className="px-4 py-3 text-right">Net payable</th>
                 <th scope="col" className="px-4 py-3">Paid</th>
                 <th scope="col" className="px-4 py-3 text-right">Actions</th>
@@ -456,11 +458,11 @@ export function SettlementsPage({
 
                             <div className="rounded-xl border border-neutral-800 bg-neutral-900 p-3">
                               <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-                                The one platform fee
+                                Brand commission (5% + GST)
                               </p>
                               <ul className="mt-2 space-y-1 text-zinc-200">
                                 <li className="flex justify-between gap-3">
-                                  <span>Fee for this month</span>
+                                  <span>Commission for this month</span>
                                   <span className="font-semibold">{settlementMoney(statement.platformFeePaise)}</span>
                                 </li>
                                 {typeof statement.netAdjustmentPaise === 'number' && statement.netAdjustmentPaise !== 0 && (
