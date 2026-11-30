@@ -25,9 +25,8 @@ export function orderStatusWriteErrorMessage(error: unknown): string {
   if (matches('DISPATCH_RIDER_REQUIRED')) {
     return (
       'No rider is assigned to this delivery yet, so the order was NOT marked ' +
-      'dispatched — the customer would be told the food is on the way with nobody ' +
-      'coming. Book a courier from the Delivery Queue, or assign an in-house rider, ' +
-      'then advance it.'
+      'dispatched - the customer would be told the food is on the way with nobody ' +
+      'coming. Book a courier from the Delivery Queue, then advance it.'
     );
   }
 
