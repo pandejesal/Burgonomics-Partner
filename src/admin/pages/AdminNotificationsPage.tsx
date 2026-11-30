@@ -30,8 +30,10 @@ const INITIAL_PUSH_LOGS: PushLog[] = [
 ];
 
 export const AdminNotificationsPage: React.FC = () => {
-  const [logs, setLogs] = useState<PushLog[]>([
-    ...INITIAL_PUSH_LOGS,
+  const [logs, setLogs] = useState<PushLog[]>(() => [
+    // Fixture rows are a development aid; a production admin must only see
+    // broadcasts that were actually recorded.
+    ...(import.meta.env.DEV ? INITIAL_PUSH_LOGS : []),
     ...marketingStorage.getPushLogs(),
   ]);
   const [title, setTitle] = useState("");

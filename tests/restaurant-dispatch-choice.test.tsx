@@ -319,6 +319,20 @@ function enclosingTag(html: string, marker: string, startTag: string): string {
 }
 
 describe('PorterDispatchCard - delivery choice rendering', () => {
+  it('defaults to hiding in-house controls (the pilot has no riders)', () => {
+    const html = renderToStaticMarkup(
+      <PorterDispatchCard
+        order={deliveryOrder({ status: 'ready' })}
+        onFetchQuote={() => {}}
+        onDispatchPorter={() => {}}
+        onOpenAssignModal={() => {}}
+        onCancelPorter={() => {}}
+      />
+    );
+    expect(html).not.toContain('Switch to In-House Delivery');
+    expect(html).not.toContain('>In-House<');
+  });
+
   it('hides the in-house controls when the branch has no riders', () => {
     const html = renderCard(deliveryOrder({ status: 'ready' }), false);
     expect(html).not.toContain('Switch to In-House Delivery');

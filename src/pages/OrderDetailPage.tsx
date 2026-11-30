@@ -474,15 +474,19 @@ export function OrderDetailPage() {
             </span>
           )}
 
-          {/* Petpooja Test Runner */}
-          <button
-            type="button"
-            onClick={() => setShowTestRunner(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-700 hover:bg-neutral-800 text-neutral-300 hover:text-white font-bold text-xs transition-colors cursor-pointer"
-          >
-            <FlaskConical className="w-3.5 h-3.5" />
-            <span>Petpooja Test Lab</span>
-          </button>
+          {/* Petpooja Test Runner — the relay creates synthetic orders/KOTs in
+              the live integration, so it is a development tool only. Never
+              ship it to a production bundle. */}
+          {import.meta.env.DEV && (
+            <button
+              type="button"
+              onClick={() => setShowTestRunner(true)}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-700 hover:bg-neutral-800 text-neutral-300 hover:text-white font-bold text-xs transition-colors cursor-pointer"
+            >
+              <FlaskConical className="w-3.5 h-3.5" />
+              <span>Petpooja Test Lab</span>
+            </button>
+          )}
 
           {/* Cancel Order — gated by the SAME shared role matrix the modal
               enforces: support/regional_manager can open /orders but the
@@ -769,8 +773,13 @@ export function OrderDetailPage() {
         onConfirmCancel={handleCancelAndRefund}
       />
 
-      {/* Petpooja onboarding test runner */}
-      <PetpoojaTestRunnerModal isOpen={showTestRunner} onClose={() => setShowTestRunner(false)} />
+      {/* Petpooja onboarding test runner (development only) */}
+      {import.meta.env.DEV && (
+        <PetpoojaTestRunnerModal
+          isOpen={showTestRunner}
+          onClose={() => setShowTestRunner(false)}
+        />
+      )}
 
       {/* Handover OTP — the only path to DELIVERED for delivery orders */}
       {showOtpModal && (
