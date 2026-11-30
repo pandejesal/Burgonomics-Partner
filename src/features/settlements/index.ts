@@ -43,6 +43,14 @@ export interface SettlementStatement {
   onlineCollectedPaise: number;
   onlineRefundedPaise: number;
   onlineNetPaise: number;
+  /** Customer-paid delivery fees retained by the brand. */
+  courierFeePaise?: number;
+  /** 5% brand commission on the pre-GST net food. */
+  brandCommissionPaise?: number;
+  /** 18% GST on the commission. */
+  brandCommissionGstPaise?: number;
+  /** Courier quote the brand absorbed on free-delivery orders. */
+  deliverySubsidyPaise?: number;
   onlineOrders: number;
   /** Cash the branch already collected. Informational: never part of the net. */
   cashCollectedPaise: number;
@@ -94,8 +102,10 @@ const BRAND_WIDE_ROLES: UserRole[] = ['brand_owner', 'developer'];
 
 /** Documentation shown beside the fee line, mirroring the server's note. */
 export const SETTLEMENT_FEE_EXPLAINER =
-  'Flat platform fee, once per branch per month, whatever the sales — shown as a single ' +
-  'GST-inclusive line. Cash and counter money stays with the branch and is never deducted.';
+  'Brand commission: 5% of the pre-GST net food value plus 18% GST on the commission, ' +
+  'deducted from the online money collected centrally. Customer-paid courier fees stay ' +
+  'with the brand; free-delivery courier costs are the brand’s. Cash and counter money ' +
+  'stays with the branch and is never deducted.';
 
 /** True when the role may open the Settlements screen at all. */
 export function canReadSettlements(role: UserRole | undefined): boolean {
