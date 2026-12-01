@@ -25,7 +25,10 @@ export const adminCustomersService = {
             fullName: data.name || data.displayName || "Unknown",
             email: data.email || "",
             phone: data.phone || data.phoneNumber || "",
-            avatar: data.avatar || data.photoURL || `https://i.pravatar.cc/150?u=${docSnap.id}`,
+            // No generated placeholder: a customer without a stored photo keeps
+            // `null` and the UI renders their initials. Building a third-party
+            // avatar URL from `docSnap.id` would leak the customer id.
+            avatar: data.avatar || data.photoURL || null,
             city: data.city || "Unknown",
             preferredStore: data.preferredStore || "Main",
             ordersCount: data.ordersCount || 0,

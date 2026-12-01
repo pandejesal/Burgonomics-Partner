@@ -42,6 +42,10 @@ import type {
  * persistent localStorage outbox (replayed via replayWebhook), and a
  * client-side circuit breaker sheds load after 5 consecutive failures.
  * Read-only getters never throw — failures surface via getHealth/getAlerts.
+ *
+ * The outbox never drops a KOT: when it is full or unwritable the enqueue
+ * REJECTS (PetpoojaOutboxFullError / storage error) instead of evicting the
+ * oldest ticket or reporting a silent success.
  */
 
 export interface HttpGatewayOptions {
@@ -63,6 +67,37 @@ interface OutboxEntry {
 const DEFAULT_OUTBOX_KEY = "burgonomics.petpooja.outbox.v1";
 const CACHE_TTL_MS = 60_000;
 
+/**
+ * Hard cap on queued KOTs. Reaching it is a failure the operator must see:
+ * the old code wrote `entries.slice(-50)`, so the 51st order silently deleted
+ * the oldest ticket that had never reached the POS.
+ */
+const OUTBOX_CAPACITY = 50;
+
+/** Thrown when a KOT cannot be queued because the outbox already holds 50. */
+export class PetpoojaOutboxFullError extends Error {
+  readonly capacity: number;
+
+  constructor(capacity: number = OUTBOX_CAPACITY) {
+    super(
+      `Petpooja outbox full — oldest KOT would be dropped (capacity ${capacity}). ` +
+        "Replay or clear the outbox before enqueuing more orders."
+    );
+    this.name = "PetpoojaOutboxFullError";
+    this.capacity = capacity;
+  }
+}
+
+/**
+ * Stable per-order idempotency key for the KOT push. The original push and
+ * every replay of the same order carry the same value, so a lost response
+ * followed by a replay cannot print a second ticket (server dedupe on this
+ * header is a follow-up; the client sends it now).
+ */
+function kotIdempotencyKey(orderId: string): string {
+  return `kot-${orderId}`;
+}
+
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([
     promise,
@@ -72,33 +107,43 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   ]);
 }
 
-/** localStorage when available (browser), in-memory fallback (SSR/tests). */
+/** localStorage when it is usable (browser), in-memory fallback (SSR/tests). */
 function createKeyValueStore() {
   const memory = new Map<string, string>();
-  const hasLocalStorage = (() => {
+  // Probe once. A browser can expose localStorage and still refuse every
+  // write (private mode, storage disabled); only such a store falls back to
+  // memory. A store that works and later throws — quota exceeded — must
+  // propagate: a KOT that was not persisted must not look queued.
+  const localStore: Storage | null = (() => {
     try {
-      return typeof localStorage !== "undefined" && !!localStorage.getItem;
-    } catch {
-      return false;
+      if (typeof localStorage === "undefined" || !localStorage.setItem) return null;
+      const probeKey = "__burgonomics_petpooja_probe__";
+      localStorage.setItem(probeKey, "1");
+      localStorage.removeItem(probeKey);
+      return localStorage;
+    } catch (err) {
+      console.warn(
+        "HttpPetpoojaGateway: localStorage unusable — outbox is memory-only this session:",
+        err
+      );
+      return null;
     }
   })();
   return {
     get(key: string): string | null {
-      try {
-        if (hasLocalStorage) return localStorage.getItem(key);
-      } catch {
-        // fall through to memory
+      if (localStore) {
+        try {
+          return localStore.getItem(key);
+        } catch {
+          return null;
+        }
       }
       return memory.has(key) ? (memory.get(key) as string) : null;
     },
     set(key: string, value: string) {
-      try {
-        if (hasLocalStorage) {
-          localStorage.setItem(key, value);
-          return;
-        }
-      } catch {
-        // fall through to memory
+      if (localStore) {
+        localStore.setItem(key, value); // quota/security errors propagate
+        return;
       }
       memory.set(key, value);
     },
@@ -236,17 +281,26 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
     return (await res.json()) as T;
   }
 
-  private async post<T>(route: string, body: Record<string, any>, breakerKey = "global"): Promise<T> {
+  private async post<T>(
+    route: string,
+    body: Record<string, any>,
+    breakerKey = "global",
+    idempotencyKey?: string
+  ): Promise<T> {
     const breaker = this.breakerFor(breakerKey);
     if (breaker.state === "open") {
       throw new Error(`Circuit breaker OPEN for ${breakerKey} — failing fast`);
     }
     const started = Date.now();
+    const headers = await this.authHeaders();
+    // Mirrors partnerFunctionsApi.apiRequest: the key rides the request so a
+    // replayed KOT is recognisable as the same ticket by the server.
+    if (idempotencyKey) headers["X-Idempotency-Key"] = idempotencyKey;
     let res: Response;
     try {
       res = await this.fetchImpl(`${this.base}${route}`, {
         method: "POST",
-        headers: await this.authHeaders(),
+        headers,
         body: JSON.stringify(body),
       });
     } catch (err) {
@@ -291,15 +345,33 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
   }
 
   private writeOutbox(entries: OutboxEntry[]) {
+    // Capacity is checked BEFORE any write: never evict a ticket that has not
+    // reached the POS.
+    if (entries.length > OUTBOX_CAPACITY) {
+      throw new PetpoojaOutboxFullError(OUTBOX_CAPACITY);
+    }
     try {
-      this.store.set(this.outboxKey, JSON.stringify(entries.slice(-50)));
-    } catch {
-      // quota — drop silently, order already in Firestore
+      this.store.set(this.outboxKey, JSON.stringify(entries));
+    } catch (err) {
+      // Quota / storage failure: the KOT is NOT persisted. Log and rethrow so
+      // the caller cannot mistake this for a queued order.
+      const detail = err instanceof Error ? err.message : String(err);
+      console.error(
+        `HttpPetpoojaGateway: outbox write failed (${detail}) — KOT not persisted`
+      );
+      throw err instanceof Error ? err : new Error(`Petpooja outbox write failed: ${detail}`);
     }
   }
 
   private enqueueOutbox(orderId: string, payload: PetpoojaSaveOrderPayload) {
     const entries = this.readOutbox();
+    if (entries.length >= OUTBOX_CAPACITY) {
+      // The 51st ticket would need the oldest one dropped. Refuse instead.
+      console.error(
+        `HttpPetpoojaGateway: outbox full (${entries.length}/${OUTBOX_CAPACITY}) — KOT for ${orderId} not queued`
+      );
+      throw new PetpoojaOutboxFullError(OUTBOX_CAPACITY);
+    }
     entries.push({
       id: `ob_${Date.now()}_${Math.floor(Math.random() * 1e4)}`,
       orderId,
@@ -319,6 +391,9 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
       );
     }
     const payload = mapOrderToPetpoojaSaveOrder(customOrder, store);
+    const idempotencyKey = kotIdempotencyKey(orderId);
+    let acknowledged = false;
+    let pushFailure: unknown = null;
     try {
       // The server answers { success: boolean } and nothing else
       // (functions/src/index.ts:715-729). It has no KOT number or Petpooja
@@ -327,22 +402,36 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         '/petpooja/pushOrder',
         { orderId, order: payload },
         'push:' + payload.restID,
+        idempotencyKey,
       );
       // Positive proof only. An HTTP 200 does not mean the POS accepted the
       // KOT, and checking success !== false read a missing or empty body as
       // success — so {} acknowledged an order nothing had accepted and never
       // queued it. Anything other than an explicit true is treated exactly
       // like a network failure: the payload goes to the outbox for replay.
-      const acknowledged =
-        (res as { success?: boolean } | null | undefined)?.success === true;
-      if (!acknowledged) {
-        this.enqueueOutbox(orderId, payload);
-      }
-      return { acknowledged, payload };
+      acknowledged = (res as { success?: boolean } | null | undefined)?.success === true;
     } catch (err) {
-      this.enqueueOutbox(orderId, payload);
-      return { acknowledged: false, payload };
+      pushFailure = err;
     }
+    if (acknowledged) {
+      return { acknowledged: true, payload };
+    }
+    // Not acknowledged: the KOT must be queued. If the outbox refuses (full
+    // or unwritable) that error has to reach the caller — returning
+    // { acknowledged: false } after a failed enqueue would claim the ticket
+    // was safely queued when it was not.
+    try {
+      this.enqueueOutbox(orderId, payload);
+    } catch (queueErr) {
+      const pushDetail =
+        pushFailure instanceof Error ? `; push failed: ${pushFailure.message}` : '';
+      console.error(
+        `HttpPetpoojaGateway: KOT for ${orderId} could not be queued for replay${pushDetail}`,
+        queueErr
+      );
+      throw queueErr;
+    }
+    return { acknowledged: false, payload };
   }
 
   async pushMenu(storeId: string): Promise<PetpoojaMenuSyncResult> {
@@ -637,7 +726,10 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         const res = await this.post<{ success?: boolean } | null>(
           "/petpooja/pushOrder",
           { orderId: entry.orderId, order: entry.payload },
-          `push:${entry.payload.restID}`
+          `push:${entry.payload.restID}`,
+          // Same key the original push used: a replay after a lost response
+          // is the same ticket, not a new one.
+          kotIdempotencyKey(entry.orderId)
         );
         // Same positive-proof rule as pushOrder: only an explicit
         // success: true may clear an outbox entry. An HTTP 200 with an empty

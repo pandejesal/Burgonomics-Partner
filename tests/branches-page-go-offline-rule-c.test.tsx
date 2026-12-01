@@ -1,18 +1,20 @@
 /**
  * The Branches screen "Go Offline" / "Go Live" pill (partner-ops, fix wave
- * 2026-11-20).
+ * 2026-11-20; single-call contract added with the customer-gate fix).
  *
- * `toggleBranchStatus` writes `branches/{id}.active` + `.status` only. Those are
- * lifecycle metadata: no ordering path reads them, so "Go Offline" left
- * customers ordering — the same defect as the Settings toggle, on a third
- * screen. Rule C says an open/close is the customer gate and a staff close must
- * outrank a later Petpooja "open".
+ * `toggleBranchStatus` used to `updateDoc(branches/{id}, { active, status })`:
+ * lifecycle metadata no ordering path reads, so "Go Offline" left customers
+ * ordering — the same defect as the Settings toggle, on a third screen. Rule C
+ * says an open/close is the customer gate and a staff close must outrank a
+ * later Petpooja "open".
  *
  * Contract pinned here:
- *   - the pill goes through the server gate (`applyStaffStoreStatus`);
- *   - the lifecycle fields (`active`, `status`) still save, so the outlet card
- *     and the branch list stay truthful;
- *   - a gate refusal leaves the outlet untouched and says so (the existing
+ *   - the pill makes exactly ONE server call: `toggleBranchStatus`, which posts
+ *     to `/stores/setOperatingStatus` (the hook suite pins the route itself,
+ *     tests/useBranches-operating-gate.test.ts);
+ *   - no follow-up client lifecycle write exists, so nothing can claim the
+ *     outlet went offline while customers keep ordering;
+ *   - a refusal leaves the outlet untouched and says so (the existing
  *     "Could not update <name>" behaviour is preserved).
  *
  * Node environment, following the repo's L1/L4 precedent
@@ -29,6 +31,7 @@ const state = vi.hoisted(() => ({
   toastErrors: [] as string[],
   gateImpl: null as null | (() => Promise<unknown>),
   rejectToggle: true,
+  toggleError: 'permission-denied',
 }));
 
 vi.mock('react', async (importOriginal) => {
@@ -82,10 +85,19 @@ vi.mock('@/hooks/useBranches', () => ({
     updateBranchSettings: { mutateAsync: vi.fn(), isPending: false },
     toggleBranchStatus: {
       isPending: false,
-      mutate: (vars: any, options?: { onError?: (error: unknown) => void }) => {
+      mutateAsync: async (vars: any) => {
         state.toggleCalls.push(vars);
-        if (state.rejectToggle) options?.onError?.(new Error('permission-denied'));
+        // The real mutation is the server call; a refusal rejects, so this stub
+        // reproduces one when the test asks for it.
+        if (state.rejectToggle) throw new Error(state.toggleError);
+        return {
+          branchId: vars.branchId,
+          status: vars.active ? 'open' : 'closed',
+          storeId: 'str_1',
+          storeStatusOverride: !vars.active,
+        };
       },
+      mutate: vi.fn(),
     },
   }),
 }));
@@ -172,6 +184,7 @@ beforeEach(() => {
   state.toastErrors = [];
   state.gateImpl = null;
   state.rejectToggle = true;
+  state.toggleError = 'permission-denied';
 });
 
 afterEach(() => {
@@ -179,20 +192,24 @@ afterEach(() => {
 });
 
 describe('Branches page Go Offline goes through the server gate', () => {
-  it('closes the customer gate AND keeps the lifecycle fields truthful', async () => {
+  it('closes the customer gate through the server with a single call', async () => {
+    state.rejectToggle = false;
     const tree = (BranchesPage as any)({});
     const toggle = findButton(tree, 'Go Offline');
     expect(toggle).toBeDefined();
 
     await toggle!.props.onClick();
 
-    expect(state.gateCalls).toEqual([{ branchId: 'branch_nashik_01', status: 'closed' }]);
-    // The lifecycle metadata still saves (`toggleBranchStatus` derives
-    // status: active ? 'active' : 'inactive'), so the card and branch list stay right.
+    // ONE call owns the gate and the `branches/*` mirrors server-side. The old
+    // fire-and-forget lifecycle `updateDoc` is gone, so there is no second,
+    // client-asserted flip of `active`/`status`.
     expect(state.toggleCalls).toEqual([{ branchId: 'branch_nashik_01', active: false }]);
+    expect(state.gateCalls).toEqual([]);
+    expect(state.toastErrors).toEqual([]);
   });
 
   it('Go Live reopens the gate (clearing the staff override)', async () => {
+    state.rejectToggle = false;
     state.branches = [
       branch({ active: false, status: 'inactive', acceptingOrdersStatus: 'closed' }),
     ];
@@ -202,24 +219,25 @@ describe('Branches page Go Offline goes through the server gate', () => {
 
     await toggle!.props.onClick();
 
-    expect(state.gateCalls).toEqual([{ branchId: 'branch_nashik_01', status: 'open' }]);
     expect(state.toggleCalls).toEqual([{ branchId: 'branch_nashik_01', active: true }]);
+    expect(state.gateCalls).toEqual([]);
   });
 
   it('a gate refusal leaves the outlet alone and says so', async () => {
-    state.gateImpl = async () => {
-      throw new Error('This outlet is not linked to a storefront — nothing was saved.');
-    };
+    // The server's own reason rides through the rejection — the operator must
+    // read why the close did not happen, not a generic failure.
+    state.toggleError = 'This outlet is not linked to a storefront — nothing was saved.';
     const tree = (BranchesPage as any)({});
     const toggle = findButton(tree, 'Go Offline');
 
     await toggle!.props.onClick();
 
-    // No lifecycle write on a refused close: that would claim the outlet went
-    // offline while customers keep ordering.
-    expect(state.toggleCalls).toEqual([]);
+    // The only call made is the server call — no lifecycle write follows a
+    // refusal, which would claim the outlet went offline while customers keep
+    // ordering.
+    expect(state.toggleCalls).toEqual([{ branchId: 'branch_nashik_01', active: false }]);
+    expect(state.gateCalls).toEqual([]);
+    expect(state.toastErrors.join(' ')).toMatch(/Could not update Nashik Outlet/);
     expect(state.toastErrors.join(' ')).toMatch(/not linked to a storefront/i);
-    // The existing failure wording still names the outlet.
-    expect(state.toastErrors.join(' ')).toMatch(/Nashik Outlet/);
   });
 });

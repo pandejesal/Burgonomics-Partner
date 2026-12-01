@@ -5,7 +5,42 @@ const readEnv = (key: string, fallback = ""): string => {
   return meta?.[key] ?? fallback;
 };
 
+/**
+ * Guards a build-time variable that selects a backend.
+ *
+ * A production bundle must never guess one: silently falling back to a
+ * hardcoded host means the app talks to an endpoint nobody configured, which is
+ * worse than a loud startup failure. DEV keeps the historical fallback so local
+ * development needs no `.env`.
+ *
+ * `value` is passed in (rather than looked up by `key`) so callers can use the
+ * STATIC `import.meta.env.<KEY>` form, which Vite inlines at build time.
+ * `prodBuild` is injectable so both branches are testable from the DEV-mode
+ * unit lane.
+ */
+export const requireConfiguredEnv = (
+  key: string,
+  value: string | undefined | null,
+  devFallback: string,
+  prodBuild: boolean = import.meta.env.PROD,
+): string => {
+  const configured = (value ?? "").trim();
+  if (configured !== "") return configured;
+
+  if (prodBuild) {
+    throw new Error(
+      `Missing required environment variable "${key}". Production builds must not fall back to a ` +
+        `guessed backend — set ${key} in the build environment.`,
+    );
+  }
+
+  return devFallback;
+};
+
 const ENV_NAME = (readEnv("VITE_APP_ENV", "development") as AppEnvironment) || "development";
+
+/** Local-development only: keeps `npm run dev` usable without a `.env` file. */
+const DEV_API_BASE_FALLBACK = "https://burgonomics.netlify.app";
 
 export interface AppConfig {
   env: AppEnvironment;
@@ -44,7 +79,11 @@ export const appConfig: AppConfig = {
   appName: readEnv("VITE_APP_NAME", "Burgonomics Partner"),
   appVersion: readEnv("VITE_APP_VERSION", "1.0.0"),
   api: {
-    baseUrl: readEnv("VITE_API_BASE", "https://burgonomics.netlify.app"),
+    baseUrl: requireConfiguredEnv(
+      "VITE_API_BASE",
+      import.meta.env.VITE_API_BASE,
+      DEV_API_BASE_FALLBACK,
+    ),
     timeoutMs: Number(readEnv("VITE_API_TIMEOUT_MS", "15000")),
     retry: { attempts: 2, backoffMs: 500 },
   },
@@ -64,7 +103,11 @@ export const appConfig: AppConfig = {
   },
   integrations: {
     razorpayKeyId: readEnv("VITE_RAZORPAY_KEY_ID", ""),
-    paymentsApiBaseUrl: readEnv("VITE_API_BASE", "https://burgonomics.netlify.app"),
+    paymentsApiBaseUrl: requireConfiguredEnv(
+      "VITE_API_BASE",
+      import.meta.env.VITE_API_BASE,
+      DEV_API_BASE_FALLBACK,
+    ),
     petpoojaEnabled: readEnv("VITE_PETPOOJA_ENABLED", "false") === "true",
     mapsApiKey: readEnv("VITE_MAPS_API_KEY", ""),
     firebaseConfig: "",

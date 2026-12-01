@@ -13,6 +13,9 @@ import type { Branch } from '@/types';
 import { useAuthStore } from '@/stores/authStore';
 import { isBrandRole } from '@/core/auth/routePolicy';
 import { BRANCH_SECRET_KEYS, restIDsForStoreId, writeBranchSecrets } from '@/utils/branchSecrets';
+// Type-only: erased at build time, so the hook never drags the HTTP client (or
+// its env) into a module graph that does not open/close an outlet.
+import type { StoreOperatingStatusResult } from '@/features/stores/services/storeOperatingStatus';
 
 /**
  * SEC-11: `petpoojaStoreId`, `petpooja` and `restIDs` live in the brand-only
@@ -58,6 +61,30 @@ function takeBranchSecrets(
   if (!touched) return null;
   if (!isBrandRole(role as any)) return null;
   return { branchId, ...patch };
+}
+
+/**
+ * Rule C: the explicit open/close intent a branch-settings patch carries, or
+ * `null` when it carries none.
+ *
+ * The CUSTOMER GATE (`stores|admin_stores .isOpen`) and everything that mirrors
+ * it on `branches/*` — `active`, the gate value of `acceptingOrdersStatus`, and
+ * `storeStatusOverride` — belong to `POST /stores/setOperatingStatus`. A
+ * settings save must never write them: the intent is extracted here and handed
+ * to that route, and only the remaining branch fields are written directly.
+ *
+ * `active: true` on its own is deliberately NOT a reopen: it is the mirror the
+ * route writes, and a "busy" surge keeps it. Only an explicit `active: false`
+ * or a gate status value asks to move the gate; `busy` is a surge, not a close.
+ */
+export function requestedOperatingGate(
+  settings: Record<string, unknown>,
+): { status: 'open' | 'closed' } | null {
+  const flagged = settings?.acceptingOrdersStatus;
+  if (flagged === 'closed') return { status: 'closed' };
+  if (flagged === 'open') return { status: 'open' };
+  if (settings?.active === false) return { status: 'closed' };
+  return null;
 }
 
 export interface CreateBranchInput {
@@ -304,13 +331,36 @@ export function useBranches() {
           delete writable[key];
         }
       }
+      // Rule C: an open/close is the customer gate, not a branch field. The
+      // intent is extracted here, the server-owned mirrors are stripped from the
+      // direct write, and the intent is handed to `POST /stores/setOperatingStatus`
+      // — the only path allowed to move the gate. A client-asserted `active`
+      // flip is exactly how a stale save used to reopen an outlet staff closed.
+      const gate = requestedOperatingGate(writable);
       // r2 A5: a surge/busy write must be guarded against the FRESH branch,
       // not the session's cached view. A second operator may have closed the
       // outlet after this screen last loaded; without a re-check its stale
       // "busy" save would set active:true over an enforced staff close.
       const surgeWrite =
-        writable.acceptingOrdersStatus === 'busy' ||
-        (writable.active === true && 'acceptingOrdersStatus' in writable);
+        !gate &&
+        (writable.acceptingOrdersStatus === 'busy' ||
+          (writable.active === true && 'acceptingOrdersStatus' in writable));
+      delete writable.active;
+      // `status: 'active' | 'inactive'` is the lifecycle mirror of the gate and
+      // is written by the route; a launch lifecycle such as 'coming_soon' stays
+      // an ordinary branch field.
+      if (writable.status === 'active' || writable.status === 'inactive') {
+        delete writable.status;
+      }
+      if (gate) {
+        delete writable.acceptingOrdersStatus;
+        // Server-first: a refused close must write NOTHING, so the branch patch
+        // lands only after the route has moved the gate.
+        const { applyStaffStoreStatus } = await import(
+          '@/features/stores/services/storeOperatingStatus'
+        );
+        await applyStaffStoreStatus({ branchId, status: gate.status });
+      }
       if (surgeWrite) {
         const firestore = await import('firebase/firestore');
         if (typeof firestore.runTransaction === 'function') {
@@ -348,14 +398,35 @@ export function useBranches() {
     },
   });
 
+  /**
+   * Rule C: open/close for an outlet is the CUSTOMER GATE.
+   *
+   * This used to `updateDoc(branches/{id}, { active, status })` — lifecycle
+   * metadata no ordering path reads. "Go Offline" therefore left customers
+   * ordering, and a stale card could reopen an outlet a different operator had
+   * closed. It is now a thin client for `POST /stores/setOperatingStatus`, the
+   * only path allowed to move `stores|admin_stores .isOpen`, to stamp the
+   * `storeStatusOverride` a Petpooja "open" cannot clear, and to keep the
+   * `branches/*` mirrors (`active`, `acceptingOrdersStatus`) in step.
+   *
+   * Nothing is written client-side; a refusal rejects with the server's own
+   * reason, so no caller can report success on a failed close. Returns the
+   * server's answer — the route, not the form, is the source of truth.
+   */
   const toggleBranchStatus = useMutation({
-    mutationFn: async ({ branchId, active }: { branchId: string; active: boolean }) => {
-      const branchRef = doc(db, 'branches', branchId);
-      await updateDoc(branchRef, {
-        active,
-        status: active ? 'active' : 'inactive',
-        updatedAt: Timestamp.now(),
-      });
+    mutationFn: async ({
+      branchId,
+      active,
+    }: {
+      branchId: string;
+      active: boolean;
+    }): Promise<StoreOperatingStatusResult> => {
+      const { applyStaffStoreStatus } = await import(
+        '@/features/stores/services/storeOperatingStatus'
+      );
+      // `active: false` is a staff close (it outranks the POS); `true` is a
+      // reopen, which clears the override so Petpooja owns open/closed again.
+      return await applyStaffStoreStatus({ branchId, status: active ? 'open' : 'closed' });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['branches'] });

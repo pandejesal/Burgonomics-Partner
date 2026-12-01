@@ -128,10 +128,11 @@ vi.mock('@/hooks/useBranches', () => ({
     updateBranchSettings: { mutateAsync: vi.fn(), isPending: false },
     toggleBranchStatus: {
       isPending: false,
-      mutate: (vars: any, options?: { onError?: (error: unknown) => void }) => {
+      mutateAsync: async (vars: any) => {
         state.toggleCalls.push(vars);
-        options?.onError?.(new Error('permission-denied'));
+        throw new Error('permission-denied');
       },
+      mutate: vi.fn(),
     },
   }),
 }));
@@ -156,11 +157,12 @@ vi.mock('@/features/branches/components/BranchConfigModal', () => ({
 vi.mock('@/components/stores/BranchSettingsModal', () => ({ BranchSettingsModal: () => null }));
 vi.mock('@/components/stores/LaunchBroadcastModal', () => ({ LaunchBroadcastModal: () => null }));
 
-// Rule C (fix wave 2026-11-20): the "Go Offline" pill now moves the CUSTOMER
-// GATE first (server route) and only then writes the lifecycle fields. The L4
-// assertion below is about the LIFECYCLE write's rejection surfacing a toast,
-// so the gate is stubbed as accepted here; the gate's own refusals are pinned
-// in tests/branches-page-go-offline-rule-c.test.tsx.
+// Rule C (fix wave 2026-11-20, completed): the "Go Offline" pill now makes ONE
+// server call — `toggleBranchStatus` → `POST /stores/setOperatingStatus` — which
+// moves the customer gate and the `branches/*` mirrors together. The L4
+// assertion below is about a REJECTED status write surfacing a toast, so the
+// stubbed mutation rejects; the gate semantics themselves are pinned in
+// tests/useBranches-operating-gate.test.ts.
 vi.mock('@/features/stores/services/storeOperatingStatus', () => ({
   applyStaffStoreStatus: vi.fn(async (input: any) => ({
     branchId: input.branchId,
@@ -507,10 +509,9 @@ describe('L1 — branch cards show configured values or say they are unset', () 
 
 describe('L4 — branch and lead toggles surface a failed write', () => {
   it('raises a toast when the outlet status write is rejected', async () => {
-    // Rule C (fix wave 2026-11-20): the pill now awaits the customer-gate route
-    // before the lifecycle write, so its onClick is async and the lifecycle
-    // call lands on a later microtask. The ASSERTION is unchanged: a rejected
-    // lifecycle write must surface a toast naming the outlet.
+    // Rule C: the pill now awaits the ONE server call, whose rejection is what
+    // the operator must see. The ASSERTION is unchanged: a rejected outlet
+    // status write surfaces a toast naming the outlet.
     state.branches = [branch()];
     const tree = BranchesPage({});
 
@@ -521,8 +522,6 @@ describe('L4 — branch and lead toggles surface a failed write', () => {
     expect(toggle).toBeDefined();
 
     await toggle!.props.onClick();
-    // One extra turn: the lifecycle `.mutate` runs after the gate resolves.
-    await Promise.resolve();
 
     expect(state.toggleCalls).toEqual([{ branchId: 'branch_nashik_01', active: false }]);
     expect(state.toastErrors.some((m) => /Could not update Nashik Outlet/.test(m))).toBe(true);

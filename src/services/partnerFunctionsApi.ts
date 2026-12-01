@@ -3,6 +3,7 @@
  * Authoritative HTTP client connecting Partner POS directly to Firebase Cloud Functions v2.
  */
 import { auth } from '@/config/firebase';
+import { requireConfiguredEnv } from '@/core/config/env';
 import { orderStatusWriteErrorMessage } from '@/utils/orderErrors';
 import { validateRefundRequestId } from '@/utils/refundRequestIdentity';
 // Type-only: the stored statement shape lives with the settlements feature, so
@@ -320,7 +321,16 @@ export const getFunctionsBaseUrl = (): string => {
   if (import.meta.env.VITE_FUNCTIONS_API_URL) {
     return import.meta.env.VITE_FUNCTIONS_API_URL.replace(/\/$/, '');
   }
-  const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID || 'burgonomics-7faa8';
+  // No env URL: derive it from the project id. `requireConfiguredEnv` fails
+  // LOUD in a production build instead of calling a guessed Cloud Functions
+  // project, and keeps the dev fallback so a local build still reaches the dev
+  // backend. The value is read in the static `import.meta.env.<KEY>` form
+  // because Vite only inlines statically written keys.
+  const projectId = requireConfiguredEnv(
+    'VITE_FIREBASE_PROJECT_ID',
+    import.meta.env.VITE_FIREBASE_PROJECT_ID,
+    'burgonomics-7faa8',
+  );
   return `https://asia-south1-${projectId}.cloudfunctions.net/api`;
 };
 

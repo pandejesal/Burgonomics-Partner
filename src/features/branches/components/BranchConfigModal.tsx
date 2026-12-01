@@ -23,6 +23,100 @@ interface BranchConfigModalProps {
   loading?: boolean;
 }
 
+/**
+ * A brand-new outlet starts EMPTY. Anything else (a stock banner photo, a Surat
+ * geofence, a placeholder launch month) is a fabricated record: an untouched
+ * save would write a fake pin that every delivery-quote path believes. Honest
+ * defaults force the operator to supply the real values, and the submit gate
+ * below refuses the save until the coordinates actually exist.
+ */
+export function createEmptyBranchDraft(): CreateBranchInput {
+  return {
+    name: '',
+    city: '',
+    address: '',
+    phone: '',
+    status: 'active',
+    expectedLaunchDate: '',
+    bannerImage: '',
+    petpoojaStoreId: '',
+    monthlyFee: 2500,
+    deliveryRadiusKm: 7,
+    prepTimeMinutes: 20,
+    operatingHours: { open: '11:00 AM', close: '11:30 PM' },
+    coordinates: undefined,
+    allowComingSoonSubscribers: true,
+  };
+}
+
+/** Overlay `initialData` (edit mode) onto a draft, keeping the draft where data is absent. */
+export function mergeBranchDraft(
+  base: CreateBranchInput,
+  overrides?: Partial<CreateBranchInput> | null,
+): CreateBranchInput {
+  if (!overrides) return { ...base };
+  return {
+    ...base,
+    ...overrides,
+    name: overrides.name || base.name,
+    city: overrides.city || base.city,
+    address: overrides.address || base.address,
+    phone: overrides.phone || base.phone,
+    status: overrides.status || base.status,
+    deliveryRadiusKm: overrides.deliveryRadiusKm ?? base.deliveryRadiusKm,
+    petpoojaStoreId: overrides.petpoojaStoreId || base.petpoojaStoreId,
+    monthlyFee: overrides.monthlyFee ?? base.monthlyFee,
+    operatingHours: overrides.operatingHours || base.operatingHours,
+    coordinates: overrides.coordinates ?? base.coordinates,
+    bannerImage: overrides.bannerImage ?? base.bannerImage,
+    expectedLaunchDate: overrides.expectedLaunchDate ?? base.expectedLaunchDate,
+  };
+}
+
+/**
+ * Submit gate. Returns the operator-facing error, or `null` when the draft may
+ * be saved. A missing geofence pin is a hard stop: there is no default location
+ * a real outlet could safely inherit.
+ */
+export function validateBranchDraft(draft: CreateBranchInput): string | null {
+  if (!draft.name?.trim()) {
+    return 'Please provide the store branch name.';
+  }
+
+  if (!draft.city?.trim()) {
+    return 'Please select the metro city for this outlet.';
+  }
+
+  if (!draft.address?.trim()) {
+    return 'Please provide the physical outlet address.';
+  }
+
+  const coordinates = draft.coordinates;
+  if (
+    !coordinates ||
+    !Number.isFinite(coordinates.lat) ||
+    !Number.isFinite(coordinates.lng)
+  ) {
+    return 'Outlet coordinates are required — set the delivery geofence location before saving. No default location is used.';
+  }
+
+  if (
+    draft.deliveryRadiusKm !== undefined &&
+    (draft.deliveryRadiusKm < 1 || draft.deliveryRadiusKm > 20)
+  ) {
+    return 'Delivery geofence radius must be between 1.0 km and 20.0 km.';
+  }
+
+  if (
+    draft.monthlyFee !== undefined &&
+    (!Number.isFinite(draft.monthlyFee) || draft.monthlyFee < 0)
+  ) {
+    return 'Monthly fee must be a non-negative amount in rupees (0 means no fee).';
+  }
+
+  return null;
+}
+
 export function BranchConfigModal({
   isOpen,
   onClose,
@@ -32,42 +126,18 @@ export function BranchConfigModal({
   canEditMonthlyFee,
   loading = false,
 }: BranchConfigModalProps) {
-  const [formData, setFormData] = useState<CreateBranchInput>({
-    name: '',
-    city: 'Surat',
-    address: '',
-    phone: '',
-    status: 'active',
-    expectedLaunchDate: 'October 2026',
-    bannerImage:
-      'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?w=800&auto=format&fit=crop&q=80',
-    petpoojaStoreId: '',
-    monthlyFee: 2500,
-    deliveryRadiusKm: 7,
-    prepTimeMinutes: 20,
-    operatingHours: { open: '11:00 AM', close: '11:30 PM' },
-    coordinates: { lat: 21.1959, lng: 72.7933 },
-    allowComingSoonSubscribers: true,
-  });
+  // Lazy init already carries edit-mode data, so the first paint is never an
+  // empty form that a fast save could submit as a new outlet.
+  const [formData, setFormData] = useState<CreateBranchInput>(() =>
+    mergeBranchDraft(createEmptyBranchDraft(), initialData),
+  );
 
   const [validationError, setValidationError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (initialData) {
-      setFormData((prev) => ({
-        ...prev,
-        ...initialData,
-        name: initialData.name || prev.name,
-        city: initialData.city || prev.city,
-        address: initialData.address || prev.address,
-        phone: initialData.phone || prev.phone,
-        status: initialData.status || prev.status,
-        deliveryRadiusKm: initialData.deliveryRadiusKm ?? prev.deliveryRadiusKm,
-        petpoojaStoreId: initialData.petpoojaStoreId || prev.petpoojaStoreId,
-        monthlyFee: initialData.monthlyFee ?? prev.monthlyFee,
-        operatingHours: initialData.operatingHours || prev.operatingHours,
-      }));
-    }
+    if (!isOpen) return;
+    // Every open starts from a clean draft; edit mode overlays its record.
+    setFormData(mergeBranchDraft(createEmptyBranchDraft(), initialData));
   }, [initialData, isOpen]);
 
   if (!isOpen) return null;
@@ -76,24 +146,9 @@ export function BranchConfigModal({
     e.preventDefault();
     setValidationError(null);
 
-    if (!formData.name.trim() || !formData.address.trim()) {
-      setValidationError('Please provide both store branch name and physical address.');
-      return;
-    }
-
-    if (
-      formData.deliveryRadiusKm !== undefined &&
-      (formData.deliveryRadiusKm < 1 || formData.deliveryRadiusKm > 20)
-    ) {
-      setValidationError('Delivery geofence radius must be between 1.0 km and 20.0 km.');
-      return;
-    }
-
-    if (
-      formData.monthlyFee !== undefined &&
-      (!Number.isFinite(formData.monthlyFee) || formData.monthlyFee < 0)
-    ) {
-      setValidationError('Monthly fee must be a non-negative amount in rupees (0 means no fee).');
+    const error = validateBranchDraft(formData);
+    if (error) {
+      setValidationError(error);
       return;
     }
 
@@ -186,10 +241,14 @@ export function BranchConfigModal({
                 Metro City <span className="text-[#4ADE80]">*</span>
               </label>
               <select
+                required
                 value={formData.city}
                 onChange={(e) => setFormData({ ...formData, city: e.target.value })}
                 className="w-full px-3.5 py-2.5 text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white focus:outline-none focus:border-[#4ADE80]"
               >
+                <option value="" disabled>
+                  Select metro city…
+                </option>
                 {['Surat', 'Ahmedabad', 'Vadodara', 'Mumbai', 'Pune', 'Rajkot'].map((c) => (
                   <option key={c} value={c}>
                     {c}

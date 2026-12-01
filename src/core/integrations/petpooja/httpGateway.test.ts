@@ -24,7 +24,7 @@ vi.mock('@/core/config/env', () => ({
   isProd: () => false,
 }));
 
-import { HttpPetpoojaGateway } from './httpGateway';
+import { HttpPetpoojaGateway, PetpoojaOutboxFullError } from './httpGateway';
 import { createPetpoojaGateway } from './gateway';
 import { mapOrderToPetpoojaSaveOrder, PetpoojaValidationError } from './mapper';
 
@@ -38,6 +38,25 @@ const okFetch = (body: any = {}) =>
 const failingFetch = ((_url: any, _init: any) => {
   throw new Error('proxy down');
 }) as typeof fetch;
+
+/** Fetch stub that records every request so headers can be asserted. */
+const recordingFetch = (
+  calls: Array<{ url: string; init: RequestInit | undefined }>,
+  body: any = { success: true },
+) =>
+  (async (url: any, init?: RequestInit) => {
+    calls.push({ url: String(url), init });
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+const headerOf = (init: RequestInit | undefined, name: string): string | null => {
+  const headers = init?.headers;
+  if (!headers) return null;
+  return new Headers(headers as HeadersInit).get(name);
+};
 
 const createValidOrderAndStore = () => ({
   order: {
@@ -215,6 +234,84 @@ describe('petpooja gateway wiring', () => {
     const queues = await gw.getQueues();
     expect(queues.waitingJobsCount).toBe(1);
     expect(queues.jobs[0].attempts).toBe(1);
+  });
+
+  it('sends the same X-Idempotency-Key on the original push and on replay', async () => {
+    const { order, store } = createValidOrderAndStore();
+    const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      // Empty body = not acknowledged, so the KOT is queued for replay.
+      fetchImpl: recordingFetch(calls, {}),
+      outboxKey: 'test.outbox.idempotency',
+      breakerThreshold: 100,
+    });
+    const first = await gw.pushOrder('ord_idem', order, store);
+    expect(first.acknowledged).toBe(false);
+    expect(calls).toHaveLength(1);
+    expect(headerOf(calls[0].init, 'X-Idempotency-Key')).toBe('kot-ord_idem');
+
+    // Proxy recovers: the replay must repeat the same key, not mint a new one.
+    (gw as unknown as { fetchImpl: typeof fetch }).fetchImpl = recordingFetch(calls, {
+      success: true,
+    });
+    const replay = await gw.replayWebhook('any');
+    expect(replay.acknowledged).toBe(true);
+    expect(calls).toHaveLength(2);
+    expect(headerOf(calls[1].init, 'X-Idempotency-Key')).toBe('kot-ord_idem');
+    expect(headerOf(calls[1].init, 'X-Idempotency-Key')).toBe(
+      headerOf(calls[0].init, 'X-Idempotency-Key'),
+    );
+  });
+
+  it('refuses the 51st KOT instead of silently evicting the oldest ticket', async () => {
+    const { order, store } = createValidOrderAndStore();
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      // 200 with an empty body = not acknowledged, so every push queues.
+      fetchImpl: okFetch({}),
+      outboxKey: 'test.outbox.capacity',
+      breakerThreshold: 100,
+    });
+
+    for (let i = 0; i < 50; i += 1) {
+      const res = await gw.pushOrder(`ord_cap_${i}`, { ...order, id: `ord_cap_${i}` }, store);
+      expect(res.acknowledged).toBe(false);
+    }
+    expect((await gw.getQueues()).waitingJobsCount).toBe(50);
+
+    await expect(
+      gw.pushOrder('ord_cap_51', { ...order, id: 'ord_cap_51' }, store),
+    ).rejects.toThrowError(/Petpooja outbox full — oldest KOT would be dropped/);
+
+    // Fail loud, drop nothing: all 50 are still queued, oldest included.
+    const queues = await gw.getQueues();
+    expect(queues.waitingJobsCount).toBe(50);
+    const queuedIds = queues.jobs.map((job) => job.payload.orderId);
+    expect(queuedIds).toContain('ord_cap_0');
+    expect(queuedIds).toContain('ord_cap_49');
+    expect(queuedIds).not.toContain('ord_cap_51');
+  });
+
+  it('surfaces a storage/quota failure instead of reporting a silent queue success', async () => {
+    const { order, store } = createValidOrderAndStore();
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl: okFetch({}),
+      outboxKey: 'test.outbox.quota',
+    });
+    // Simulate localStorage.setItem throwing QuotaExceededError.
+    (gw as unknown as { store: { get: () => null; set: () => never } }).store = {
+      get: () => null,
+      set: () => {
+        throw new Error('QuotaExceededError: localStorage is full');
+      },
+    };
+
+    await expect(gw.pushOrder('ord_quota', order, store)).rejects.toThrowError(
+      /QuotaExceededError/,
+    );
   });
 
   it('getStoreStatus does not claim credentials or menu versions it never measured', async () => {

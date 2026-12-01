@@ -11,12 +11,18 @@ interface GeofenceRadiusSliderProps {
 export function GeofenceRadiusSlider({
   radiusKm,
   onChange,
-  coordinates = { lat: 21.1959, lng: 72.7933 },
+  coordinates,
   disabled = false,
 }: GeofenceRadiusSliderProps) {
   // Estimated area and delivery time
   const areaSqKm = (Math.PI * Math.pow(radiusKm, 2)).toFixed(1);
   const estimatedMaxTimeMins = Math.round(15 + radiusKm * 2.5);
+  // No default pin: an outlet with no configured location says so rather than
+  // displaying a Surat coordinate it does not own.
+  const pin =
+    coordinates && Number.isFinite(coordinates.lat) && Number.isFinite(coordinates.lng)
+      ? coordinates
+      : null;
 
   return (
     <div className="space-y-3 p-4 bg-[#0A0A0A] border border-[#1E3A24] rounded-2xl">
@@ -67,7 +73,15 @@ export function GeofenceRadiusSlider({
 
         <div className="flex items-center gap-1.5 text-zinc-300">
           <MapPin className="w-3.5 h-3.5 text-cyan-400" />
-          <span className="truncate">Store Lat: {coordinates.lat.toFixed(4)}, Lng: {coordinates.lng.toFixed(4)}</span>
+          {pin ? (
+            <span className="truncate">
+              Store Lat: {pin.lat.toFixed(4)}, Lng: {pin.lng.toFixed(4)}
+            </span>
+          ) : (
+            <span className="truncate text-amber-300">
+              Store location not set — pick this outlet&apos;s coordinates before saving
+            </span>
+          )}
         </div>
       </div>
     </div>

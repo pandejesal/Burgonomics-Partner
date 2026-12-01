@@ -142,15 +142,17 @@ export function BranchesPage() {
   /**
    * Go Offline / Go Live on a branch card.
    *
-   * Rule C (fix wave 2026-11-20): this used to call `toggleBranchStatus` only,
-   * which writes `branches/{id}.active` + `.status` — lifecycle metadata no
-   * ordering path reads. "Go Offline" therefore left customers ordering, while
-   * the card said the outlet was down.
+   * Rule C (fix wave 2026-11-20, completed here): one server call owns the
+   * whole action. `toggleBranchStatus` posts to `/stores/setOperatingStatus`,
+   * which moves the CUSTOMER GATE, stamps the `storeStatusOverride` a Petpooja
+   * "open" cannot clear, and keeps the `branches/*` mirrors (`active`,
+   * `acceptingOrdersStatus`) in step.
    *
-   * Now the CUSTOMER GATE moves first (server route, staff close outranks a POS
-   * "open"), and only then do the lifecycle fields follow. A refused gate stops
-   * the whole action: writing `active: false` would claim the outlet went
-   * offline while customers keep ordering.
+   * The follow-up lifecycle `updateDoc` is gone on purpose: it was a
+   * client-asserted flip of `active`/`status` that no ordering path reads, so it
+   * could claim the outlet went offline while customers kept ordering — or
+   * reopen an outlet another operator had closed. A refused call throws, and
+   * NOTHING is claimed to have changed.
    */
   const handleToggleBranchOperatingStatus = async (branch: Branch) => {
     // r3 A5: derive from the EFFECTIVE status. A stale card showing "open"
@@ -158,23 +160,7 @@ export function BranchesPage() {
     // silently request a reopen.
     const closing = !isStoreClosedByStaff(branch) && branch.active !== false;
     try {
-      await applyStaffStoreStatus({
-        branchId: branch.id,
-        status: closing ? 'closed' : 'open',
-      });
-      // The lifecycle write is fire-and-forget metadata: `toggleBranchStatus`
-      // derives `status: active ? 'active' : 'inactive'` itself.
-      toggleBranchStatus.mutate(
-        { branchId: branch.id, active: !closing },
-        {
-          // A rejected lifecycle write still leaves the gate moved — say what
-          // is true rather than pretending nothing happened.
-          onError: () =>
-            toast.error(
-              `Could not update ${branch.name}. The outlet itself is now ${closing ? 'CLOSED' : 'OPEN'} — only the lifecycle fields failed to save.`
-            ),
-        }
-      );
+      await toggleBranchStatus.mutateAsync({ branchId: branch.id, active: !closing });
       toast.success(
         closing
           ? `${branch.name} is now CLOSED — customers stop ordering, and Petpooja cannot reopen it.`

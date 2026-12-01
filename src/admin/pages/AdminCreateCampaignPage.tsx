@@ -21,6 +21,7 @@ import {
 import { PageHeader } from "../components/Headers";
 import { AdminCard } from "../components/Cards";
 import { AdminButton } from "../components/Buttons";
+import { CustomerAvatar } from "../components/CustomerAvatar";
 import { customerStorage, SavedSegment, CustomerProfile } from "./customersData";
 import { marketingStorage, MarketingCampaign } from "./marketingData";
 
@@ -438,7 +439,11 @@ export const AdminCreateCampaignPage: React.FC = () => {
                           className="flex items-center justify-between p-2.5 rounded-xl border border-gray-200/50 dark:border-gray-850 bg-white dark:bg-black cursor-pointer hover:border-primary"
                         >
                           <div className="flex items-center gap-2.5">
-                            <img src={cust.avatar} className="h-7 w-7 rounded-full object-cover" />
+                            <CustomerAvatar
+                              fullName={cust.fullName}
+                              avatarUrl={cust.avatar}
+                              className="h-7 w-7 rounded-full"
+                            />
                             <div>
                               <span className="block text-xs font-bold dark:text-white">
                                 {cust.fullName}

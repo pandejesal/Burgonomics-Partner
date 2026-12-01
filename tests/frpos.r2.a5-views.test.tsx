@@ -42,7 +42,22 @@ vi.mock('@/hooks/useBranches', () => ({
     broadcastLaunchAlert: { mutateAsync: vi.fn(), isPending: false },
     activateStore: { mutateAsync: vi.fn(), isPending: false },
     updateBranchSettings: { mutateAsync: async (v: any) => { state.settingsWrites.push(v); }, isPending: false },
-    toggleBranchStatus: { mutate: vi.fn(), isPending: false },
+    // Rule C: the card action IS the server call now — no separate lifecycle
+    // write follows it. The stub routes it the way the hook does so the
+    // "Go Live reopens the gate" assertion still reads the gate intent.
+    toggleBranchStatus: {
+      isPending: false,
+      mutateAsync: async (v: any) => {
+        state.gateCalls.push({ branchId: v.branchId, status: v.active ? 'open' : 'closed' });
+        return {
+          branchId: v.branchId,
+          status: v.active ? 'open' : 'closed',
+          storeId: 's1',
+          storeStatusOverride: !v.active,
+        };
+      },
+      mutate: vi.fn(),
+    },
   }),
 }));
 vi.mock('@/hooks/useFranchiseLeads', () => ({

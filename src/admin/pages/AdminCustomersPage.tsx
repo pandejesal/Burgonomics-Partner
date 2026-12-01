@@ -34,6 +34,7 @@ import { AdminCard } from "../components/Cards";
 import { AdminButton } from "../components/Buttons";
 import { StatusBadge } from "../components/Badges";
 import { ConfirmDialog } from "../components/Utilities";
+import { CustomerAvatar } from "../components/CustomerAvatar";
 import { customerStorage, CustomerProfile, SavedSegment } from "./customersData";
 import { useAdmin } from "../hooks/useAdmin";
 import { toast } from "sonner";
@@ -589,11 +590,10 @@ export const AdminCustomersPage: React.FC = () => {
                       {/* Name & ID & contact */}
                       <td className="py-4 px-4">
                         <div className="flex items-center gap-3">
-                          <img
-                            src={c.avatar}
-                            alt={c.fullName}
-                            referrerPolicy="no-referrer"
-                            className="w-10 h-10 rounded-full object-cover border border-gray-150 dark:border-gray-800 shadow-sm"
+                          <CustomerAvatar
+                            fullName={c.fullName}
+                            avatarUrl={c.avatar}
+                            className="w-10 h-10 rounded-full border border-gray-150 dark:border-gray-800 shadow-sm"
                           />
                           <div className="space-y-0.5">
                             <span className="font-extrabold text-gray-900 dark:text-white block hover:underline text-[12px]">

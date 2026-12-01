@@ -67,7 +67,7 @@ export interface CustomerProfile {
   fullName: string;
   phone: string;
   email: string;
-  avatar: string;
+  avatar: string | null;
   city: string;
   preferredStore: string;
   ordersCount: number;

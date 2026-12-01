@@ -37,6 +37,7 @@ import { AdminCard } from "../components/Cards";
 import { AdminButton } from "../components/Buttons";
 import { StatusBadge } from "../components/Badges";
 import { ConfirmDialog } from "../components/Utilities";
+import { CustomerAvatar } from "../components/CustomerAvatar";
 import { customerStorage, CustomerProfile, AddressSnapshot } from "./customersData";
 import { partnerFunctionsApi } from "../../services/partnerFunctionsApi";
 import { actorLabelFor } from "./AdminCustomersPage";
@@ -301,11 +302,10 @@ export const AdminCustomerProfilePage: React.FC = () => {
           <AdminCard className="p-5">
             <div className="flex flex-col items-center text-center border-b border-gray-100 dark:border-gray-800/60 pb-5">
               <div className="relative">
-                <img
-                  src={profile.avatar}
-                  alt={profile.fullName}
-                  referrerPolicy="no-referrer"
-                  className="w-24 h-24 rounded-full object-cover border-4 border-[#0E4825]/15 shadow-sm"
+                <CustomerAvatar
+                  fullName={profile.fullName}
+                  avatarUrl={profile.avatar}
+                  className="w-24 h-24 rounded-full border-4 border-[#0E4825]/15 shadow-sm"
                 />
                 <span
                   className={`absolute bottom-0 right-1 w-4 h-4 rounded-full border-2 border-white dark:border-[#1A1A1A] ${

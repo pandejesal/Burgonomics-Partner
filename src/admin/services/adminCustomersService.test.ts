@@ -1,0 +1,94 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+
+/**
+ * Fix 3 — the live customer feed must not fabricate or leak an avatar.
+ *
+ * Defect: `avatar` fell back to `https://i.pravatar.cc/150?u=<docSnap.id>`,
+ * sending the customer's Firestore document id to a third-party image host and
+ * showing a stock face. The mapper now returns the stored photo or `null`; the
+ * places that render it fall back to local initials (CustomerAvatar).
+ */
+
+const { onSnapshotMock } = vi.hoisted(() => ({ onSnapshotMock: vi.fn() }));
+
+vi.mock('@/core/config/firebase', () => ({ db: { id: 'hermetic-fake-db' } }));
+
+vi.mock('firebase/firestore', () => ({
+  collection: vi.fn((_db: unknown, name: string) => ({ name })),
+  query: vi.fn((...args: unknown[]) => args[0]),
+  orderBy: vi.fn(() => ({})),
+  limit: vi.fn(() => ({})),
+  getDocs: vi.fn(),
+  onSnapshot: onSnapshotMock,
+}));
+
+import { adminCustomersService } from './adminCustomersService';
+import type { CustomerProfile } from '../pages/customersData';
+
+interface FakeDoc {
+  id: string;
+  data: Record<string, unknown>;
+}
+
+const snapshotFor = (docs: FakeDoc[]) => ({
+  forEach: (callback: (doc: { id: string; data: () => Record<string, unknown> }) => void) =>
+    docs.forEach((doc) => callback({ id: doc.id, data: () => doc.data })),
+});
+
+const listen = (docs: FakeDoc[]): CustomerProfile[] => {
+  let received: CustomerProfile[] = [];
+  onSnapshotMock.mockImplementation(
+    (_query: unknown, onNext: (snapshot: ReturnType<typeof snapshotFor>) => void) => {
+      onNext(snapshotFor(docs));
+      return () => {};
+    },
+  );
+
+  adminCustomersService.listenLiveCustomers(
+    (customers) => {
+      received = customers;
+    },
+    (error) => {
+      throw error;
+    },
+  );
+
+  return received;
+};
+
+describe('adminCustomersService.listenLiveCustomers', () => {
+  beforeEach(() => {
+    onSnapshotMock.mockReset();
+  });
+
+  it('maps a customer without a stored photo to a null avatar', () => {
+    const [customer] = listen([
+      { id: 'cust_no_photo', data: { name: 'Loop Probe', email: 'probe@burgonomics.test' } },
+    ]);
+
+    expect(customer.avatar).toBeNull();
+  });
+
+  it('never builds an avatar URL from the document id', () => {
+    const customers = listen([
+      { id: 'cust_pii_marker_1', data: { name: 'Asha Patel' } },
+      { id: 'cust_pii_marker_2', data: { name: 'Ravi Shah', photoURL: '' } },
+    ]);
+
+    const serialized = JSON.stringify(customers);
+    expect(serialized).not.toContain('pravatar');
+    // The document id may appear as the record key, but never inside a URL.
+    expect(serialized).not.toMatch(/https?:\/\/[^"]*cust_pii_marker/);
+    expect(customers.map((customer) => customer.avatar)).toEqual([null, null]);
+  });
+
+  it('keeps a stored avatar or photoURL unchanged', () => {
+    const customers = listen([
+      { id: 'c1', data: { name: 'A', avatar: 'https://cdn.burgonomics.test/a.jpg' } },
+      { id: 'c2', data: { name: 'B', photoURL: 'https://cdn.burgonomics.test/b.jpg' } },
+    ]);
+
+    expect(customers[0].avatar).toBe('https://cdn.burgonomics.test/a.jpg');
+    expect(customers[1].avatar).toBe('https://cdn.burgonomics.test/b.jpg');
+  });
+});
