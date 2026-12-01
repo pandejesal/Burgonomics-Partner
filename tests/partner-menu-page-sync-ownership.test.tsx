@@ -147,6 +147,10 @@ vi.mock('@/features/menu/hooks/useBranchMenu', async () => {
         markItem86: { mutateAsync: vi.fn(), isPending: false },
         toggleCategoryAvailability: { mutateAsync: vi.fn(), isPending: false },
         createComboMeal: { mutateAsync: vi.fn(), isPending: false },
+        // POS stock divergence ledger (see features/menu/services/posSyncPending):
+        // empty here — this suite pins the manual-sync ownership fence, not 86ing.
+        posSyncPending: [],
+        retryPosSync: { mutateAsync: vi.fn(), isPending: false, variables: undefined },
       };
     },
   };

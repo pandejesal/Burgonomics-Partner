@@ -345,8 +345,9 @@ export function TicketDetailPage() {
 
   const handleSendReply = async () => {
     if (!replyText.trim()) return;
-    // authorRole is intentionally NOT sent: the legacy fallback derives the
-    // timeline actor role from the session store, never from screen props.
+    // authorRole is intentionally NOT sent: the server binds the sender and
+    // its role to the verified caller, and there is no client-side timeline
+    // fallback left to stamp a role into.
     // L5: a rejected send must be reported, not swallowed — and the draft is
     // cleared only once the server call resolves.
     try {

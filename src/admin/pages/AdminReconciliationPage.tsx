@@ -23,6 +23,7 @@ import { PageHeader } from "../components/Headers";
 import { AdminCard } from "../components/Cards";
 import { AdminButton } from "../components/Buttons";
 import { StatusBadge } from "../components/Badges";
+import { DemoSurfaceUnavailable } from "../components/DemoSurfaceUnavailable";
 import { paymentStorage, DiscrepancyDetails, DuplicateAttempt } from "./paymentsData";
 import { demoFixturesAllowed } from "../demoSurface";
 import { adminPaymentsService } from "../services/adminPaymentsService";
@@ -127,11 +128,17 @@ export const AdminReconciliationPage: React.FC = () => {
   // LIVE server-parked queue (payment_discrepancies), never local fixtures.
   // (Duplicates below stay a labeled local demo queue: no live source.)
   const [discrepancies, setDiscrepancies] = useState<DiscrepancyDetails[]>([]);
-  // E9 (session 20261129): the duplicate queue has no live source. It may be
-  // seeded from the demo store in a dev build only; production starts empty and
-  // says so, rather than presenting fabricated matches as operational rows.
+  // E9 (session 20261129) + review MEDIUM: the duplicate queue has no live
+  // source at all. Two separate lies were possible in a production bundle:
+  // seeding it from the demo store (fabricated matches presented as an
+  // operational queue), and — what the guard at :133 alone still allowed —
+  // rendering it EMPTY, which reads as "no duplicate alerts reported", i.e. a
+  // reconciliation result nobody measured. The queue is now a demo surface:
+  // blocked with `DemoSurfaceUnavailable` outside a dev build. The LIVE
+  // discrepancy queue on this page is a real server ledger and is untouched.
+  const duplicatesAvailable = demoFixturesAllowed(import.meta.env.PROD);
   const [duplicates, setDuplicates] = useState<DuplicateAttempt[]>(() =>
-    demoFixturesAllowed(import.meta.env.PROD) ? paymentStorage.getDuplicates() : [],
+    duplicatesAvailable ? paymentStorage.getDuplicates() : [],
   );
   // M8: track whether the queue has actually been read and whether the live
   // listener failed, so neither state can masquerade as ledger coherence.
@@ -160,14 +167,20 @@ export const AdminReconciliationPage: React.FC = () => {
       },
       100
     );
-    const unsubLocal = paymentStorage.subscribe(() => {
-      setDuplicates([...paymentStorage.getDuplicates()]);
-    });
+    // The demo store is only read when the demo surface is available: without
+    // this gate the subscription re-seeded `duplicates` after mount, so any
+    // store change put fabricated matches back on a production screen that had
+    // correctly started empty.
+    const unsubLocal = duplicatesAvailable
+      ? paymentStorage.subscribe(() => {
+          setDuplicates([...paymentStorage.getDuplicates()]);
+        })
+      : () => undefined;
     return () => {
       if (typeof unsubscribe === "function") unsubscribe();
       unsubLocal();
     };
-  }, []);
+  }, [duplicatesAvailable]);
 
   // UI state
   const [isSyncingLedger, setIsSyncingLedger] = useState(false);
@@ -328,10 +341,12 @@ export const AdminReconciliationPage: React.FC = () => {
             DUPLICATE ALERTS
           </span>
           <span className="block text-2xl font-black font-mono tracking-tight text-gray-900 mt-1 dark:text-white">
-            {duplicates.filter((dup) => dup.status === "UNRESOLVED").length}
+            {duplicatesAvailable ? duplicates.filter((dup) => dup.status === "UNRESOLVED").length : "—"}
           </span>
           <span className="block text-[10px] text-gray-400 font-mono mt-1">
-            Matched by fingerprinting analytics
+            {duplicatesAvailable
+              ? "Matched by fingerprinting analytics"
+              : "Not measured — no live duplicate source; demo queue disabled in this build"}
           </span>
         </AdminCard>
 
@@ -558,9 +573,15 @@ export const AdminReconciliationPage: React.FC = () => {
         <div className="space-y-6">
           <AdminCard
             title="Deduplication Analytics Sandbox"
-            subtitle="Local demo queue — no live duplicate source is wired yet. Actions here touch demo rows only."
+            subtitle={
+              duplicatesAvailable
+                ? "Local demo queue — no live duplicate source is wired yet. Actions here touch demo rows only."
+                : "Demo-only surface — disabled in this build."
+            }
           >
-            {duplicates.length === 0 ? (
+            {!duplicatesAvailable ? (
+              <DemoSurfaceUnavailable what="Duplicate-checkout queue" />
+            ) : duplicates.length === 0 ? (
               <div className="py-6 text-center text-gray-400 font-mono">
                 No duplicate alerts reported.
               </div>

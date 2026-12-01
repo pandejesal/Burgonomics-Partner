@@ -1,11 +1,8 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { db } from '@/config/firebase';
-import { doc, getDoc, updateDoc, Timestamp, setDoc, collection, arrayUnion } from 'firebase/firestore';
+import { doc, getDoc, Timestamp } from 'firebase/firestore';
 import type { Ticket, TicketStatus } from '@/types';
 import { normalizeTicketDoc } from '@/utils/ticketContract';
-import { resolveTicketActorRole } from '@/utils/ticketActorRole';
-import { canWriteTicketTimelineDirectly } from '@/core/auth/routePolicy';
-import { useAuthStore } from '@/stores/authStore';
 
 export function useTicket(ticketId: string) {
   const queryClient = useQueryClient();
@@ -154,66 +151,28 @@ export function useTicket(ticketId: string) {
       text: string;
       authorName: string;
     }) => {
-      // Server-side thread write (POST /tickets/message): sender identity
-      // and role bind to the verified caller — the old direct arrayUnion
-      // trusted a body-supplied authorRole (spoofable) and skipped
-      // notifications. Legacy-collection fallback stays for pre-migration
-      // docs the server does not know.
+      // Server-side thread write (POST /tickets/message): sender identity and
+      // role bind to the verified caller, and the server sends the
+      // notifications the fan-out needs.
       //
-      // The fallback MUST NOT trust `messageData.authorRole`: it arrives from
-      // the calling screen's props, so any branch staff could append a
-      // brand_owner-privileged entry to the audit timeline. The role is
-      // re-derived from the session store — the same source the server
-      // authenticates against.
-      const sessionRole = resolveTicketActorRole(useAuthStore.getState().user?.role);
+      // NO client-side fallback. The old one appended to the document's
+      // `timeline` array with an actorRole re-derived from the session store —
+      // still a client assertion, still silent to notifications, and still a
+      // write the rules deny for support/regional_manager. A reply that the
+      // server did not accept must look unsent: this rejects, and the screen
+      // keeps the typed draft for a retry.
+      const { partnerFunctionsApi } = await import('@/services/partnerFunctionsApi');
       try {
-        const { partnerFunctionsApi } = await import('@/services/partnerFunctionsApi');
         return await partnerFunctionsApi.sendTicketMessage({
           ticketId,
           text: messageData.text,
           senderName: messageData.authorName,
         });
       } catch (serverErr) {
-        // Rules ticket update arms exclude support/regional_manager. Do not
-        // attempt a write that can only be denied, and never surface the raw
-        // permission error: the screen keeps the typed draft on rejection.
-        const callerRole = useAuthStore.getState().user?.role;
-        if (!canWriteTicketTimelineDirectly(callerRole)) {
-          throw new Error(
-            'Reply not sent — the ticket server is unavailable for your role and a direct timeline write is not permitted. Your draft is kept; retry shortly.'
-          );
-        }
-        const event = {
-          action: 'message_added',
-          actorName: messageData.authorName,
-          actorRole: sessionRole,
-          message: messageData.text,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        };
-
-        // Legacy tickets live in `tickets`, not `support_tickets` — try the
-        // primary collection first, then fall back so replies never hard-fail
-        // on a collection miss. A failure in BOTH collections still throws, so
-        // a failed reply always looks failed (retry), never sent.
-        let docRef = doc(db, 'support_tickets', ticketId);
-        try {
-          await updateDoc(docRef, {
-            timeline: arrayUnion(event),
-            updatedAt: Timestamp.now(),
-          });
-        } catch (primaryErr) {
-          try {
-            docRef = doc(db, 'tickets', ticketId);
-            await updateDoc(docRef, {
-              timeline: arrayUnion(event),
-              updatedAt: Timestamp.now(),
-            });
-          } catch {
-            throw primaryErr;
-          }
-        }
-
-        return event;
+        throw new Error(
+          'Reply not sent — ticket server unavailable. Your draft is kept; retry shortly.',
+          { cause: serverErr }
+        );
       }
     },
     onSuccess: () => {

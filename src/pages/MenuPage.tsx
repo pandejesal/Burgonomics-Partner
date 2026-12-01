@@ -39,6 +39,8 @@ export function MenuPage() {
     markItem86,
     toggleCategoryAvailability,
     createComboMeal,
+    posSyncPending,
+    retryPosSync,
   } = useBranchMenu();
 
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -153,7 +155,7 @@ export function MenuPage() {
     showToast(
       res?.posSynced
         ? `${item?.name || 'Item'} marked 86ed (${duration.replace('_', ' ')}) — customer app & POS`
-        : `${item?.name || 'Item'} marked 86ed on customer app — POS sync pending, retry from menu if it lingers`,
+        : `${item?.name || 'Item'} marked 86ed on customer app — POS sync pending, listed in the POS-sync panel above`,
       res?.posSynced ? 'success' : 'warning'
     );
   };
@@ -272,6 +274,68 @@ export function MenuPage() {
           )}
         </div>
       </div>
+
+      {/* Sticky POS divergence panel: the app truth landed, the physical POS
+          did not. This is a persisted record (per device), not a toast — the
+          row survives a reload and its Retry re-calls the vendor push. It is a
+          named region, not a live region: the rows are steady state, and the
+          page's own success/error toasts keep role=status/alert. */}
+      {posSyncPending.length > 0 && (
+        <section
+          aria-label="Petpooja POS sync pending"
+          className="sticky top-2 z-30 rounded-2xl border border-warning/50 bg-[#2A1D05] p-4 shadow-lg"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-warning mt-0.5 shrink-0" aria-hidden="true" />
+            <div className="flex-1 space-y-2">
+              <div>
+                <p className="text-xs font-black text-warning">
+                  Petpooja POS out of sync for {posSyncPending.length}{' '}
+                  {posSyncPending.length === 1 ? 'item' : 'items'}
+                </p>
+                <p className="text-[11px] text-zinc-300 mt-0.5">
+                  The customer app has the new stock state; the kitchen POS may still sell it.
+                  Recorded on this device — retry each item once the POS is reachable.
+                </p>
+              </div>
+              <ul className="space-y-1.5">
+                {posSyncPending.map((entry) => {
+                  const item = (items || []).find((i) => i.id === entry.productId);
+                  const isRetrying =
+                    retryPosSync.isPending && retryPosSync.variables?.productId === entry.productId;
+                  return (
+                    <li
+                      key={entry.productId}
+                      className="flex items-center justify-between gap-3 rounded-xl bg-black/30 px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-bold text-white truncate">
+                          {item?.name || entry.productId} —{' '}
+                          {entry.inStock ? 'should be IN STOCK' : 'should be 86ed'} on POS
+                        </p>
+                        <p className="text-[10px] text-zinc-400 font-mono truncate">
+                          {entry.attempts > 0
+                            ? `${entry.attempts} retries failed${entry.lastError ? ` · ${entry.lastError}` : ''}`
+                            : `POS item ${entry.petpoojaItemId}`}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void retryPosSync.mutateAsync(entry).catch(() => undefined)}
+                        disabled={isRetrying}
+                        className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-warning/20 hover:bg-warning/30 border border-warning/50 text-[11px] font-bold text-warning disabled:opacity-50 cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${isRetrying ? 'animate-spin' : ''}`} aria-hidden="true" />
+                        <span>{isRetrying ? 'Retrying…' : 'Retry POS sync'}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Search Bar & Filters */}
       <div className="flex flex-col sm:flex-row gap-3 items-center justify-between bg-[#112415] p-3 rounded-2xl border border-[#1E3A24]">

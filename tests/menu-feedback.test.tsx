@@ -20,6 +20,10 @@ vi.mock('react', async (original) => ({
     if (!(index in harness.states)) harness.states[index] = initial;
     return [harness.states[index], (value: unknown) => { harness.states[index] = value; }];
   },
+  // The real `useBranchMenu` is called outside a renderer here (no dispatcher),
+  // and its only effect re-reads the POS divergence ledger when the outlet
+  // changes — inert for these feedback assertions.
+  useEffect: () => undefined,
 }));
 const item: MenuItem = {
   id: 'burger', name: 'Burger', description: '', price: 100,
@@ -33,6 +37,10 @@ vi.mock('@/features/menu/hooks/useBranchMenu', async (original) => {
     syncPetpooja: { mutateAsync: harness.sync },
     markItem86: { mutateAsync: harness.mark86 },
     createComboMeal: {},
+    // POS divergence ledger: empty in this harness — these cases pin the
+    // page's success/warning feedback, not the sticky retry panel.
+    posSyncPending: [],
+    retryPosSync: { mutateAsync: vi.fn(), isPending: false, variables: undefined },
   }) };
 });
 // Run real React Query mutation lifecycles without a DOM renderer. Only the
@@ -198,7 +206,7 @@ describe('menu feedback', () => {
     try {
       const html = await enable();
       expect(harness.warningToast).toHaveBeenCalledExactlyOnceWith('Item updated in app — Petpooja POS sync failed.', {
-        description: 'The POS may still show the old stock state. Toggle again to re-push.',
+        description: 'The POS may still show the old stock state. The menu screen keeps a POS-sync row with a retry.',
       });
       expect(harness.errorToast).not.toHaveBeenCalled();
       expect(html).not.toContain('role="alert"');

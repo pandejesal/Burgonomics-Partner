@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useMenu } from '@/hooks/useMenu';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { db } from '@/config/firebase';
@@ -17,11 +18,29 @@ import { useAuth } from '@/hooks/useAuth';
 import { partnerFunctionsApi } from '@/services/partnerFunctionsApi';
 import { toast } from 'sonner';
 import { canReadBranchSecrets, readBranchSecrets } from '@/utils/branchSecrets';
+import {
+  clearPosStockDivergence,
+  loadPendingPosStockPushes,
+  notePosStockRetryFailure,
+  recordPosStockDivergence,
+  type PendingPosStockPush,
+} from '../services/posSyncPending';
 import type { EightSixDuration } from '../components/Instant86ingModal';
 import type { MenuItem } from '@/types';
 
 /** POS push outcome — 'skipped' (no POS identity) is NOT a failure. */
 type StockPushStatus = 'synced' | 'skipped' | 'failed';
+
+/**
+ * What one best-effort POS push achieved. A 'failed' outcome carries the POS
+ * item id and the vendor error so the caller can persist the divergence and
+ * offer a retry that re-pushes EXACTLY this item.
+ */
+interface StockPushOutcome {
+  status: StockPushStatus;
+  petpoojaItemId?: string;
+  error?: string;
+}
 
 /**
  * All mutations target the canonical `products` collection (one menu source
@@ -33,7 +52,7 @@ async function pushStock(
   items: MenuItem[] | undefined,
   itemId: string,
   inStock: boolean
-): Promise<StockPushStatus> {
+): Promise<StockPushOutcome> {
   const menuItem = items?.find((i) => i.id === itemId);
   // Loop 6: combos carry fabricated local ids (createComboMeal) unknown to
   // Petpooja — pushing one as an item id could 86 an unrelated POS item on
@@ -41,21 +60,25 @@ async function pushStock(
   // component-level POS 86ing is a product call.
   if (menuItem?.isCombo) {
     console.warn(`[useBranchMenu] Combo ${itemId} has no POS identity — POS push skipped (app-only 86)`);
-    return 'skipped';
+    return { status: 'skipped' };
   }
   const petpoojaItemId = menuItem?.petpoojaItemId;
   if (!petpoojaItemId) {
     // Never push a Firestore doc id to the POS as an item id — the KOT side
     // would 86 the wrong item (or nothing) with a success response.
     console.warn(`[useBranchMenu] No petpoojaItemId for ${itemId} — POS push skipped`);
-    return 'skipped';
+    return { status: 'skipped' };
   }
   try {
     await partnerFunctionsApi.toggle86Item({ branchId, itemId: petpoojaItemId, inStock });
-    return 'synced';
+    return { status: 'synced', petpoojaItemId };
   } catch (err) {
     console.warn('[useBranchMenu] Petpooja stock push failed (Firestore state kept):', err);
-    return 'failed';
+    return {
+      status: 'failed',
+      petpoojaItemId,
+      error: err instanceof Error ? err.message : 'Petpooja POS refused the stock push.',
+    };
   }
 }
 
@@ -75,6 +98,45 @@ export function useBranchMenu(branchIdOverride?: string | null) {
     branchIdOverride === undefined
       ? selectedBranchId || user?.branchIds?.[0] || null
       : branchIdOverride;
+
+  // Divergences where the app truth landed but the POS push did not. Persisted
+  // per device (see features/menu/services/posSyncPending) so a reload does not
+  // forget that the two systems disagree, and the menu screen can offer a
+  // retry that re-calls `toggle86Item`.
+  const [posSyncPending, setPosSyncPending] = useState<PendingPosStockPush[]>(() =>
+    branchId ? loadPendingPosStockPushes(branchId) : [],
+  );
+  useEffect(() => {
+    setPosSyncPending(branchId ? loadPendingPosStockPushes(branchId) : []);
+  }, [branchId]);
+
+  /**
+   * Apply one push outcome to the ledger and mirror it into state. A failure
+   * records (or refreshes) the divergence; a success clears any older one —
+   * a later successful toggle resolves the divergence it superseded.
+   */
+  const trackPosPush = (
+    outletId: string,
+    productId: string,
+    inStock: boolean,
+    outcome: StockPushOutcome,
+  ) => {
+    if (outcome.status === 'failed' && outcome.petpoojaItemId) {
+      setPosSyncPending(
+        recordPosStockDivergence({
+          branchId: outletId,
+          productId,
+          petpoojaItemId: outcome.petpoojaItemId,
+          inStock,
+          ...(outcome.error ? { lastError: outcome.error } : {}),
+        }),
+      );
+      return;
+    }
+    if (outcome.status === 'synced') {
+      setPosSyncPending(clearPosStockDivergence(outletId, productId));
+    }
+  };
 
   const toggleAvailability = useMutation({
     mutationFn: async ({
@@ -111,9 +173,11 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       // the optimistic rollback + onError toast below tell staff the truth.
       await updateDoc(itemRef, payload);
       // Server confirmation first, then POS propagation (best-effort): the
-      // returned status drives the honest POS-sync toast in onSuccess.
-      const posStatus = await pushStock(branchId, baseMenu.items, itemId, activeState);
-      return { itemId, available: activeState, posStatus };
+      // returned status drives the honest POS-sync toast in onSuccess, and a
+      // failure is persisted as a divergence the menu screen can retry.
+      const outcome = await pushStock(branchId, baseMenu.items, itemId, activeState);
+      trackPosPush(branchId, itemId, activeState, outcome);
+      return { itemId, available: activeState, posStatus: outcome.status };
     },
     // Optimistic 1-tap: the KDS drawer flips instantly, and the snapshot
     // (or the onError rollback below) is the server confirmation — the UI
@@ -152,7 +216,8 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       // /unlinked items) is by design and stays silent.
       if (result?.posStatus === 'failed') {
         toast.warning('Item updated in app — Petpooja POS sync failed.', {
-          description: 'The POS may still show the old stock state. Toggle again to re-push.',
+          description:
+            'The POS may still show the old stock state. The menu screen keeps a POS-sync row with a retry.',
         });
       }
     },
@@ -198,8 +263,12 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       // update must not plant a nameless product doc.
       await updateDoc(itemRef, payload);
       // Loop 6: report POS propagation honestly — the page toast must not
-      // claim "& POS" when the best-effort push failed or skipped.
-      return { posSynced: (await pushStock(branchId, baseMenu.items, itemId, false)) === 'synced' };
+      // claim "& POS" when the best-effort push failed or skipped. A failure
+      // is also persisted, so the menu screen can offer a real retry instead
+      // of leaving staff to toggle the item again by hand.
+      const outcome = await pushStock(branchId, baseMenu.items, itemId, false);
+      trackPosPush(branchId, itemId, false, outcome);
+      return { posSynced: outcome.status === 'synced' };
     },
     // F16: this mutation had no error path at all — a denied write failed
     // silently while the drawer stayed open. There is no optimistic flip
@@ -217,6 +286,43 @@ export function useBranchMenu(branchIdOverride?: string | null) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['menuItems', branchId] });
+    },
+  });
+
+  /**
+   * Retry a persisted POS divergence: re-calls the vendor push with the exact
+   * POS item id and wanted state the failed attempt carried. Success clears the
+   * ledger row; a second failure keeps it (attempts + 1, newest reason) so the
+   * row never disappears just because someone pressed retry.
+   *
+   * The app truth is NOT re-written: Firestore already holds the state the
+   * first attempt committed, so a retry can only converge the POS toward it.
+   */
+  const retryPosSync = useMutation({
+    mutationFn: async (entry: PendingPosStockPush) => {
+      if (!branchId) throw new Error('No branch selected');
+      try {
+        await partnerFunctionsApi.toggle86Item({
+          branchId,
+          itemId: entry.petpoojaItemId,
+          inStock: entry.inStock,
+        });
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Petpooja POS refused the stock push.';
+        setPosSyncPending(notePosStockRetryFailure(branchId, entry.productId, message));
+        throw new Error(`POS sync still failing — ${message}`, { cause: err });
+      }
+      setPosSyncPending(clearPosStockDivergence(branchId, entry.productId));
+      return entry;
+    },
+    onSuccess: () => {
+      toast.success('Petpooja POS stock synced.');
+    },
+    onError: (err) => {
+      toast.error('POS sync NOT completed — the item stays listed below.', {
+        description: err instanceof Error ? err.message : 'Retry failed.',
+      });
     },
   });
 
@@ -259,12 +365,37 @@ export function useBranchMenu(branchIdOverride?: string | null) {
         );
       });
       await batch.commit();
+      // The app truth for every item in the category just landed. The POS push
+      // is per item and best-effort, so a partial fan-out is a real outcome:
+      // each failure is persisted as its own divergence (same ledger the
+      // single-item path uses) and the count is returned, never swallowed.
+      let posFailed = 0;
+      let posSkipped = 0;
       for (const d of snap.docs) {
-        await pushStock(branchId, baseMenu.items, d.id, isAvailable);
+        const outcome = await pushStock(branchId, baseMenu.items, d.id, isAvailable);
+        trackPosPush(branchId, d.id, isAvailable, outcome);
+        if (outcome.status === 'failed') posFailed += 1;
+        if (outcome.status === 'skipped') posSkipped += 1;
+      }
+      return { itemCount: snap.docs.length, posFailed, posSkipped };
+    },
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ['menuItems', branchId] });
+      if (result?.posFailed) {
+        toast.warning(
+          `${result.posFailed} of ${result.itemCount} items did not reach Petpooja POS.`,
+          {
+            description:
+              'The customer app has the new state. Each failed item is listed in the menu screen POS-sync panel with a retry.',
+          }
+        );
       }
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['menuItems', branchId] });
+    onError: (err) => {
+      // The batch is atomic: a rejection means NO item in the category moved.
+      toast.error('Could not update the category — no items were changed.', {
+        description: err instanceof Error ? err.message : 'Firestore batch write failed.',
+      });
     },
   });
 
@@ -340,5 +471,9 @@ export function useBranchMenu(branchIdOverride?: string | null) {
     markItem86,
     toggleCategoryAvailability,
     createComboMeal,
+    /** POS divergences this device knows about, newest first. */
+    posSyncPending,
+    /** Re-push one diverged item to Petpooja and clear it on success. */
+    retryPosSync,
   };
 }

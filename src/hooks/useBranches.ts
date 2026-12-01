@@ -6,7 +6,6 @@ import {
   doc,
   addDoc,
   updateDoc,
-  setDoc,
   Timestamp,
 } from 'firebase/firestore';
 import type { Branch } from '@/types';
@@ -249,27 +248,36 @@ export function useBranches() {
       title: string;
       body: string;
     }) => {
-      // Record announcement in Firestore
+      const targetTopic = `upcoming_${branchId}`;
+      // SERVER-FIRST. The old order recorded the announcement, THEN fanned out,
+      // so a refused fan-out left a `branch_announcements` row that the customer
+      // app renders as a live bulletin for subscribers who were never pushed —
+      // and the operator's only evidence was a toast. The push now runs first:
+      // a refusal writes nothing and rejects, and `LaunchBroadcastModal` turns
+      // that rejection into its inline `role="alert"` ("NOT notified") instead
+      // of a success screen.
+      const { partnerFunctionsApi } = await import('@/services/partnerFunctionsApi');
+      const result = await partnerFunctionsApi.broadcastToTopic({
+        topic: targetTopic,
+        title,
+        body,
+      });
+      if (!result?.success) {
+        throw new Error(
+          'Broadcast NOT sent — the push server refused the fan-out, so no subscribers were notified and nothing was recorded.'
+        );
+      }
+      // Only a fan-out the server accepted earns the audit record, and the
+      // record states that fact rather than implying it.
       await addDoc(collection(db, 'branch_announcements'), {
         branchId,
         branchName,
         title,
         body,
-        targetTopic: `upcoming_${branchId}`,
+        targetTopic,
+        fanoutStatus: 'sent',
         createdAt: Timestamp.now(),
       });
-      // Loop 5: the record alone notifies nobody — fan out over FCM and
-      // fail LOUD when the server refuses, so staff never celebrate an
-      // unsent broadcast. The doc above remains as the audit record.
-      const { partnerFunctionsApi } = await import('@/services/partnerFunctionsApi');
-      const result = await partnerFunctionsApi.broadcastToTopic({
-        topic: `upcoming_${branchId}`,
-        title,
-        body,
-      });
-      if (!result?.success) {
-        throw new Error('Announcement recorded, but push fan-out was refused by the server — subscribers were NOT notified.');
-      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['branches'] });
@@ -402,11 +410,16 @@ export function useBranches() {
           return;
         }
       }
+      // F16/F21: NO create-on-fail fallback. The old
+      // `.catch(() => setDoc(…, { merge: true }))` turned ANY refusal — a rules
+      // denial, or an outlet deleted while the form was open — into a partial
+      // `branches/{id}` document that skipped every `createBranch` default
+      // (coordinates, fee, hours, lifecycle) and so planted an outlet nothing
+      // downstream can place or bill. A refused save now rejects: the caller
+      // toasts, nothing is written, and no document appears for a dead id.
       await updateDoc(branchRef, {
         ...writable,
         updatedAt: Timestamp.now(),
-      }).catch(async () => {
-        await setDoc(branchRef, { ...writable, updatedAt: Timestamp.now() }, { merge: true });
       });
       if (secretsPatch) await writeBranchSecrets(branchId, secretsPatch);
     },

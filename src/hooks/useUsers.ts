@@ -8,7 +8,6 @@ import {
   limit,
   getDocs,
   doc,
-  setDoc,
   updateDoc,
   Timestamp,
 } from 'firebase/firestore';
@@ -198,11 +197,14 @@ export async function persistUserUpdate({
   if (Object.keys(profileUpdates).length === 0) return; // nothing but claims
 
   const userRef = doc(db, 'users', userId);
+  // F21: no create-on-fail fallback. The old
+  // `.catch(() => setDoc(…, { merge: true }))` turned a denied update — or one
+  // aimed at a member deleted since the roster loaded — into a fresh
+  // `users/{uid}` profile document with no role and no claims, i.e. a ghost
+  // account. A refused profile write now rejects and writes nothing.
   await updateDoc(userRef, {
     ...profileUpdates,
     updatedAt: Timestamp.now(),
-  }).catch(async () => {
-    await setDoc(userRef, { ...profileUpdates, updatedAt: Timestamp.now() }, { merge: true });
   });
 }
 
