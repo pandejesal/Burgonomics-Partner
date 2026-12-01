@@ -167,6 +167,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
   private failures = 0;
   private lastLatencyMs = 0;
   private lastError: string | null = null;
+  private readonly lastSyncAt = new Map<string, string>();
 
   constructor(opts: HttpGatewayOptions = {}) {
     this.base = (opts.functionsBaseUrl || defaultFunctionsBase()).replace(/\/$/, "");
@@ -319,18 +320,25 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
     }
     const payload = mapOrderToPetpoojaSaveOrder(customOrder, store);
     try {
-      // The server answers `{ success: boolean }` and nothing else
+      // The server answers { success: boolean } and nothing else
       // (functions/src/index.ts:715-729). It has no KOT number or Petpooja
       // order id to return, so the client must not read — or invent — one.
-      const res = await this.post<{ success?: boolean }>(
-        "/petpooja/pushOrder",
+      const res = await this.post<{ success?: boolean } | null>(
+        '/petpooja/pushOrder',
         { orderId, order: payload },
-        `push:${payload.restID}`,
+        'push:' + payload.restID,
       );
-      return {
-        acknowledged: res.success !== false,
-        payload,
-      };
+      // Positive proof only. An HTTP 200 does not mean the POS accepted the
+      // KOT, and checking success !== false read a missing or empty body as
+      // success — so {} acknowledged an order nothing had accepted and never
+      // queued it. Anything other than an explicit true is treated exactly
+      // like a network failure: the payload goes to the outbox for replay.
+      const acknowledged =
+        (res as { success?: boolean } | null | undefined)?.success === true;
+      if (!acknowledged) {
+        this.enqueueOutbox(orderId, payload);
+      }
+      return { acknowledged, payload };
     } catch (err) {
       this.enqueueOutbox(orderId, payload);
       return { acknowledged: false, payload };
@@ -346,9 +354,11 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
       );
       const itemsSynced = res.itemCount ?? res.syncedItems ?? 0;
       const categoriesCount = res.categoriesCount ?? res.syncedCategories ?? 0;
+      const syncedAt = new Date().toISOString();
+      this.lastSyncAt.set(storeId, syncedAt);
       // Sync logging is server-side (`petpooja_sync_logs` is `allow write: if
       // false`); the server already records this push.
-      return { itemsSynced, syncedAt: new Date().toISOString(), categoriesCount, addonGroupsCount: 0 };
+      return { itemsSynced, syncedAt, categoriesCount, addonGroupsCount: 0 };
     } catch (err) {
       return { itemsSynced: 0, syncedAt: new Date().toISOString(), categoriesCount: 0, addonGroupsCount: 0 };
     }
@@ -437,16 +447,18 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
       // terminal state is not queryable, so terminal fields stay standby.
       const res = await this.cached(`status:${storeId}`, () => this.get<any>("/health", `menu:${storeId}`));
       const online = res?.status === "healthy";
+      // /health proves the bridge answers, not that credentials are linked or
+      // that a catalog sync ran.
       return {
         storeId,
-        menuVersion: "Live",
-        lastSuccessfulVersion: "Live",
-        lastSyncTime: new Date().toISOString(),
+        menuVersion: 'Unknown',
+        lastSuccessfulVersion: 'Unknown',
+        lastSyncTime: this.lastSyncAt.get(storeId) ?? 'Never',
         webhookStatus: "standby",
         circuitBreaker: breaker.state,
         queueState: this.readOutbox().length > 0 ? "waiting" : "idle",
         retryCount: 0,
-        apiCredentialsLinked: true,
+        apiCredentialsLinked: 'unknown',
         webhookSecretLinked: false,
         posTerminalOnline: online,
       };
@@ -460,7 +472,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         circuitBreaker: breaker.state,
         queueState: this.readOutbox().length > 0 ? "waiting" : "idle",
         retryCount: 0,
-        apiCredentialsLinked: true,
+        apiCredentialsLinked: 'unknown',
         webhookSecretLinked: false,
         posTerminalOnline: false,
       };
@@ -622,12 +634,15 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
     const remaining: OutboxEntry[] = [];
     for (const entry of entries) {
       try {
-        const res = await this.post<{ success?: boolean }>(
+        const res = await this.post<{ success?: boolean } | null>(
           "/petpooja/pushOrder",
           { orderId: entry.orderId, order: entry.payload },
           `push:${entry.payload.restID}`
         );
-        if (res.success === false) {
+        // Same positive-proof rule as pushOrder: only an explicit
+        // success: true may clear an outbox entry. An HTTP 200 with an empty
+        // or undefined body proves nothing and must STAY queued for replay.
+        if ((res as { success?: boolean } | null | undefined)?.success !== true) {
           remaining.push({ ...entry, attempts: entry.attempts + 1 });
         }
       } catch {

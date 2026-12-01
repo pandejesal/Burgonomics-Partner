@@ -377,12 +377,18 @@ export function PetpoojaStoresPage() {
             extra={
               <span
                 className={`px-3 py-1 rounded-full text-[10px] font-black uppercase font-mono ${
-                  selectedState.apiCredentialsLinked
-                    ? "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
-                    : "bg-amber-500/10 text-amber-800 dark:text-amber-300"
+                  selectedState.apiCredentialsLinked === true
+                    ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                    : selectedState.apiCredentialsLinked === 'unknown'
+                      ? 'bg-gray-500/10 text-gray-600 dark:text-gray-300'
+                      : 'bg-amber-500/10 text-amber-800 dark:text-amber-300'
                 }`}
               >
-                {selectedState.apiCredentialsLinked ? "GATEWAY LIVE" : "GATEWAY STANDBY"}
+                {selectedState.apiCredentialsLinked === true
+                  ? 'GATEWAY LIVE'
+                  : selectedState.apiCredentialsLinked === 'unknown'
+                    ? 'GATEWAY UNVERIFIED'
+                    : 'GATEWAY STANDBY'}
               </span>
             }
           >
@@ -396,7 +402,13 @@ export function PetpoojaStoresPage() {
                   </span>
                   <div className="flex items-center gap-1.5 text-xs font-bold text-gray-700 dark:text-gray-300">
                     <KeyRound size={13} className="text-primary dark:text-emerald-400" />
-                    <span>{selectedState.apiCredentialsLinked ? "CONFIGURED" : "STANDBY"}</span>
+                    <span>
+                      {selectedState.apiCredentialsLinked === true
+                        ? 'CONFIGURED'
+                        : selectedState.apiCredentialsLinked === 'unknown'
+                          ? 'UNVERIFIED'
+                          : 'STANDBY'}
+                    </span>
                   </div>
                 </div>
 

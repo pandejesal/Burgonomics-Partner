@@ -78,6 +78,56 @@ export class PetpoojaValidationError extends Error {
   }
 }
 
+/**
+ * Addons are real POS line items: Petpooja prints the addon name and charges
+ * its price. A missing id, name or price is therefore a validation failure —
+ * never something to paper over with a generated id, the literal Addon or 0,
+ * which would put an item on the kitchen ticket that nobody ordered and bill
+ * the customer for it.
+ */
+function collectAddons(
+  rawModifiers: unknown,
+  itemIndex: number,
+  missingFields: string[],
+): PetpoojaAddonItem[] {
+  if (rawModifiers === undefined || rawModifiers === null) return [];
+  if (!Array.isArray(rawModifiers)) {
+    missingFields.push('order.items[' + itemIndex + '].addons');
+    return [];
+  }
+  return rawModifiers.map((mod: any, addonIndex: number) => {
+    const path = 'order.items[' + itemIndex + '].addons[' + addonIndex + ']';
+
+    const addonId = mod?.id ?? mod?.addonId;
+    const hasId =
+      (typeof addonId === 'string' && addonId.trim() !== '') ||
+      typeof addonId === 'number';
+    if (!hasId) missingFields.push(path + '.id');
+
+    const addonName = mod?.name;
+    if (typeof addonName !== 'string' || addonName.trim() === '') {
+      missingFields.push(path + '.name');
+    }
+
+    const rawPrice = mod?.price ?? mod?.unitPrice;
+    const addonPrice = Number(rawPrice);
+    const priceMissing =
+      rawPrice === undefined ||
+      rawPrice === null ||
+      (typeof rawPrice === 'string' && rawPrice.trim() === '') ||
+      !Number.isFinite(addonPrice) ||
+      addonPrice < 0;
+    if (priceMissing) missingFields.push(path + '.price');
+
+    return {
+      id: hasId ? String(addonId).trim() : '',
+      name: typeof addonName === 'string' ? addonName : '',
+      group_name: String(mod?.groupName || mod?.group_name || 'Addons'),
+      price: priceMissing ? '' : String(rawPrice),
+    };
+  });
+}
+
 export function mapOrderToPetpoojaSaveOrder(
   order: any,
   store?: any,
@@ -88,6 +138,7 @@ export function mapOrderToPetpoojaSaveOrder(
   }
 
   const missingFields: string[] = [];
+  const addonsByItemIndex = new Map<number, PetpoojaAddonItem[]>();
 
   // 1. Order ID
   const orderId = order.id || order.orderId || order.orderID;
@@ -162,6 +213,15 @@ export function mapOrderToPetpoojaSaveOrder(
       ) {
         missingFields.push(`order.items[${index}].quantity`);
       }
+
+      addonsByItemIndex.set(
+        index,
+        collectAddons(
+          item?.selectedModifiers ?? item?.modifiers,
+          index,
+          missingFields,
+        ),
+      );
     });
   }
 
@@ -230,18 +290,13 @@ export function mapOrderToPetpoojaSaveOrder(
         collect_cash: isCod ? "1" : "0",
         details: order.specialInstructions || "",
       },
-      OrderItem: items.map((item: any) => ({
+      OrderItem: items.map((item: any, itemIndex: number) => ({
         id: String(item.productId || item.id),
         name: String(item.productName || item.name),
         price: String(item.price ?? item.unitPrice),
         qty: String(item.quantity ?? item.qty),
         tax_inclusive: "1",
-        addonitem: (item.selectedModifiers || item.modifiers || []).map((mod: any, mIdx: number) => ({
-          id: String(mod.id || `mod_${mIdx + 1}`),
-          name: String(mod.name || "Addon"),
-          group_name: String(mod.groupName || mod.group_name || "Addons"),
-          price: String(mod.price ?? 0),
-        })),
+        addonitem: addonsByItemIndex.get(itemIndex) ?? [],
       })),
       Tax: [
         {
