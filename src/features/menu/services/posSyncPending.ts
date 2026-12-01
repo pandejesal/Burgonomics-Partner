@@ -1,23 +1,22 @@
 /**
- * POS stock-push divergence ledger (device-local).
+ * POS stock-push divergence ledger — DEVICE-LOCAL OFFLINE FALLBACK ONLY.
  *
- * The 86 flow is Firestore-first: the customer app stops selling the item the
- * moment the product write lands, and the Petpooja push is best-effort after
- * it. That ordering is right — the app truth must not wait on a vendor — but it
- * left a silent divergence: a failed push (vendor 5xx, expired token, outlet
- * offline) produced one toast, and the physical POS kept selling an item the
- * kitchen had 86'd. Nothing recorded that the two systems disagreed.
+ * The canonical record is the server-side `pos_sync_divergences` collection
+ * (see `./posSyncDivergence`): a failed Petpooja push is reported to
+ * POST /pos-sync/divergences/report so EVERY device at the outlet — the other
+ * tills, the KDS tablet, the owner's phone — shows the same retry row. A record
+ * that lived only here was invisible to all of them.
  *
- * This module is that record. A failed push is written here (per outlet), the
- * menu screen renders it as a sticky "POS out of sync" row with a Retry that
- * re-calls `toggle86Item`, and a successful retry — or any later successful
- * push of the same product — clears the row.
+ * This module is what remains of the old device ledger, and it is kept for one
+ * reason: a till that cannot reach the Functions API must still be able to show
+ * that the POS is stale instead of losing the fact silently. Rows are written
+ * here ONLY when the report call fails, they are surfaced with the same retry
+ * affordance, and they disappear as soon as the server accepts the same
+ * divergence. Nothing reads this as the source of truth.
  *
- * Why localStorage and not Firestore: the POS push is a client call, nothing
- * server-side observes its failure, and the repo's existing KDS bump outbox
- * (see `useKDSRealtimeStream`) already uses this device-local pattern. It needs
- * no new collection, rules arm or composite index. The trade-off is explicit:
- * the record is per device, so the banner says "this device".
+ * The 86 flow itself is Firestore-first: the customer app stops selling the item
+ * the moment the product write lands, and the Petpooja push is best-effort after
+ * it. That ordering is right — the app truth must not wait on a vendor.
  */
 
 /** One product whose POS stock state disagrees with the app. */

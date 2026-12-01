@@ -147,9 +147,14 @@ vi.mock('@/features/menu/hooks/useBranchMenu', async () => {
         markItem86: { mutateAsync: vi.fn(), isPending: false },
         toggleCategoryAvailability: { mutateAsync: vi.fn(), isPending: false },
         createComboMeal: { mutateAsync: vi.fn(), isPending: false },
-        // POS stock divergence ledger (see features/menu/services/posSyncPending):
-        // empty here — this suite pins the manual-sync ownership fence, not 86ing.
-        posSyncPending: [],
+        // POS stock divergence ledger (server-backed, see
+        // features/menu/services/posSyncDivergence): empty here — this suite pins
+        // the manual-sync ownership fence, not 86ing.
+        posSyncDivergences: [],
+        // Provenance set the panel reads to decide whether it may claim
+        // outlet-wide coverage; empty here (no divergences in this suite).
+        posSyncDeviceOnlyItemIds: new Set<string>(),
+        posSyncListenerError: null,
         retryPosSync: { mutateAsync: vi.fn(), isPending: false, variables: undefined },
       };
     },

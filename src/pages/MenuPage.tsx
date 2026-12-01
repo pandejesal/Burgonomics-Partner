@@ -9,12 +9,7 @@ import {
   Search,
   RefreshCw,
   CheckCircle2,
-  Clock,
-  Plus,
-  Filter,
   Layers,
-  Sparkles,
-  ShieldCheck,
   AlertTriangle,
   CircleAlert,
 } from 'lucide-react';
@@ -37,9 +32,10 @@ export function MenuPage() {
     toggleAvailability,
     syncPetpooja,
     markItem86,
-    toggleCategoryAvailability,
     createComboMeal,
-    posSyncPending,
+    posSyncDivergences,
+    posSyncDeviceOnlyItemIds,
+    posSyncListenerError,
     retryPosSync,
   } = useBranchMenu();
 
@@ -76,6 +72,13 @@ export function MenuPage() {
   // the kitchen staff who run this page only produced a 403 that looked like a
   // POS fault; the control is gated instead and the server rule is unchanged.
   const canSyncPos = canSyncPetpoojaMenu(user?.role);
+
+  // True only when EVERY listed row reached the server AND the listener that
+  // proves it is healthy. A device-only row (the report never got out — offline,
+  // or the endpoint is not deployed yet) is invisible to the other tills, so the
+  // panel must not claim outlet-wide coverage while one is displayed.
+  const posSyncOutletWide =
+    posSyncDeviceOnlyItemIds.size === 0 && !posSyncListenerError;
 
   const showToast = (message: string, severity: MenuFeedback['severity'] = 'success') => {
     setFeedback({ message, severity });
@@ -276,11 +279,11 @@ export function MenuPage() {
       </div>
 
       {/* Sticky POS divergence panel: the app truth landed, the physical POS
-          did not. This is a persisted record (per device), not a toast — the
-          row survives a reload and its Retry re-calls the vendor push. It is a
-          named region, not a live region: the rows are steady state, and the
-          page's own success/error toasts keep role=status/alert. */}
-      {posSyncPending.length > 0 && (
+          did not. The record is SERVER-side, so every device at this outlet
+          shows the same rows; the device ledger only covers an outlet that
+          cannot reach the server. It is a named region, not a live region: the
+          rows are steady state, and the page's own toasts keep role=status/alert. */}
+      {posSyncDivergences.length > 0 && (
         <section
           aria-label="Petpooja POS sync pending"
           className="sticky top-2 z-30 rounded-2xl border border-warning/50 bg-[#2A1D05] p-4 shadow-lg"
@@ -290,33 +293,61 @@ export function MenuPage() {
             <div className="flex-1 space-y-2">
               <div>
                 <p className="text-xs font-black text-warning">
-                  Petpooja POS out of sync for {posSyncPending.length}{' '}
-                  {posSyncPending.length === 1 ? 'item' : 'items'}
+                  Petpooja POS out of sync for {posSyncDivergences.length}{' '}
+                  {posSyncDivergences.length === 1 ? 'item' : 'items'}
                 </p>
                 <p className="text-[11px] text-zinc-300 mt-0.5">
-                  The customer app has the new stock state; the kitchen POS may still sell it.
-                  Recorded on this device — retry each item once the POS is reachable.
+                  The customer app has the new stock state; the kitchen POS may still sell it.{' '}
+                  {/*
+                    Scope must match what is actually listed: a device-only row (the
+                    report never reached the server, or the endpoint is not deployed
+                    yet) is NOT visible to the other tills, and the panel must not say
+                    it is. A failed listener is the same claim from the other side.
+                  */}
+                  {posSyncOutletWide
+                    ? 'Shared with every device at this outlet — retry each item once the POS is reachable.'
+                    : 'Some rows are recorded on this device only — other tills will not see them until the server is reachable.'}
                 </p>
+                {posSyncListenerError && (
+                  <p className="text-[10px] text-zinc-400 mt-0.5">
+                    Outlet-wide sync is unavailable right now — only rows recorded on this
+                    device are listed.
+                  </p>
+                )}
               </div>
               <ul className="space-y-1.5">
-                {posSyncPending.map((entry) => {
-                  const item = (items || []).find((i) => i.id === entry.productId);
+                {posSyncDivergences.map((entry) => {
+                  // The row carries the POS item id (retry target) and, when the
+                  // writer knew it, the product doc id. Match either so a row
+                  // recorded by another device still renders its item name.
+                  const item = (items || []).find(
+                    (i) => i.id === entry.productId || i.petpoojaItemId === entry.itemId,
+                  );
                   const isRetrying =
-                    retryPosSync.isPending && retryPosSync.variables?.productId === entry.productId;
+                    retryPosSync.isPending && retryPosSync.variables?.itemId === entry.itemId;
+                  // Per-row provenance: this specific row never reached the
+                  // server, so it is not on the other tills even when the rest of
+                  // the list is.
+                  const isDeviceOnly = posSyncDeviceOnlyItemIds.has(entry.itemId);
                   return (
                     <li
-                      key={entry.productId}
+                      key={entry.itemId}
                       className="flex items-center justify-between gap-3 rounded-xl bg-black/30 px-3 py-2"
                     >
                       <div className="min-w-0">
                         <p className="text-[11px] font-bold text-white truncate">
-                          {item?.name || entry.productId} —{' '}
-                          {entry.inStock ? 'should be IN STOCK' : 'should be 86ed'} on POS
+                          {item?.name || entry.productId || entry.itemId} —{' '}
+                          {entry.wantInStock ? 'should be IN STOCK' : 'should be 86ed'} on POS
+                          {isDeviceOnly && (
+                            <span className="ml-1.5 rounded bg-warning/20 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-warning">
+                              this device only
+                            </span>
+                          )}
                         </p>
                         <p className="text-[10px] text-zinc-400 font-mono truncate">
                           {entry.attempts > 0
                             ? `${entry.attempts} retries failed${entry.lastError ? ` · ${entry.lastError}` : ''}`
-                            : `POS item ${entry.petpoojaItemId}`}
+                            : `POS item ${entry.itemId}`}
                         </p>
                       </div>
                       <button

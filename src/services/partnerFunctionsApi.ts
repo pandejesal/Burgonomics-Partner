@@ -1000,6 +1000,54 @@ export const partnerFunctionsApi = {
   },
 
   /**
+   * Records a POS-stock divergence in the SERVER ledger so every device at the
+   * outlet sees it, not just the one whose push failed.
+   *
+   * POST /pos-sync/divergences/report, body
+   * { branchId, itemId, productId?, wantInStock, lastError?, attemptedAtMs? }
+   * (reportPosSyncDivergenceSchema). `itemId` is the PETPOOJA item id — the
+   * retry target — and `productId` only names the row in the menu.
+   *
+   * Idempotent server-side: a report that changes nothing answers
+   * `reused: true` and writes nothing; `attempts` counts a failed retry only
+   * when its `attemptedAtMs` is newer than the attempt already recorded, so a
+   * replayed report (apiRequest retries, two devices seeing one failure) is
+   * counted once. The write is a tiny idempotent upsert, so the default retry
+   * is safe.
+   */
+  async reportPosStockDivergence(params: {
+    branchId: string;
+    itemId: string;
+    productId?: string;
+    wantInStock: boolean;
+    lastError?: string;
+    attemptedAtMs?: number;
+  }): Promise<{
+    branchId: string;
+    itemId: string;
+    wantInStock: boolean;
+    attempts: number;
+    created: boolean;
+    reused: boolean;
+  }> {
+    return await apiRequest('/pos-sync/divergences/report', params);
+  },
+
+  /**
+   * Clears a divergence once the POS accepted the push. Idempotent: clearing an
+   * absent row is a 200 with `cleared: false`, because every device retries
+   * independently and the second one must not be shown an error for a row its
+   * peer already cleared. Not retried client-side — the row is already gone from
+   * this device, and a duplicate delete changes nothing either way.
+   */
+  async resolvePosStockDivergence(params: {
+    branchId: string;
+    itemId: string;
+  }): Promise<{ branchId: string; itemId: string; cleared: boolean }> {
+    return await apiRequest('/pos-sync/divergences/resolve', params, { retries: 0 });
+  },
+
+  /**
    * Staff Grill-Coins compensation. Server-side only: writes the balance AND
    * a ledger row, branch-scoped. Never fake this client-side.
    */

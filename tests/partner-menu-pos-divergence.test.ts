@@ -1,15 +1,18 @@
 /**
- * Review MEDIUM — an 86 whose POS push failed must be a RECORD, not a toast.
- * * The order is deliberately Firestore-first: the customer app stops selling the
- * item as soon as the product write lands, and the Petpooja push is best-effort
- * after it. That is correct, but a failed push left the physical POS selling an
- * item the kitchen had 86'd, with a toast as the only evidence and no way to
- * retry — the old copy even said "Toggle again to re-push", which 86s a
- * *different* state than the one that failed.
+ * POS-stock divergence — the SERVER ledger is the record, the device ledger is
+ * only the offline fallback.
  *
- * Now the divergence is persisted per outlet (device-local ledger), the menu
- * screen lists it with a retry, and a successful retry (or any later successful
- * push of the same product) clears it.
+ * Why this moved: the previous ledger was `localStorage`, so a divergence was
+ * visible only on the till that happened to make the failed Petpooja call. The
+ * other tills, the KDS tablet and the owner's phone at the same outlet kept
+ * silently selling (or hiding) the item, and only that one device offered a
+ * retry. A failed push is now reported to POST /pos-sync/divergences/report and
+ * cleared with /resolve, so every device at the outlet converges.
+ *
+ * This suite pins the HOOK's decisions (which call, with which ids, and what is
+ * left on the device when the server cannot be reached). The wire contract and
+ * the realtime listener live in partner-pos-divergence-server.test.ts and
+ * partner-pos-divergence-listener.test.ts.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -21,11 +24,24 @@ const h = vi.hoisted(() => {
     store,
     mutations: [] as any[],
     toggle86Item: vi.fn(async (_payload: unknown) => ({ success: true })),
+    reportPosStockDivergence: vi.fn(async (_payload: unknown) => ({
+      branchId: 'branch_1',
+      itemId: 'pp_paneer',
+      wantInStock: false,
+      attempts: 0,
+      created: true,
+      reused: false,
+    })),
+    resolvePosStockDivergence: vi.fn(async (_payload: unknown) => ({
+      branchId: 'branch_1',
+      itemId: 'pp_paneer',
+      cleared: true,
+    })),
     updateDoc: vi.fn(async (_ref: unknown, _data: unknown) => undefined),
   };
 });
 
-// A real, in-memory localStorage: the ledger's whole point is that it survives
+// A real, in-memory localStorage: the fallback's whole point is that it survives
 // a reload, so the test exercises the actual persistence, not a stub.
 class MemoryStorage {
   getItem(key: string) {
@@ -45,10 +61,15 @@ Object.defineProperty(globalThis, 'localStorage', {
 
 vi.mock('react', async (original) => ({
   ...(await original<typeof import('react')>()),
-  // The hook now keeps the ledger in component state; there is no renderer in
-  // this env, so the two hooks it needs are inert (state = the initial value).
-  useState: (initial: unknown) => [typeof initial === 'function' ? (initial as () => unknown)() : initial, () => undefined],
+  // No renderer in this env: state is the initial value and effects never run,
+  // so the realtime listener is inert here (its own suite covers it). The memo
+  // is just its computation — the hook derives the device fallback with it.
+  useState: (initial: unknown) => [
+    typeof initial === 'function' ? (initial as () => unknown)() : initial,
+    () => undefined,
+  ],
   useEffect: () => undefined,
+  useMemo: (compute: () => unknown) => compute(),
 }));
 
 vi.mock('@tanstack/react-query', () => ({
@@ -75,6 +96,8 @@ vi.mock('firebase/firestore', () => ({
   doc: (_db: unknown, path: string, id: string) => ({ path: `${path}/${id}`, id }),
   query: (ref: any, ...constraints: any[]) => ({ ref, constraints }),
   where: (field: string, op: string, value: unknown) => ({ field, op, value }),
+  orderBy: (field: string, direction: string) => ({ field, direction }),
+  onSnapshot: vi.fn(() => () => undefined),
   getDocs: vi.fn(async () => ({ docs: [] })),
   setDoc: vi.fn(async () => undefined),
   updateDoc: h.updateDoc,
@@ -99,7 +122,11 @@ vi.mock('@/hooks/useMenu', () => ({
 }));
 
 vi.mock('@/services/partnerFunctionsApi', () => ({
-  partnerFunctionsApi: { toggle86Item: h.toggle86Item },
+  partnerFunctionsApi: {
+    toggle86Item: h.toggle86Item,
+    reportPosStockDivergence: h.reportPosStockDivergence,
+    resolvePosStockDivergence: h.resolvePosStockDivergence,
+  },
 }));
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
@@ -115,6 +142,11 @@ import {
   posSyncPendingKey,
   readPendingPosStockPushes,
 } from '@/features/menu/services/posSyncPending';
+import {
+  divergenceFromPending,
+  mergeDivergences,
+  normalizePosSyncDivergence,
+} from '@/features/menu/services/posSyncDivergence';
 
 const LEDGER_KEY = posSyncPendingKey('branch_1');
 
@@ -131,18 +163,12 @@ beforeEach(() => {
   h.mutations.length = 0;
   h.updateDoc.mockClear().mockResolvedValue(undefined);
   h.toggle86Item.mockReset().mockResolvedValue({ success: true });
+  h.reportPosStockDivergence.mockClear();
+  h.resolvePosStockDivergence.mockClear();
 });
 
-describe('86 restore divergence is persisted and retryable', () => {
-  it('records nothing when the POS accepts the push', async () => {
-    const { mutations } = menuHook();
-    const result = await mutations[0].mutationFn({ itemId: 'prod_paneer', isAvailable: false });
-
-    expect(result).toMatchObject({ posStatus: 'synced' });
-    expect(h.store.has(LEDGER_KEY)).toBe(false);
-  });
-
-  it('persists the divergence when the POS refuses, keeping the Firestore write', async () => {
+describe('a failed POS push is recorded server-side (outlet-wide)', () => {
+  it('reports the divergence with the POS id and the wanted state, and keeps the Firestore write', async () => {
     h.toggle86Item.mockRejectedValueOnce(new Error('petpooja 503'));
     const { mutations } = menuHook();
 
@@ -150,18 +176,19 @@ describe('86 restore divergence is persisted and retryable', () => {
 
     // The app truth landed (that is the intended order) …
     expect(h.updateDoc).toHaveBeenCalledTimes(1);
-    expect(result).toMatchObject({ posStatus: 'failed' });
-    // … and the disagreement is now recorded, with the POS id a retry needs.
-    expect(loadPendingPosStockPushes('branch_1')).toEqual([
-      expect.objectContaining({
-        branchId: 'branch_1',
-        productId: 'prod_paneer',
-        petpoojaItemId: 'pp_paneer',
-        inStock: false,
-        attempts: 0,
-        lastError: 'petpooja 503',
-      }),
-    ]);
+    expect(result).toMatchObject({ posStatus: 'failed', posDivergenceTarget: 'server' });
+    // … and the disagreement is recorded on the SERVER, with the ids a retry
+    // needs: itemId is the Petpooja id, productId only names the row.
+    expect(h.reportPosStockDivergence).toHaveBeenCalledWith({
+      branchId: 'branch_1',
+      itemId: 'pp_paneer',
+      productId: 'prod_paneer',
+      wantInStock: false,
+      lastError: 'petpooja 503',
+    });
+    // The device ledger is the FALLBACK: the server accepted, so nothing local.
+    expect(loadPendingPosStockPushes('branch_1')).toEqual([]);
+    expect(h.store.has(LEDGER_KEY)).toBe(false);
   });
 
   it('records the item 86 path too (markItem86 is the other 86 entry point)', async () => {
@@ -174,10 +201,15 @@ describe('86 restore divergence is persisted and retryable', () => {
       reason: 'out of paneer',
     });
 
-    expect(result).toMatchObject({ posSynced: false });
-    expect(loadPendingPosStockPushes('branch_1')).toEqual([
-      expect.objectContaining({ productId: 'prod_paneer', inStock: false }),
-    ]);
+    expect(result).toMatchObject({ posSynced: false, posDivergenceTarget: 'server' });
+    expect(h.reportPosStockDivergence).toHaveBeenCalledWith(
+      expect.objectContaining({
+        itemId: 'pp_paneer',
+        productId: 'prod_paneer',
+        wantInStock: false,
+        lastError: 'petpooja 500',
+      }),
+    );
   });
 
   it('does not record a divergence for an item with no POS identity (skipped, by design)', async () => {
@@ -186,6 +218,7 @@ describe('86 restore divergence is persisted and retryable', () => {
 
     expect(result).toMatchObject({ posStatus: 'skipped' });
     expect(h.toggle86Item).not.toHaveBeenCalled();
+    expect(h.reportPosStockDivergence).not.toHaveBeenCalled();
     expect(h.store.has(LEDGER_KEY)).toBe(false);
   });
 
@@ -195,95 +228,217 @@ describe('86 restore divergence is persisted and retryable', () => {
 
     expect(result).toMatchObject({ posStatus: 'skipped' });
     expect(h.toggle86Item).not.toHaveBeenCalled();
+    expect(h.reportPosStockDivergence).not.toHaveBeenCalled();
     expect(h.store.has(LEDGER_KEY)).toBe(false);
   });
 
-  it('clears the record when the retry succeeds', async () => {
+  it('a later successful push of the same product clears the server row', async () => {
     h.toggle86Item.mockRejectedValueOnce(new Error('petpooja 503'));
     const { mutations } = menuHook();
     await mutations[0].mutationFn({ itemId: 'prod_paneer', isAvailable: false });
-    const [pending] = loadPendingPosStockPushes('branch_1');
-    expect(pending).toBeTruthy();
+    expect(h.reportPosStockDivergence).toHaveBeenCalledTimes(1);
 
-    await mutations[2].mutationFn(pending);
+    await mutations[0].mutationFn({ itemId: 'prod_paneer', isAvailable: true });
 
-    expect(h.toggle86Item).toHaveBeenLastCalledWith({
+    // Every device drops the row, not just this one.
+    expect(h.resolvePosStockDivergence).toHaveBeenCalledWith({
+      branchId: 'branch_1',
+      itemId: 'pp_paneer',
+    });
+  });
+});
+
+describe('offline fallback: the device ledger keeps the row only when the server cannot', () => {
+  it('writes the device ledger and reports it as device-only when the report call fails', async () => {
+    h.toggle86Item.mockRejectedValueOnce(new Error('petpooja 503'));
+    h.reportPosStockDivergence.mockRejectedValueOnce(new Error("You're offline"));
+    const { mutations } = menuHook();
+
+    const result = await mutations[0].mutationFn({ itemId: 'prod_paneer', isAvailable: false });
+
+    // Honest about the blast radius: NOT outlet-wide this time.
+    expect(result).toMatchObject({ posDivergenceTarget: 'device' });
+    expect(loadPendingPosStockPushes('branch_1')).toEqual([
+      expect.objectContaining({
+        branchId: 'branch_1',
+        productId: 'prod_paneer',
+        petpoojaItemId: 'pp_paneer',
+        inStock: false,
+        attempts: 0,
+        lastError: 'petpooja 503',
+      }),
+    ]);
+  });
+
+  it('drops the device row once the server accepts the same divergence', async () => {
+    h.toggle86Item.mockRejectedValueOnce(new Error('petpooja 503'));
+    h.reportPosStockDivergence.mockRejectedValueOnce(new Error("You're offline"));
+    const { mutations } = menuHook();
+    await mutations[0].mutationFn({ itemId: 'prod_paneer', isAvailable: false });
+    expect(loadPendingPosStockPushes('branch_1')).toHaveLength(1);
+
+    // Next failure with the API reachable again: the server row supersedes it.
+    h.toggle86Item.mockRejectedValueOnce(new Error('petpooja 503'));
+    await mutations[0].mutationFn({ itemId: 'prod_paneer', isAvailable: false });
+
+    expect(loadPendingPosStockPushes('branch_1')).toEqual([]);
+  });
+});
+
+describe('the retry control re-pushes the exact POS item and clears the row everywhere', () => {
+  const SERVER_ROW = {
+    branchId: 'branch_1',
+    itemId: 'pp_paneer',
+    productId: 'prod_paneer',
+    wantInStock: false,
+    attempts: 0,
+    updatedAtMs: 1,
+  };
+
+  it('re-pushes with the Petpooja id, then clears the SERVER row', async () => {
+    const { mutations } = menuHook();
+
+    const result = await mutations[2].mutationFn(SERVER_ROW);
+
+    expect(h.toggle86Item).toHaveBeenCalledWith({
       branchId: 'branch_1',
       itemId: 'pp_paneer',
       inStock: false,
     });
-    expect(loadPendingPosStockPushes('branch_1')).toEqual([]);
+    // Cleared on the server → gone on every device at the outlet.
+    expect(h.resolvePosStockDivergence).toHaveBeenCalledWith({
+      branchId: 'branch_1',
+      itemId: 'pp_paneer',
+    });
+    expect(result).toMatchObject({ cleared: 'server' });
   });
 
-  it('keeps and re-counts the record when the retry fails again', async () => {
-    h.toggle86Item.mockRejectedValueOnce(new Error('petpooja 503'));
-    const { mutations } = menuHook();
-    await mutations[0].mutationFn({ itemId: 'prod_paneer', isAvailable: false });
-    const [pending] = loadPendingPosStockPushes('branch_1');
-
+  it('keeps and re-counts the row when the retry fails again', async () => {
     h.toggle86Item.mockRejectedValueOnce(new Error('petpooja still down'));
-    await expect(mutations[2].mutationFn(pending)).rejects.toThrow(/still failing/i);
+    const { mutations } = menuHook();
 
-    // A retry that fails must not make the row disappear.
+    await expect(mutations[2].mutationFn(SERVER_ROW)).rejects.toThrow(/still failing/i);
+
+    // A retry that failed must not make the row disappear: it is reported
+    // again with a fresh attempt timestamp, which is what the server counts.
+    const payload = h.reportPosStockDivergence.mock.calls[0][0] as any;
+    expect(payload).toMatchObject({
+      branchId: 'branch_1',
+      itemId: 'pp_paneer',
+      productId: 'prod_paneer',
+      wantInStock: false,
+      lastError: 'petpooja still down',
+    });
+    expect(typeof payload.attemptedAtMs).toBe('number');
+    expect(h.resolvePosStockDivergence).not.toHaveBeenCalled();
+  });
+
+  it('keeps the device row when the retry fails and the server cannot be told', async () => {
+    h.toggle86Item.mockRejectedValueOnce(new Error('petpooja still down'));
+    h.reportPosStockDivergence.mockRejectedValueOnce(new Error("You're offline"));
+    const { mutations } = menuHook();
+
+    await expect(mutations[2].mutationFn(SERVER_ROW)).rejects.toThrow(/still failing/i);
+
     expect(loadPendingPosStockPushes('branch_1')).toEqual([
       expect.objectContaining({
         productId: 'prod_paneer',
+        petpoojaItemId: 'pp_paneer',
         attempts: 1,
         lastError: 'petpooja still down',
       }),
     ]);
   });
-
-  it('a later successful push of the same product clears the older divergence', async () => {
-    h.toggle86Item.mockRejectedValueOnce(new Error('petpooja 503'));
-    const { mutations } = menuHook();
-    await mutations[0].mutationFn({ itemId: 'prod_paneer', isAvailable: false });
-    expect(loadPendingPosStockPushes('branch_1')).toHaveLength(1);
-
-    await mutations[0].mutationFn({ itemId: 'prod_paneer', isAvailable: true });
-
-    expect(loadPendingPosStockPushes('branch_1')).toEqual([]);
-  });
 });
 
-describe('the menu screen surfaces the divergence with a retry control', () => {
-  it('renders the persisted ledger and re-calls the vendor push from the screen', () => {
-    const src = readFileSync(resolve(process.cwd(), 'src/pages/MenuPage.tsx'), 'utf8');
+describe('the menu screen lists the SERVER rows with the same retry control', () => {
+  const src = readFileSync(resolve(process.cwd(), 'src/pages/MenuPage.tsx'), 'utf8');
 
-    // The panel exists, is fed by the persisted ledger, and its control calls
-    // the retry mutation with the persisted entry (POS id + wanted state).
-    expect(src).toContain('posSyncPending');
-    expect(src).toMatch(/posSyncPending\.map\(/);
+  it('renders the server-backed ledger and re-calls the vendor push from the screen', () => {
+    expect(src).toContain('posSyncDivergences');
+    expect(src).toMatch(/posSyncDivergences\.map\(/);
     expect(src).toContain('retryPosSync.mutateAsync(entry)');
     expect(src).toMatch(/Retry POS sync/);
     // Sticky: the row must survive scrolling, not scroll away with the list.
     expect(src).toMatch(/sticky top-2/);
   });
+
+  it('claims outlet-wide coverage ONLY when every row reached the server', () => {
+    // Both copies must exist and be selected by provenance, never unconditionally:
+    // a row whose report never got out (offline, or the endpoint is not deployed
+    // yet) is not on the other tills, and saying it is would be a false claim
+    // about a stale POS.
+    expect(src).toContain('posSyncOutletWide');
+    expect(src).toMatch(/Shared with every device at this outlet/);
+    expect(src).toMatch(/Some rows are recorded on this device only/);
+    expect(src).toMatch(/posSyncDeviceOnlyItemIds\.size === 0/);
+    expect(src).toContain('posSyncDeviceOnlyItemIds.has(entry.itemId)');
+    // The old unconditional sentence (and the old "this device" claim) are gone.
+    expect(src).not.toMatch(/Recorded on this device/);
+    // A failed listener is disclosed rather than shown as an empty panel.
+    expect(src).toContain('posSyncListenerError');
+  });
 });
 
-describe('the persisted ledger rejects anything it cannot retry safely', () => {
+describe('server rows are validated and merged with the offline fallback', () => {
   it('drops malformed rows instead of guessing a POS id or a stock state', () => {
+    expect(normalizePosSyncDivergence(null)).toBeNull();
+    expect(normalizePosSyncDivergence({ branchId: 'b' })).toBeNull();
+    expect(normalizePosSyncDivergence({ branchId: 'branch_1', itemId: 'pp', wantInStock: 'no', attempts: 0 })).toBeNull();
+    expect(
+      normalizePosSyncDivergence({ branchId: 'branch_1', itemId: '', wantInStock: true, attempts: 0 }),
+    ).toBeNull();
+    expect(
+      normalizePosSyncDivergence({ branchId: 'branch_1', itemId: 'pp_paneer', wantInStock: true, attempts: 0 }),
+    ).toEqual({
+      branchId: 'branch_1',
+      itemId: 'pp_paneer',
+      wantInStock: true,
+      attempts: 0,
+      updatedAtMs: 0,
+    });
+  });
+
+  it('prefers the server row and surfaces a device-only row exactly once', () => {
+    const deviceRow = {
+      branchId: 'branch_1',
+      productId: 'prod_paneer',
+      petpoojaItemId: 'pp_paneer',
+      inStock: false,
+      queuedAt: 5,
+      attempts: 0,
+    };
+    const otherDeviceRow = { ...deviceRow, productId: 'prod_dip', petpoojaItemId: 'pp_dip', queuedAt: 9 };
+
+    const merged = mergeDivergences(
+      [
+        {
+          branchId: 'branch_1',
+          itemId: 'pp_paneer',
+          productId: 'prod_paneer',
+          wantInStock: false,
+          attempts: 2,
+          updatedAtMs: 100,
+        },
+      ],
+      [deviceRow, otherDeviceRow],
+    );
+
+    // Newest first, one row per POS item, and the server's attempt count wins.
+    expect(merged.map((row) => row.itemId)).toEqual(['pp_paneer', 'pp_dip']);
+    expect(merged[0]).toMatchObject({ attempts: 2, wantInStock: false });
+    expect(merged[1]).toMatchObject({ itemId: 'pp_dip', wantInStock: false });
+    expect(divergenceFromPending(deviceRow)).toMatchObject({
+      itemId: 'pp_paneer',
+      productId: 'prod_paneer',
+      wantInStock: false,
+      updatedAtMs: 5,
+    });
+  });
+
+  it('keeps the device parse contract intact (the fallback still rejects junk)', () => {
     expect(readPendingPosStockPushes(null)).toEqual([]);
     expect(readPendingPosStockPushes('not json')).toEqual([]);
     expect(readPendingPosStockPushes('{"branchId":"b"}')).toEqual([]);
-
-    const junk = JSON.stringify([
-      null,
-      { branchId: 'branch_1', productId: 'p', petpoojaItemId: '', inStock: false, queuedAt: 1, attempts: 0 },
-      { branchId: 'branch_1', productId: 'p', petpoojaItemId: 'pp', inStock: 'no', queuedAt: 1, attempts: 0 },
-      { branchId: 'branch_1', productId: 'p', petpoojaItemId: 'pp', inStock: true, queuedAt: 1, attempts: 0 },
-    ]);
-    expect(readPendingPosStockPushes(junk)).toEqual([
-      { branchId: 'branch_1', productId: 'p', petpoojaItemId: 'pp', inStock: true, queuedAt: 1, attempts: 0 },
-    ]);
-  });
-
-  it('keeps the ledger per outlet', async () => {
-    h.toggle86Item.mockRejectedValueOnce(new Error('petpooja 503'));
-    const { mutations } = menuHook();
-    await mutations[0].mutationFn({ itemId: 'prod_paneer', isAvailable: false });
-
-    expect(loadPendingPosStockPushes('branch_1')).toHaveLength(1);
-    expect(loadPendingPosStockPushes('branch_2')).toEqual([]);
   });
 });

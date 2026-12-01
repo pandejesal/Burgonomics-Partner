@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useMenu } from '@/hooks/useMenu';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { db } from '@/config/firebase';
@@ -18,13 +18,13 @@ import { useAuth } from '@/hooks/useAuth';
 import { partnerFunctionsApi } from '@/services/partnerFunctionsApi';
 import { toast } from 'sonner';
 import { canReadBranchSecrets, readBranchSecrets } from '@/utils/branchSecrets';
+import { usePosSyncDivergences } from './usePosSyncDivergences';
 import {
-  clearPosStockDivergence,
-  loadPendingPosStockPushes,
-  notePosStockRetryFailure,
-  recordPosStockDivergence,
-  type PendingPosStockPush,
-} from '../services/posSyncPending';
+  clearPosStockDivergenceEverywhere,
+  reportPosStockDivergence,
+  type DivergenceSaveTarget,
+  type PosSyncDivergence,
+} from '../services/posSyncDivergence';
 import type { EightSixDuration } from '../components/Instant86ingModal';
 import type { MenuItem } from '@/types';
 
@@ -99,43 +99,58 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       ? selectedBranchId || user?.branchIds?.[0] || null
       : branchIdOverride;
 
-  // Divergences where the app truth landed but the POS push did not. Persisted
-  // per device (see features/menu/services/posSyncPending) so a reload does not
-  // forget that the two systems disagree, and the menu screen can offer a
-  // retry that re-calls `toggle86Item`.
-  const [posSyncPending, setPosSyncPending] = useState<PendingPosStockPush[]>(() =>
-    branchId ? loadPendingPosStockPushes(branchId) : [],
-  );
-  useEffect(() => {
-    setPosSyncPending(branchId ? loadPendingPosStockPushes(branchId) : []);
-  }, [branchId]);
+  // Divergences where the app truth landed but the POS push did not. The record
+  // is SERVER-SIDE (pos_sync_divergences) so every device at the outlet sees the
+  // same rows and offers the same retry; the device ledger survives only as the
+  // offline fallback (see features/menu/services/posSyncDivergence).
+  //
+  // `ledgerVersion` re-reads that fallback after a local write: it lives in
+  // localStorage, which React cannot observe.
+  const [ledgerVersion, setLedgerVersion] = useState(0);
+  const {
+    divergences: posSyncDivergences,
+    deviceOnlyItemIds: posSyncDeviceOnlyItemIds,
+    listenerError: posSyncListenerError,
+  } = usePosSyncDivergences(branchId, ledgerVersion);
 
   /**
-   * Apply one push outcome to the ledger and mirror it into state. A failure
-   * records (or refreshes) the divergence; a success clears any older one —
-   * a later successful toggle resolves the divergence it superseded.
+   * Apply one push outcome to the ledger. A failure records (or refreshes) the
+   * divergence server-side, so it reaches every till; a success clears any older
+   * one — a later successful toggle resolves the divergence it superseded.
+   *
+   * Returns where the row landed, because a device-only row is NOT outlet-wide
+   * and the caller must not tell staff it is.
    */
-  const trackPosPush = (
+  const trackPosPush = async (
     outletId: string,
     productId: string,
     inStock: boolean,
     outcome: StockPushOutcome,
-  ) => {
+  ): Promise<DivergenceSaveTarget | null> => {
     if (outcome.status === 'failed' && outcome.petpoojaItemId) {
-      setPosSyncPending(
-        recordPosStockDivergence({
-          branchId: outletId,
-          productId,
-          petpoojaItemId: outcome.petpoojaItemId,
-          inStock,
-          ...(outcome.error ? { lastError: outcome.error } : {}),
-        }),
-      );
-      return;
+      const target = await reportPosStockDivergence({
+        branchId: outletId,
+        itemId: outcome.petpoojaItemId,
+        productId,
+        wantInStock: inStock,
+        ...(outcome.error ? { lastError: outcome.error } : {}),
+      });
+      if (target === 'device') setLedgerVersion((v) => v + 1);
+      return target;
     }
-    if (outcome.status === 'synced') {
-      setPosSyncPending(clearPosStockDivergence(outletId, productId));
+    if (outcome.status === 'synced' && outcome.petpoojaItemId) {
+      // Always ask for the clear, not only when this device lists the row: the
+      // divergence may have been recorded by ANOTHER till at this outlet, and
+      // this device's listener may not have delivered it yet. The clear is
+      // idempotent server-side (an absent row answers cleared:false).
+      await clearPosStockDivergenceEverywhere({
+        branchId: outletId,
+        itemId: outcome.petpoojaItemId,
+        productId,
+      });
+      setLedgerVersion((v) => v + 1);
     }
+    return null;
   };
 
   const toggleAvailability = useMutation({
@@ -174,10 +189,15 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       await updateDoc(itemRef, payload);
       // Server confirmation first, then POS propagation (best-effort): the
       // returned status drives the honest POS-sync toast in onSuccess, and a
-      // failure is persisted as a divergence the menu screen can retry.
+      // failure is recorded server-side so EVERY device at the outlet can retry.
       const outcome = await pushStock(branchId, baseMenu.items, itemId, activeState);
-      trackPosPush(branchId, itemId, activeState, outcome);
-      return { itemId, available: activeState, posStatus: outcome.status };
+      const divergenceTarget = await trackPosPush(branchId, itemId, activeState, outcome);
+      return {
+        itemId,
+        available: activeState,
+        posStatus: outcome.status,
+        posDivergenceTarget: divergenceTarget,
+      };
     },
     // Optimistic 1-tap: the KDS drawer flips instantly, and the snapshot
     // (or the onError rollback below) is the server confirmation — the UI
@@ -217,7 +237,9 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       if (result?.posStatus === 'failed') {
         toast.warning('Item updated in app — Petpooja POS sync failed.', {
           description:
-            'The POS may still show the old stock state. The menu screen keeps a POS-sync row with a retry.',
+            result.posDivergenceTarget === 'server'
+              ? 'Every device at this outlet now shows a POS-sync row with a retry.'
+              : 'Recorded on this device only — other tills will not see it until the server is reachable. The menu screen keeps the retry row.',
         });
       }
     },
@@ -264,11 +286,14 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       await updateDoc(itemRef, payload);
       // Loop 6: report POS propagation honestly — the page toast must not
       // claim "& POS" when the best-effort push failed or skipped. A failure
-      // is also persisted, so the menu screen can offer a real retry instead
-      // of leaving staff to toggle the item again by hand.
+      // is also recorded server-side, so every device at the outlet can offer
+      // a real retry instead of leaving staff to toggle the item again by hand.
       const outcome = await pushStock(branchId, baseMenu.items, itemId, false);
-      trackPosPush(branchId, itemId, false, outcome);
-      return { posSynced: outcome.status === 'synced' };
+      const divergenceTarget = await trackPosPush(branchId, itemId, false, outcome);
+      return {
+        posSynced: outcome.status === 'synced',
+        posDivergenceTarget: divergenceTarget,
+      };
     },
     // F16: this mutation had no error path at all — a denied write failed
     // silently while the drawer stayed open. There is no optimistic flip
@@ -290,34 +315,60 @@ export function useBranchMenu(branchIdOverride?: string | null) {
   });
 
   /**
-   * Retry a persisted POS divergence: re-calls the vendor push with the exact
-   * POS item id and wanted state the failed attempt carried. Success clears the
-   * ledger row; a second failure keeps it (attempts + 1, newest reason) so the
-   * row never disappears just because someone pressed retry.
+   * Retry a listed POS divergence: re-calls the vendor push with the exact POS
+   * item id and wanted state the failed attempt carried, then clears the SERVER
+   * row so it disappears on every device at the outlet. A second failure keeps
+   * it (attempts + 1, newest reason) so the row never disappears just because
+   * someone pressed retry.
    *
    * The app truth is NOT re-written: Firestore already holds the state the
    * first attempt committed, so a retry can only converge the POS toward it.
    */
   const retryPosSync = useMutation({
-    mutationFn: async (entry: PendingPosStockPush) => {
+    mutationFn: async (entry: PosSyncDivergence) => {
       if (!branchId) throw new Error('No branch selected');
       try {
         await partnerFunctionsApi.toggle86Item({
           branchId,
-          itemId: entry.petpoojaItemId,
-          inStock: entry.inStock,
+          itemId: entry.itemId,
+          inStock: entry.wantInStock,
         });
       } catch (err) {
         const message =
           err instanceof Error ? err.message : 'Petpooja POS refused the stock push.';
-        setPosSyncPending(notePosStockRetryFailure(branchId, entry.productId, message));
+        // Counted server-side: a retry that failed is still a divergence, and
+        // `attemptedAtMs` is what stops a replayed report double-counting it.
+        const target = await reportPosStockDivergence({
+          branchId,
+          itemId: entry.itemId,
+          // A row recorded by another device may carry no productId; never
+          // invent one from the POS id (the panel would look up a wrong name).
+          ...(entry.productId ? { productId: entry.productId } : {}),
+          wantInStock: entry.wantInStock,
+          lastError: message,
+          attemptedAtMs: Date.now(),
+        });
+        if (target === 'device') setLedgerVersion((v) => v + 1);
         throw new Error(`POS sync still failing — ${message}`, { cause: err });
       }
-      setPosSyncPending(clearPosStockDivergence(branchId, entry.productId));
-      return entry;
+      const cleared = await clearPosStockDivergenceEverywhere({
+        branchId,
+        itemId: entry.itemId,
+        ...(entry.productId ? { productId: entry.productId } : {}),
+      });
+      setLedgerVersion((v) => v + 1);
+      return { entry, cleared };
     },
-    onSuccess: () => {
+    onSuccess: ({ cleared }) => {
       toast.success('Petpooja POS stock synced.');
+      if (cleared === 'server-error') {
+        // The POS took the toggle but the shared ledger row survived: say so
+        // rather than let other tills keep showing a stale retry row in silence.
+        toast.warning('POS synced — other devices may still list this item briefly.', {
+          description:
+            'The sync ledger could not be cleared from this device. It clears on the next successful sync or refresh.',
+        });
+      }
     },
     onError: (err) => {
       toast.error('POS sync NOT completed — the item stays listed below.', {
@@ -371,13 +422,15 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       // single-item path uses) and the count is returned, never swallowed.
       let posFailed = 0;
       let posSkipped = 0;
+      let deviceOnly = 0;
       for (const d of snap.docs) {
         const outcome = await pushStock(branchId, baseMenu.items, d.id, isAvailable);
-        trackPosPush(branchId, d.id, isAvailable, outcome);
+        const target = await trackPosPush(branchId, d.id, isAvailable, outcome);
         if (outcome.status === 'failed') posFailed += 1;
         if (outcome.status === 'skipped') posSkipped += 1;
+        if (target === 'device') deviceOnly += 1;
       }
-      return { itemCount: snap.docs.length, posFailed, posSkipped };
+      return { itemCount: snap.docs.length, posFailed, posSkipped, deviceOnly };
     },
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['menuItems', branchId] });
@@ -386,7 +439,9 @@ export function useBranchMenu(branchIdOverride?: string | null) {
           `${result.posFailed} of ${result.itemCount} items did not reach Petpooja POS.`,
           {
             description:
-              'The customer app has the new state. Each failed item is listed in the menu screen POS-sync panel with a retry.',
+              result.deviceOnly > 0
+                ? `The customer app has the new state. ${result.deviceOnly} item(s) are recorded on THIS device only — other tills will not see them until the server is reachable. Each failed item keeps a retry row in the menu screen.`
+                : 'The customer app has the new state. Every device at this outlet lists each failed item in the menu screen POS-sync panel with a retry.',
           }
         );
       }
@@ -471,9 +526,13 @@ export function useBranchMenu(branchIdOverride?: string | null) {
     markItem86,
     toggleCategoryAvailability,
     createComboMeal,
-    /** POS divergences this device knows about, newest first. */
-    posSyncPending,
-    /** Re-push one diverged item to Petpooja and clear it on success. */
+    /** POS divergences for this outlet (server rows + offline fallback), newest first. */
+    posSyncDivergences,
+    /** POS item ids the server has not accepted — i.e. visible on this device only. */
+    posSyncDeviceOnlyItemIds,
+    /** Non-null when the outlet-wide listener is unavailable (see state docs). */
+    posSyncListenerError,
+    /** Re-push one diverged item to Petpooja and clear it everywhere on success. */
     retryPosSync,
   };
 }

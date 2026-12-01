@@ -12,18 +12,32 @@ const harness = vi.hoisted(() => ({
   toggle: vi.fn(), sync: vi.fn(), mark86: vi.fn(),
   actualHook: false, queryClient: undefined as QueryClient | undefined,
   updateDoc: vi.fn(), pushStock: vi.fn(), errorToast: vi.fn(), warningToast: vi.fn(),
+  // The divergence ledger is server-backed (POST /pos-sync/divergences/report):
+  // a failed POS push records the row on the server so EVERY device at the
+  // outlet lists it. These resolve so the normal (server) path is exercised.
+  reportDivergence: vi.fn(), resolveDivergence: vi.fn(),
+  // Set to drive the page with a controlled hook result (panel copy cases).
+  menu: null as null | Record<string, unknown>,
 }));
 vi.mock('react', async (original) => ({
   ...await original<typeof import('react')>(),
   useState: (initial: unknown) => {
     const index = harness.cursor++;
-    if (!(index in harness.states)) harness.states[index] = initial;
+    // Lazy initialisers are supported by React (`useState(() => …)`) and the
+    // hook under test uses one for the device fallback ledger; resolve it like
+    // React does instead of storing the function itself.
+    if (!(index in harness.states)) {
+      harness.states[index] =
+        typeof initial === 'function' ? (initial as () => unknown)() : initial;
+    }
     return [harness.states[index], (value: unknown) => { harness.states[index] = value; }];
   },
   // The real `useBranchMenu` is called outside a renderer here (no dispatcher),
   // and its only effect re-reads the POS divergence ledger when the outlet
-  // changes — inert for these feedback assertions.
+  // changes — inert for these feedback assertions. The memo is just its
+  // computation (the hook derives the device fallback with it).
   useEffect: () => undefined,
+  useMemo: (compute: () => unknown) => compute(),
 }));
 const item: MenuItem = {
   id: 'burger', name: 'Burger', description: '', price: 100,
@@ -31,15 +45,18 @@ const item: MenuItem = {
 };
 vi.mock('@/features/menu/hooks/useBranchMenu', async (original) => {
   const actual = await original<typeof import('../src/features/menu/hooks/useBranchMenu')>();
-  return { useBranchMenu: () => harness.actualHook ? actual.useBranchMenu() : ({
+  return { useBranchMenu: () => harness.actualHook ? actual.useBranchMenu() : (harness.menu ?? {
     items: [item], categories: [], isLoading: false,
     toggleAvailability: { mutateAsync: harness.toggle },
     syncPetpooja: { mutateAsync: harness.sync },
     markItem86: { mutateAsync: harness.mark86 },
     createComboMeal: {},
-    // POS divergence ledger: empty in this harness — these cases pin the
-    // page's success/warning feedback, not the sticky retry panel.
-    posSyncPending: [],
+    // POS divergence ledger (server-backed, see
+    // features/menu/services/posSyncDivergence): empty in this harness — these
+    // cases pin the page's success/warning feedback, not the sticky retry panel.
+    posSyncDivergences: [],
+    posSyncDeviceOnlyItemIds: new Set<string>(),
+    posSyncListenerError: null,
     retryPosSync: { mutateAsync: vi.fn(), isPending: false, variables: undefined },
   }) };
 });
@@ -67,7 +84,13 @@ vi.mock('firebase/firestore', () => ({
   doc: vi.fn(() => 'product-ref'), updateDoc: harness.updateDoc,
   Timestamp: { now: () => 'now' },
 }));
-vi.mock('@/services/partnerFunctionsApi', () => ({ partnerFunctionsApi: { toggle86Item: harness.pushStock } }));
+vi.mock('@/services/partnerFunctionsApi', () => ({
+  partnerFunctionsApi: {
+    toggle86Item: harness.pushStock,
+    reportPosStockDivergence: harness.reportDivergence,
+    resolvePosStockDivergence: harness.resolveDivergence,
+  },
+}));
 vi.mock('sonner', () => ({ toast: { error: harness.errorToast, warning: harness.warningToast } }));
 vi.mock('@/stores/authStore', () => ({ useAuthStore: () => ({ user: { role: 'brand_owner' } }) }));
 vi.mock('@/admin/dashboard/hooks/useDashboardData', () => ({ useSyncHealth: () => ({}) }));
@@ -77,6 +100,18 @@ vi.mock('@/features/menu/components/ComboBuilderDrawer', () => ({ ComboBuilderDr
 import { MenuPage } from '../src/pages/MenuPage';
 import { MenuItemToggleRow } from '../src/features/menu/components/MenuItemToggleRow';
 import { Instant86ingModal } from '../src/features/menu/components/Instant86ingModal';
+
+// A real in-memory localStorage: the POS divergence fallback ledger persists
+// there, and the panel's "this device only" copy is driven by those rows.
+class MemoryStorage {
+  private store = new Map<string, string>();
+  getItem(key: string) { return this.store.has(key) ? this.store.get(key)! : null; }
+  setItem(key: string, value: string) { this.store.set(key, value); }
+  removeItem(key: string) { this.store.delete(key); }
+  clear() { this.store.clear(); }
+}
+const storage = new MemoryStorage();
+Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true });
 
 function page() {
   harness.cursor = 0;
@@ -100,10 +135,19 @@ describe('menu feedback', () => {
   beforeEach(() => {
     harness.states = [];
     harness.actualHook = false;
+    harness.menu = null;
+    storage.clear();
     harness.queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false, gcTime: Infinity } } });
     vi.clearAllMocks();
     harness.updateDoc.mockReset();
     harness.pushStock.mockReset();
+    harness.reportDivergence.mockReset().mockResolvedValue({
+      branchId: 'branch', itemId: 'pos-burger', wantInStock: false,
+      attempts: 0, created: true, reused: false,
+    });
+    harness.resolveDivergence.mockReset().mockResolvedValue({
+      branchId: 'branch', itemId: 'pos-burger', cleared: true,
+    });
     vi.useFakeTimers();
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
@@ -206,7 +250,15 @@ describe('menu feedback', () => {
     try {
       const html = await enable();
       expect(harness.warningToast).toHaveBeenCalledExactlyOnceWith('Item updated in app — Petpooja POS sync failed.', {
-        description: 'The POS may still show the old stock state. The menu screen keeps a POS-sync row with a retry.',
+        description: 'Every device at this outlet now shows a POS-sync row with a retry.',
+      });
+      // Recorded server-side, so the row is NOT confined to this device.
+      expect(harness.reportDivergence).toHaveBeenCalledExactlyOnceWith({
+        branchId: 'branch',
+        itemId: 'pos-burger',
+        productId: 'burger',
+        wantInStock: true,
+        lastError: 'POS offline',
       });
       expect(harness.errorToast).not.toHaveBeenCalled();
       expect(html).not.toContain('role="alert"');
@@ -291,5 +343,139 @@ describe('menu feedback', () => {
       'Could not 86 this item — it was NOT marked out of stock.',
       { description: 'permission denied' }
     );
+  });
+});
+
+describe('POS divergence panel provenance', () => {
+  beforeEach(() => {
+    // This block lives outside 'menu feedback', so it repeats the harness reset:
+    // without it `actualHook`/localStorage leak from the previous case and the
+    // page renders a device row the case never created.
+    harness.states = [];
+    harness.actualHook = false;
+    harness.menu = null;
+    storage.clear();
+    harness.queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false, gcTime: Infinity } } });
+    vi.clearAllMocks();
+    harness.updateDoc.mockReset();
+    harness.pushStock.mockReset();
+    harness.reportDivergence.mockReset().mockResolvedValue({
+      branchId: 'branch', itemId: 'pos-burger', wantInStock: false,
+      attempts: 0, created: true, reused: false,
+    });
+    harness.resolveDivergence.mockReset().mockResolvedValue({
+      branchId: 'branch', itemId: 'pos-burger', cleared: true,
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => { harness.queryClient?.clear(); vi.restoreAllMocks(); });
+
+  /** One divergence row as the panel renders it. */
+  const SERVER_ROW = {
+    branchId: 'branch',
+    itemId: 'pos-burger',
+    productId: 'burger',
+    wantInStock: false,
+    attempts: 0,
+    updatedAtMs: 1_000,
+  };
+
+  function menuWithout(overrides: Record<string, unknown> = {}) {
+    return {
+      items: [item],
+      categories: [],
+      isLoading: false,
+      toggleAvailability: { mutateAsync: harness.toggle },
+      syncPetpooja: { mutateAsync: harness.sync },
+      markItem86: { mutateAsync: harness.mark86 },
+      createComboMeal: {},
+      posSyncDivergences: [],
+      posSyncDeviceOnlyItemIds: new Set<string>(),
+      posSyncListenerError: null,
+      retryPosSync: { mutateAsync: vi.fn(), isPending: false, variables: undefined },
+      ...overrides,
+    };
+  }
+
+  it('says DEVICE-ONLY when the report endpoint 404s, even though the listener is healthy', async () => {
+    // The exact pre-deploy case: the POS push fails, the report endpoint does
+    // not exist yet (404), so the row only reaches this till's ledger. The
+    // listener is HEALTHY and returns zero rows, so "listener ok" alone would
+    // have produced the false "shared with every device" claim.
+    harness.actualHook = true;
+    item.petpoojaItemId = 'pos-burger';
+    harness.updateDoc.mockResolvedValueOnce(undefined);
+    harness.pushStock.mockRejectedValueOnce(new Error('POS offline'));
+    harness.reportDivergence.mockRejectedValueOnce(new Error('404 not found'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const html = await enable();
+
+      expect(harness.reportDivergence).toHaveBeenCalledOnce();
+      expect(html).toContain('Some rows are recorded on this device only');
+      expect(html).toContain('this device only');
+      expect(html).not.toContain('Shared with every device at this outlet');
+      // Exactly one row, and it is the one this device recorded.
+      expect((html.match(/Retry POS sync/g) ?? []).length).toBe(1);
+      expect(html).toContain('pos-burger');
+    } finally {
+      delete item.petpoojaItemId;
+      warn.mockRestore();
+    }
+  });
+
+  it('flips the SAME row from device-only to shared when the server row lands', () => {
+    // Phase 1: the row exists on this till only (the 404 case above).
+    harness.menu = menuWithout({
+      posSyncDivergences: [SERVER_ROW],
+      posSyncDeviceOnlyItemIds: new Set(['pos-burger']),
+    });
+    const deviceOnlyHtml = renderToStaticMarkup(page());
+
+    expect(deviceOnlyHtml).toContain('Some rows are recorded on this device only');
+    expect(deviceOnlyHtml).toContain('this device only');
+    expect(deviceOnlyHtml).not.toContain('Shared with every device at this outlet');
+    expect((deviceOnlyHtml.match(/Retry POS sync/g) ?? []).length).toBe(1);
+
+    // Phase 2: the server accepted the same divergence — same item, same row,
+    // provenance now outlet-wide, and still exactly one row (never both).
+    harness.menu = menuWithout({
+      posSyncDivergences: [SERVER_ROW],
+      posSyncDeviceOnlyItemIds: new Set<string>(),
+    });
+    const sharedHtml = renderToStaticMarkup(page());
+
+    expect(sharedHtml).toContain('Shared with every device at this outlet');
+    expect(sharedHtml).not.toContain('Some rows are recorded on this device only');
+    expect(sharedHtml).not.toContain('this device only');
+    expect((sharedHtml.match(/Retry POS sync/g) ?? []).length).toBe(1);
+  });
+
+  it('keeps the row but marks it per-row when only that row is device-only', () => {
+    // A mixed list: one server row plus the same item still device-only.
+    harness.menu = menuWithout({
+      posSyncDivergences: [SERVER_ROW],
+      posSyncDeviceOnlyItemIds: new Set(['pos-burger']),
+    });
+
+    const html = renderToStaticMarkup(page());
+
+    expect(html).toContain('Some rows are recorded on this device only');
+    expect(html).toContain('this device only');
+    expect(html).not.toContain('Shared with every device at this outlet');
+    expect((html.match(/Retry POS sync/g) ?? []).length).toBe(1);
+  });
+
+  it('never claims outlet-wide coverage while the listener is down', () => {
+    harness.menu = menuWithout({
+      posSyncDivergences: [SERVER_ROW],
+      posSyncListenerError: 'Missing or insufficient permissions.',
+    });
+
+    const html = renderToStaticMarkup(page());
+
+    expect(html).toContain('Some rows are recorded on this device only');
+    expect(html).not.toContain('Shared with every device at this outlet');
+    expect(html).toContain('Outlet-wide sync is unavailable right now');
   });
 });
