@@ -678,8 +678,12 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         };
       });
     } catch (err) {
+      // Same honesty rule as getSyncLogs (E10): a denied/offline read must not
+      // render as "no webhooks received". Returning [] here made an outage look
+      // like a quiet integration. Log the reason, then rethrow so the caller's
+      // query error state — not an empty table — is what the operator sees.
       console.warn("HttpPetpoojaGateway: webhook log read failed:", err);
-      return [];
+      throw err instanceof Error ? err : new Error(String(err));
     }
   }
 

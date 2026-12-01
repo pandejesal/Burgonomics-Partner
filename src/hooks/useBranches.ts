@@ -276,6 +276,23 @@ export function useBranches() {
     },
   });
 
+  /**
+   * LAUNCH LIFECYCLE ONLY — a Rule C carve-out, not an exception to it.
+   *
+   * This runs a coming_soon outlet through launch: it flips the lifecycle
+   * `status` to `active` and links the POS id. It must NEVER be used to open or
+   * close a LIVE outlet: the customer gate (`stores|admin_stores .isOpen`), the
+   * `storeStatusOverride` stamp and the `branches/*` mirrors (`active`,
+   * `acceptingOrdersStatus`) belong exclusively to
+   * `applyStaffStoreStatus` / `POST /stores/setOperatingStatus`. A client
+   * `active: true` written here reads as "open" to nobody ordering — exactly
+   * the stale-card reopen this carve-out exists to keep out of the toggle path.
+   *
+   * Caveat: `setActivatingBranch` in BranchesPage has no non-null call site
+   * today, so this mutation is currently unwired (the launch-confirm dialog is
+   * not mounted). The branch-secrets write below is still the correct shape if
+   * it is ever reconnected.
+   */
   const activateStore = useMutation({
     mutationFn: async ({
       branchId,

@@ -92,7 +92,8 @@ vi.mock('@tanstack/react-query', () => ({
   }),
 }));
 
-import { useBranches } from '@/hooks/useBranches';
+import { useBranches, requestedOperatingGate } from '@/hooks/useBranches';
+import { splitOperatingStatusChange } from '@/features/stores/services/storeOperatingStatus';
 
 beforeEach(() => {
   state.role = 'branch_owner';
@@ -208,5 +209,57 @@ describe('useBranches.updateBranchSettings — the gate never rides a branch sav
     expect(written.acceptingOrdersStatus).toBe('busy');
     expect(written.prepTimeMinutes).toBe(35);
     expect('active' in written).toBe(false);
+  });
+});
+
+/**
+ * Presence vs change — the contract `updateBranchSettings` relies on.
+ *
+ * `requestedOperatingGate` answers PRESENCE: it reports the gate a payload
+ * ASKS FOR (`acceptingOrdersStatus: 'open'`), not whether the status actually
+ * differs from the stored one. It cannot diff — it never sees the stored doc.
+ * Callers therefore MUST pre-diff with `splitOperatingStatusChange`, which does
+ * see `current` and returns `gate: null` for a no-op change. Delegating a raw
+ * settings payload straight to `updateBranchSettings` instead would post a
+ * needless `setOperatingStatus` call on every save, stamping an override the
+ * operator never asked for.
+ */
+describe('requestedOperatingGate — presence, not change', () => {
+  it('routes an unchanged “open” because presence is enough to ask', () => {
+    // No `current` is consulted: 'open' is present, so the gate is requested.
+    // This is why callers must not use it as a change detector.
+    expect(requestedOperatingGate({ acceptingOrdersStatus: 'open' })).toEqual({ status: 'open' });
+    expect(requestedOperatingGate({ acceptingOrdersStatus: 'closed' })).toEqual({
+      status: 'closed',
+    });
+  });
+
+  it('asks for nothing from a bare active: true or an absent flag', () => {
+    expect(requestedOperatingGate({ active: true, prepTimeMinutes: 20 })).toBeNull();
+    expect(requestedOperatingGate({})).toBeNull();
+  });
+
+  it('after splitOperatingStatusChange reports no change, updateBranchSettings makes zero gate calls', async () => {
+    // The page's path: diff against the FRESH branch first.
+    const split = splitOperatingStatusChange({
+      current: { acceptingOrdersStatus: 'open', active: true },
+      settings: { acceptingOrdersStatus: 'open', name: 'Renamed Outlet' },
+    });
+
+    // Unchanged status → no gate intent, and the gate key is stripped from the
+    // branch patch so `requestedOperatingGate` cannot re-detect it downstream.
+    expect(split.gate).toBeNull();
+    expect('acceptingOrdersStatus' in split.branchSettings).toBe(false);
+
+    const { updateBranchSettings } = useBranches();
+    await updateBranchSettings.mutateAsync({
+      branchId: 'branch_x',
+      settings: split.branchSettings as any,
+    });
+
+    expect(state.gateCalls).toHaveLength(0);
+    expect(state.updates).toHaveLength(1);
+    expect(state.updates[0].data.name).toBe('Renamed Outlet');
+    expect('acceptingOrdersStatus' in state.updates[0].data).toBe(false);
   });
 });
