@@ -33,7 +33,12 @@ export interface StoreOperationalState {
   circuitBreaker: "closed" | "half-open" | "open";
   queueState: "idle" | "active" | "failed" | "waiting";
   retryCount: number;
-  apiCredentialsLinked: boolean;
+  /**
+   * Tri-state on purpose: the browser cannot inspect the server-held Petpooja
+   * credentials, so unknown is a real answer and must not be coerced into a
+   * boolean claim either way.
+   */
+  apiCredentialsLinked: boolean | 'unknown';
   webhookSecretLinked: boolean;
   posTerminalOnline: boolean;
 }

@@ -156,6 +156,79 @@ describe('petpooja gateway wiring', () => {
     const health = await gw.getHealth();
     expect(health.connected).toBe(false);
   });
+
+  it('a 200 with an empty body is NOT an acknowledgement — the push is queued', async () => {
+    const { order, store } = createValidOrderAndStore();
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl: okFetch({}),
+      outboxKey: 'test.outbox.empty-body',
+    });
+    const res = await gw.pushOrder('ord_empty_body', order, store);
+    expect(res.acknowledged).toBe(false);
+    const queues = await gw.getQueues();
+    expect(queues.waitingJobsCount).toBe(1);
+    expect(queues.jobs[0].payload.orderId).toBe('ord_empty_body');
+  });
+
+  it('an explicit { success: true } is the only acknowledgement and leaves the outbox empty', async () => {
+    const { order, store } = createValidOrderAndStore();
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl: okFetch({ success: true }),
+      outboxKey: 'test.outbox.proven',
+    });
+    const res = await gw.pushOrder('ord_proven', order, store);
+    expect(res.acknowledged).toBe(true);
+    expect((await gw.getQueues()).waitingJobsCount).toBe(0);
+    expect(gw.implementation).toBe('live');
+  });
+
+  it('an explicit { success: false } is refused AND queued for replay', async () => {
+    const { order, store } = createValidOrderAndStore();
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl: okFetch({ success: false }),
+      outboxKey: 'test.outbox.refused',
+    });
+    const res = await gw.pushOrder('ord_refused', order, store);
+    expect(res.acknowledged).toBe(false);
+    expect((await gw.getQueues()).waitingJobsCount).toBe(1);
+  });
+
+  it('replay keeps an entry whose 200 body never proves success', async () => {
+    const { order, store } = createValidOrderAndStore();
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl: failingFetch,
+      outboxKey: 'test.outbox.replay-undefined',
+      breakerThreshold: 100,
+    });
+    const first = await gw.pushOrder('ord_replay', order, store);
+    expect(first.acknowledged).toBe(false);
+    expect((await gw.getQueues()).waitingJobsCount).toBe(1);
+
+    // The proxy recovers but answers 200 with an empty body — that proves nothing.
+    (gw as unknown as { fetchImpl: typeof fetch }).fetchImpl = okFetch({});
+    const replay = await gw.replayWebhook('any');
+    expect(replay.acknowledged).toBe(false);
+    const queues = await gw.getQueues();
+    expect(queues.waitingJobsCount).toBe(1);
+    expect(queues.jobs[0].attempts).toBe(1);
+  });
+
+  it('getStoreStatus does not claim credentials or menu versions it never measured', async () => {
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl: okFetch({ status: 'healthy' }),
+      outboxKey: 'test.outbox.status',
+    });
+    const state = await gw.getStoreStatus('rest_bengaluru_01');
+    expect(state.apiCredentialsLinked).toBe('unknown');
+    expect(state.menuVersion).toBe('Unknown');
+    expect(state.lastSuccessfulVersion).toBe('Unknown');
+    expect(state.lastSyncTime).toBe('Never');
+  });
 });
 
 describe('mapOrderToPetpoojaSaveOrder validation & payload mapping', () => {
@@ -262,5 +335,55 @@ describe('mapOrderToPetpoojaSaveOrder validation & payload mapping', () => {
     const payload = mapOrderToPetpoojaSaveOrder(order, store);
     expect(payload.OrderInfo.OrderItem[0].price).toBe('249');
     expect(payload.OrderInfo.OrderItem[0].price).not.toBe('undefined');
+  });
+
+  it('maps a fully specified addon verbatim', () => {
+    const { order, store } = createValidOrderAndStore();
+    const payload = mapOrderToPetpoojaSaveOrder(order, store);
+    const addons = payload.OrderInfo.OrderItem[0].addonitem;
+    expect(addons).toHaveLength(1);
+    expect(addons[0].id).toBe('mod_cheddar');
+    expect(addons[0].name).toBe('Aged Cheddar');
+    expect(addons[0].group_name).toBe('Cheese');
+    expect(addons[0].price).toBe('40');
+  });
+
+  it('rejects an addon with no name and no price instead of inventing a name and 0', () => {
+    const { order, store } = createValidOrderAndStore();
+    (order.items[0] as any).modifiers = [{ id: 'mod_cheddar', groupName: 'Cheese' }];
+
+    expect(() => mapOrderToPetpoojaSaveOrder(order, store)).toThrowError(PetpoojaValidationError);
+    try {
+      mapOrderToPetpoojaSaveOrder(order, store);
+    } catch (err: any) {
+      expect(err).toBeInstanceOf(PetpoojaValidationError);
+      expect(err.missingFields).toContain('order.items[0].addons[0].name');
+      expect(err.missingFields).toContain('order.items[0].addons[0].price');
+      expect(JSON.stringify(err)).not.toContain('Addon');
+    }
+  });
+
+  it('rejects an addon with a missing id and a negative price', () => {
+    const { order, store } = createValidOrderAndStore();
+    (order.items[0] as any).modifiers = [{ name: 'Aged Cheddar', price: -5 }];
+
+    let thrown: any = null;
+    try {
+      mapOrderToPetpoojaSaveOrder(order, store);
+    } catch (err: any) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(PetpoojaValidationError);
+    expect(thrown.missingFields).toContain('order.items[0].addons[0].id');
+    expect(thrown.missingFields).toContain('order.items[0].addons[0].price');
+  });
+
+  it('accepts a zero-priced addon priced by unitPrice', () => {
+    const { order, store } = createValidOrderAndStore();
+    (order.items[0] as any).modifiers = [
+      { id: 'mod_free', name: 'Free Dip', groupName: 'Dips', unitPrice: 0 },
+    ];
+    const payload = mapOrderToPetpoojaSaveOrder(order, store);
+    expect(payload.OrderInfo.OrderItem[0].addonitem[0].price).toBe('0');
   });
 });
