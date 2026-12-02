@@ -11,7 +11,13 @@ import {
 import type { MenuCategory, MenuItem } from '@/types';
 import { MENU_SYNC_DENIED_COPY } from '@/services/petpoojaMenuSyncRoles';
 
-export const BURGONOMICS_DEFAULT_CATEGORIES: MenuCategory[] = [
+// DEV-ONLY demo catalog. Build-time gate, not a runtime `if`: Vite statically
+// replaces `import.meta.env.DEV` (`false` in production), so the minifier folds
+// each ternary to `[]` and these invented PP-BRG-* rows never reach `dist`.
+// Kept inline deliberately — a dynamic `import()` would still emit a fixture
+// chunk. In DEV the arrays are populated exactly as before, so the offline
+// seeding path (`syncPetpoojaMenuForBranch`, `demoSeedMenuItems`) is unchanged.
+export const BURGONOMICS_DEFAULT_CATEGORIES: MenuCategory[] = import.meta.env.DEV ? [
   { id: 'cat_classic_burgers', name: 'Classic Burgers', sortOrder: 1, active: true },
   { id: 'cat_big_bang_burgers', name: 'Big Bang Burgers (5")', sortOrder: 2, active: true },
   { id: 'cat_sizzling_burgers', name: 'Sizzling Burgers', sortOrder: 3, active: true },
@@ -25,9 +31,9 @@ export const BURGONOMICS_DEFAULT_CATEGORIES: MenuCategory[] = [
   { id: 'cat_beverages', name: 'Coffee & Hot Drinks', sortOrder: 11, active: true },
   { id: 'cat_desserts', name: 'Desserts', sortOrder: 12, active: true },
   { id: 'cat_combos', name: 'Combo & Meals', sortOrder: 13, active: true },
-];
+] : [];
 
-export const BURGONOMICS_63_ITEMS: Omit<MenuItem, 'lastSyncedAt'>[] = [
+export const BURGONOMICS_63_ITEMS: Omit<MenuItem, 'lastSyncedAt'>[] = import.meta.env.DEV ? [
   // --- Category 1: Classic Burgers ---
   {
     id: 'prd_jr_hero',
@@ -801,7 +807,7 @@ export const BURGONOMICS_63_ITEMS: Omit<MenuItem, 'lastSyncedAt'>[] = [
     available: true,
     veg: true,
   },
-];
+] : [];
 
 /**
  * Live authorisation for a menu SYNC, supplied by the CALLER and consulted by

@@ -135,8 +135,13 @@ export interface DuplicateAttempt {
   status: "UNRESOLVED" | "MERGED" | "IGNORED" | "INVESTIGATING";
 }
 
-// Initial high-fidelity seed data
-const INITIAL_TRANSACTIONS: TransactionDetails[] = [
+// Initial high-fidelity seed data — DEV ONLY.
+//
+// Build-time gate, not a runtime `if`: Vite statically replaces
+// `import.meta.env.DEV` (`false` in production), so the minifier folds the
+// ternary to `[]` and these fixture bytes never reach `dist`. A dynamic
+// `import()` would still emit a fixture chunk, so the arrays stay inline.
+const INITIAL_TRANSACTIONS: TransactionDetails[] = import.meta.env.DEV ? [
   {
     id: "pay_P1b7d8fa82b1",
     orderId: "BUR-8201",
@@ -762,9 +767,9 @@ const INITIAL_TRANSACTIONS: TransactionDetails[] = [
       },
     ],
   },
-];
+] : [];
 
-const INITIAL_REFUNDS: RefundDetails[] = [
+const INITIAL_REFUNDS: RefundDetails[] = import.meta.env.DEV ? [
   {
     id: "rfnd_R1a89d0f1234",
     paymentId: "pay_P6e2c3ea89d0",
@@ -821,9 +826,9 @@ const INITIAL_REFUNDS: RefundDetails[] = [
     createdAt: "2026-07-19 14:00:10",
     completedAt: null,
   },
-];
+] : [];
 
-const INITIAL_DISCREPANCIES: DiscrepancyDetails[] = [
+const INITIAL_DISCREPANCIES: DiscrepancyDetails[] = import.meta.env.DEV ? [
   {
     id: "rec_1",
     orderId: "BUR-8210",
@@ -866,9 +871,9 @@ const INITIAL_DISCREPANCIES: DiscrepancyDetails[] = [
     gatewayAmountPaise: 0,
     status: "UNRESOLVED",
   },
-];
+] : [];
 
-const INITIAL_DUPLICATES: DuplicateAttempt[] = [
+const INITIAL_DUPLICATES: DuplicateAttempt[] = import.meta.env.DEV ? [
   {
     id: "dup_1",
     orderId: "BUR-8208",
@@ -889,7 +894,7 @@ const INITIAL_DUPLICATES: DuplicateAttempt[] = [
     probability: "91% Match",
     status: "UNRESOLVED",
   },
-];
+] : [];
 
 // Persistent state class in-memory
 class PaymentDataStorage {
