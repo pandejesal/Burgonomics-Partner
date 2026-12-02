@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { formatOrderForKOT, generateASCIIReceipt } from '../services/thermalPrinterService';
 import { printSlipDocument, SLIP_COLUMNS } from '@/utils/printDocument';
 import { getStoredPrinterConfig } from '@/utils/printerConfig';
+import { petpoojaKotNeedsResolution } from '@/utils/orderContract';
 import type { Order } from '@/types';
 
 interface KOTPrintPreviewProps {
@@ -47,6 +48,14 @@ export function KOTPrintPreview({ order, isOpen, onClose }: KOTPrintPreviewProps
 
   if (!isOpen) return null;
 
+  // A local print proves nothing about the POS ticket: it sets nothing on the
+  // order (NEVER set `kotPrinted` here — only the resolver records the human
+  // answer). On an ambiguous order the unconfirmed banner + resolver stay the
+  // source of truth, so the success toast and the inline note below must
+  // point staff at that decision instead of leaving a stale banner that
+  // nudges "No, send again" and a double cook.
+  const needsKotResolution = petpoojaKotNeedsResolution(order);
+
   const handlePrint = () => {
     // A7-HIGH: `window.print()` printed the WHOLE Partner shell first — sidebar,
     // board, other customers' orders, today's revenue — before the slip, which
@@ -61,7 +70,14 @@ export function KOTPrintPreview({ order, isOpen, onClose }: KOTPrintPreviewProps
       copies: config.copies,
     });
     if (outcome.started) {
-      toast.success('Slip sent to the print dialog — confirm it prints.');
+      if (needsKotResolution) {
+        toast.warning('Slip sent to the print dialog — POS status still unconfirmed.', {
+          description:
+            'Check the Petpooja printer, then record what you see in the “Did the kitchen receive this order?” resolver on the order page. This local print does not confirm the POS ticket.',
+        });
+      } else {
+        toast.success('Slip sent to the print dialog — confirm it prints.');
+      }
       return;
     }
     toast.error(
@@ -150,6 +166,22 @@ export function KOTPrintPreview({ order, isOpen, onClose }: KOTPrintPreviewProps
               <span>
                 KOT formatting failed for this order ({formatError}). Copy the ASCII text or retry
                 after refreshing — the printer was NOT sent a broken slip.
+              </span>
+            </div>
+          )}
+
+          {/* Ordering truth: this local slip proves nothing about the POS
+              ticket. Staff must settle it in the resolver, not by re-sending. */}
+          {needsKotResolution && (
+            <div
+              data-testid="kot-print-resolver-guidance"
+              className="mx-4 mt-4 p-3 rounded-xl bg-amber-950/40 border border-amber-800/60 flex items-start gap-2 text-amber-200 text-xs font-semibold"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                POS unconfirmed for this order — after checking the printer, record what you
+                see in the “Did the kitchen receive this order?” resolver on the order page.
+                This local print does not confirm the POS ticket.
               </span>
             </div>
           )}

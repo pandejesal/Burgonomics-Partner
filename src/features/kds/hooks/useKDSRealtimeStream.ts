@@ -305,6 +305,90 @@ export function formatKdsDataAge(
  */
 export { isStaleOrderConflict } from '@/utils/orderConflict';
 
+/** Delay before a drain with leftover failures re-runs itself. */
+export const KDS_DRAIN_RETRY_DELAY_MS = 5000;
+
+/** Outcome counts of one offline-outbox replay pass. */
+export interface DrainReplayResult {
+  /** Replays the server accepted (rows retired). */
+  acked: number;
+  /** Replays that failed and STAY queued (rows retained for a retry). */
+  failed: number;
+  /** Stale-precondition rows dropped — another terminal already moved them. */
+  staleDropped: number;
+}
+
+/**
+ * Offline outbox replay core — pure apart from the injected I/O, so the
+ * contract is pinned by unit tests (`kdsOfflineReplay.test.ts`).
+ *
+ * A 500-style rejection leaves its row queued and counts `failed`; a
+ * stale-precondition rejection — the SAME error shape the live bump path
+ * matches via `isStaleOrderConflict` (HTTP 409 or a
+ * conflict/stale/already-moved message) — drops its row instead of
+ * re-409ing forever. Stops issuing new replays the moment `isCurrent`
+ * reports the scope moved or the drain was cancelled.
+ */
+export async function replayPendingKdsBumps(input: {
+  eligible: readonly PendingKdsBump[];
+  mutate: (item: PendingKdsBump) => Promise<unknown>;
+  retire: (item: PendingKdsBump) => void;
+  isCurrent: () => boolean;
+}): Promise<DrainReplayResult> {
+  let acked = 0;
+  let failed = 0;
+  let staleDropped = 0;
+  for (const item of input.eligible) {
+    if (!input.isCurrent()) break;
+    try {
+      await input.mutate(item);
+      acked += 1;
+      input.retire(item);
+    } catch (err) {
+      if (isStaleOrderConflict(err)) {
+        input.retire(item);
+        staleDropped += 1;
+      } else {
+        failed += 1;
+      }
+    }
+  }
+  return { acked, failed, staleDropped };
+}
+
+/** Operator-facing notices for one replay outcome, plus whether to retry. */
+export interface DrainOutcomeDescription {
+  retry: boolean;
+  failedWarning: { title: string; description: string } | null;
+  staleNotice: { title: string; description: string } | null;
+}
+
+/**
+ * Decides what the operator is told after a replay pass: leftover failures
+ * warn with the exact count and schedule a retry; dropped stale rows get
+ * their own "another terminal already moved this order" notice.
+ */
+export function describeDrainOutcome(result: DrainReplayResult): DrainOutcomeDescription {
+  return {
+    retry: result.failed > 0,
+    failedWarning:
+      result.failed > 0
+        ? {
+            title: `${result.failed} offline bump(s) did NOT apply — still queued`,
+            description:
+              'They are still queued and will retry automatically in a few seconds. If they keep failing, re-bump the order once you are back online.',
+          }
+        : null,
+    staleNotice:
+      result.staleDropped > 0
+        ? {
+            title: 'Another terminal already moved this order — stale bump(s) dropped',
+            description: `${result.staleDropped} queued bump(s) were for a status another till already changed. The board is loading the latest status.`,
+          }
+        : null,
+  };
+}
+
 export function useKDSRealtimeStream() {
   const { user } = useAuthStore();
   const { selectedBranchId } = useAppStore();
@@ -655,34 +739,61 @@ export function useKDSRealtimeStream() {
 
     drainingRef.current = true;
     let cancelled = false;
+    // Capture the function: React Query returns a new mutation object every
+    // render, and the replay below must not chase it mid-flight.
+    const replayMutate = mutateAsyncFn;
+    if (!replayMutate) {
+      drainingRef.current = false;
+      return () => {
+        cancelled = true;
+      };
+    }
     (async () => {
-      let acked = 0;
-      for (const item of eligible) {
-        // Re-check before EVERY I/O: a scope change or unmount mid-drain must
-        // stop new requests (already-issued ones cannot be retracted).
-        if (cancelled || latestAuthScopeKeyRef.current !== drainScope) break;
-        if (!mutateAsyncFn) break;
-        try {
-          await mutateAsyncFn({
+      const outcome = await replayPendingKdsBumps({
+        eligible,
+        mutate: (item) =>
+          replayMutate({
             orderId: item.orderId,
             status: item.targetStatus,
             ...(item.expectedStatus ? { expectedStatus: item.expectedStatus } : {}),
-          });
-          acked += 1;
-          // The ack retires its OWN row even if the scope has since changed.
-          retireAcknowledged(item);
-        } catch {
-          // Leave the row queued; no retry loop from here.
-        }
-      }
+          }),
+        retire: retireAcknowledged,
+        // Re-checked before EVERY I/O: a scope change or unmount mid-drain
+        // must stop new requests (already-issued ones cannot be retracted).
+        // The ack path inside `retireAcknowledged` re-reads storage, so an
+        // ack still retires its OWN row even after the scope moved.
+        isCurrent: () => !cancelled && latestAuthScopeKeyRef.current === drainScope,
+      });
       // Feedback is gated on MOUNTED + SAME OWNER, not on `cancelled`. A flight
       // that already acknowledged rows must still report its count even when
       // its effect was superseded by an equivalent same-scope re-render; but
       // nothing is reported under another scope (N2b) or after unmount (N5).
-      if (mountedRef.current && latestAuthScopeKeyRef.current === drainScope && acked > 0) {
+      const stillOurs = mountedRef.current && latestAuthScopeKeyRef.current === drainScope;
+      if (stillOurs && outcome.acked > 0) {
         toast.success('Queued bumps applied', {
-          description: `${acked} offline bump(s) synced.`,
+          description: `${outcome.acked} offline bump(s) synced.`,
         });
+      }
+      const described = describeDrainOutcome(outcome);
+      if (stillOurs && described.staleNotice) {
+        // The order DID change — another terminal got there first. Say so and
+        // catch up with the winning state instead of re-409ing the dropped row.
+        toast.error(described.staleNotice.title, {
+          description: described.staleNotice.description,
+        });
+        refresh();
+      }
+      if (stillOurs && described.failedWarning) {
+        toast.warning(described.failedWarning.title, {
+          description: described.failedWarning.description,
+        });
+        // The effect deps never change on their own, so without this the
+        // leftovers would sit queued in silence until the next reconnect.
+        window.setTimeout(() => {
+          if (mountedRef.current && latestAuthScopeKeyRef.current === drainScope) {
+            setDrainRetry((n) => n + 1);
+          }
+        }, KDS_DRAIN_RETRY_DELAY_MS);
       }
     })().finally(() => {
       drainingRef.current = false;

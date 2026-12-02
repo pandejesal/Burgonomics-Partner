@@ -53,7 +53,7 @@ vi.mock('firebase/firestore', () => ({
 }));
 vi.mock('@/config/firebase', () => ({ db: {} }));
 vi.mock('sonner', () => ({
-  toast: { success: h.toastSuccess, error: h.toastError, info: vi.fn() },
+  toast: { success: h.toastSuccess, error: h.toastError, info: vi.fn(), warning: vi.fn() },
 }));
 vi.mock('@/utils/kdsAudio', () => ({
   playKDSArrivalCue: vi.fn(),

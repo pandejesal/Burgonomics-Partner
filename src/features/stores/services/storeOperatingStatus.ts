@@ -41,6 +41,33 @@ export interface StoreOperatingStatusResult {
   storeStatusOverride: boolean;
 }
 
+/**
+ * Which half of a two-step branch save landed before the failure.
+ *
+ * The BranchSettings save moves the customer gate FIRST and patches the
+ * branch document SECOND. When the gate lands and the patch throws, the
+ * outlet really moved — swallowing that as a generic failure leaves staff
+ * staring at a hung modal for an outlet that already closed (or reopened).
+ */
+export interface BranchSaveAttempt {
+  /** True when the customer gate was moved before the failure. */
+  gateApplied: boolean;
+  /** The gate state that landed, when one did. */
+  gateStatus?: StoreOperatingStatus;
+}
+
+/**
+ * Annotates a branch-save rejection with which half landed, so the caller's
+ * toast can name it. A pure function (unit-tested); never throws.
+ */
+export function annotateBranchSaveError(err: unknown, attempt: BranchSaveAttempt): Error {
+  const message = err instanceof Error ? err.message : String(err);
+  if (!attempt.gateApplied) return err instanceof Error ? err : new Error(message);
+  const gateWord =
+    attempt.gateStatus === 'closed' ? 'close' : attempt.gateStatus === 'open' ? 'reopen' : 'open/close';
+  return new Error(`Outlet ${gateWord} WAS applied; settings were not saved — ${message}`);
+}
+
 export async function applyStaffStoreStatus(input: {
   branchId: string;
   status: StoreOperatingStatus;

@@ -15,6 +15,9 @@ vi.mock('@/hooks/useBranches', () => ({
     ],
     isLoading: false,
     createBranch: {},
+    // The real hook always returns these; the page reads
+    // `toggleBranchStatus.isPending` during render (double-tap guard).
+    toggleBranchStatus: { isPending: false, mutateAsync: vi.fn() },
   }),
 }));
 vi.mock('@/features/branches/components/BranchConfigModal', () => ({ BranchConfigModal: () => null }));

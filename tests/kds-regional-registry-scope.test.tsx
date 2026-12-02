@@ -63,6 +63,7 @@ vi.mock('sonner', () => ({
     error: vi.fn((...args: any[]) => h.toastErrorCalls.push(args)),
     success: vi.fn(),
     info: vi.fn(),
+    warning: vi.fn(),
   },
 }));
 
