@@ -27,8 +27,21 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/**
+ * The inbox lives at `users/{uid}/notifications`: every server writer
+ * (fcmClient.persistInboxDoc, fcm.service.markNotificationsRead) and
+ * firestore.rules agree on that path. A top-level `notifications` collection
+ * has rules that DENY client creates and no writer in any tree, so reading it
+ * produced an always-empty list ("All caught up!") and unreadCount 0 — the
+ * bell never lit and "Mark all as read" had nothing to update.
+ */
+function inboxCollection(userId: string) {
+  return collection(db, 'users', userId, 'notifications');
+}
+
 export function useNotifications() {
   const { user } = useAuth();
+  const userId = user?.id ?? null;
   const queryClient = useQueryClient();
 
   const {
@@ -37,40 +50,44 @@ export function useNotifications() {
     isError: isReadError,
     error: readError,
   } = useQuery<Notification[]>({
-    queryKey: ['notifications', user?.id],
+    queryKey: ['notifications', userId],
     queryFn: async () => {
-      if (!user) return [];
+      if (!userId) return [];
 
       // Re-throw: returning [] here made a denied/failed read look identical
       // to "no notifications", so the unread badge silently read 0.
       const notifSnap = await getDocs(
         query(
-          collection(db, 'notifications'),
-          where('userId', '==', user.id),
+          inboxCollection(userId),
           orderBy('createdAt', 'desc'),
           limit(50)
         )
       );
 
+      // The path is the ownership fact; inbox docs carry no userId field.
       return notifSnap.docs.map((d) => ({
-        id: d.id,
         ...d.data(),
+        id: d.id,
+        userId,
       })) as Notification[];
     },
-    enabled: !!user,
+    enabled: !!userId,
     retry: 1,
   });
 
   const markAsRead = useMutation({
     mutationFn: async (notificationId: string) => {
-      const notifRef = doc(db, 'notifications', notificationId);
+      if (!userId) {
+        throw new Error('You must be signed in to mark a notification as read.');
+      }
+      const notifRef = doc(db, 'users', userId, 'notifications', notificationId);
       await updateDoc(notifRef, {
         read: true,
         readAt: Timestamp.now(),
       });
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['notifications', user?.id] });
+      queryClient.invalidateQueries({ queryKey: ['notifications', userId] });
     },
     onError: (err) => {
       toast.error('Marked as read FAILED — the notification is still unread.', {
@@ -81,14 +98,13 @@ export function useNotifications() {
 
   const markAllAsRead = useMutation({
     mutationFn: async () => {
-      if (!user) {
+      if (!userId) {
         throw new Error('You must be signed in to mark notifications as read.');
       }
 
       const notifSnap = await getDocs(
         query(
-          collection(db, 'notifications'),
-          where('userId', '==', user.id),
+          inboxCollection(userId),
           where('read', '==', false)
         )
       );
@@ -106,7 +122,7 @@ export function useNotifications() {
       );
     },
     onSuccess: (_data, _vars, _ctx) => {
-      queryClient.invalidateQueries({ queryKey: ['notifications', user?.id] });
+      queryClient.invalidateQueries({ queryKey: ['notifications', userId] });
     },
     onError: (err) => {
       toast.error('Notifications were NOT marked as read.', {

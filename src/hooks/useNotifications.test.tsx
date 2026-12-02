@@ -1,0 +1,278 @@
+// @vitest-environment jsdom
+/**
+ * Inbox-path contract for useNotifications.
+ *
+ * The partner app's only inbox is `users/{uid}/notifications`: every server
+ * writer (fcmClient.persistInboxDoc, fcm.service.markNotificationsRead) targets
+ * that subcollection and firestore.rules denies client creates on the top-level
+ * `notifications` collection. The hook used to query `collection(db,
+ * 'notifications')` filtered by a `userId` field, so it read an empty
+ * collection: the bell never lit and "Mark all as read" had nothing to update.
+ *
+ * These tests drive the REAL hook through React with the Firestore SDK faked at
+ * the module boundary: `getDocs` answers from a path-keyed store, so a read of
+ * the wrong collection yields an empty snapshot and the assertions below fail.
+ */
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+interface StoredDoc {
+  id: string;
+  data: Record<string, unknown>;
+}
+
+interface QueryConstraint {
+  kind: 'where' | 'orderBy' | 'limit';
+  field?: string;
+  value?: unknown;
+  direction?: string;
+  count?: number;
+}
+
+interface RecordedQuery {
+  path: string[];
+  constraints: QueryConstraint[];
+}
+
+const h = vi.hoisted(() => ({
+  userHolder: { user: { id: 'staff_1' } as { id: string } | null },
+  collections: new Map<string, StoredDoc[]>(),
+  getDocsPaths: [] as string[][],
+  queries: [] as RecordedQuery[],
+  docPaths: [] as string[][],
+  updates: [] as Array<{ path: string[]; data: Record<string, unknown> }>,
+}));
+
+vi.mock('firebase/firestore', () => {
+  const pathKey = (segments: string[]) => segments.join('/');
+
+  return {
+    collection: (_db: unknown, ...segments: string[]) => ({ kind: 'collection' as const, path: segments }),
+    doc: (_db: unknown, ...segments: string[]) => {
+      h.docPaths.push([...segments]);
+      return { kind: 'doc' as const, path: segments };
+    },
+    query: (base: { path: string[] }, ...constraints: QueryConstraint[]) => ({
+      kind: 'query' as const,
+      base,
+      constraints,
+    }),
+    where: (field: string, _operator: string, value: unknown) =>
+      ({ kind: 'where' as const, field, value }) satisfies QueryConstraint,
+    orderBy: (field: string, direction: string) =>
+      ({ kind: 'orderBy' as const, field, direction }) satisfies QueryConstraint,
+    limit: (count: number) => ({ kind: 'limit' as const, count }) satisfies QueryConstraint,
+    getDocs: async (q: { base: { path: string[] }; constraints: QueryConstraint[] }) => {
+      h.getDocsPaths.push([...q.base.path]);
+      h.queries.push({ path: [...q.base.path], constraints: q.constraints });
+
+      let docs = [...(h.collections.get(pathKey(q.base.path)) ?? [])];
+      for (const constraint of q.constraints) {
+        if (constraint.kind === 'where') {
+          docs = docs.filter((entry) => entry.data[constraint.field as string] === constraint.value);
+        }
+      }
+      const limitConstraint = q.constraints.find((constraint) => constraint.kind === 'limit');
+      if (limitConstraint && typeof limitConstraint.count === 'number') {
+        docs = docs.slice(0, limitConstraint.count);
+      }
+
+      return {
+        docs: docs.map((entry) => ({
+          id: entry.id,
+          data: () => ({ ...entry.data }),
+          ref: { kind: 'doc' as const, path: [...q.base.path, entry.id] },
+        })),
+      };
+    },
+    updateDoc: async (ref: { path: string[] }, data: Record<string, unknown>) => {
+      h.updates.push({ path: [...ref.path], data });
+    },
+    Timestamp: { now: () => ({ __mockTimestamp: 'now' }) },
+  };
+});
+
+vi.mock('@/config/firebase', () => ({ db: { __mockDb: true } }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: h.userHolder.user }) }));
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }));
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useNotifications } from '@/hooks/useNotifications';
+
+type HookResult = ReturnType<typeof useNotifications>;
+
+let latest: HookResult | null = null;
+
+function Harness() {
+  latest = useNotifications();
+  return null;
+}
+
+const INBOX_PATH = ['users', 'staff_1', 'notifications'];
+
+function seedInbox(docs: StoredDoc[]) {
+  h.collections.set(INBOX_PATH.join('/'), docs);
+}
+
+function notificationDoc(id: string, read: boolean): StoredDoc {
+  return {
+    id,
+    data: {
+      // Server-written inbox shape: no `userId` field — the path is ownership.
+      title: `Alert ${id}`,
+      message: `Body ${id}`,
+      type: 'order',
+      purpose: 'operational',
+      read,
+      createdAt: { __mockTimestamp: id },
+    },
+  };
+}
+
+describe('useNotifications — inbox collection path', () => {
+  let root: Root | null = null;
+  let container: HTMLDivElement | null = null;
+  let client: QueryClient;
+
+  beforeEach(() => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    h.userHolder.user = { id: 'staff_1' };
+    h.collections.clear();
+    h.getDocsPaths.length = 0;
+    h.queries.length = 0;
+    h.docPaths.length = 0;
+    h.updates.length = 0;
+    latest = null;
+    client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+  });
+
+  afterEach(async () => {
+    if (root) await act(async () => root!.unmount());
+    root = null;
+    container?.remove();
+    container = null;
+    client.clear();
+    latest = null;
+  });
+
+  async function flush() {
+    for (let i = 0; i < 8; i += 1) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+  }
+
+  async function mount() {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(
+        <QueryClientProvider client={client}>
+          <Harness />
+        </QueryClientProvider>,
+      );
+    });
+    await flush();
+    return latest!;
+  }
+
+  it('queries users/{uid}/notifications with the same ordering/limit and no userId filter', async () => {
+    seedInbox([notificationDoc('n1', false), notificationDoc('n2', true)]);
+
+    const hook = await mount();
+
+    expect(hook.notifications.map((n) => n.id)).toEqual(['n1', 'n2']);
+    expect(hook.unreadCount).toBe(1);
+    // Inbox documents carry no userId field; the hook must synthesise it from
+    // the authenticated path so the public Notification type stays honest.
+    expect(hook.notifications.every((n) => n.userId === 'staff_1')).toBe(true);
+
+    expect(h.getDocsPaths.length).toBeGreaterThan(0);
+    for (const path of h.getDocsPaths) {
+      expect(path).toEqual(INBOX_PATH);
+    }
+
+    const readQuery = h.queries[0];
+    expect(readQuery.path).toEqual(INBOX_PATH);
+    expect(readQuery.constraints).toContainEqual({
+      kind: 'orderBy',
+      field: 'createdAt',
+      direction: 'desc',
+    });
+    expect(readQuery.constraints).toContainEqual({ kind: 'limit', count: 50 });
+    // A top-level `notifications` query filtered by `userId` can never match
+    // this shape; the subcollection path makes the filter unnecessary.
+    expect(readQuery.constraints.some((constraint) => constraint.kind === 'where')).toBe(false);
+  });
+
+  it('marks a single notification read at users/{uid}/notifications/{id}', async () => {
+    seedInbox([notificationDoc('n1', false)]);
+    const hook = await mount();
+
+    await act(async () => {
+      await hook.markAsRead.mutateAsync('n1');
+    });
+
+    expect(h.docPaths).toContainEqual([...INBOX_PATH, 'n1']);
+    const update = h.updates.find((entry) => entry.path.join('/') === [...INBOX_PATH, 'n1'].join('/'));
+    expect(update).toBeDefined();
+    expect(update!.data.read).toBe(true);
+    expect(update!.data.readAt).toBeDefined();
+    for (const entry of h.updates) {
+      expect(entry.path.slice(0, 3)).toEqual(INBOX_PATH);
+    }
+  });
+
+  it('marks all read from the owner subcollection and only touches unread docs there', async () => {
+    seedInbox([notificationDoc('n1', false), notificationDoc('n2', true), notificationDoc('n3', false)]);
+    const hook = await mount();
+
+    await act(async () => {
+      await hook.markAllAsRead.mutateAsync();
+    });
+
+    expect(h.getDocsPaths[h.getDocsPaths.length - 1]).toEqual(INBOX_PATH);
+    expect(h.getDocsPaths.every((path) => path.join('/') === INBOX_PATH.join('/'))).toBe(true);
+    expect(h.updates.map((entry) => entry.path).sort()).toEqual(
+      [
+        [...INBOX_PATH, 'n1'],
+        [...INBOX_PATH, 'n3'],
+      ].sort(),
+    );
+    expect(h.updates.every((entry) => entry.data.read === true)).toBe(true);
+  });
+
+  it('cannot report "all read" from an empty top-level collection while the inbox has unread docs', async () => {
+    // Top-level `notifications` is deliberately NOT seeded: no writer in the
+    // product produces documents there. Only the real inbox has an unread row.
+    seedInbox([notificationDoc('unread_1', false)]);
+
+    const hook = await mount();
+
+    expect(h.collections.has('notifications')).toBe(false);
+    expect(h.getDocsPaths.length).toBeGreaterThan(0);
+    expect(h.getDocsPaths.some((path) => path.join('/') === 'notifications')).toBe(false);
+    expect(hook.notifications).toHaveLength(1);
+    expect(hook.unreadCount).toBe(1);
+  });
+
+  it('refuses to mark read without a signed-in user and writes nothing', async () => {
+    h.userHolder.user = null;
+    const hook = await mount();
+
+    expect(hook.notifications).toEqual([]);
+    await act(async () => {
+      await expect(hook.markAsRead.mutateAsync('n1')).rejects.toThrow(/signed in/i);
+    });
+    await act(async () => {
+      await expect(hook.markAllAsRead.mutateAsync()).rejects.toThrow(/signed in/i);
+    });
+    expect(h.docPaths).toEqual([]);
+    expect(h.updates).toEqual([]);
+  });
+});
