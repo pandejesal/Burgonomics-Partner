@@ -287,19 +287,22 @@ export function useBranches() {
   /**
    * LAUNCH LIFECYCLE ONLY — a Rule C carve-out, not an exception to it.
    *
-   * This runs a coming_soon outlet through launch: it flips the lifecycle
-   * `status` to `active` and links the POS id. It must NEVER be used to open or
-   * close a LIVE outlet: the customer gate (`stores|admin_stores .isOpen`), the
-   * `storeStatusOverride` stamp and the `branches/*` mirrors (`active`,
-   * `acceptingOrdersStatus`) belong exclusively to
-   * `applyStaffStoreStatus` / `POST /stores/setOperatingStatus`. A client
-   * `active: true` written here reads as "open" to nobody ordering — exactly
-   * the stale-card reopen this carve-out exists to keep out of the toggle path.
+   * This runs a coming_soon outlet through launch: the customer gate moves via
+   * `applyStaffStoreStatus` / `POST /stores/setOperatingStatus` (status 'open'),
+   * which is the only path allowed to write the `active` / gate-`status`
+   * mirrors — a client `updateDoc` of either is refused by
+   * `branchGateFieldsUnchanged`. Only after the route succeeds is the POS id
+   * linked in `branch_secrets` (SEC-11). A refused gate rejects and writes
+   * nothing (not even secrets), so no caller can report a launch that the
+   * server never made. It must NEVER be reused to open or close a LIVE outlet:
+   * that is `toggleBranchStatus`.
    *
-   * Caveat: `setActivatingBranch` in BranchesPage has no non-null call site
-   * today, so this mutation is currently unwired (the launch-confirm dialog is
-   * not mounted). The branch-secrets write below is still the correct shape if
-   * it is ever reconnected.
+   * Reachability: `handleActivateStoreConfirm` in BranchesPage DOES call
+   * `activateStore.mutateAsync`, but nothing sets a non-null branch today (no
+   * launch button wires `setActivatingBranch(branch)`) and no confirm dialog
+   * is mounted — so the mutation currently has no reachable entry point. If a
+   * launch control is ever added, it must call this mutation, never a client
+   * `updateDoc` of `active`/`status`.
    */
   const activateStore = useMutation({
     mutationFn: async ({
@@ -308,14 +311,14 @@ export function useBranches() {
     }: {
       branchId: string;
       petpoojaStoreId?: string;
-    }) => {
-      const branchRef = doc(db, 'branches', branchId);
-      const updateData: Record<string, any> = {
-        active: true,
-        status: 'active',
-        updatedAt: Timestamp.now(),
-      };
-      await updateDoc(branchRef, updateData);
+    }): Promise<StoreOperatingStatusResult> => {
+      // Server-first: the gate moves on the route, and only the route may
+      // write the `active` / gate-`status` mirrors (client writes are refused
+      // by the hardened rules). A refusal throws, and nothing else is written.
+      const { applyStaffStoreStatus } = await import(
+        '@/features/stores/services/storeOperatingStatus'
+      );
+      const result = await applyStaffStoreStatus({ branchId, status: 'open' });
       // SEC-11: the POS id is a secret, not a directory field. `razorpayAccountId`
       // is RETIRED and is not accepted at all (a caller still passing it is
       // deliberately ignored rather than silently persisted).
@@ -326,6 +329,7 @@ export function useBranches() {
           restIDs: restIDsForStoreId(id),
         });
       }
+      return result;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['branches'] });

@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
   secretWrites: [] as Array<{ id: string; data: Record<string, any>; options?: any }>,
   secrets: {} as Record<string, Record<string, any>>,
   addedBranches: [] as Array<Record<string, any>>,
+  gateCalls: [] as Array<{ branchId: string; status: 'open' | 'closed' }>,
 }));
 
 vi.mock('@/config/firebase', () => ({ db: {} }));
@@ -60,6 +61,25 @@ vi.mock('firebase/firestore', () => ({
   Timestamp: { now: () => ({ __ts: 'now' }) },
 }));
 
+vi.mock('@/services/partnerFunctionsApi', () => ({
+  partnerFunctionsApi: {
+    setStoreOperatingStatus: async (params: {
+      branchId: string;
+      status: 'open' | 'closed';
+      reason?: string;
+    }) => {
+      state.gateCalls.push({ branchId: params.branchId, status: params.status });
+      return {
+        success: true,
+        branchId: params.branchId,
+        status: params.status,
+        storeId: 'str_1',
+        storeStatusOverride: params.status === 'closed',
+      };
+    },
+  },
+}));
+
 vi.mock('@tanstack/react-query', () => ({
   useQuery: () => ({ data: [], isLoading: false }),
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
@@ -89,6 +109,7 @@ beforeEach(() => {
   state.secretWrites.length = 0;
   state.secrets = {};
   state.addedBranches.length = 0;
+  state.gateCalls.length = 0;
 });
 
 describe('branch_secrets — brand-only access contract', () => {
@@ -170,15 +191,18 @@ describe('useBranches — createBranch writes secrets separately', () => {
   });
 });
 
-describe('useBranches — activateStore splits the lifecycle from the secrets', () => {
-  it('activates the branch and writes the POS id to branch_secrets only', async () => {
+describe('useBranches — activateStore launches through the server gate', () => {
+  it('moves the gate via POST /stores/setOperatingStatus and writes the POS id to branch_secrets only', async () => {
     const { activateStore } = useBranches();
     await activateStore.mutateAsync({ branchId: 'branch_x', petpoojaStoreId: 'PP_NEW' });
 
-    expect(state.branchWrites).toHaveLength(1);
-    expect(state.branchWrites[0].data).toMatchObject({ active: true, status: 'active' });
+    // Rule C: a client `active`/`status` write is PERMISSION_DENIED under
+    // `branchGateFieldsUnchanged`, so the launch moves the gate server-side
+    // and touches no `branches/*` document at all.
+    expect(state.gateCalls).toEqual([{ branchId: 'branch_x', status: 'open' }]);
+    expect(state.branchWrites).toHaveLength(0);
     for (const key of [...SECRET_KEYS, RETIRED_KEY]) {
-      expect(key in state.branchWrites[0].data, `branches write must not carry ${key}`).toBe(false);
+      expect(JSON.stringify(state.branchWrites)).not.toContain(key);
     }
 
     expect(state.secretWrites).toHaveLength(1);

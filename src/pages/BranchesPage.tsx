@@ -52,11 +52,17 @@ export function BranchesPage() {
   const [branchInitialData, setBranchInitialData] = useState<Partial<CreateBranchInput> | null>(null);
   const [editingBranch, setEditingBranch] = useState<Branch | null>(null);
   const [broadcastingBranch, setBroadcastingBranch] = useState<Branch | null>(null);
-  // LAUNCH LIFECYCLE ONLY (Rule C carve-out): this holds a coming_soon outlet
-  // being launched. It is NOT the open/close control — a live outlet opens and
-  // closes through `applyStaffStoreStatus` / `POST /stores/setOperatingStatus`.
-  // Currently unwired: nothing sets this to a non-null branch yet, so the
-  // launch-confirm dialog and activateStore below have no reachable entry point.
+  // LAUNCH LIFECYCLE ONLY (Rule C carve-out): this would hold a coming_soon
+  // outlet being launched. It is NOT the open/close control — a live outlet
+  // opens and closes through `applyStaffStoreStatus` /
+  // `POST /stores/setOperatingStatus`.
+  // Currently untriggered: `handleActivateStoreConfirm` below DOES call
+  // `activateStore.mutateAsync`, but nothing sets this to a non-null branch
+  // (no launch button wires `setActivatingBranch(branch)`) and no
+  // launch-confirm dialog is mounted — so the mutation has no reachable entry
+  // point today. Launching a coming_soon outlet is a product decision (it maps
+  // to the server 'open', which also clears the staff-close override), so it
+  // stays unwired until that UX is designed; see the mutation docstring.
   const [activatingBranch, setActivatingBranch] = useState<Branch | null>(null);
   const [petpoojaInputId, setPetpoojaInputId] = useState('');
   // SEC-11: the POS store id lives in the brand-only `branch_secrets/{branchId}`,
@@ -176,9 +182,10 @@ export function BranchesPage() {
 
   const handleActivateStoreConfirm = async () => {
     if (!activatingBranch) return;
-    // Rule C carve-out: launch only. `activateStore` sets the lifecycle
-    // `status: 'active'` for an outlet that was never live; it must not be
-    // reused as a reopen, which is `handleToggleBranchOperatingStatus` above.
+    // Rule C carve-out: launch only. `activateStore` moves the gate through
+    // `POST /stores/setOperatingStatus` (status 'open') for an outlet that was
+    // never live; it must not be reused as a reopen, which is
+    // `handleToggleBranchOperatingStatus` above.
     // SEC-11: the existing POS id is read from `branch_secrets`, not from the
     // branch directory document (which no longer carries it).
     const existingId = visibleSecrets[activatingBranch.id]?.petpoojaStoreId ?? undefined;
