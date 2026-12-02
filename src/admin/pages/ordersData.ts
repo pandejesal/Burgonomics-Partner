@@ -55,7 +55,12 @@ export interface RichOrder extends Omit<Order, "status" | "petpoojaStatus"> {
   }>;
 }
 
-export const INITIAL_RICH_ORDERS: RichOrder[] = [
+// Fabricated demo orders — DEV ONLY (bundle hygiene round 2). Build-time
+// gate, not a runtime `if` (round-1 idiom from paymentsData.ts): Vite
+// statically replaces `import.meta.env.DEV` (`false` in production), so the
+// minifier folds the ternary to `[]` and these PII fixture bytes never reach
+// `dist`. The export has no importers today; the gate keeps it that way.
+export const INITIAL_RICH_ORDERS: RichOrder[] = import.meta.env.DEV ? [
   {
     id: "BUR-8201",
     shortCode: "BG-8201",
@@ -568,7 +573,7 @@ export const INITIAL_RICH_ORDERS: RichOrder[] = [
       },
     ],
   },
-];
+] : [];
 
 export function getThermalReceiptText(
   order: RichOrder,

@@ -34,8 +34,13 @@ export function useCustomers() {
         // Seed rich CRM data if empty or sparse for live testing — DEV ONLY.
         // Loop 39/120: an empty prod collection must stay empty, never fill
         // with fake people (names/phones/emails/home addresses as live rows).
-        if (shouldSeedDirectory(list.length, import.meta.env.DEV)) {
-          list = [
+        // Build-time DEV gate (round-1 idiom from paymentsData.ts): the
+        // `shouldSeedDirectory()` helper takes the DEV flag as a call
+        // argument, which the bundler cannot fold, so these fixture bytes
+        // shipped inside the production chunk. The inline ternary below
+        // folds to `[]` in production; DEV seeds exactly as before.
+        if (list.length === 0) {
+          list = import.meta.env.DEV ? [
             {
               id: 'cust_01',
               name: 'Aarav Mehta',
@@ -166,7 +171,7 @@ export function useCustomers() {
               ],
               createdAt: Timestamp.now(),
             },
-          ];
+          ] : [];
         }
 
         // Scoped-role scoping (branch_owner AND branch_staff): strictly
@@ -194,7 +199,10 @@ export function useCustomers() {
         // (Runbook §8). Dev keeps the rich seed CRM for offline work.
         if (!import.meta.env.DEV) throw err;
         console.warn('Error fetching customers, returning rich seed CRM:', err);
-        let list: Customer[] = [
+        // Build-time DEV gate (round-1 idiom): the ternary folds to `[]` in
+        // production so these fixture bytes never reach `dist`. DEV behaviour
+        // (rich seed CRM on read failure) is unchanged.
+        let list: Customer[] = import.meta.env.DEV ? [
           {
             id: 'cust_01',
             name: 'Aarav Mehta',
@@ -263,7 +271,7 @@ export function useCustomers() {
             addresses: [],
             createdAt: Timestamp.now(),
           },
-        ];
+        ] : [];
 
         if (!isGlobalRole(user?.role) && user?.branchIds?.length) {
           const mine = user.branchIds;
