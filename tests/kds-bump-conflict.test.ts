@@ -82,7 +82,7 @@ vi.mock('react', async (original) => {
 vi.mock('@tanstack/react-query', () => ({
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: h.toastError } }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: h.toastError, warning: vi.fn() } }));
 vi.mock('@/hooks/useOrders', () => ({
   useOrders: () => ({
     orders: h.emptyOrders,

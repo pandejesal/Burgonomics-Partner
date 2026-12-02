@@ -49,7 +49,7 @@ vi.mock('@/stores/authStore', () => ({ useAuthStore: () => ({ user: h.user }) })
 vi.mock('@/stores/appStore', () => ({
   useAppStore: () => ({ selectedBranchId: 'branch_1', setSelectedBranchId: vi.fn() }),
 }));
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() } }));
 vi.mock('@/utils/kdsAudio', () => ({
   playKDSArrivalCue: vi.fn(),
   resetKDSAlarmState: vi.fn(),

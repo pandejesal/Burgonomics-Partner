@@ -26,7 +26,7 @@ vi.mock('react', async (original) => ({
 vi.mock('@tanstack/react-query', () => ({
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 vi.mock('@/hooks/useOrders', () => ({
   useOrders: () => ({ orders: [], isLoading: true, error: null, updateOrderStatus: undefined }),
 }));

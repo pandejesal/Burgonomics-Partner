@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { toast } from 'sonner';
 import {
   X,
   Settings,
@@ -20,6 +21,21 @@ interface BranchSettingsModalProps {
   loading?: boolean;
   /** support/regional_manager cannot write branches (rules): view only. */
   readOnly?: boolean;
+}
+
+/**
+ * Operator-facing copy for a branch-save rejection. The caller
+ * (`BranchesPage.handleSaveBranchSettings`) annotates gate-applied failures
+ * with "WAS applied" via `annotateBranchSaveError`; that marker is what
+ * separates "the outlet moved, the patch did not" from "nothing was saved".
+ * Pure — unit-tested in `BranchSettingsModal.partialSave.test.ts`.
+ */
+export function branchSaveFailureCopy(error: unknown): { title: string; description: string } {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/WAS applied/i.test(message)) {
+    return { title: 'Outlet settings NOT fully saved', description: message };
+  }
+  return { title: 'Outlet settings NOT saved — nothing was applied', description: message };
 }
 
 export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
@@ -118,7 +134,23 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
       payload.active = status !== 'closed';
       payload.acceptingOrdersStatus = status;
     }
-    await onSave(branch.id, payload);
+    try {
+      await onSave(branch.id, payload);
+    } catch (err) {
+      // Partial saves are real: the gate may have moved while the patch
+      // failed. The copy names which half landed, the outlet list is
+      // re-read so no card shows a stale state, and the modal STAYS OPEN
+      // for retry. Close only on full success.
+      // Deliberately NOT `useQueryClient()` here: this modal also renders
+      // standalone outside a QueryClientProvider (reflow suite), where that
+      // hook throws. The shared client is the same instance the app provides
+      // (same pattern as `refreshBranchCache`).
+      const copy = branchSaveFailureCopy(err);
+      toast.error(copy.title, { description: copy.description });
+      const { queryClient } = await import('@/core/query/queryClient');
+      await queryClient.invalidateQueries({ queryKey: ['branches'] });
+      return;
+    }
     onClose();
   };
 

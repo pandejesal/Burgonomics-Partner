@@ -8,6 +8,7 @@ import { BranchSettingsModal } from '@/components/stores/BranchSettingsModal';
 import {
   applyStaffStoreStatus,
   splitOperatingStatusChange,
+  annotateBranchSaveError,
 } from '@/features/stores/services/storeOperatingStatus';
 import { isStoreClosedByStaff } from '@/features/stores/services/operatingGate';
 import { FranchiseLeadsPipeline } from '@/components/stores/FranchiseLeadsPipeline';
@@ -134,14 +135,25 @@ export function BranchesPage() {
       settings: settings as Record<string, unknown>,
     });
 
-    if (split.gate) {
-      await applyStaffStoreStatus({ branchId, status: split.gate.status });
-    }
-    if (Object.keys(split.branchSettings).length > 0) {
-      await updateBranchSettings.mutateAsync({
-        branchId,
-        settings: split.branchSettings as Partial<Branch>,
-      });
+    // Two-step save: the gate moves first, the patch second. If the gate
+    // lands and the patch throws, the outlet REALLY moved — annotate so the
+    // modal toast names the applied half instead of hanging silently.
+    let gateApplied = false;
+    let gateStatus: 'open' | 'closed' | undefined;
+    try {
+      if (split.gate) {
+        gateStatus = split.gate.status;
+        await applyStaffStoreStatus({ branchId, status: split.gate.status });
+        gateApplied = true;
+      }
+      if (Object.keys(split.branchSettings).length > 0) {
+        await updateBranchSettings.mutateAsync({
+          branchId,
+          settings: split.branchSettings as Partial<Branch>,
+        });
+      }
+    } catch (err) {
+      throw annotateBranchSaveError(err, gateApplied ? { gateApplied, gateStatus } : { gateApplied });
     }
   };
 
@@ -472,14 +484,21 @@ export function BranchesPage() {
                       {userCanEdit && !isComingSoon && (
                         <button
                           onClick={() => handleToggleBranchOperatingStatus(branch)}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors flex items-center gap-1.5 cursor-pointer ${
+                          disabled={toggleBranchStatus.isPending}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-wait ${
                             closing
                               ? 'bg-amber-950/40 text-amber-300 border-amber-800/60 hover:bg-amber-900/60'
                               : 'bg-emerald-950/40 text-emerald-300 border-emerald-800/60 hover:bg-emerald-900/60'
                           }`}
                         >
                           <Power className="w-3.5 h-3.5" />
-                          <span>{closing ? 'Go Offline' : 'Go Live'}</span>
+                          <span>
+                            {toggleBranchStatus.isPending
+                              ? 'Updating…'
+                              : closing
+                                ? 'Go Offline'
+                                : 'Go Live'}
+                          </span>
                         </button>
                       )}
                     </div>

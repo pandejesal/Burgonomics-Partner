@@ -288,10 +288,14 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       // claim "& POS" when the best-effort push failed or skipped. A failure
       // is also recorded server-side, so every device at the outlet can offer
       // a real retry instead of leaving staff to toggle the item again by hand.
+      // The full outcome (not just a boolean) is returned so the page can
+      // toast a `skipped` push honestly: nothing went to the POS and NO
+      // divergence row exists, so the panel must not be claimed.
       const outcome = await pushStock(branchId, baseMenu.items, itemId, false);
       const divergenceTarget = await trackPosPush(branchId, itemId, false, outcome);
       return {
         posSynced: outcome.status === 'synced',
+        posStatus: outcome.status,
         posDivergenceTarget: divergenceTarget,
       };
     },

@@ -21,6 +21,51 @@ import type { MenuItem } from '@/types';
 
 type MenuFeedback = { message: string; severity: 'success' | 'warning' | 'error' };
 
+/**
+ * POS outcome of one 86 push. `skipped` (combo or item with no
+ * `petpoojaItemId`) records NO divergence row — there is no POS item id to
+ * retry against, so the ledger schema has nothing to hold.
+ */
+export type EightSixPosStatus = 'synced' | 'skipped' | 'failed';
+
+/**
+ * The honest 86 toast for one POS outcome.
+ *
+ * - `synced` → customer app & POS.
+ * - `failed` → app truth landed, POS stale, and a retry row IS listed in the
+ *   POS-sync panel (`trackPosPush` recorded it).
+ * - `skipped` → customer app only. No POS identity exists, nothing was sent
+ *   to the POS, and no panel row exists — so the message must name that and
+ *   must NOT claim the panel. Deliberately NOT recorded as a divergence: a
+ *   ledger row needs the POS item id as its retry target, and an unlinked
+ *   item has none (a row would offer a retry that pushes nothing). Link the
+ *   item in Petpooja, then re-toggle to converge the physical POS.
+ */
+export function describeEightSixToast(
+  itemName: string,
+  duration: EightSixDuration,
+  posStatus: EightSixPosStatus
+): { message: string; severity: MenuFeedback['severity'] } {
+  const name = itemName || 'Item';
+  const label = duration.replace('_', ' ');
+  if (posStatus === 'synced') {
+    return {
+      message: `${name} marked 86ed (${label}) — customer app & POS`,
+      severity: 'success',
+    };
+  }
+  if (posStatus === 'failed') {
+    return {
+      message: `${name} marked 86ed on customer app — POS sync failed, listed in the POS-sync panel above`,
+      severity: 'warning',
+    };
+  }
+  return {
+    message: `${name} marked 86ed on customer app only — no POS item linked, nothing sent to POS.`,
+    severity: 'warning',
+  };
+}
+
 export function MenuPage() {
   const { user } = useAuthStore();
   const {
@@ -143,24 +188,18 @@ export function MenuPage() {
   };
 
   const handleConfirm86 = async (itemId: string, duration: EightSixDuration, reason: string) => {
-    let res: { posSynced: boolean } | undefined;
     try {
-      res = await markItem86.mutateAsync({ itemId, duration, reason, notifyError: false });
+      const res = await markItem86.mutateAsync({ itemId, duration, reason, notifyError: false });
+      // Loop 6: success toast ONLY on success — the old fall-through toasted
+      // "marked 86ed" even after a failed write, so staff believed the item
+      // was off while it stayed orderable.
+      const item = items?.find((i) => i.id === itemId);
+      const toast = describeEightSixToast(item?.name || 'Item', duration, res.posStatus);
+      showToast(toast.message, toast.severity);
     } catch (err) {
       console.error('86-ing failed:', err);
       showToast('Could not update stock — no changes were made.', 'error');
-      return;
     }
-    // Loop 6: success toast ONLY on success — the old fall-through toasted
-    // "marked 86ed" even after a failed write, so staff believed the item
-    // was off while it stayed orderable.
-    const item = items?.find((i) => i.id === itemId);
-    showToast(
-      res?.posSynced
-        ? `${item?.name || 'Item'} marked 86ed (${duration.replace('_', ' ')}) — customer app & POS`
-        : `${item?.name || 'Item'} marked 86ed on customer app — POS sync pending, listed in the POS-sync panel above`,
-      res?.posSynced ? 'success' : 'warning'
-    );
   };
 
   const filteredItems = (items || []).filter((item) => {
