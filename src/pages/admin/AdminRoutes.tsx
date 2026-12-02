@@ -3,11 +3,13 @@ import { Capacitor } from "@capacitor/core";
 import { Routes, Route, Outlet, Navigate, Link } from "react-router-dom";
 import { useAuthStore } from "@/stores/authStore";
 import { canAccessRoute } from "@/core/auth/routePolicy";
+import { ADMIN_PORTAL_ROLES } from "@/core/auth/adminPortalRoles";
 import type { UserRole } from "@/types";
 import { AdminLayout } from "@/admin/layouts/AdminLayout";
 import { PetpoojaOperationsLayout } from "@/admin/layouts/PetpoojaOperationsLayout";
 import { SystemOperationsLayout } from "@/admin/layouts/SystemOperationsLayout";
 import { ThemeProvider } from "@/admin/theme/ThemeContext";
+import { AdminPortalBootScreen } from "@/components/ui/AdminPortalBootScreen";
 
 // Admin Pages — KDS/store-critical pages stay eager (kitchen + outlet ops
 // must render with zero lazy delay). Everything else is route-level
@@ -86,22 +88,12 @@ const AdminCouponsPage = lazyPage(
   () => named(() => import("@/admin/pages/AdminCouponsPage"), "AdminCouponsPage"),
   "AdminCouponsPage"
 );
-const AdminCampaignsPage = lazyPage(
-  () => named(() => import("@/admin/pages/AdminCampaignsPage"), "AdminCampaignsPage"),
-  "AdminCampaignsPage"
-);
-const AdminCreateCampaignPage = lazyPage(
-  () => named(() => import("@/admin/pages/AdminCreateCampaignPage"), "AdminCreateCampaignPage"),
-  "AdminCreateCampaignPage"
-);
-const AdminTemplatesPage = lazyPage(
-  () => named(() => import("@/admin/pages/AdminTemplatesPage"), "AdminTemplatesPage"),
-  "AdminTemplatesPage"
-);
-const AdminAutomationPage = lazyPage(
-  () => named(() => import("@/admin/pages/AdminAutomationPage"), "AdminAutomationPage"),
-  "AdminAutomationPage"
-);
+// The campaigns / templates / automation / notifications-hub surfaces below are
+// retired mock routes: every path that used to mount them now redirects to
+// /admin/orders (see the route table). Their lazy loaders were dropped so the
+// bundles stop shipping — a lazy import that no route references is still a
+// real dynamic import and still emitted.
+
 // R22 (PA-01): the localStorage-only CRM pages (AdminCustomersPage /
 // AdminCustomerProfilePage) are intentionally NOT routed here anymore —
 // /admin/customers now navigates to the authoritative console CRM, and the
@@ -126,10 +118,6 @@ const AdminRefundsPage = lazyPage(
 const AdminReconciliationPage = lazyPage(
   () => import("@/admin/pages/AdminReconciliationPage"),
   "AdminReconciliationPage"
-);
-const AdminNotificationsPage = lazyPage(
-  () => named(() => import("@/admin/pages/AdminNotificationsPage"), "AdminNotificationsPage"),
-  "AdminNotificationsPage"
 );
 const AdminSettingsPage = lazyPage(
   () => named(() => import("@/admin/pages/AdminSettingsPage"), "AdminSettingsPage"),
@@ -181,30 +169,16 @@ import { DeliveryQueuePage } from "@/pages/DeliveryQueuePage";
 /**
  * Roles permitted inside the Control Room (/admin/*).
  *
- * Single sign-in: the outer App router already enforces authentication via
- * the unified partner session. This is the second, role-level gate — brand
- * owners, developers and regional managers get the migrated admin surface.
- * Branch owners/staff and support keep their partner-console surface
- * (/dashboard, /orders, /menu, …) and are bounced to /dashboard.
+ * Re-exported from `@/core/auth/adminPortalRoles` (which owns the value) so the
+ * entry chunk can import the allowlist without pulling this route tree in.
  */
-export const ADMIN_PORTAL_ROLES = ["brand_owner", "developer", "regional_manager"] as const;
+export { ADMIN_PORTAL_ROLES };
 
 export function AdminPortalLayout() {
   const { user, loading } = useAuthStore();
 
   if (loading) {
-    return (
-      <div className="flex h-screen w-screen flex-col items-center justify-center bg-[#F8F8F8] dark:bg-bg font-sans antialiased">
-        <div className="relative flex flex-col items-center">
-          <div className="flex h-16 w-16 animate-pulse items-center justify-center rounded-2xl bg-primary text-white font-bold text-2xl shadow-lg">
-            B
-          </div>
-          <span className="mt-4 text-xs font-bold uppercase tracking-widest text-accent dark:text-accent-light animate-pulse">
-            Loading Control Room...
-          </span>
-        </div>
-      </div>
-    );
+    return <AdminPortalBootScreen />;
   }
 
   if (!user) {

@@ -7,10 +7,8 @@ import { db } from '@/config/firebase';
 import {
   collection,
   getDocs,
-  doc,
   query,
   where,
-  Timestamp,
 } from 'firebase/firestore';
 import type { MenuItem, MenuCategory } from '@/types';
 import {

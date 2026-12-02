@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { Unsubscribe } from 'firebase/firestore';
 import { useAuthStore } from '@/stores/authStore';
-import { chatService, SendMessageParams } from '@/services/chatService';
+import { chatService } from '@/services/chatService';
 import type { ChatThread, ChatMessage, UserRole } from '@/types';
 
 // Stable empty references so derived "wrong scope" values don't churn the

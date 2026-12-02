@@ -2,12 +2,7 @@ import React, { useState } from 'react';
 import {
   X,
   UserPlus,
-  Shield,
-  Store,
-  MapPin,
   CheckCircle2,
-  KeyRound,
-  Sparkles,
 } from 'lucide-react';
 import { useBranches } from '@/hooks/useBranches';
 import { normalizeStaffPhone } from '@/features/users/phoneNormalization';

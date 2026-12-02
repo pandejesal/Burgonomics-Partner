@@ -1,13 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   Volume2,
   VolumeX,
   Bell,
-  CheckCircle2,
-  AlertCircle,
   Play,
-  RotateCcw,
-  Sparkles,
 } from 'lucide-react';
 import {
   playKDSChime,

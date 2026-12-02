@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Flame, Bell, ChevronRight, Utensils } from 'lucide-react';
+import { Flame, ChevronRight, Utensils } from 'lucide-react';
 
 interface ActiveOrdersPulseProps {
   pendingKotCount: number;

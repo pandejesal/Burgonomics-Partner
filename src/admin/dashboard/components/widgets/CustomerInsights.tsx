@@ -3,9 +3,6 @@ import { useAnalyticsSummary } from "../../hooks/useDashboardData";
 import {
   Users,
   AlertTriangle,
-  RefreshCw,
-  Sparkles,
-  UserCheck,
   Heart,
   UserPlus,
 } from "lucide-react";

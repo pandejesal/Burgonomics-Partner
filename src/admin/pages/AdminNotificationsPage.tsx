@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { toast } from "sonner";
-import { Bell, Send, CheckCircle, Users, Activity, Sparkles, Megaphone } from "lucide-react";
+import { Bell, Send, CheckCircle, Users, Megaphone } from "lucide-react";
 import { PageHeader } from "../components/Headers";
 import { StatCard, AdminCard } from "../components/Cards";
 import { AdminButton } from "../components/Buttons";

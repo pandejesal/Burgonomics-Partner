@@ -13,7 +13,7 @@ import {
 import { OrderStatusBadge } from './OrderStatusBadge';
 import { orderRef } from '../utils/orderRef';
 import { orderPaymentChannel } from '@/utils/analyticsMath';
-import type { Order, OrderStatus } from '@/types';
+import type { Order } from '@/types';
 
 interface OrderTableListProps {
   orders: Order[];

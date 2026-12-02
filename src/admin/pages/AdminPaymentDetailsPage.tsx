@@ -1,23 +1,16 @@
 import React, { useState, useEffect } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { motion, AnimatePresence } from "motion/react";
 import {
   ArrowLeft,
-  Calendar,
-  CreditCard,
   User,
   Store,
-  Clock,
   ShieldCheck,
   ShieldAlert,
   Sliders,
-  DollarSign,
   AlertTriangle,
   History,
-  Code,
   Download,
-  Terminal,
-  ExternalLink,
   ChevronDown,
   ChevronUp,
   X,
@@ -35,9 +28,8 @@ import { canReleaseRefund } from "./refundRoles";
 import { toast } from "sonner";
 
 export const AdminPaymentDetailsPage: React.FC = () => {
-  const navigate = useNavigate();
   const { id = "" } = useParams<{ id: string }>();
-  const { role, isDeveloper } = useAdmin();
+  const { role } = useAdmin();
 
   // State
   const [txn, setTxn] = useState<PaymentTransaction | undefined>(undefined);

@@ -8,7 +8,6 @@ import {
   KDSNewOrderAlert,
   KDSOrderCard,
   KDSQuick86Drawer,
-  KOTTimerBadge,
   useKDSRealtimeStream,
 } from '@/features/kds';
 import { kds86BranchName, resolveKds86BranchId } from '@/features/kds/utils/kds86Outlet';
@@ -41,7 +40,6 @@ import {
   RefreshCw,
   AlertTriangle,
   WifiOff,
-  Store,
   Ban,
 } from 'lucide-react';
 import type { Order, OrderType, OrderStatus } from '@/types';

@@ -1,8 +1,5 @@
 import {
   Order,
-  OrderStoreSnapshot,
-  OrderAddressSnapshot,
-  CartLine,
 } from "@/features/orders/models";
 import { modifierLabelsFrom } from "@/utils/orderContract";
 import { SLIP_COLUMNS } from "@/utils/printDocument";

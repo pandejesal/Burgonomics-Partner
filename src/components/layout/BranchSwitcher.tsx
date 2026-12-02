@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useAuthStore } from '@/stores/authStore';
 import { useBranches } from '@/hooks/useBranches';
 import { useAppStore } from '@/stores/appStore';
-import { Building2, ChevronDown, Check, Search, Store, Globe, MapPin } from 'lucide-react';
+import { ChevronDown, Check, Search, Store, Globe, MapPin } from 'lucide-react';
 
 export function BranchSwitcher() {
   const { user } = useAuthStore();

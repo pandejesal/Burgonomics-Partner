@@ -27,14 +27,12 @@ import {
   Gift,
   Building,
   Cpu,
-  RefreshCw,
   Zap,
   Copy,
   Check,
   Send,
   MessageSquare,
   FileCode,
-  Sparkles,
   ShoppingBag,
 } from 'lucide-react';
 

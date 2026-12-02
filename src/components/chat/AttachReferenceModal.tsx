@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, ShoppingBag, LifeBuoy, Search, CheckCircle2, ChevronRight, AlertCircle } from 'lucide-react';
+import { X, ShoppingBag, LifeBuoy, Search, ChevronRight } from 'lucide-react';
 import { useOrders } from '@/hooks/useOrders';
 import { useTickets } from '@/hooks/useTickets';
 import type { Order, Ticket } from '@/types';

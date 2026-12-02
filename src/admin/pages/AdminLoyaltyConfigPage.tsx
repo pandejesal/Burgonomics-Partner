@@ -1,26 +1,10 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { Link } from "react-router-dom";
-import { motion, AnimatePresence } from "motion/react";
 import {
-  Award,
-  Settings,
-  Shield,
   Clock,
   Smartphone,
   Save,
-  PlusCircle,
-  HelpCircle,
-  AlertTriangle,
-  History,
-  FileText,
-  UserCheck,
-  Check,
-  Percent,
-  Sparkles,
   ArrowLeft,
-  ChevronRight,
-  Database,
-  Grid,
 } from "lucide-react";
 import { PageHeader } from "../components/Headers";
 import { AdminCard } from "../components/Cards";

@@ -1,28 +1,15 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { Link } from "react-router-dom";
-import { motion, AnimatePresence } from "motion/react";
 import {
   RefreshCw,
   CheckCircle,
-  AlertTriangle,
-  ArrowLeft,
   Search,
-  Filter,
-  Download,
-  ShieldCheck,
-  ShieldAlert,
-  Info,
-  Sliders,
-  DollarSign,
   AlertCircle,
-  BadgeAlert,
-  Fingerprint,
   Link2,
 } from "lucide-react";
 import { PageHeader } from "../components/Headers";
 import { AdminCard } from "../components/Cards";
 import { AdminButton } from "../components/Buttons";
-import { StatusBadge } from "../components/Badges";
 import { DemoSurfaceUnavailable } from "../components/DemoSurfaceUnavailable";
 import { paymentStorage, DiscrepancyDetails, DuplicateAttempt } from "./paymentsData";
 import { demoFixturesAllowed } from "../demoSurface";

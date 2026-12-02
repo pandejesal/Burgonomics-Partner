@@ -62,7 +62,7 @@ function readLocalDirectoryState(): DirectorySourceState {
 }
 
 export const AdminCustomerAnalyticsPage: React.FC = () => {
-  const [customers, setCustomers] = useState<CustomerProfile[]>(customerStorage.getCustomers());
+  const [customers] = useState<CustomerProfile[]>(customerStorage.getCustomers());
   const [sourceState] = useState<DirectorySourceState>(readLocalDirectoryState);
 
   // Aggregate Metrics (calculated directly from the live database)

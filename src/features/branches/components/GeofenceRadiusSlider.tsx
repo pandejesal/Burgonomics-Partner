@@ -16,7 +16,6 @@ export function GeofenceRadiusSlider({
 }: GeofenceRadiusSliderProps) {
   // Estimated area and delivery time
   const areaSqKm = (Math.PI * Math.pow(radiusKm, 2)).toFixed(1);
-  const estimatedMaxTimeMins = Math.round(15 + radiusKm * 2.5);
   // No default pin: an outlet with no configured location says so rather than
   // displaying a Surat coordinate it does not own.
   const pin =

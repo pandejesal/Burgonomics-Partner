@@ -1,5 +1,5 @@
 import type { TopItem } from '@/hooks/useAnalytics';
-import { Award, Flame, Sparkles } from 'lucide-react';
+import { Award, Flame } from 'lucide-react';
 
 interface TopItemsProps {
   items: TopItem[];

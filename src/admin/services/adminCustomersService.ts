@@ -1,5 +1,5 @@
 import { db } from "@/core/config/firebase";
-import { collection, query, orderBy, limit, getDocs, onSnapshot } from "firebase/firestore";
+import { collection, query, orderBy, limit, onSnapshot } from "firebase/firestore";
 import { CustomerProfile } from "../pages/customersData";
 
 export const adminCustomersService = {

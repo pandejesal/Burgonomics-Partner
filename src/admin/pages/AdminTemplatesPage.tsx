@@ -7,13 +7,10 @@ import {
   Bell,
   MessageSquare,
   Phone,
-  Sparkles,
-  Eye,
   Info,
-  Layers,
 } from "lucide-react";
 import { PageHeader } from "../components/Headers";
-import { StatCard, AdminCard } from "../components/Cards";
+import { AdminCard } from "../components/Cards";
 import { AdminButton } from "../components/Buttons";
 import { ConfirmDialog } from "../components/Utilities";
 import { marketingStorage, MarketingTemplate } from "./marketingData";

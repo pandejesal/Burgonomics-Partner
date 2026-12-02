@@ -7,7 +7,6 @@ import {
   Plus,
   Calendar,
   X,
-  Filter,
 } from 'lucide-react';
 import type { OrderStatus, OrderType } from '@/types';
 
@@ -72,7 +71,6 @@ export function OrderFiltersBar({
   onOpenCreateModal,
   canCreateWalkInOrder = true,
   totalCount,
-  filteredCount,
   className = '',
 }: OrderFiltersBarProps) {
   return (

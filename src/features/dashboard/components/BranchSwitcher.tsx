@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Store, Power, AlertCircle, CheckCircle2, ChevronDown, Lock } from 'lucide-react';
+import { Store, Power, Lock } from 'lucide-react';
 import { toast } from 'sonner';
 
 export interface BranchOption {

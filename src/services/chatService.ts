@@ -10,7 +10,6 @@ import {
   addDoc,
   setDoc,
   updateDoc,
-  getDocs,
   Timestamp,
   type Unsubscribe,
 } from 'firebase/firestore';

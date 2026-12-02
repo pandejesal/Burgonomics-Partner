@@ -12,7 +12,6 @@ import {
 import { PageHeader } from "../components/Headers";
 import { AdminCard } from "../components/Cards";
 import { AdminButton } from "../components/Buttons";
-import { StatusBadge } from "../components/Badges";
 import { useAdmin } from "../hooks/useAdmin";
 import { toast } from "sonner";
 import { adminPaymentsService } from "../services/adminPaymentsService";
@@ -53,7 +52,7 @@ export const AdminPaymentHealthPage: React.FC = () => {
   const { role } = useAdmin();
 
   // Health parameters state
-  const [circuitBreakerState, setCircuitBreakerState] = useState<
+  const [circuitBreakerState] = useState<
     "CLOSED" | "OPEN" | "HALF_OPEN" | "UNKNOWN"
   >("UNKNOWN");
   const [retryQueueCount, setRetryQueueCount] = useState(0);

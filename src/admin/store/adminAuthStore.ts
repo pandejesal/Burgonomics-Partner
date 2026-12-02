@@ -23,7 +23,7 @@ interface AdminAuthState {
   bootstrap: () => Promise<boolean>;
 }
 
-export const useAdminAuthStore = create<AdminAuthState>((set, get) => ({
+export const useAdminAuthStore = create<AdminAuthState>((set) => ({
   admin: null,
   accessToken: null,
   // NOTE: starts false — the /admin/login route skips bootstrap() (the only

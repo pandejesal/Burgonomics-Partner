@@ -1,12 +1,7 @@
 import React, { useState, useEffect } from "react";
 import {
-  AlertCircle,
   ShieldAlert,
   WifiOff,
-  Database,
-  ToggleLeft,
-  Activity,
-  BellRing,
   X,
 } from "lucide-react";
 import { useSystemHealth, useQueueStats } from "../../hooks/useDashboardData";

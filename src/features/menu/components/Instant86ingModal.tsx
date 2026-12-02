@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Clock, AlertTriangle, CheckCircle2, ShieldAlert } from 'lucide-react';
+import { X, AlertTriangle, ShieldAlert } from 'lucide-react';
 import type { MenuItem } from '@/types';
 
 export type EightSixDuration = '2_hours' | 'rest_of_day' | 'indefinite';

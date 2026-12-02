@@ -185,7 +185,7 @@ const DISCOVERED_APIS: ApiEndpoint[] = [
 ];
 
 export const SystemApiTab: React.FC = () => {
-  const [endpoints, setEndpoints] = useState<ApiEndpoint[]>(DISCOVERED_APIS);
+  const [endpoints] = useState<ApiEndpoint[]>(DISCOVERED_APIS);
   const [selectedApi, setSelectedApi] = useState<ApiEndpoint | null>(null);
   const [activeGroup, setActiveGroup] = useState<"all" | "Auth" | "Orders" | "Petpooja" | "Health">(
     "all",

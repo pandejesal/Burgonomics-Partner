@@ -5,7 +5,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 import { clsx } from 'clsx';
 import { Logo } from '@/components/ui/Logo';
-import { User, Store, Shield, X } from 'lucide-react';
+import { X } from 'lucide-react';
 
 /* --- Off-canvas drawer accessibility (audit swarm-2026-10-13, finding 05-14) ---
  *

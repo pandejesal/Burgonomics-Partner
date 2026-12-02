@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { isManualMenuSyncCurrent, useGuardedManualMenuSync } from '@/hooks/useMenu';
 import { useAuthStore } from '@/stores/authStore';
 import { canSyncPetpoojaMenu, MENU_SYNC_DENIED_COPY } from '@/services/petpoojaMenuSyncRoles';

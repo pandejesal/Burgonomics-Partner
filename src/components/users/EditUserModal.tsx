@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Shield, Store, MapPin, CheckCircle2, User } from 'lucide-react';
+import { X, CheckCircle2, User } from 'lucide-react';
 import { useBranches } from '@/hooks/useBranches';
 import type { TeamUser } from '@/hooks/useUsers';
 import type { UserRole } from '@/types';

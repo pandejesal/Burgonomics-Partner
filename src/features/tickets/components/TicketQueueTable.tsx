@@ -2,17 +2,14 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import {
   Phone,
-  Store,
   ChevronRight,
-  MessageSquare,
   AlertCircle,
   CheckCircle2,
-  Clock,
   ArrowUpRight,
   ImageIcon,
 } from 'lucide-react';
 import { EscalationTierBadge } from './EscalationTierBadge';
-import type { Ticket, TicketPriority } from '@/types';
+import type { Ticket } from '@/types';
 import { resolveTicketTier } from '@/utils/ticketContract';
 import { safeEvidenceUrl } from '@/components/tickets/TicketEvidence';
 

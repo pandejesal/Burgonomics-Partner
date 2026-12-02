@@ -1,5 +1,5 @@
 import { BrowserRouter, HashRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { useEffect, type ReactNode } from 'react';
+import { Suspense, lazy, useEffect, type ReactNode } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { PrivacyPage, SupportPage } from '@/pages/PrivacyPage';
@@ -12,7 +12,6 @@ import { CustomerDetailPage } from '@/pages/CustomerDetailPage';
 import { TicketsPage } from '@/pages/TicketsPage';
 import { TicketDetailPage } from '@/pages/TicketDetailPage';
 import { MenuPage } from '@/pages/MenuPage';
-import { AnalyticsPage } from '@/pages/AnalyticsPage';
 import { SettlementsPage } from '@/pages/SettlementsPage';
 import { BranchesPage } from '@/pages/BranchesPage';
 import { UsersPage } from '@/pages/UsersPage';
@@ -22,7 +21,9 @@ import { DeliveryQueuePage } from '@/pages/DeliveryQueuePage';
 import { KDSPage } from '@/pages/KDSPage';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { ProtectedRoute } from '@/core/auth/ProtectedRoute';
-import { AdminRoutes, ADMIN_PORTAL_ROLES } from '@/pages/admin/AdminRoutes';
+import { ADMIN_PORTAL_ROLES } from '@/core/auth/adminPortalRoles';
+import { AdminPortalBootScreen } from '@/components/ui/AdminPortalBootScreen';
+import { Spinner } from '@/components/ui/Spinner';
 import { ChatPage } from '@/pages/ChatPage';
 import { titleForPath } from '@/utils/routeTitle';
 import { GlobalOfflineBanner } from '@/components/ui/OfflineBanner';
@@ -43,6 +44,42 @@ export { queryClient };
 // to resolve deep paths on cold start). HashRouter keeps routing client-side
 // on-device; web keeps BrowserRouter. No route/logic changes.
 const Router = Capacitor.isNativePlatform() ? HashRouter : BrowserRouter;
+
+/**
+ * The Control Room (/admin/*, 44 pages) is a separate portal that only
+ * brand_owner / developer / regional_manager reach. Loading it eagerly meant
+ * every partner-console session — branch staff on a phone, the KDS tablet —
+ * downloaded the whole admin surface before the dashboard painted. The role
+ * gate below renders its children only for a permitted role, so roles that
+ * cannot enter /admin never fetch this chunk at all.
+ */
+const AdminRoutes = lazy(() =>
+  import('@/pages/admin/AdminRoutes').then((m) => ({ default: m.AdminRoutes }))
+);
+
+/**
+ * `/analytics` is the only consumer of recharts (~430 kB minified, ~121 kB
+ * gzipped). Importing the page statically put that chart bundle on the
+ * first-paint path for every session — sign-in, the dashboard, the KDS tablet —
+ * none of which draw a chart. It is the one heavy partner route nobody lands
+ * on, so it loads on demand.
+ */
+const AnalyticsPage = lazy(() =>
+  import('@/pages/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage }))
+);
+
+/** Outlet-level placeholder while a code-split route chunk arrives. */
+function RouteChunkFallback() {
+  return (
+    <div
+      className="flex min-h-[60vh] items-center justify-center"
+      role="status"
+      aria-label="Loading page"
+    >
+      <Spinner size="lg" />
+    </div>
+  );
+}
 
 /**
  * Inner error boundary INSIDE the router (P0-2): a thrown render/effect error
@@ -113,7 +150,12 @@ function App() {
                 <ProtectedRoute
                   allowedRoles={[...ADMIN_PORTAL_ROLES]}
                 >
-                  <AdminRoutes />
+                  {/* Same boot screen the portal itself shows while the auth
+                      session resolves, so a permitted role sees one continuous
+                      "Loading Control Room..." rather than a blank frame. */}
+                  <Suspense fallback={<AdminPortalBootScreen />}>
+                    <AdminRoutes />
+                  </Suspense>
                 </ProtectedRoute>
               }
             />
@@ -158,7 +200,9 @@ function App() {
                       'branch_owner',
                     ]}
                   >
-                    <AnalyticsPage />
+                    <Suspense fallback={<RouteChunkFallback />}>
+                      <AnalyticsPage />
+                    </Suspense>
                   </ProtectedRoute>
                 }
               />

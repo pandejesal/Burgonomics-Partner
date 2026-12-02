@@ -9,17 +9,9 @@ import {
 } from '@/features/settings';
 import { DevDiagnosticsModal } from '@/components/admin/DevDiagnosticsModal';
 import {
-  User,
-  Shield,
-  Phone,
-  Mail,
-  Building,
   LogOut,
-  Info,
   Smartphone,
-  Sparkles,
 } from 'lucide-react';
-import type { Branch } from '@/types';
 
 const roleLabels: Record<string, string> = {
   brand_owner: '👑 Brand Owner / Global Admin',

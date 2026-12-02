@@ -7,10 +7,8 @@ import {
   ExternalLink,
   UserCheck,
   RotateCcw,
-  Navigation,
   CheckCircle2,
   AlertTriangle,
-  XCircle,
   Zap,
 } from 'lucide-react';
 import type { Order } from '@/types';
@@ -305,7 +303,6 @@ export function PorterDispatchCard({
       : 'ORDER');
 
   const riderMeta = getRiderStatusMeta(order);
-  const isReady = order.status === 'ready';
   const isDispatched = order.status === 'out_for_delivery' || !!order.riderName;
 
   // §4 No-Driver Rebook state (mirrors the pill logic in getRiderStatusMeta).

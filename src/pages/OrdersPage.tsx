@@ -13,13 +13,10 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { partnerFunctionsApi } from '@/services/partnerFunctionsApi';
 import { orderPaymentChannel } from '@/utils/analyticsMath';
-import { orderRef } from '@/features/orders/utils/orderRef';
 import type { PaymentFilter } from '@/features/orders/components/OrderFiltersBar';
 import {
   ChefHat,
   Download,
-  Printer,
-  Sparkles,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Order, OrderStatus, OrderType } from '@/types';

@@ -1,6 +1,6 @@
 import React from "react";
 import { useAnalyticsSummary } from "../../hooks/useDashboardData";
-import { Layers, AlertTriangle, RefreshCw, Trophy, Sparkles } from "lucide-react";
+import { Layers, AlertTriangle, Trophy } from "lucide-react";
 
 export const MenuInsights: React.FC<{ dateRange: { from: string; to: string } }> = ({
   dateRange,

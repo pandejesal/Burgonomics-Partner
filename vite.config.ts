@@ -17,15 +17,18 @@ export default defineConfig({
     chunkSizeWarningLimit: 800,
     rolldownOptions: {
       output: {
+        // NOTE: there is deliberately no `vendor-charts` group here. Forcing
+        // recharts/d3/decimal.js into one named chunk made the entry import
+        // that chunk unconditionally, so ~430 kB (~121 kB gzipped) of charts
+        // shipped on the first-paint path even though every chart page is
+        // React.lazy. Letting rolldown split recharts by subpath instead keeps
+        // it in the lazy chunks only: measured total JS is +0.15% (a handful of
+        // small per-component chunks) for -121 kB gzipped at boot.
         advancedChunks: {
           groups: [
             {
               name: 'vendor-firebase',
               test: /[\\/]node_modules[\\/](firebase|@firebase)[\\/]/,
-            },
-            {
-              name: 'vendor-charts',
-              test: /[\\/]node_modules[\\/](recharts|d3-[a-z-]+|victory|react-smooth|internmap|decimal\.js|fast-equals)[\\/]/,
             },
             {
               name: 'vendor-motion',

@@ -6,9 +6,7 @@ import {
   UtensilsCrossed,
   Bike,
   Ticket,
-  Printer,
   ChevronRight,
-  TrendingUp,
 } from 'lucide-react';
 
 export function QuickActionsBar() {

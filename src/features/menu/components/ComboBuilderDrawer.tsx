@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Plus, Trash2, Sparkles, Utensils, CheckCircle2, Layers } from 'lucide-react';
+import { X, Sparkles, Layers } from 'lucide-react';
 import type { MenuItem } from '@/types';
 
 interface ComboBuilderDrawerProps {
