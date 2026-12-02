@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Settings, ShieldCheck, Cpu, Mail, Zap, Lock, Save, CheckCircle2 } from "lucide-react";
+import { ShieldCheck, Cpu, Mail, Lock, Save } from "lucide-react";
 import { toast } from "sonner";
 
 export const SystemSettingsTab: React.FC = () => {

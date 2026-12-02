@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Store, Clock, ExternalLink, CheckCircle2, ChevronRight } from 'lucide-react';
+import { Store, ChevronRight } from 'lucide-react';
 import type { Order } from '@/types';
 
 interface CustomerOrderHistoryCardProps {

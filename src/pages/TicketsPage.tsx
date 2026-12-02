@@ -9,15 +9,12 @@ import {
   type TicketResolutionPayload,
 } from '@/features/tickets';
 import {
-  ShieldAlert,
   Plus,
   Search,
   CheckCircle2,
   Clock,
-  Filter,
   Flame,
   AlertTriangle,
-  Layers,
 } from 'lucide-react';
 import type { Ticket } from '@/types';
 import { DataWarningBanner } from '@/components/ui/DataWarningBanner';

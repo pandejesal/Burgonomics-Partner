@@ -2,14 +2,10 @@ import React, { useState, useEffect } from 'react';
 import {
   X,
   Settings,
-  Store,
   Clock,
-  MapPin,
-  Phone,
   Bike,
   Megaphone,
   CheckCircle2,
-  AlertTriangle,
 } from 'lucide-react';
 import type { Branch, AcceptingOrdersStatus } from '@/types';
 import { isStoreClosedByStaff } from '@/features/stores/services/operatingGate';

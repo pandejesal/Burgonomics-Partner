@@ -1,5 +1,5 @@
 import React from 'react';
-import { Eye, EyeOff, Sparkles, Clock, AlertTriangle } from 'lucide-react';
+import { Eye, EyeOff, Sparkles, Clock } from 'lucide-react';
 import type { MenuItem } from '@/types';
 
 interface MenuItemToggleRowProps {

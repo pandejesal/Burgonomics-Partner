@@ -1,20 +1,10 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { Link } from "react-router-dom";
-import { motion, AnimatePresence } from "motion/react";
 import {
-  Sliders,
   PlusCircle,
-  Users,
-  TrendingUp,
-  MapPin,
-  DollarSign,
-  Calendar,
   Trash2,
   Filter,
-  CheckCircle,
-  AlertCircle,
   ArrowLeft,
-  BookOpen,
 } from "lucide-react";
 import { PageHeader } from "../components/Headers";
 import { AdminCard } from "../components/Cards";

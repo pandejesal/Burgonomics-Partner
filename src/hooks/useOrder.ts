@@ -1,9 +1,9 @@
 import { useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { db } from '@/config/firebase';
-import { doc, getDoc, onSnapshot, updateDoc, Timestamp } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import type { Order, OrderStatus } from '@/types';
-import { normalizeOrderDoc, toDeliveryStatusMeta } from '@/utils/orderContract';
+import { normalizeOrderDoc } from '@/utils/orderContract';
 import { partnerFunctionsApi } from '@/services/partnerFunctionsApi';
 import { logger } from '@/core/logging/logger';
 import { toast } from 'sonner';

@@ -276,3 +276,28 @@ describe('Other admin routes preserved (R22)', () => {
     }
   });
 });
+
+describe('Control Room stays route-level code-split (bundle guard)', () => {
+  // The portal is ~44 pages of admin-only UI. It is imported lazily so partner
+  // console sessions (branch staff on a phone, the KDS tablet) do not download
+  // it. A static import here silently puts ~290 kB back in the entry chunk, and
+  // nothing else in the suite would notice — hence this pin.
+  it('App.tsx imports the admin route tree lazily, never statically', () => {
+    expect(appSrc).toContain("import('@/pages/admin/AdminRoutes')");
+    expect(appSrc).not.toMatch(/import\s+\{[^}]*\bAdminRoutes\b[^}]*\}\s+from/);
+    expect(appSrc).not.toMatch(/import\s+AdminRoutes\s+from/);
+  });
+
+  it('the role allowlist comes from the standalone module, not the route tree', () => {
+    // Importing the allowlist from AdminRoutes would drag the portal back into
+    // the entry chunk as surely as importing the component.
+    expect(appSrc).toContain("from '@/core/auth/adminPortalRoles'");
+    expect(appSrc).not.toMatch(/import\s+\{[^}]*ADMIN_PORTAL_ROLES[^}]*\}\s+from\s+'@\/pages\/admin\/AdminRoutes'/);
+    // …and the route tree still re-exports it, so the value has one home.
+    expect(adminRoutesSrc).toContain('export { ADMIN_PORTAL_ROLES };');
+  });
+
+  it('the lazy boundary has a fallback, so a permitted role never sees a blank frame', () => {
+    expect(appSrc).toContain('<Suspense fallback={<AdminPortalBootScreen />}>');
+  });
+});

@@ -9,7 +9,6 @@ import {
   Ticket,
   Info,
   Settings,
-  Trash2,
   CheckCircle2,
 } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';

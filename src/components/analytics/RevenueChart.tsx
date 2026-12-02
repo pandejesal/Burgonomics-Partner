@@ -8,7 +8,7 @@ import {
   Tooltip,
 } from 'recharts';
 import type { DailyRevenue } from '@/hooks/useAnalytics';
-import { TrendingUp, DollarSign } from 'lucide-react';
+import { TrendingUp } from 'lucide-react';
 
 interface RevenueChartProps {
   data: DailyRevenue[];

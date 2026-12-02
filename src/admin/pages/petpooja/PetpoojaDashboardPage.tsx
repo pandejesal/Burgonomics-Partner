@@ -11,7 +11,6 @@ import {
   Zap,
   RefreshCw,
   Server,
-  Sparkles,
 } from "lucide-react";
 import {
   ResponsiveContainer,

@@ -6,7 +6,7 @@ import {
   Tooltip,
 } from 'recharts';
 import type { ChannelStat, LogisticsSummary } from '@/hooks/useAnalytics';
-import { Bike, ShoppingBag, UtensilsCrossed, TrendingUp, ShieldCheck } from 'lucide-react';
+import { Bike, ShoppingBag, UtensilsCrossed, TrendingUp } from 'lucide-react';
 
 interface FulfillmentDonutProps {
   breakdown: ChannelStat[];
@@ -104,7 +104,7 @@ export function FulfillmentDonut({ breakdown, logistics }: FulfillmentDonutProps
 
         {/* 3 Channel Cards */}
         <div className="lg:col-span-7 grid grid-cols-1 gap-2.5">
-          {breakdown.map((item, idx) => (
+          {breakdown.map((item) => (
             <div
               key={item.channel}
               className="bg-bg p-3.5 rounded-xl border border-border flex items-center justify-between"

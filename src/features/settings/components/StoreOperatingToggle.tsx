@@ -1,11 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Store,
-  Clock,
-  AlertTriangle,
   CheckCircle2,
-  PauseCircle,
-  PlayCircle,
 } from 'lucide-react';
 import { useBranches } from '@/hooks/useBranches';
 import {

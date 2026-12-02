@@ -1,20 +1,17 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
   ShoppingBag,
   Check,
   X,
   Clock,
   Play,
-  AlertCircle,
   Volume2,
   VolumeX,
   List,
   Kanban,
   Eye,
-  SlidersHorizontal,
   RefreshCw,
   Printer,
-  Download,
   FileText,
   ArrowRight,
   User,
@@ -27,20 +24,17 @@ import {
   Sliders,
   Bell,
   CheckCircle2,
-  ChevronRight,
   PlayCircle,
 } from "lucide-react";
 import { PageHeader } from "../components/Headers";
 import { StatCard } from "../components/Cards";
 import { ResponsiveTable, TableColumn } from "../components/TableSystem";
-import { getRelativeTime } from "@/shared/utils/dateUtils";
-import { generateSecureId } from "@/shared/utils/cryptoUtils";
 import { StatusBadge } from "../components/Badges";
 import { AdminButton } from "../components/Buttons";
 import { ConfirmDialog } from "../components/Utilities";
 import { motion, AnimatePresence } from "motion/react";
 import { toast } from "sonner";
-import { INITIAL_RICH_ORDERS, RichOrder, getThermalReceiptText } from "./ordersData";
+import { RichOrder, getThermalReceiptText } from "./ordersData";
 import { adminOrdersService } from "../services/adminOrdersService";
 import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
 import { buildOpsRefundRequest } from "@/utils/refundRequestIdentity";

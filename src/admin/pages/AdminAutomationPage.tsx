@@ -6,15 +6,11 @@ import {
   Pause,
   Trash2,
   Clock,
-  Settings,
   GitCommit,
   GitPullRequest,
   CheckCircle2,
-  AlertCircle,
-  HelpCircle,
   ArrowDown,
   Sparkles,
-  RefreshCw,
 } from "lucide-react";
 import { PageHeader } from "../components/Headers";
 import { StatCard, AdminCard } from "../components/Cards";

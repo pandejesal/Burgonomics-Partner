@@ -2,12 +2,8 @@ import React, { useState, useEffect } from 'react';
 import {
   X,
   Store,
-  MapPin,
-  Phone,
-  Clock,
   CheckCircle2,
   Cpu,
-  Sparkles,
 } from 'lucide-react';
 import type { CreateBranchInput } from '@/hooks/useBranches';
 import { GeofenceRadiusSlider } from './GeofenceRadiusSlider';

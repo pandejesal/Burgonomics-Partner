@@ -3,32 +3,22 @@ import { motion, AnimatePresence } from "motion/react";
 import {
   CreditCard,
   Search,
-  Filter,
-  Download,
   RefreshCw,
   TrendingUp,
-  CheckCircle,
   Clock,
   AlertOctagon,
   FileSpreadsheet,
-  Eye,
   ShieldCheck,
   ShieldAlert,
   Play,
   Pause,
   AlertTriangle,
-  User,
-  Store as StoreIcon,
-  HelpCircle,
-  DollarSign,
-  Undo2,
-  Percent,
 } from "lucide-react";
 import { PageHeader } from "../components/Headers";
 import { AdminCard } from "../components/Cards";
 import { AdminButton } from "../components/Buttons";
 import { StatusBadge } from "../components/Badges";
-import { paymentStorage, PaymentTransaction, TransactionDetails } from "./paymentsData";
+import { TransactionDetails } from "./paymentsData";
 import { adminPaymentsService } from "../services/adminPaymentsService";
 import { useAdmin } from "../hooks/useAdmin";
 import { useStores } from "../dashboard/hooks/useDashboardData";
@@ -44,7 +34,7 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
   initialTxns,
   initialStreamError = null,
 }) => {
-  const { role, isDeveloper } = useAdmin();
+  const { role } = useAdmin();
 
   // Real-time state subscription
   const [txns, setTxns] = useState<TransactionDetails[]>(initialTxns || []);
@@ -78,7 +68,6 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
   const [selectedStore, setSelectedStore] = useState("all");
   const [selectedStatus, setSelectedStatus] = useState("all");
   const [selectedGateway, setSelectedGateway] = useState("all");
-  const [selectedMethod, setSelectedMethod] = useState("all");
   const [selectedDate, setSelectedDate] = useState("all");
   const [amountRange, setAmountRange] = useState("all");
 
@@ -90,7 +79,7 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
 
   // Live Auto Refresh state (UI only, data is real-time now)
   const [isLiveActive, setIsLiveActive] = useState(true);
-  const [pulseLive, setPulseLive] = useState(false);
+  const [pulseLive] = useState(false);
 
   // Filter Store Managers to only see their store
   const isStoreManager = role === "branch_owner";

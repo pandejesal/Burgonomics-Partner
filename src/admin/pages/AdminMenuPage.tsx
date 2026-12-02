@@ -4,7 +4,6 @@ import { ToggleLeft, ToggleRight, Sparkles, Plus, Image } from "lucide-react";
 import { PageHeader } from "../components/Headers";
 import { StatCard } from "../components/Cards";
 import { ResponsiveTable, TableColumn } from "../components/TableSystem";
-import { StatusBadge } from "../components/Badges";
 import { AdminButton } from "../components/Buttons";
 import { ConfirmDialog } from "../components/Utilities";
 

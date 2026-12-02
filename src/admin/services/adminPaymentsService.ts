@@ -2,10 +2,8 @@ import { db } from "@/core/config/firebase";
 import {
   collection,
   query,
-  where,
   orderBy,
   limit,
-  getDocs,
   onSnapshot,
 } from "firebase/firestore";
 import { TransactionDetails, RefundDetails, DiscrepancyDetails } from "../pages/paymentsData";

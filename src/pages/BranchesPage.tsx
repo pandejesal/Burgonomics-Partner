@@ -13,21 +13,16 @@ import { isStoreClosedByStaff } from '@/features/stores/services/operatingGate';
 import { FranchiseLeadsPipeline } from '@/components/stores/FranchiseLeadsPipeline';
 import { LaunchBroadcastModal } from '@/components/stores/LaunchBroadcastModal';
 import {
-  Building2,
   Plus,
   MapPin,
   Phone,
   Clock,
   Sparkles,
-  CheckCircle2,
   Power,
   Users,
   Store,
   Settings,
-  Megaphone,
   Bike,
-  ShieldCheck,
-  DollarSign,
   Send,
   Cpu,
   CreditCard,

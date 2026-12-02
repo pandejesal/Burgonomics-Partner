@@ -17,8 +17,6 @@ import {
   Download,
   Building,
   Store,
-  ShieldCheck,
-  Zap,
 } from 'lucide-react';
 
 export function AnalyticsPage() {

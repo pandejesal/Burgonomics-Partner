@@ -60,10 +60,10 @@ export const SystemDashboardTab: React.FC = () => {
   // probes exist (the old fetch hit a nonexistent endpoint and left everything
   // stuck "healthy"). Unmonitored until real probes land; never claim knowledge.
   type ServiceStatus = "healthy" | "critical" | "warning" | "unmonitored";
-  const [dbStatus, setDbStatus] = useState<ServiceStatus>("unmonitored");
-  const [redisStatus, setRedisStatus] = useState<ServiceStatus>("unmonitored");
-  const [petpoojaStatus, setPetpoojaStatus] = useState<ServiceStatus>("unmonitored");
-  const [razorpayStatus, setRazorpayStatus] = useState<ServiceStatus>("unmonitored");
+  const [dbStatus] = useState<ServiceStatus>("unmonitored");
+  const [redisStatus] = useState<ServiceStatus>("unmonitored");
+  const [petpoojaStatus] = useState<ServiceStatus>("unmonitored");
+  const [razorpayStatus] = useState<ServiceStatus>("unmonitored");
   // firebaseStatus folded into apiReachable (Firebase row derives from probe).
 
   const fetchHealthCheck = useCallback(async () => {

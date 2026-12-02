@@ -64,8 +64,6 @@ export const SystemOperationsLayout: React.FC<SystemOperationsLayoutProps> = ({ 
     (tab) => !tab.requiresOps || appConfig.featureFlags.adminOps,
   );
 
-  const currentTab = systemTabs.find((t) => location.pathname === t.to) || systemTabs[0];
-
   return (
     <div className="flex flex-col h-full bg-[#0a0f0c] dark text-gray-200 font-sans selection:bg-accent/30 rounded-[20px] overflow-hidden border border-gray-800 shadow-2xl relative">
       {/* Upper Status HUD Bar */}

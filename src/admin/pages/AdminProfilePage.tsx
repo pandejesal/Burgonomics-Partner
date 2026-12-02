@@ -2,16 +2,10 @@ import React, { useEffect, useState } from "react";
 import { auth } from "@/core/config/firebase";
 import { EmailAuthProvider, reauthenticateWithCredential, updatePassword } from "firebase/auth";
 import {
-  ShieldAlert,
   ShieldCheck,
   Smartphone,
   KeyRound,
-  History,
-  Lock,
-  RefreshCcw,
   CheckCircle,
-  LogOut,
-  User,
 } from "lucide-react";
 import { useAdmin } from "../hooks/useAdmin";
 import { db } from "@/core/config/firebase";

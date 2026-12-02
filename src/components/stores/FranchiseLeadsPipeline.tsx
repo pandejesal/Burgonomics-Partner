@@ -10,11 +10,8 @@ import {
   DollarSign,
   Briefcase,
   CheckCircle2,
-  Clock,
   ArrowRight,
-  Sparkles,
   Search,
-  ExternalLink,
   Store,
   AlertTriangle,
 } from 'lucide-react';

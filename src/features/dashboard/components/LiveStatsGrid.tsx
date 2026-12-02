@@ -4,9 +4,7 @@ import {
   ShoppingBag,
   Flame,
   Bike,
-  Coins,
   Receipt,
-  Users,
 } from 'lucide-react';
 
 export interface DashboardMetrics {

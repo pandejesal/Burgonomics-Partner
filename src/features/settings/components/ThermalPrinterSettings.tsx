@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Printer, CheckCircle2, Sparkles, Sliders, RefreshCw, Usb, Wifi, Bluetooth } from 'lucide-react';
+import { Printer, CheckCircle2, Usb, Wifi, Bluetooth } from 'lucide-react';
 import { toast } from 'sonner';
 import { generateASCIIReceipt } from '@/features/orders/services/thermalPrinterService';
 import { printSlipDocument, SLIP_COLUMNS } from '@/utils/printDocument';

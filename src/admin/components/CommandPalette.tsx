@@ -9,7 +9,6 @@ import {
   Users,
   Menu as MenuIcon,
   CreditCard,
-  Bell,
   BarChart3,
   Settings,
   Terminal,

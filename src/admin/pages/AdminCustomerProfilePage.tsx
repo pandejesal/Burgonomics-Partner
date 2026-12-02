@@ -14,10 +14,8 @@ import {
   CreditCard,
   Percent,
   Bell,
-  MessageSquare,
   History,
   AlertTriangle,
-  FileText,
   Save,
   Ban,
   CheckCircle,
@@ -27,10 +25,8 @@ import {
   Cpu,
   Sparkles,
   Map,
-  Clock,
   Briefcase,
   Home,
-  Check,
 } from "lucide-react";
 import { PageHeader } from "../components/Headers";
 import { AdminCard } from "../components/Cards";
@@ -38,7 +34,7 @@ import { AdminButton } from "../components/Buttons";
 import { StatusBadge } from "../components/Badges";
 import { ConfirmDialog } from "../components/Utilities";
 import { CustomerAvatar } from "../components/CustomerAvatar";
-import { customerStorage, CustomerProfile, AddressSnapshot } from "./customersData";
+import { customerStorage, CustomerProfile } from "./customersData";
 import { partnerFunctionsApi } from "../../services/partnerFunctionsApi";
 import { actorLabelFor } from "./AdminCustomersPage";
 import { useAdmin } from "../hooks/useAdmin";

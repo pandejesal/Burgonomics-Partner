@@ -4,17 +4,11 @@ import { db } from '@/config/firebase';
 import { collection, query, orderBy, limit, onSnapshot } from 'firebase/firestore';
 import {
   Activity,
-  AlertTriangle,
-  Clock,
   Cpu,
-  Database,
-  ExternalLink,
   Flame,
-  RefreshCw,
   Server,
   ShieldAlert,
   Terminal,
-  Wifi,
   X,
   Zap,
 } from 'lucide-react';

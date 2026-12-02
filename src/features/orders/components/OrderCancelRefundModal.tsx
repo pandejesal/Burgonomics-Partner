@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, AlertTriangle, RefreshCw, ShieldAlert, CheckCircle2 } from 'lucide-react';
+import { X, AlertTriangle, RefreshCw, ShieldAlert } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
 import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
 import { canReleaseRefund } from '@/admin/pages/refundRoles';

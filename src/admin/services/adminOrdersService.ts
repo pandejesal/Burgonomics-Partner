@@ -35,7 +35,7 @@ import {
   createKdsIngestionGate,
   resolveGatewayPaymentId,
 } from "@/utils/orderContract";
-import { OPEN_ORDER_PAGE_SIZE, orderWindowTruncationNotice, pageWasCapped } from "@/utils/orderWindow";
+import { OPEN_ORDER_PAGE_SIZE, pageWasCapped } from "@/utils/orderWindow";
 import type { Order as NormalizedOrder } from "@/types";
 import { branchIdForDeliveryStore } from "@/utils/storeBranchRegistry";
 import { logger } from "@/core/logging/logger";

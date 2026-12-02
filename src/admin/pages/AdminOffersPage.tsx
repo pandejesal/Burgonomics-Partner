@@ -9,8 +9,6 @@ import {
   Store,
   Trash2,
   Sparkles,
-  Search,
-  CheckCircle,
   Tag,
 } from "lucide-react";
 import { PageHeader } from "../components/Headers";

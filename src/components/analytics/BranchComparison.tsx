@@ -1,5 +1,5 @@
 import type { BranchStats } from '@/hooks/useAnalytics';
-import { Store, Building, TrendingUp } from 'lucide-react';
+import { Store, Building } from 'lucide-react';
 
 interface BranchComparisonProps {
   branches: BranchStats[];

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, AlertCircle, Send, Paperclip, ShieldAlert, Sparkles, Zap } from 'lucide-react';
+import { X, Send, Paperclip, ShieldAlert, Sparkles } from 'lucide-react';
 import { toast } from "sonner";
 import type { TicketCategory, TicketPriority } from '@/types';
 

@@ -7,10 +7,7 @@ import {
   Settings,
   Activity,
   FileText,
-  Image as ImageIcon,
   Users,
-  CheckCircle2,
-  AlertCircle,
   AlertTriangle,
   XCircle,
   X,
@@ -18,22 +15,13 @@ import {
   Search,
   Sparkles,
   TrendingUp,
-  ExternalLink,
   Copy,
   RotateCw,
-  Play,
-  Check,
-  Lock,
-  ShieldAlert,
-  Trash2,
   Calendar,
   ChevronRight,
   Download,
   Compass,
-  Eye,
-  Layers,
   Trash,
-  CheckCircle,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { toast } from "sonner";
@@ -42,7 +30,7 @@ import { PageHeader } from "../components/Headers";
 // initial stores bundle; the shell list/grid/radar renders first).
 const StoreAnalyticsCharts = lazy(() => import("./StoreAnalyticsCharts"));
 import { StatCard } from "../components/Cards";
-import { StatusBadge, HealthBadge } from "../components/Badges";
+import { HealthBadge } from "../components/Badges";
 // Revision 1: ConfirmDialog is intentionally NOT imported here — its submit
 // handler fires onClose() without awaiting onConfirm(), which would close the
 // open/close dialog before a failed write resolved. This page uses a local
@@ -52,7 +40,6 @@ import {
   StaffMember,
   StoreDocument,
   RichStoreHours,
-  WeeklySchedule,
 } from "./storesData";
 import { useAdmin } from "@/admin/hooks/useAdmin";
 import { adminStoresService, storeDirectoryReadMode } from "../services/adminStoresService";

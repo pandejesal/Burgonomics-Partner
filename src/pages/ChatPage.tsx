@@ -10,18 +10,13 @@ import {
   Send,
   Hash,
   User,
-  Users,
   Search,
-  Plus,
   ArrowLeft,
   Store,
   Paperclip,
   X,
   ShoppingBag,
   LifeBuoy,
-  ExternalLink,
-  ChefHat,
-  ShieldCheck,
 } from 'lucide-react';
 import type { UserRole, ChatThread, Order, Ticket } from '@/types';
 
@@ -107,7 +102,6 @@ export const ChatPage: React.FC = () => {
     retryMessages,
     sendMessage,
     createOrOpenBranchChannel,
-    createOrOpenDirectDm,
   } = useChats();
   const online = useOnlineStatus();
   const { branches } = useBranches();

@@ -1,5 +1,4 @@
 import React from "react";
-import { motion } from "motion/react";
 import { ShieldAlert, RefreshCw, FolderOpen, LucideIcon } from "lucide-react";
 
 // EmptyState

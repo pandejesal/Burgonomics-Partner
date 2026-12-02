@@ -296,7 +296,7 @@ interface KpiSectionProps {
   storeId?: string;
 }
 
-export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) => {
+export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange }) => {
   const {
     data: summaryData,
     isLoading: isSummaryLoading,

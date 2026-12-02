@@ -2,14 +2,10 @@ import React, { useState, useEffect } from "react";
 import { useSystemHealth } from "../../hooks/useDashboardData";
 import type { SystemHealthResponse } from "../../types";
 import {
-  ShieldCheck,
   AlertTriangle,
   RefreshCw,
-  Server,
   Database,
-  Zap,
   Cpu,
-  HardDrive,
 } from "lucide-react";
 
 /**
@@ -88,8 +84,6 @@ export const SystemHealth: React.FC = () => {
 
   const redisStatus = health?.details?.redis?.status || health?.info?.redis?.status || "unknown";
   const redisLatency = health?.details?.redis?.latency ?? health?.info?.redis?.latency ?? null;
-
-  const queueStatus = (health as any)?.details?.queue?.status || (health as any)?.info?.queue?.status || "unknown";
 
   const petpoojaApiStatus =
     health?.details?.petpooja?.status || health?.info?.petpooja?.status || "unknown";

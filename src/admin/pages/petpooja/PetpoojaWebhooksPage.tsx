@@ -9,13 +9,8 @@ import {
   Copy,
   Check,
   Code,
-  Clock,
   Play,
   Pause,
-
-  AlertTriangle,
-  MinusCircle,
-  PlusCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 

@@ -11,7 +11,7 @@
  * `kind` (`upcoming` / `completed` / `cancelled`). Unknown future codes
  * fall through as `unknown` without breaking any screen.
  */
-import type { Money, Iso8601, Id } from "@/core/models";
+import type { Iso8601, Id } from "@/core/models";
 import type { Fulfillment, Store } from "@/features/stores/models/Store";
 import type { CartLine, CartTotals, AppliedPromo } from "@/features/cart/models";
 import type { PaymentMethod } from "@/features/payments/models";

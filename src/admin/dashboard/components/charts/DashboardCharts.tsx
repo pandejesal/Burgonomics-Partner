@@ -11,7 +11,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
-import { BarChart3, LineChart, AlertTriangle, RefreshCw, CalendarRange } from "lucide-react";
+import { BarChart3, LineChart, AlertTriangle, RefreshCw } from "lucide-react";
 
 interface DashboardChartsProps {
   dateRange: { from: string; to: string };

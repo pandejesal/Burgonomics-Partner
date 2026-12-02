@@ -11,11 +11,7 @@ import {
   Search,
   Zap,
   Clock,
-  CheckCircle2,
   AlertTriangle,
-  UserCheck,
-  RotateCcw,
-  SlidersHorizontal,
   ChevronRight,
 } from 'lucide-react';
 import type { Order } from '@/types';

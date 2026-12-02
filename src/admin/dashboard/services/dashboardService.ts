@@ -263,7 +263,6 @@ export class DashboardService {
           if (nested !== undefined && nested !== null && nested !== "") return nested;
           return data[`payment.${field}`];
         };
-        const payment = nestedPayment;
         const status = String(
           readPaymentField("status") ?? data.paymentStatus ?? "",
         ).toLowerCase();
