@@ -18,6 +18,10 @@ let currentToken: string | null = null;
 // Topics this device holds server-side (for unsubscribing stale branches on
 // account/branch switch — otherwise old outlets keep paging this terminal).
 let subscribedTopics: string[] = [];
+// Tokens already registered server-side in this session. The register endpoint
+// is idempotent, but skipping repeats keeps login-time traffic to one POST per
+// token and makes "second login is a no-op" directly observable.
+let lastRegisteredToken: string | null = null;
 
 export function isNativePlatform(): boolean {
   return Capacitor.isNativePlatform();
@@ -64,7 +68,36 @@ async function setCachedToken(token: string | null): Promise<void> {
 // Loop 46/120: forget the device token on logout so a later user on shared
 // hardware never reuses (or inherits pushes for) the previous token.
 export async function clearCachedToken(): Promise<void> {
+  lastRegisteredToken = null;
   await setCachedToken(null);
+}
+
+/**
+ * Last-resort acoustic signal when the bundled foreground chime asset fails
+ * (missing in a native WebView build): the synthesized KDS chime needs no
+ * asset, plus a haptic buzz where the platform offers one. Best-effort —
+ * never throws into the notification path.
+ */
+async function playForegroundFallbackChime(cause: unknown): Promise<void> {
+  logger.warn('[Push] Foreground chime failed, using KDS fallback', cause);
+  try {
+    const { playKDSChime } = await import('@/utils/kdsAudio');
+    playKDSChime();
+  } catch {
+    // Fallback chime is best-effort; the toast below still fires.
+  }
+  try {
+    const { Haptics, NotificationType } = await import('@capacitor/haptics');
+    await Haptics.notification({ type: NotificationType.Success });
+  } catch {
+    try {
+      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+        navigator.vibrate([30, 80, 30]);
+      }
+    } catch {
+      // Vibration is best-effort on web builds without the Haptics plugin.
+    }
+  }
 }
 
 /**
@@ -78,6 +111,14 @@ export async function initPushNotifications(user?: User | null): Promise<void> {
   const freshUser = await currentStoreUser(user);
   await attachListenersOnce();
   await subscribeUserTopics(freshUser);
+  // A token that arrived while logged out was cached locally but never sent
+  // to the server (registration only ran inside the listener, gated on a
+  // user). Reconcile it here on every authenticated init/login so server-side
+  // direct staff dispatches resolve this terminal. Idempotent per token.
+  if (freshUser) {
+    const cached = await getCachedToken();
+    if (cached) await registerTokenWithServer(cached);
+  }
   // First-run prompt: previously nothing ever asked, so fresh installs that
   // never granted permission got no token despite tapping notification UIs.
   try {
@@ -147,6 +188,30 @@ function desiredTopicsFor(user: User | null): string[] {
   // string-widened comparison preserves the runtime guard exactly as-is.
   if ((user.role as string) !== 'customer') topics.push('tickets_escalated');
   return [...new Set(topics)];
+}
+
+/**
+ * Registers a device token server-side (device_tokens is server-owned;
+ * firestore.rules denies direct client writes). Skips tokens already
+ * registered this session; failures stay unmarked so the next login retries.
+ */
+async function registerTokenWithServer(token: string): Promise<void> {
+  if (!token || lastRegisteredToken === token) return;
+  try {
+    const { partnerFunctionsApi } = await import('@/services/partnerFunctionsApi');
+    await partnerFunctionsApi.registerDeviceToken(token, Capacitor.getPlatform());
+    lastRegisteredToken = token;
+  } catch (dbErr) {
+    console.warn('[Push] Failed to register token via server:', dbErr);
+  }
+}
+
+/** Test-only reset for the module's once-guards and cached session state. */
+export function __resetPushNotificationStateForTests(): void {
+  listenersAttached = false;
+  currentToken = null;
+  subscribedTopics = [];
+  lastRegisteredToken = null;
 }
 
 /**
@@ -223,15 +288,7 @@ async function attachListenersOnce(): Promise<void> {
       await subscribeUserTopics(freshUser);
 
       if (freshUser) {
-        try {
-          // device_tokens is server-owned (firestore.rules denies direct
-          // client writes) — register via the server endpoint so KOT pushes
-          // actually reach this terminal.
-          const { partnerFunctionsApi } = await import('@/services/partnerFunctionsApi');
-          await partnerFunctionsApi.registerDeviceToken(token.value, Capacitor.getPlatform());
-        } catch (dbErr) {
-          console.warn('[Push] Failed to register token via server:', dbErr);
-        }
+        await registerTokenWithServer(token.value);
       }
     });
 
@@ -244,12 +301,22 @@ async function attachListenersOnce(): Promise<void> {
     PushNotifications.addListener('pushNotificationReceived', (notification: any) => {
       logger.debug('[Push] Foreground notification received');
 
-      // Play chime if available
+      // Play chime if available. A rejected play() (missing asset on a native
+      // WebView build) must not swallow the kitchen's acoustic cue: fall back
+      // to the asset-free KDS chime plus vibration, and log the failure so a
+      // silent terminal is diagnosable. Success plays exactly once — the
+      // fallback runs only on failure.
       try {
         const audio = new Audio('/sounds/new_order.wav');
-        audio.play().catch(() => {});
-      } catch {
-        // Non-blocking audio play
+        const playback: unknown = audio.play();
+        if (playback && typeof (playback as Promise<void>).catch === 'function') {
+          (playback as Promise<void>).catch((playErr: unknown) => {
+            void playForegroundFallbackChime(playErr);
+          });
+        }
+      } catch (playErr) {
+        // `new Audio()` itself threw (no Audio seam on this shell).
+        void playForegroundFallbackChime(playErr);
       }
 
       // Typed payload only: a generic targetId used to route chats, campaigns
