@@ -1,3 +1,15 @@
+/**
+ * Full live operations dashboard. The `Placeholder` suffix is historical: this
+ * is the real admin index route (see AdminRoutes.tsx), not a stub.
+ *
+ * Stores and cities come from the `admin_stores` Firestore collection, KPIs
+ * from the analytics summary query, and the CSV export is generated from the
+ * loaded summary response — there are no fixture or seed rows.
+ *
+ * Follow-up: rename this file and its export to `AdminDashboard`. That touches
+ * AdminRoutes.tsx and tests/admin-authoritative-routes.test.tsx, so it is
+ * tracked separately from this comment fix.
+ */
 import React, { Suspense, lazy, useState, useEffect, useMemo } from "react";
 import { useQueryClient, useIsFetching } from "@tanstack/react-query";
 import { useAdmin } from "../hooks/useAdmin";
