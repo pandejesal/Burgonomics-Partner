@@ -34,6 +34,8 @@ import {
   summarizeOrderRevenue,
 } from '@/utils/analyticsMath';
 import { FIRESTORE_IN_LIMIT, isGlobalRole, resolveScopedBranchIds } from '@/utils/branchScope';
+import { canReadBranchSecrets, readAllBranchSecrets } from '@/utils/branchSecrets';
+import { statementFeeForBranch } from '@/utils/commercialFees';
 
 export interface DailyRevenue {
   date: string;
@@ -170,7 +172,7 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
       let branchIds: string[] = [];
       const branchMeta: Record<
         string,
-        { name: string; city: string; monthlyFee?: number }
+        { name: string; city: string }
       > = {
         branch_surat_01: {
           name: 'Surat Adajan Outlet',
@@ -256,9 +258,6 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
             branchMeta[d.id] = {
               name: data.name || d.id,
               city: data.city || 'Gujarat',
-              monthlyFee: Number.isFinite(Number(data.monthlyFee))
-                ? Number(data.monthlyFee)
-                : undefined,
             };
           });
           if (
@@ -294,9 +293,6 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
               branchMeta[d.id] = {
                 name: data.name || d.id,
                 city: data.city || 'Gujarat',
-                monthlyFee: Number.isFinite(Number(data.monthlyFee))
-                  ? Number(data.monthlyFee)
-                  : undefined,
               };
             });
           }
@@ -314,8 +310,9 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
       }
 
       // Scoped roles (branch_owner/staff) did not read branch docs above; their
-      // fee config + names are needed for the monthly statement. Rules allow a
-      // member to read their own branch.
+      // outlet NAMES are needed for the monthly statement. Rules allow a
+      // member to read their own branch. Commercial terms are NEVER read from
+      // the branch directory (brand-only, via `branch_secrets` below).
       try {
         const missing = branchIds.filter((id) => !branchMeta[id]).slice(0, 100);
         if (missing.length > 0) {
@@ -326,9 +323,6 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
             branchMeta[missing[idx]] = {
               name: data.name || missing[idx],
               city: data.city || '',
-              monthlyFee: Number.isFinite(Number(data.monthlyFee))
-                ? Number(data.monthlyFee)
-                : undefined,
             };
           });
         }
@@ -594,6 +588,26 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
             : 'read_failed';
       }
 
+      // Commercial terms are brand-only: brand roles source the statement fee
+      // from `branch_secrets`, never from the staff-readable branch
+      // directory (which no longer carries it). Every other role gets no fee
+      // value at all (`null` renders as the neutral placeholder — never a
+      // false 0 or an invented number). Read here, beside the other statement
+      // inputs, so the orders queries keep their original order.
+      const canViewFees = canReadBranchSecrets(readRole);
+      let secretsFees: Record<string, number> = {};
+      if (canViewFees) {
+        try {
+          const all = await readAllBranchSecrets();
+          for (const [id, secrets] of Object.entries(all)) {
+            const fee = Number(secrets.monthlyFee);
+            if (Number.isFinite(fee)) secretsFees[id] = fee;
+          }
+        } catch {
+          warnings.push('Branch commercial terms could not be loaded.');
+        }
+      }
+
       const buildMonthlyStatement = (monthKey: string): MonthlyStatementMonth => {
         // In the month view, use the exact same current-month population as
         // the headline, including alias merges and any query cap.
@@ -623,17 +637,24 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
             }
 
             const ledger = ledgerRows.get(`${monthKey}|${bid}`);
+            // Commercial terms are brand-only: scoped roles get nulls (the
+            // neutral placeholder), brand roles get the server ledger first,
+            // then `branch_secrets`, then the documented default.
             let fee: number | null;
             let collected: number | null;
             let due: number | null;
-            if (!ledgerAvailable) {
+            if (!canViewFees || !ledgerAvailable) {
               fee = null;
               collected = null;
               due = null;
             } else {
-              fee = ledger ? ledger.feePaise / 100 : (branchMeta[bid]?.monthlyFee ?? 2500);
+              fee = statementFeeForBranch({
+                canViewFees: true,
+                ledgerFee: ledger ? ledger.feePaise / 100 : null,
+                secretsFee: secretsFees[bid] ?? null,
+              });
               collected = ledger ? ledger.feeCollectedPaise / 100 : 0;
-              due = Math.max(0, fee - collected);
+              due = Math.max(0, (fee ?? 0) - collected);
             }
 
             const firstOrder = branchOrders[0];

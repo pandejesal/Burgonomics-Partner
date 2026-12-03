@@ -12,6 +12,7 @@ import type { Branch } from '@/types';
 import { useAuthStore } from '@/stores/authStore';
 import { isBrandRole } from '@/core/auth/routePolicy';
 import { BRANCH_SECRET_KEYS, restIDsForStoreId, writeBranchSecrets } from '@/utils/branchSecrets';
+import { COMMERCIAL_FEE_KEYS, extractCommercialFees } from '@/utils/commercialFees';
 // Type-only: erased at build time, so the hook never drags the HTTP client (or
 // its env) into a module graph that does not open/close an outlet.
 import type { StoreOperatingStatusResult } from '@/features/stores/services/storeOperatingStatus';
@@ -26,6 +27,7 @@ import type { StoreOperatingStatusResult } from '@/features/stores/services/stor
  */
 const BRANCH_DENIED_UPDATE_KEYS = [
   'monthlyFee',
+  'settlementFee',
   'packaging',
   'packagingFee',
   'royaltyPercentage',
@@ -208,9 +210,10 @@ export function useBranches() {
         // `branch_secrets/{branchId}` — `branches/*` is readable by every
         // operator role, so an outlet's POS credentials must not sit here.
         // `razorpayAccountId` is RETIRED (no reader anywhere): never written.
-        // Fixed monthly fee (0 is valid and means no fee). Never write the
-        // retired per-order royalty percentage on new branches.
-        monthlyFee: branchInput.monthlyFee ?? 2500,
+        // Commercial terms are brand-only too: they are NEVER written to the
+        // branch directory, for ANY role — see the secrets write below.
+        // (Fixed monthly fee default 0 = no fee; retired per-order royalty
+        // percentage is never written on new branches.)
         deliveryRadiusKm: branchInput.deliveryRadiusKm || 7,
         prepTimeMinutes: branchInput.prepTimeMinutes || 20,
         operatingHours: branchInput.operatingHours || { open: '11:00 AM', close: '11:30 PM' },
@@ -220,6 +223,26 @@ export function useBranches() {
         createdAt: Timestamp.now(),
         updatedAt: Timestamp.now(),
       });
+      // Brand-only commercial terms go to `branch_secrets/{branchId}` (merge),
+      // never to the branch directory. A refused secrets write rejects loudly:
+      // the branch exists but the fee was NOT saved, and the operator must see
+      // that instead of a success toast. Non-brand roles never carry a real
+      // fee choice (the form hides the field), so theirs is dropped — writing
+      // the brand-only collection would only fail.
+      const commercial = extractCommercialFees(
+        branchInput as unknown as Record<string, unknown>,
+      );
+      if (Object.keys(commercial).length > 0 && isBrandRole(user?.role)) {
+        try {
+          await writeBranchSecrets(created.id, commercial);
+        } catch (err) {
+          throw new Error(
+            `Branch created, but the commercial terms were NOT saved: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+        }
+      }
       // Only when the form actually carried a POS id: an empty secrets document
       // is not "linked", it is noise the ops tooling would have to ignore.
       const petpoojaStoreId = branchInput.petpoojaStoreId?.trim();
@@ -352,6 +375,25 @@ export function useBranches() {
       // `razorpayAccountId` is retired: never written anywhere, by anyone.
       delete writable.razorpayAccountId;
       const secretsPatch = takeBranchSecrets(branchId, writable, user?.role);
+      // Commercial terms are brand-only: NEVER on the branch directory, for
+      // ANY role. `takeBranchSecrets` already pulled them out (brand roles get
+      // them on `branch_secrets`); this is the second lock so a future key
+      // cannot slip back onto the staff-readable directory.
+      for (const key of COMMERCIAL_FEE_KEYS) {
+        delete writable[key];
+      }
+      const persistSecrets = async (): Promise<void> => {
+        if (!secretsPatch) return;
+        try {
+          await writeBranchSecrets(branchId, secretsPatch);
+        } catch (err) {
+          throw new Error(
+            `Branch settings saved, but the commercial terms were NOT saved: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+        }
+      };
       if (!isBrandRole(user?.role)) {
         // Rules reject ANY present value for these keys — even one identical
         // to the stored value. A default-filled form field therefore has to be
@@ -410,7 +452,7 @@ export function useBranches() {
           // D-1: the transaction path must still persist the secrets patch;
           // returning here without it silently dropped a POS id the operator
           // just saved (or, worse, left the old one looking current).
-          if (secretsPatch) await writeBranchSecrets(branchId, secretsPatch);
+          await persistSecrets();
           return;
         }
       }
@@ -425,7 +467,7 @@ export function useBranches() {
         ...writable,
         updatedAt: Timestamp.now(),
       });
-      if (secretsPatch) await writeBranchSecrets(branchId, secretsPatch);
+      await persistSecrets();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['branches'] });

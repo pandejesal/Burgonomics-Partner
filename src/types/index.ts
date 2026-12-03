@@ -60,8 +60,13 @@ export interface Branch {
    */
   razorpayAccountId?: string;
   /**
-   * Fixed monthly branch fee in rupees (owner decision 1 Nov 2026). Absent
-   * means the ₹2,500 default; 0 means no fee. Replaces brandRoyaltyPercent.
+   * @deprecated Commercial terms are brand-only and live in
+   * `branch_secrets/{branchId}` — they are NEVER written to `branches/*`
+   * (readable by every operator role) and will be REMOVED from the branch
+   * document. Do not read this from a branch document; read the fee through
+   * `@/utils/branchSecrets` (brand roles only). Kept only so legacy
+   * documents and in-flight payloads still typecheck.
+   * Absent means the ₹2,500 default; 0 means no fee.
    */
   monthlyFee?: number;
   allowComingSoonSubscribers?: boolean;

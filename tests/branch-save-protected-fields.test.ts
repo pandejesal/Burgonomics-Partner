@@ -104,7 +104,7 @@ describe('useBranches.updateBranchSettings — protected fields', () => {
     }
   });
 
-  it('keeps the monthly fee for a brand role', async () => {
+  it('routes the commercial terms to branch_secrets for a brand role, never branches', async () => {
     state.role = 'brand_owner';
     const { updateBranchSettings } = useBranches();
     await updateBranchSettings.mutateAsync({
@@ -113,14 +113,23 @@ describe('useBranches.updateBranchSettings — protected fields', () => {
     });
 
     expect(state.updates).toHaveLength(1);
-    expect(state.updates[0].data.monthlyFee).toBe(999);
+    expect(state.updates[0].data.announcementBanner).toBe('Weekend special');
+    // Commercial terms are brand-only: the branches write omits every one.
+    for (const key of ['monthlyFee', 'settlementFee', 'royaltyPercentage', 'brandRoyaltyPercent']) {
+      expect(key in state.updates[0].data, `branches write must not carry ${key}`).toBe(false);
+    }
     // SEC-11: the POS ids go to `branch_secrets`; the branches payload must
     // carry none of them.
     for (const key of ['petpoojaStoreId', 'petpooja', 'restIDs', 'razorpayAccountId']) {
       expect(key in state.updates[0].data, `branches write must not carry ${key}`).toBe(false);
     }
     expect(state.secrets).toHaveLength(1);
-    expect(state.secrets[0].data).toMatchObject({ petpoojaStoreId: 'PP_SURAT_01' });
+    expect(state.secrets[0].data).toMatchObject({
+      petpoojaStoreId: 'PP_SURAT_01',
+      monthlyFee: 999,
+      royaltyPercentage: 5,
+      brandRoyaltyPercent: 5,
+    });
     // The retired Route account id is never migrated anywhere.
     expect(JSON.stringify(state.secrets)).not.toContain('acc_A1B2C3D4E5F6G7');
   });

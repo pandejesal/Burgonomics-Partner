@@ -164,6 +164,10 @@ describe('useBranches — createBranch writes secrets separately', () => {
     for (const key of [...SECRET_KEYS, RETIRED_KEY]) {
       expect(key in branchDoc, `branches doc must not carry ${key}`).toBe(false);
     }
+    // Commercial terms are brand-only: never on the branch directory either.
+    for (const key of ['monthlyFee', 'settlementFee', 'royaltyPercentage', 'brandRoyaltyPercent']) {
+      expect(key in branchDoc, `branches doc must not carry ${key}`).toBe(false);
+    }
     expect(branchDoc.name).toBe('Burgonomics Surat Adajan');
 
     expect(state.secretWrites).toHaveLength(1);
@@ -276,7 +280,7 @@ describe('useBranches — updateBranchSettings routes secret keys to branch_secr
     });
   });
 
-  it('a brand-role save never migrates the retired razorpayAccountId', async () => {
+  it('a brand-role save routes the monthly fee to branch_secrets, never branches', async () => {
     state.role = 'brand_owner';
     const { updateBranchSettings } = useBranches();
     await updateBranchSettings.mutateAsync({
@@ -286,8 +290,12 @@ describe('useBranches — updateBranchSettings routes secret keys to branch_secr
 
     const serialized = JSON.stringify([state.branchWrites, state.secretWrites]);
     expect(serialized).not.toContain('acc_Rzp_Surat_01');
-    expect(state.secretWrites).toHaveLength(0);
-    expect(state.branchWrites[0].data.monthlyFee).toBe(2500);
+    // Commercial terms are brand-only: the branches write omits the fee…
+    expect(state.branchWrites).toHaveLength(1);
+    expect('monthlyFee' in state.branchWrites[0].data).toBe(false);
+    // …and the fee lands on the brand-only secrets document instead.
+    expect(state.secretWrites).toHaveLength(1);
+    expect(state.secretWrites[0].data).toMatchObject({ monthlyFee: 2500 });
   });
 
   it('the shared patch helper is null for an ordinary (secret-free) save', () => {
