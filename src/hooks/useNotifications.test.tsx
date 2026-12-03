@@ -97,7 +97,7 @@ vi.mock('@/config/firebase', () => ({ db: { __mockDb: true } }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: h.userHolder.user }) }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }));
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, notifyManager } from '@tanstack/react-query';
 import { useNotifications } from '@/hooks/useNotifications';
 
 type HookResult = ReturnType<typeof useNotifications>;
@@ -137,6 +137,14 @@ describe('useNotifications — inbox collection path', () => {
 
   beforeEach(() => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    // TanStack Query's default scheduler is `setTimeout(cb, 0)`, a MACROTASK.
+    // The previous harness drained only microtasks, so whether the success
+    // notification (and its React update) ran before an assertion depended on
+    // an unrelated timer yield — the observed ~50% failure. Schedule batches as
+    // microtasks and wrap the notification in `act` so the commit is ordered
+    // with the awaited fetch instead of racing it.
+    notifyManager.setScheduler(queueMicrotask);
+    notifyManager.setNotifyFunction((notify) => act(notify));
     h.userHolder.user = { id: 'staff_1' };
     h.collections.clear();
     h.getDocsPaths.length = 0;
@@ -156,14 +164,48 @@ describe('useNotifications — inbox collection path', () => {
     container = null;
     client.clear();
     latest = null;
+    // Restore the library defaults for anything else in this module graph.
+    notifyManager.setNotifyFunction((notify) => notify());
+    notifyManager.setScheduler((callback) => setTimeout(callback, 0));
   });
 
-  async function flush() {
-    for (let i = 0; i < 8; i += 1) {
+  /**
+   * Waits for the observable end state rather than a fixed number of ticks:
+   * every query is idle AND the committed render already shows the cache's
+   * rows. The old `flush(8)` was a bet on microtask depth; the probe showed
+   * `status: "success"` with 1 cached row while the last committed render still
+   * had `[]`, so the assertion was racing the notification batch.
+   */
+  async function waitForSettledCommit() {
+    const signedIn = h.userHolder.user !== null;
+
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const queries = client.getQueryCache().getAll();
+      const hasQuery = queries.length > 0;
+      const pending = queries.some((query) => query.state.fetchStatus !== 'idle');
+      const cachedRows = queries.reduce(
+        (total, query) => total + (Array.isArray(query.state.data) ? query.state.data.length : 0),
+        0,
+      );
+      const committedRows = latest?.notifications.length ?? -1;
+
+      if ((hasQuery || !signedIn) && !pending && committedRows === cachedRows) {
+        return;
+      }
+
       await act(async () => {
         await Promise.resolve();
       });
     }
+
+    throw new Error(
+      `useNotifications harness: query did not settle and commit; cache=${JSON.stringify(
+        client.getQueryCache().getAll().map((query) => ({
+          status: query.state.status,
+          fetchStatus: query.state.fetchStatus,
+        })),
+      )} rendered=${latest?.notifications.length ?? -1}`,
+    );
   }
 
   async function mount() {
@@ -177,7 +219,7 @@ describe('useNotifications — inbox collection path', () => {
         </QueryClientProvider>,
       );
     });
-    await flush();
+    await waitForSettledCommit();
     return latest!;
   }
 
