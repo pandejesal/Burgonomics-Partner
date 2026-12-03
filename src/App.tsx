@@ -17,6 +17,7 @@ import { RouteChunkFallback } from '@/components/ui/RouteChunkFallback';
 import { titleForPath } from '@/utils/routeTitle';
 import { GlobalOfflineBanner } from '@/components/ui/OfflineBanner';
 import { registerRouterGoHome } from '@/shared/platform/hardwareBackButton';
+import { DeepLinkRouter } from '@/shared/platform/appLinkRouter';
 
 import { AuthProvider } from '@/core/auth/AuthContext';
 import { Toaster } from 'sonner';
@@ -158,6 +159,7 @@ function App() {
           <GlobalOfflineBanner />
           <RouteTitle />
           <RouterBackBridge />
+          <DeepLinkRouter />
           <RouteErrorBoundary>
           <Routes>
           {/* Public routes — single sign-in lives here. The legacy
