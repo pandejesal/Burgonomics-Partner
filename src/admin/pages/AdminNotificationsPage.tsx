@@ -52,7 +52,6 @@ export const AdminNotificationsPage: React.FC = () => {
   ]);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
-  const [target, setTarget] = useState("all");
   const [isSending, setIsSending] = useState(false);
   const [sendSuccess, setSendSuccess] = useState(false);
   // Readiness-9: measured result of the last real broadcast + confirm gate.
@@ -75,7 +74,7 @@ export const AdminNotificationsPage: React.FC = () => {
       id: `push_${Date.now()}`,
       title,
       body,
-      target: target === "all" ? "All Registered Customers" : "High Frequency Buyers",
+      target: "All registered devices",
       sentAt: new Date().toISOString().replace("T", " ").substring(0, 16),
       successCount: 0,
       status: "draft",
@@ -148,7 +147,7 @@ export const AdminNotificationsPage: React.FC = () => {
     <div className="space-y-6">
       <PageHeader
         title="Firebase Push Notification Core"
-        description="Craft, design, and dispatch high-relevance push notifications targeting specific user cohorts."
+        description="Craft local campaign drafts or broadcast to every registered device."
         breadcrumbs={[{ label: "Notifications" }]}
       />
 
@@ -180,21 +179,11 @@ export const AdminNotificationsPage: React.FC = () => {
           subtitle="Drafts save to this device only — Broadcast to Devices sends to every registered device after you confirm"
         >
           <form onSubmit={handleDispatchPush} className="space-y-4 font-sans">
-            <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider">
-                Target Cohort Segment
-              </label>
-              <select
-                value={target}
-                onChange={(e) => setTarget(e.target.value)}
-                className="w-full p-3 rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] text-sm text-gray-800 dark:text-gray-100 focus:outline-none"
-              >
-                {/* Loop 59/120: no device-target counts — reach figures were
-                  removed as fabricated; no live token count exists (see stat
-                  cards above). */}
-                <option value="all">All Registered Customers (no live count)</option>
-                <option value="high-buyers">High Frequency Buyers (no live count)</option>
-              </select>
+            {/* The server route's BroadcastSchema is strict and has no target
+              field, and it multicasts to all device tokens. A selector here
+              would be a dead control: state the real reach instead. */}
+            <div className="p-3 rounded-2xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-[#1A1A1A] text-xs font-semibold text-gray-500 dark:text-gray-400">
+              All registered devices — cohort targeting is not available yet
             </div>
 
             <div className="space-y-1.5">
