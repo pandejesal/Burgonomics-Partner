@@ -4,6 +4,11 @@ import { useUsers, type TeamUser } from '@/hooks/useUsers';
 import { useBranches } from '@/hooks/useBranches';
 import { useAuthStore } from '@/stores/authStore';
 import { CreateStaffModal } from '@/features/users/components/CreateStaffModal';
+import {
+  copyInviteLinkToClipboard,
+  extractPasswordResetLink,
+  isEmailUnverifiedRefusal,
+} from '@/features/users/inviteLink';
 import { EditUserModal } from '@/components/users/EditUserModal';
 import { StaffMemberTable } from '@/features/users/components/StaffMemberTable';
 import {
@@ -33,6 +38,11 @@ export function UsersPage() {
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [editingUser, setEditingUser] = useState<TeamUser | null>(null);
   const [revokingUser, setRevokingUser] = useState<TeamUser | null>(null);
+  // One-time credential handoff: the server returns `passwordResetLink` when
+  // the invite reused an existing account. It lives ONLY in this dialog state
+  // — never logged, never persisted — and is cleared when the dialog closes.
+  const [inviteLink, setInviteLink] = useState<{ email: string; link: string } | null>(null);
+  const [inviteLinkCopied, setInviteLinkCopied] = useState(false);
 
   const filteredUsers = users.filter((member) => {
     const query = searchQuery.toLowerCase();
@@ -61,15 +71,45 @@ export function UsersPage() {
   // the client cannot mint or clear roles by rules design.
   const handleInviteSubmit = async (data: any) => {
     try {
-      await inviteUser.mutateAsync(data);
+      const result = await inviteUser.mutateAsync(data);
+      const link = extractPasswordResetLink(result);
+      if (link) {
+        // Reused account: the server mailed nothing, so the brand delivers
+        // this one-time link out-of-band. Surfaced ONCE, in the dialog below.
+        setInviteLinkCopied(false);
+        setInviteLink({ email: data.email, link });
+      }
       toast.success('Staff invite recorded.');
     } catch (err) {
-      // Readiness-6: invites run through POST /staff/invite — failures carry
-      // the server's message (validation, role, or gateway errors).
-      toast.error('Invite NOT recorded.', {
-        description: err instanceof Error ? err.message : String(err),
-      });
+      // The caller is brand-only, so there is no enumeration concern: an
+      // unverified-account refusal shows the backend's guidance verbatim
+      // instead of a generic failure line.
+      if (isEmailUnverifiedRefusal(err)) {
+        toast.error(err instanceof Error ? err.message : String(err));
+      } else {
+        // Readiness-6: invites run through POST /staff/invite — failures carry
+        // the server's message (validation, role, or gateway errors).
+        toast.error('Invite NOT recorded.', {
+          description: err instanceof Error ? err.message : String(err),
+        });
+      }
       throw err;
+    }
+  };
+
+  const closeInviteLinkDialog = () => {
+    // Clearing state clears the secret: it was never logged or persisted.
+    setInviteLink(null);
+    setInviteLinkCopied(false);
+  };
+
+  const handleCopyInviteLink = async () => {
+    if (!inviteLink) return;
+    const copied = await copyInviteLinkToClipboard(inviteLink.link);
+    if (copied) {
+      setInviteLinkCopied(true);
+    } else {
+      toast.error('Copy failed — select the link and copy it manually.');
     }
   };
 
@@ -269,6 +309,64 @@ export function UsersPage() {
         onInvite={handleInviteSubmit}
         loading={inviteUser.isPending}
       />
+
+      {/* One-time credential handoff: shown only when the invite reused an
+          existing account. The link is rendered once here — never toasted,
+          never mailed from the client, never auto-opened — and cleared from
+          state when this dialog closes. */}
+      {inviteLink && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm select-none">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="invite-link-title"
+            className="bg-[#112415] border border-[#1E3A24] rounded-2xl w-full max-w-md p-6 space-y-4 text-white shadow-2xl"
+          >
+            <h3 id="invite-link-title" className="text-base font-bold text-white">
+              Invite recorded — share the sign-in link
+            </h3>
+            <p className="text-xs text-zinc-300 leading-relaxed">
+              {inviteLink.email} already had an account, so no email was sent. Send this
+              one-time link to the staff member over a secure channel; it expires.
+            </p>
+            <div>
+              <label
+                htmlFor="invite-link-value"
+                className="block text-xs font-semibold text-zinc-300 mb-1"
+              >
+                One-time sign-in link
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="invite-link-value"
+                  type="text"
+                  readOnly
+                  value={inviteLink.link}
+                  aria-label="One-time sign-in link"
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="flex-1 min-w-0 px-3 py-2 text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-zinc-100 font-mono focus:outline-none focus:border-[#4ADE80]"
+                />
+                <button
+                  type="button"
+                  onClick={handleCopyInviteLink}
+                  className="px-4 py-2 text-xs font-bold rounded-xl bg-[#0E4825] hover:bg-[#155e32] text-white border border-[#4ADE80]/30 cursor-pointer shrink-0"
+                >
+                  {inviteLinkCopied ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center justify-end pt-2">
+              <button
+                type="button"
+                onClick={closeInviteLinkDialog}
+                className="px-5 py-2 text-xs font-bold rounded-xl bg-[#0A0A0A] text-zinc-200 hover:text-white border border-[#1E3A24] cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Edit User Modal */}
       <EditUserModal

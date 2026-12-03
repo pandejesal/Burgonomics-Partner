@@ -69,10 +69,17 @@ export function CreateStaffModal({
       return;
     }
 
-    await onInvite({
-      ...formData,
-      phone: normalized.ok ? normalized.phone : '',
-    });
+    try {
+      await onInvite({
+        ...formData,
+        phone: normalized.ok ? normalized.phone : '',
+      });
+    } catch {
+      // The invite failed and UsersPage already toasted the reason (verbatim
+      // for a typed refusal). Stay open for correction — and settle the
+      // rejection here instead of leaking it past the submit handler.
+      return;
+    }
     onClose();
   };
 
