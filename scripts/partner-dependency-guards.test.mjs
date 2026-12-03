@@ -184,7 +184,8 @@ describe('CLI filesystem-chain floors', () => {
     atLeast('rimraf', '6.1.4');
     // Advisory ranges are inclusive of their upper bound: glob's ends at
     // 14.0.1 and minimatch's at 11.0.0, so the first safe release is the next
-    // patch. Resolving 14.0.4 / 11.0.6 satisfies this today.
+    // patch. The graph now resolves glob 14.0.7 / minimatch 11.0.10; the
+    // floors stay fixed so an in-range patch cannot slip back below them.
     atLeast('glob', '14.0.2');
     atLeast('minimatch', '11.0.1');
     atLeast('brace-expansion', '5.0.12');
