@@ -65,7 +65,8 @@ export const AdminCustomerAnalyticsPage: React.FC = () => {
   const [customers] = useState<CustomerProfile[]>(customerStorage.getCustomers());
   const [sourceState] = useState<DirectorySourceState>(readLocalDirectoryState);
 
-  // Aggregate Metrics (calculated directly from the live database)
+  // Aggregate Metrics (derived from customerStorage — the browser-local
+  // directory in localStorage, NOT the live database/CRM)
   const stats = useMemo(() => {
     const total = customers.length;
     const totalSpentSum = customers.reduce((sum, c) => sum + c.totalSpent, 0);

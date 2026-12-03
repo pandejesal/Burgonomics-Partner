@@ -150,12 +150,11 @@ export interface PushLog {
   target: string;
   sentAt: string;
   successCount: number;
-  // Loop 22/120 honesty: nothing on this page has ever been dispatched —
-  // there is no customer broadcast endpoint. Seeds are fixtures, new rows
-  // are local drafts. Never present either as deliveries.
+  // Loop 22/120 honesty: seeds are fixtures and unsent rows are local drafts.
   // Readiness-9: "sent" rows carry SERVER-MEASURED counts from POST
   // /notifications/broadcast (targeted/delivered/failed) — the only rows
-  // that may claim a dispatch.
+  // that may claim a dispatch. A real broadcast endpoint exists, so nothing
+  // here may say the page cannot send.
   status: "fixture" | "draft" | "sent";
   targeted?: number;
   failedCount?: number;

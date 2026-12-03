@@ -1,3 +1,17 @@
+/**
+ * Firebase Push Notification Core — real vs. local, stated plainly.
+ *
+ * Two different actions live on this page, and the copy must never blur them:
+ *  - "Save Campaign Draft" is LOCAL ONLY: the row is written to
+ *    marketingStorage (this device's localStorage) and nothing is sent.
+ *  - "Broadcast to Devices" is a REAL send through
+ *    partnerFunctionsApi.sendBroadcast → POST /notifications/broadcast, which
+ *    reaches every registered device. It is reachable only through the
+ *    ConfirmDialog, and the counts it reports are measured by the server.
+ *
+ * An operator who believes the broadcast is a draft will fire an irreversible
+ * mass push, so no label or subtitle may claim that nothing here is sent.
+ */
 import React, { useState } from "react";
 import { toast } from "sonner";
 import { Bell, Send, CheckCircle, Users, Megaphone } from "lucide-react";
@@ -163,7 +177,7 @@ export const AdminNotificationsPage: React.FC = () => {
         {/* Creator panel */}
         <AdminCard
           title="Create FCM Campaign"
-          subtitle="Compose a campaign draft — customer broadcast is not wired yet, nothing here is sent"
+          subtitle="Drafts save to this device only — Broadcast to Devices sends to every registered device after you confirm"
         >
           <form onSubmit={handleDispatchPush} className="space-y-4 font-sans">
             <div className="space-y-1.5">
