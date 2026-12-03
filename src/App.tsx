@@ -7,24 +7,13 @@ import { LoginPage } from '@/pages/LoginPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { OrdersPage } from '@/pages/OrdersPage';
 import { OrderDetailPage } from '@/pages/OrderDetailPage';
-import { CustomersPage } from '@/pages/CustomersPage';
-import { CustomerDetailPage } from '@/pages/CustomerDetailPage';
-import { TicketsPage } from '@/pages/TicketsPage';
-import { TicketDetailPage } from '@/pages/TicketDetailPage';
-import { MenuPage } from '@/pages/MenuPage';
-import { SettlementsPage } from '@/pages/SettlementsPage';
-import { BranchesPage } from '@/pages/BranchesPage';
-import { UsersPage } from '@/pages/UsersPage';
-import { NotificationsPage } from '@/pages/NotificationsPage';
-import { SettingsPage } from '@/pages/SettingsPage';
 import { DeliveryQueuePage } from '@/pages/DeliveryQueuePage';
 import { KDSPage } from '@/pages/KDSPage';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { ProtectedRoute } from '@/core/auth/ProtectedRoute';
 import { ADMIN_PORTAL_ROLES } from '@/core/auth/adminPortalRoles';
 import { AdminPortalBootScreen } from '@/components/ui/AdminPortalBootScreen';
-import { Spinner } from '@/components/ui/Spinner';
-import { ChatPage } from '@/pages/ChatPage';
+import { RouteChunkFallback } from '@/components/ui/RouteChunkFallback';
 import { titleForPath } from '@/utils/routeTitle';
 import { GlobalOfflineBanner } from '@/components/ui/OfflineBanner';
 import { registerRouterGoHome } from '@/shared/platform/hardwareBackButton';
@@ -68,18 +57,57 @@ const AnalyticsPage = lazy(() =>
   import('@/pages/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage }))
 );
 
-/** Outlet-level placeholder while a code-split route chunk arrives. */
-function RouteChunkFallback() {
-  return (
-    <div
-      className="flex min-h-[60vh] items-center justify-center"
-      role="status"
-      aria-label="Loading page"
-    >
-      <Spinner size="lg" />
-    </div>
-  );
-}
+/**
+ * Route-level split for the console pages that are NOT on a boot path.
+ *
+ * Measured (rolldown `renderedLength` per module, 2026-12 build): these 11
+ * pages and their exclusive subtrees were ~50% of the 629 kB `App-*.js`
+ * chunk — e.g. ChatPage 38.5 kB, TicketDetailPage 37.3 kB, SettlementsPage
+ * 35.7 kB, MenuPage 19.7 kB, BranchesPage 19.1 kB — yet none of them can be
+ * reached before sign-in or from the KDS tablet. The eager set is the
+ * documented zero-lazy-delay one: `/login`, `/kds`, `/dashboard`, `/orders`
+ * (+ `/orders/:id`), the delivery queue (live ops — see AdminRoutes.tsx) and
+ * the `AppLayout` shell. Everything else waits for its route.
+ *
+ * `lazy()` only fetches when the element actually renders, so a role that
+ * cannot enter a gated route (`/branches`, `/settlements`, `/users`) never
+ * downloads it at all. The Suspense boundary is the `<Outlet />` in
+ * `AppLayout`, so the sidebar/header frame never unmounts while a page chunk
+ * arrives.
+ */
+const ChatPage = lazy(() =>
+  import('@/pages/ChatPage').then((m) => ({ default: m.ChatPage }))
+);
+const TicketsPage = lazy(() =>
+  import('@/pages/TicketsPage').then((m) => ({ default: m.TicketsPage }))
+);
+const TicketDetailPage = lazy(() =>
+  import('@/pages/TicketDetailPage').then((m) => ({ default: m.TicketDetailPage }))
+);
+const SettlementsPage = lazy(() =>
+  import('@/pages/SettlementsPage').then((m) => ({ default: m.SettlementsPage }))
+);
+const BranchesPage = lazy(() =>
+  import('@/pages/BranchesPage').then((m) => ({ default: m.BranchesPage }))
+);
+const UsersPage = lazy(() =>
+  import('@/pages/UsersPage').then((m) => ({ default: m.UsersPage }))
+);
+const MenuPage = lazy(() =>
+  import('@/pages/MenuPage').then((m) => ({ default: m.MenuPage }))
+);
+const CustomersPage = lazy(() =>
+  import('@/pages/CustomersPage').then((m) => ({ default: m.CustomersPage }))
+);
+const CustomerDetailPage = lazy(() =>
+  import('@/pages/CustomerDetailPage').then((m) => ({ default: m.CustomerDetailPage }))
+);
+const NotificationsPage = lazy(() =>
+  import('@/pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage }))
+);
+const SettingsPage = lazy(() =>
+  import('@/pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
 
 /**
  * Inner error boundary INSIDE the router (P0-2): a thrown render/effect error
