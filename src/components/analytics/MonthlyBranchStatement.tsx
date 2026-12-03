@@ -5,6 +5,12 @@ import { CalendarRange, Store } from 'lucide-react';
 interface MonthlyBranchStatementProps {
   current: MonthlyStatementMonth;
   previous: MonthlyStatementMonth;
+  /**
+   * Commercial terms are brand-only. Roles that may not view them get a
+   * neutral placeholder in the Fee / Collected / Due columns — never a value,
+   * and never the value smuggled into a tooltip/title. Fail-closed default.
+   */
+  canViewFees?: boolean;
 }
 
 const money = (value: number | null): string =>
@@ -17,9 +23,14 @@ const money = (value: number | null): string =>
  * Fee figures are server-written in `branch_monthly_fees`; a read denial says
  * so instead of rendering a false 0.
  */
-export function MonthlyBranchStatement({ current, previous }: MonthlyBranchStatementProps) {
+export function MonthlyBranchStatement({ current, previous, canViewFees = false }: MonthlyBranchStatementProps) {
   const [selected, setSelected] = useState<'current' | 'previous'>('current');
   const statement = selected === 'current' ? current : previous;
+
+  // A hidden role sees the neutral placeholder; a ledger denial keeps the
+  // existing "not available" copy. Neither ever renders a fee value.
+  const feeCell = (value: number | null): string =>
+    canViewFees ? (statement.available ? money(value) : 'Not available for your role') : '—';
 
   const totalRazorpay = statement.summary?.razorpayRevenue ?? statement.rows.reduce((s, r) => s + r.razorpayEarnings, 0);
   const totalCash = statement.summary?.cashRevenue ?? statement.rows.reduce((s, r) => s + r.cashEarnings, 0);
@@ -127,13 +138,13 @@ export function MonthlyBranchStatement({ current, previous }: MonthlyBranchState
                     {money(row.courierOnCash)}
                   </td>
                   <td className="py-3.5 text-right font-mono text-zinc-200">
-                    {statement.available ? money(row.fee) : 'Not available for your role'}
+                    {feeCell(row.fee)}
                   </td>
                   <td className="py-3.5 text-right font-mono text-zinc-200">
-                    {statement.available ? money(row.collected) : 'Not available for your role'}
+                    {feeCell(row.collected)}
                   </td>
                   <td className="py-3.5 pr-2 text-right font-mono font-bold text-white">
-                    {statement.available ? money(row.due) : 'Not available for your role'}
+                    {feeCell(row.due)}
                   </td>
                 </tr>
               ))
@@ -146,13 +157,13 @@ export function MonthlyBranchStatement({ current, previous }: MonthlyBranchState
               <td className="pt-3.5 text-right font-mono text-emerald-300">{money(totalCash)}</td>
               <td className="pt-3.5 text-right font-mono text-amber-300">{money(totalCourierOnCash)}</td>
               <td className="pt-3.5 text-right font-mono text-zinc-200">
-                {statement.available ? money(totalFee) : 'Not available for your role'}
+                {feeCell(totalFee)}
               </td>
               <td className="pt-3.5 text-right font-mono text-zinc-200">
-                {statement.available ? money(totalCollected) : 'Not available for your role'}
+                {feeCell(totalCollected)}
               </td>
               <td className="pt-3.5 pr-2 text-right font-mono text-accent-light">
-                {statement.available ? money(totalDue) : 'Not available for your role'}
+                {feeCell(totalDue)}
               </td>
             </tr>
           </tfoot>

@@ -4,6 +4,7 @@ import { useBranches, type CreateBranchInput } from '@/hooks/useBranches';
 import { useAuthStore } from '@/stores/authStore';
 import { canReadFranchiseLeads, canPublishBranchAnnouncement, isBrandRole } from '@/core/auth/routePolicy';
 import { BranchConfigModal } from '@/features/branches/components/BranchConfigModal';
+import { BranchFeeBadge } from '@/features/branches/components/BranchFeeBadge';
 import { BranchSettingsModal } from '@/components/stores/BranchSettingsModal';
 import {
   applyStaffStoreStatus,
@@ -26,7 +27,6 @@ import {
   Bike,
   Send,
   Cpu,
-  CreditCard,
 } from 'lucide-react';
 import type { Branch } from '@/types';
 import type { FranchiseLead } from '@/hooks/useFranchiseLeads';
@@ -75,6 +75,9 @@ export function BranchesPage() {
   const [branchSecrets, setBranchSecrets] = useState<Record<string, BranchSecrets>>({});
   const canSeeSecrets = canReadBranchSecrets(user?.role);
   const visibleSecrets = canSeeSecrets ? branchSecrets : {};
+  // Commercial terms are brand-only: the fee badge renders for these roles
+  // alone, sourced from `branch_secrets` — never from the branch directory.
+  const canViewFees = canSeeSecrets;
   useEffect(() => {
     if (!canSeeSecrets) return;
     let active = true;
@@ -431,17 +434,10 @@ export function BranchesPage() {
                           </div>
                         </div>
 
-                        <div className="p-2 rounded-xl bg-[#0A0A0A] border border-[#1E3A24]">
-                          <div className="text-zinc-400 flex items-center gap-1">
-                            <CreditCard className="w-3 h-3 text-[#FF6600]" />
-                            <span>Monthly Fee:</span>
-                          </div>
-                          <div className="font-mono font-bold text-white mt-0.5">
-                            {branch.monthlyFee != null
-                              ? `₹${branch.monthlyFee.toLocaleString()} / month`
-                              : '₹2,500 / month (default)'}
-                          </div>
-                        </div>
+                        <BranchFeeBadge
+                          fee={visibleSecrets[branch.id]?.monthlyFee}
+                          canView={canViewFees}
+                        />
                       </div>
 
                       {/* Petpooja Integration Tag — SEC-11: the POS id is read
@@ -517,6 +513,7 @@ export function BranchesPage() {
         onSubmit={handleCreateBranch}
         initialData={branchInitialData}
         isSuperAdmin={isGlobalRole}
+        canViewMonthlyFee={isBrandRole(user?.role)}
         canEditMonthlyFee={isBrandRole(user?.role)}
         loading={createBranch.isPending}
       />

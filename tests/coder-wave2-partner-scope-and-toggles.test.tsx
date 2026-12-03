@@ -497,12 +497,15 @@ describe('L1 — branch cards show configured values or say they are unset', () 
     expect(html).toContain('Not configured');
   });
 
-  it('renders the recorded geofence and monthly fee when they exist', () => {
+  it('renders the recorded geofence but never a directory fee (commercial terms are brand-only secrets)', () => {
+    // A legacy `monthlyFee` left on the branch directory must not render: the
+    // fee badge is sourced from `branch_secrets` for brand roles only.
     state.branches = [branch({ deliveryRadiusKm: 9.5, monthlyFee: 6000 })];
     const html = renderToStaticMarkup(<BranchesPage />);
 
     expect(html).toContain('9.5 km Geofence');
-    expect(html).toContain('₹6,000 / month');
+    expect(html).not.toContain('₹6,000');
+    expect(html).not.toContain('6,000');
     expect(html).not.toContain('Not configured');
   });
 });

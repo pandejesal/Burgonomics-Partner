@@ -1,6 +1,7 @@
 import { collection, doc, getDoc, getDocs, setDoc, Timestamp } from 'firebase/firestore';
 import { db } from '@/config/firebase';
 import { isBrandRole } from '@/core/auth/routePolicy';
+import { COMMERCIAL_FEE_KEYS } from './commercialFees';
 import type { UserRole } from '@/types';
 
 /**
@@ -25,13 +26,25 @@ import type { UserRole } from '@/types';
 export const BRANCH_SECRETS_COLLECTION = 'branch_secrets';
 
 /** Keys that belong in `branch_secrets`, never in a `branches` payload. */
-export const BRANCH_SECRET_KEYS = ['petpoojaStoreId', 'petpooja', 'restIDs'] as const;
+export const BRANCH_SECRET_KEYS = [
+  'petpoojaStoreId',
+  'petpooja',
+  'restIDs',
+  // Commercial terms are brand-only: `branches/*` is readable by every
+  // operator role, so a fee on the directory leaks to every branch role.
+  ...COMMERCIAL_FEE_KEYS,
+] as const;
 
 export interface BranchSecrets {
   branchId: string;
   petpoojaStoreId?: string | null;
   petpooja?: Record<string, unknown> | null;
   restIDs?: string[];
+  /** Commercial terms (brand-only). Absent monthlyFee means the ₹2,500 default. */
+  monthlyFee?: number | null;
+  settlementFee?: number | null;
+  royaltyPercentage?: number | null;
+  brandRoyaltyPercent?: number | null;
   mirroredAt?: unknown;
   updatedAt?: unknown;
 }

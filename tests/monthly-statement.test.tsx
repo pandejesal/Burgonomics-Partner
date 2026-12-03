@@ -56,6 +56,7 @@ describe('MonthlyBranchStatement', () => {
       <MonthlyBranchStatement
         current={month()}
         previous={month({ monthKey: '2026-10', label: 'October 2026' })}
+        canViewFees
       />
     );
 
@@ -78,6 +79,7 @@ describe('MonthlyBranchStatement', () => {
       <MonthlyBranchStatement
         current={month({ rows: [row({ fee: 2500, collected: 2000, due: 500 })] })}
         previous={month()}
+        canViewFees
       />
     );
     expect(html).toContain('₹500');

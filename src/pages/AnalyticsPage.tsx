@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { useAnalytics } from '@/hooks/useAnalytics';
+import { useAuthStore } from '@/stores/authStore';
+import { canReadBranchSecrets } from '@/utils/branchSecrets';
 import { exportToCsv } from '@/utils/exportCsv';
 import { RevenueChart } from '@/components/analytics/RevenueChart';
 import { HourlyRushHeatmap } from '@/components/analytics/HourlyRushHeatmap';
@@ -21,6 +23,10 @@ import {
 
 export function AnalyticsPage() {
   const [period, setPeriod] = useState<'week' | 'month' | 'year'>('month');
+  const { user } = useAuthStore();
+  // Commercial terms are brand-only: the statement fee columns render for
+  // these roles alone, sourced from `branch_secrets` in the hook.
+  const canViewFees = canReadBranchSecrets(user?.role);
   const { data: analytics, isLoading, isError, refetch } = useAnalytics(period);
 
   if (isLoading) {
@@ -202,6 +208,7 @@ export function AnalyticsPage() {
       <MonthlyBranchStatement
         current={analytics.monthlyStatements.current}
         previous={analytics.monthlyStatements.previous}
+        canViewFees={canViewFees}
       />
 
       {/* Row 4: Multi-Branch Performance Benchmarking */}
