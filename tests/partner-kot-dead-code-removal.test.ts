@@ -67,9 +67,13 @@ describe('the auto-print KOT switch is gone, not merely hidden', () => {
         copies: 2,
       }),
     );
-    const { getStoredPrinterConfig } = await import(
-      '../src/features/settings/components/ThermalPrinterSettings'
-    );
+    // Import the shared reader directly, not through ThermalPrinterSettings.
+    // The screen is a React module: pulling it in costs ~600ms of cold
+    // transform+import for this one function (React + lucide + sonner), which
+    // under full-suite load pushed this test past Vitest's 5s default and
+    // produced a false red. The screen's re-export is asserted from source in
+    // the describe block below, so the contract is still covered.
+    const { getStoredPrinterConfig } = await import('../src/utils/printerConfig');
     const config = getStoredPrinterConfig();
     expect(config).toEqual({
       paperSize: '58mm',
@@ -109,5 +113,9 @@ describe('the real slip printer still works', () => {
     const settings = read('src/features/settings/components/ThermalPrinterSettings.tsx');
     expect(settings).toContain('generateASCIIReceipt');
     expect(settings).toMatch(/Test Print KOT/);
+    // The stored-config reader lives in src/utils/printerConfig; the screen must
+    // keep re-exporting it, which is what lets the behaviour test above import
+    // the pure module directly without dropping the screen's contract.
+    expect(settings).toMatch(/export \{[^}]*getStoredPrinterConfig[^}]*\}/);
   });
 });
