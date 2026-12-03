@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Store, Power, Lock } from 'lucide-react';
 import { toast } from 'sonner';
+import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
 
 export interface BranchOption {
   id: string;
@@ -36,6 +37,21 @@ export function BranchSwitcher({
     };
 
   const isAccepting = selectedBranch.isAcceptingOrders !== false;
+
+  // "Pause store" stops every incoming order, so the confirm must be a real
+  // dialog: focus enters on CANCEL (the safe action), Tab stays inside,
+  // Escape dismisses without pausing, and focus returns to the store toggle.
+  // Escape is ignored while the server call is in flight, matching the other
+  // destructive dialogs — unmounting mid-request would hide the outcome.
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useDialogFocusTrap<HTMLDivElement>({
+    active: showConfirmModal,
+    onEscape: () => {
+      if (isToggling) return;
+      setShowConfirmModal(false);
+    },
+    initialFocusRef: cancelButtonRef,
+  });
 
   const handleToggleClick = () => {
     setShowConfirmModal(true);
@@ -133,7 +149,14 @@ export function BranchSwitcher({
       {/* Confirmation Modal */}
       {showConfirmModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[#0F0F0F] border border-neutral-800 rounded-3xl w-full max-w-sm p-5 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
+          <div
+            ref={dialogRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="branch-toggle-confirm-title"
+            className="bg-[#0F0F0F] border border-neutral-800 rounded-3xl w-full max-w-sm p-5 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150"
+          >
             <div className="flex items-center gap-2.5">
               <div
                 className={`p-2.5 rounded-2xl border ${
@@ -145,7 +168,7 @@ export function BranchSwitcher({
                 <Power className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="font-black text-white text-sm">
+                <h3 id="branch-toggle-confirm-title" className="font-black text-white text-sm">
                   {isAccepting ? 'Pause Store Operations?' : 'Re-open Store Operations?'}
                 </h3>
                 <p className="text-[11px] text-neutral-400">{selectedBranch.name}</p>
@@ -160,6 +183,7 @@ export function BranchSwitcher({
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-neutral-800">
               <button
+                ref={cancelButtonRef}
                 type="button"
                 onClick={() => setShowConfirmModal(false)}
                 className="px-4 py-2 rounded-xl bg-neutral-900 text-neutral-300 hover:text-white font-bold text-xs cursor-pointer"

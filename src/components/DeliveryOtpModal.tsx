@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { X, ShieldCheck, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { verifyDeliveryOtp } from '@/services/porterDelivery';
 import { useAuthStore } from '@/stores/authStore';
 import { Spinner } from '@/components/ui/Spinner';
+import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
 
 interface DeliveryOtpModalProps {
   orderId: string;
@@ -22,6 +23,15 @@ export function DeliveryOtpModal({
   const [error, setError] = useState<string | null>(null);
 
   const staffName = useAuthStore((s) => s.user?.name) || 'Branch Staff';
+
+  // The OTP field is the point of this dialog: focus enters there, Tab stays
+  // inside, Escape closes and focus returns to the "Mark Delivered" control.
+  const otpInputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useDialogFocusTrap<HTMLDivElement>({
+    active: true,
+    onEscape: onClose,
+    initialFocusRef: otpInputRef,
+  });
 
   const confirmWithOtp = async () => {
     // Re-entry guard: Enter-key + button double-taps must not fire
@@ -45,9 +55,19 @@ export function DeliveryOtpModal({
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 font-sans">
-      <div className="bg-surface rounded-2xl w-full max-w-sm p-6 border border-border shadow-2xl">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="delivery-otp-title"
+        className="bg-surface rounded-2xl w-full max-w-sm p-6 border border-border shadow-2xl"
+      >
         <div className="flex items-center justify-between mb-4 pb-2 border-b border-border">
-          <h2 className="text-base font-bold text-text-primary flex items-center gap-2">
+          <h2
+            id="delivery-otp-title"
+            className="text-base font-bold text-text-primary flex items-center gap-2"
+          >
             <ShieldCheck className="w-5 h-5 text-emerald-500" />
             <span>Verify Handover OTP</span>
           </h2>
@@ -66,8 +86,13 @@ export function DeliveryOtpModal({
           {customerName ? ` (${customerName})` : ''}. This confirms delivery handover.
         </p>
 
+        {/* Visually hidden: the placeholder is a shape hint, not a name. */}
+        <label htmlFor="delivery-otp-input" className="sr-only">
+          Handover OTP
+        </label>
         <input
-          autoFocus
+          ref={otpInputRef}
+          id="delivery-otp-input"
           type="text"
           inputMode="numeric"
           pattern="[0-9]{4}"
@@ -80,12 +105,18 @@ export function DeliveryOtpModal({
           onKeyDown={(e) => {
             if (e.key === 'Enter') void confirmWithOtp();
           }}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? 'delivery-otp-error' : undefined}
           placeholder="••••"
           className="w-full text-center text-3xl font-black tracking-[0.5em] py-3 bg-bg border border-border rounded-xl text-text-primary focus:outline-none focus:ring-2 focus:ring-emerald-500"
         />
 
         {error && (
-          <div className="mt-3 flex items-start gap-2 text-rose-500 text-xs font-semibold">
+          <div
+            id="delivery-otp-error"
+            role="alert"
+            className="mt-3 flex items-start gap-2 text-rose-500 text-xs font-semibold"
+          >
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{error}</span>
           </div>

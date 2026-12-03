@@ -14,6 +14,12 @@ interface DialogFocusTrapOptions {
   active: boolean;
   /** Called on Escape. The caller decides whether closing is allowed. */
   onEscape?: () => void;
+  /**
+   * Control that receives focus when the dialog opens. Defaults to the first
+   * focusable element, which suits most dialogs; a destructive confirm points
+   * this at its safe action and the 86 drawer at its search field.
+   */
+  initialFocusRef?: RefObject<HTMLElement | null>;
 }
 
 /**
@@ -29,6 +35,7 @@ interface DialogFocusTrapOptions {
 export function useDialogFocusTrap<T extends HTMLElement>({
   active,
   onEscape,
+  initialFocusRef,
 }: DialogFocusTrapOptions): RefObject<T | null> {
   const ref = useRef<T>(null);
   // Latest callback without re-running the effect on every parent render.
@@ -45,8 +52,9 @@ export function useDialogFocusTrap<T extends HTMLElement>({
       node ? Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)) : [];
 
     if (node) {
+      const preferred = initialFocusRef?.current;
       const first = focusables()[0];
-      (first ?? node).focus();
+      (preferred ?? first ?? node).focus();
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
