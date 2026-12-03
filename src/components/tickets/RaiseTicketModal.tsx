@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, Send, Paperclip, ShieldAlert, Sparkles } from 'lucide-react';
 import { toast } from "sonner";
 import type { TicketCategory, TicketPriority } from '@/types';
+import { safeEvidenceUrl } from './TicketEvidence';
 
 interface RaiseTicketModalProps {
   isOpen: boolean;
@@ -95,6 +96,17 @@ export const RaiseTicketModal: React.FC<RaiseTicketModalProps> = ({
     }
     if (!defaultBranchId) {
       const msg = 'No branch context — ask your manager to assign your outlet before raising tickets.';
+      setFormError(msg);
+      toast.error(msg);
+      return;
+    }
+    // A pasted URL is untrusted input. Refuse at intake what the evidence
+    // renderer must refuse on read, instead of storing a reference that every
+    // staff member would only see as "could not be verified" (and that the
+    // server rejects anyway).
+    if (attachmentUrl.trim() && !safeEvidenceUrl(attachmentUrl)) {
+      const msg =
+        'Attachment reference could not be verified — paste a Firebase Storage download URL from this project (support-evidence/<customer>/<ticket>/<file>).';
       setFormError(msg);
       toast.error(msg);
       return;
@@ -254,7 +266,7 @@ export const RaiseTicketModal: React.FC<RaiseTicketModalProps> = ({
               <Paperclip className="w-4 h-4 text-zinc-400 absolute left-3 top-2.5" />
               <input
                 type="text"
-                placeholder="https://images.unsplash.com/..."
+                placeholder="https://firebasestorage.googleapis.com/v0/b/.../o/support-evidence%2F..."
                 value={attachmentUrl}
                 onChange={(e) => setAttachmentUrl(e.target.value)}
                 className="w-full pl-9 pr-3 py-2 text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-accent"

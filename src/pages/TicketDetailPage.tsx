@@ -520,9 +520,10 @@ export function TicketDetailPage() {
         </div>
 
         {/* Customer photo evidence — the attachments the customer uploaded.
-            Renders nothing when there are none. URLs are filtered to Firebase
-            Storage https hosts inside TicketEvidence because they are
-            customer-supplied input. */}
+            Renders nothing when there are none. TicketEvidence validates each
+            customer-supplied URL against OUR configured Storage bucket and the
+            support-evidence/<uid>/ shape; refused references get an explicit
+            "could not be verified" state, never a foreign-host fetch. */}
         <TicketEvidence
           attachments={ticket.attachments}
           ticketLabel={(ticket as any).ticketNumber || ticket.id}
