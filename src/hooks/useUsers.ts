@@ -354,8 +354,10 @@ export function useUsers() {
       const { partnerFunctionsApi } = await import(
         "@/services/partnerFunctionsApi"
       );
-      const res = await partnerFunctionsApi.inviteStaff(payload);
-      return res.uid;
+      // Return the whole invite result, not just the uid: the server adds a
+      // `passwordResetLink` when it reuses an existing account, and the
+      // caller surfaces that one-time link. Nothing here logs or persists it.
+      return await partnerFunctionsApi.inviteStaff(payload);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['team-users'] });

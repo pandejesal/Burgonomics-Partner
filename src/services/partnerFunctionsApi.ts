@@ -581,6 +581,20 @@ async function apiGet<T>(endpoint: string): Promise<T> {
   return payload as T;
 }
 
+/**
+ * POST /staff/invite 200 body (functions/src/modules/auth/staffInvite.ts:30-44).
+ * `invited` is true when a new Auth account was created; `passwordResetLink`
+ * is present only when an existing account was reused — a single-use
+ * credential link the brand delivers out-of-band. Treat it as a secret.
+ */
+export interface StaffInviteResult {
+  uid: string;
+  email: string;
+  role: string;
+  invited: boolean;
+  passwordResetLink?: string;
+}
+
 export const partnerFunctionsApi = {
   /**
    * Closed-outlet directory saves are resolved by the server, never by a
@@ -1131,6 +1145,11 @@ export const partnerFunctionsApi = {
    * The server mints or reuses the Auth account, applies role claims, and
    * writes the staff profile — the old direct users/ write was rules-denied
    * by design. No PIN is ever sent: staff set their own at first sign-in.
+   *
+   * `passwordResetLink` is present ONLY when an existing account was reused
+   * (or a brand-created account the Admin SDK cannot mail): a single-use
+   * credential link the brand must deliver out-of-band. The caller surfaces
+   * it once in the handoff dialog and never logs, persists, or mails it.
    */
   async inviteStaff(params: {
     name: string;
@@ -1139,7 +1158,7 @@ export const partnerFunctionsApi = {
     role: string;
     branchIds?: string[];
     cityIds?: string[];
-  }): Promise<{ uid: string; email: string; role: string; invited: boolean }> {
+  }): Promise<StaffInviteResult> {
     return await apiRequest('/staff/invite', params);
   },
 
