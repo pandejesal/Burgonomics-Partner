@@ -28,12 +28,9 @@
   "dependencies": {
     "@aparajita/capacitor-secure-storage": "^8.0.0",
     "@capacitor-firebase/app-check": "^8.5.2",
-    "@capacitor/android": "^8.6.0",
     "@capacitor/app": "^8.1.1",
-    "@capacitor/cli": "^8.6.0",
     "@capacitor/core": "^8.6.0",
     "@capacitor/haptics": "^8.0.2",
-    "@capacitor/ios": "^8.6.0",
     "@capacitor/keyboard": "^8.0.5",
     "@capacitor/local-notifications": "^8.3.1",
     "@capacitor/network": "^8.0.1",
@@ -53,7 +50,7 @@
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-hook-form": "^7.86.0",
-    "react-router-dom": "^7.18.2",
+    "react-router-dom": "^7.18.7",
     "recharts": "^3.10.1",
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.6.0",
@@ -62,6 +59,9 @@
     "zustand": "^5.0.15"
   },
   "devDependencies": {
+    "@capacitor/android": "^8.6.0",
+    "@capacitor/cli": "^8.6.0",
+    "@capacitor/ios": "^8.6.0",
     "@types/jsdom": "30.0.0",
     "@types/node": "^26.6.2",
     "@types/react": "^19.2.17",
