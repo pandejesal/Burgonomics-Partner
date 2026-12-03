@@ -41,7 +41,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('@/core/config/firebase', () => ({ db: {} }));
-vi.mock('@/config/firebase', () => ({ app: {}, auth: {}, db: {}, messaging: null }));
+vi.mock('@/config/firebase', () => ({ app: {}, auth: {}, db: {} }));
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: {
     getState: () => ({ user: h.user }),

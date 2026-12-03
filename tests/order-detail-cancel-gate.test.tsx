@@ -57,7 +57,7 @@ vi.mock('@/services/partnerFunctionsApi', () => ({
   partnerFunctionsApi: { dispatchQuote: vi.fn(), releaseRefund: vi.fn() },
   dispatchProviderLabel: (winner: unknown) => String(winner),
 }));
-vi.mock('@/config/firebase', () => ({ app: {}, auth: {}, db: {}, messaging: null }));
+vi.mock('@/config/firebase', () => ({ app: {}, auth: {}, db: {} }));
 vi.mock('@/core/config/firebase', () => ({ db: {} }));
 vi.mock('@/components/DeliveryOtpModal', () => ({ DeliveryOtpModal: () => null }));
 vi.mock('@/features/orders', async () => {

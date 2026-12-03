@@ -8,7 +8,6 @@ import {
   initializeAuth,
 } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
-import { getMessaging, type Messaging } from 'firebase/messaging';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -37,10 +36,13 @@ export const db = getFirestore(app);
 // secureStorage cache holds only server-validated random session ids with
 // short TTLs; presence alone grants nothing.
 
-const fcmEnabled =
-  import.meta.env.VITE_FCM_ENABLED === 'true' && !!import.meta.env.VITE_FCM_VAPID_KEY;
-
-export const messaging: Messaging | null = fcmEnabled ? getMessaging(app) : null;
+// Web FCM is deliberately NOT imported here. Partner push runs on native
+// shells only, through @capacitor/push-notifications (see
+// src/shared/platform/pushNotifications.ts, which returns early on web). A
+// static `firebase/messaging` import would pull the whole messaging + FCM
+// token-service stack onto the boot path of every route for a module nothing
+// reads; add it back as an `await import()` at the one call site that needs it
+// if a web push path is ever built.
 
 let appCheckInstance: import('firebase/app-check').AppCheck | null = null;
 let appCheckInitStarted = false;

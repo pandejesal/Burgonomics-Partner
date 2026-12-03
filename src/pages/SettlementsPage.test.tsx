@@ -20,7 +20,6 @@ vi.mock('@/config/firebase', () => ({
   app: {},
   auth: { currentUser: null },
   db: {},
-  messaging: null,
   getAppCheckToken: async () => null,
 }));
 
@@ -28,7 +27,6 @@ vi.mock('@/core/config/firebase', () => ({
   app: {},
   auth: { currentUser: null },
   db: {},
-  messaging: null,
 }));
 
 const authState = vi.hoisted(() => ({

@@ -35,7 +35,7 @@ vi.mock('firebase/firestore', () => ({
   }),
   getDocs: vi.fn(async () => ({ docs: [] })),
 }));
-vi.mock('@/config/firebase', () => ({ app: {}, auth: {}, db: {}, messaging: null }));
+vi.mock('@/config/firebase', () => ({ app: {}, auth: {}, db: {} }));
 vi.mock('@/core/config/firebase', () => ({ db: {} }));
 vi.mock('@/hooks/useOrders', () => ({
   useOrders: () => ({

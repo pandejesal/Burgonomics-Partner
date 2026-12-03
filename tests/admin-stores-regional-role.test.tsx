@@ -67,12 +67,11 @@ vi.mock("firebase/firestore", () => ({
   limit: (n: number) => n,
 }));
 
-vi.mock("@/config/firebase", () => ({ app: {}, auth: { currentUser: null }, db: {}, messaging: null }));
+vi.mock("@/config/firebase", () => ({ app: {}, auth: { currentUser: null }, db: {} }));
 vi.mock("@/core/config/firebase", () => ({
   app: {},
   auth: { currentUser: null },
   db: {},
-  messaging: null,
 }));
 vi.mock("@/stores/authStore", () => ({
   useAuthStore: () => ({ user: { id: roleState.uid, role: roleState.role } }),

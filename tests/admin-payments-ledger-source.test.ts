@@ -21,7 +21,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("@/core/config/firebase", () => ({ db: {} }));
-vi.mock("@/config/firebase", () => ({ app: {}, auth: {}, db: {}, messaging: null }));
+vi.mock("@/config/firebase", () => ({ app: {}, auth: {}, db: {} }));
 vi.mock("firebase/firestore", () => ({
   collection: (_db: unknown, path: string) => {
     h.collections.push(path);

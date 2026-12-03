@@ -36,7 +36,7 @@ const stream = vi.hoisted(() => ({
 }));
 
 vi.mock('@/utils/kdsAudio', () => audio);
-vi.mock('@/config/firebase', () => ({ app: {}, auth: {}, db: {}, messaging: null }));
+vi.mock('@/config/firebase', () => ({ app: {}, auth: {}, db: {} }));
 vi.mock('@/core/config/firebase', () => ({ db: {} }));
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: () => ({ user: { role: 'branch_owner', name: 'Op' } }),

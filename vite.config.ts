@@ -28,10 +28,10 @@ export default defineConfig({
           groups: [
             // `firebase/app-check` is the ONLY Firebase product reached through
             // a dynamic import (`initAppCheck()` in src/config/firebase.ts).
-            // The four products reached statically from that same module — app,
-            // auth, firestore, messaging — cannot be kept off the boot path by
-            // any chunk group, because `src/config/firebase.ts` itself is
-            // fetched at boot and imports them statically. Splitting those four
+            // The three products reached statically from that same module — app,
+            // auth, firestore — cannot be kept off the boot path by any chunk
+            // group, because `src/config/firebase.ts` itself is
+            // fetched at boot and imports them statically. Splitting those three
             // per product was measured (2026-12): boot JS 441.3 -> 443.5 kB
             // gzip (worse, per-chunk gzip loses shared context), total JS
             // 842.8 -> 845.1 kB gzip, +5 chunks. They stay in one chunk.

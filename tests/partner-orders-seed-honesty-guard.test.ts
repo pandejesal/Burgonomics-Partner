@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 
-vi.mock('@/config/firebase', () => ({ db: {}, auth: {}, app: {}, messaging: null }));
+vi.mock('@/config/firebase', () => ({ db: {}, auth: {}, app: {} }));
 
 import { demoSeedOrders } from '../src/hooks/useOrders';
 

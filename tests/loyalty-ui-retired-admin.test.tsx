@@ -29,8 +29,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@/config/firebase', () => ({ app: {}, auth: { currentUser: null }, db: {}, messaging: null }));
-vi.mock('@/core/config/firebase', () => ({ app: {}, auth: { currentUser: null }, db: {}, messaging: null }));
+vi.mock('@/config/firebase', () => ({ app: {}, auth: { currentUser: null }, db: {} }));
+vi.mock('@/core/config/firebase', () => ({ app: {}, auth: { currentUser: null }, db: {} }));
 vi.mock('@/stores/authStore', () => ({ useAuthStore: () => ({ user: { id: 'u1', role: 'developer' } }) }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 

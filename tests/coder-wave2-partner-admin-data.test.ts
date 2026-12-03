@@ -44,7 +44,7 @@ const state = vi.hoisted(() => ({
 vi.mock('@/core/config/firebase', () => ({ db: {} }));
 // Some admin pages reach the other firebase entrypoint via
 // services/partnerFunctionsApi; stub it so no real initializeApp runs.
-vi.mock('@/config/firebase', () => ({ app: {}, auth: {}, db: {}, messaging: null }));
+vi.mock('@/config/firebase', () => ({ app: {}, auth: {}, db: {} }));
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: { getState: () => ({ user: { role: 'brand_owner' } }) },
 }));
