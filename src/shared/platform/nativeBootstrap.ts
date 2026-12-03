@@ -105,6 +105,16 @@ async function hideSplash(): Promise<void> {
 export async function initNativeShell(): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
   const platform = Capacitor.getPlatform();
+  // Verified app links (orders/tickets): register `appUrlOpen` + cold-start
+  // launch-URL handling once, before the splash lifts, so a link launch lands
+  // on the record instead of the dashboard. Web needs nothing (the browser
+  // loads the https URL and BrowserRouter resolves it directly).
+  try {
+    const { initAppLinkRouting } = await import('./appLinkRouter');
+    await initAppLinkRouting();
+  } catch (error) {
+    logger.warn('native.appLinkRoutingFailed', error);
+  }
   // Style the bars before releasing the splash so the first frame the user
   // sees already has readable icons.
   await applySystemBarStyle();
