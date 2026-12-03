@@ -62,13 +62,16 @@ describe('Partner login fail-closed contract (real resolveUserProfile)', () => {
     expect(profile?.branchIds).toEqual(['branch_surat_01']);
   });
 
-  it('unwraps object-shaped roles in the users collection (same as admins path)', async () => {
+  it('ignores even a well-formed users-doc role: role authority is admins-or-claims only', async () => {
+    // users/{uid}.role is brand-writable, so it must never confer an
+    // operator session on its own (the server 403s such callers anyway via
+    // staffActive()). A users doc with a valid-looking role and no admins
+    // doc / token claim resolves to no session.
     docSnapshots['users/uid_objrole'] = { role: { name: 'branch_owner' }, branchIds: ['branch_surat_01'] };
-    const profile = await resolveUserProfile(firebaseUser('uid_objrole'));
-    expect(profile?.role).toBe('branch_owner');
+    await expect(resolveUserProfile(firebaseUser('uid_objrole'))).resolves.toBeNull();
   });
 
-  it('denies non-string roles (numbers, null) in the users collection', async () => {
+  it('denies non-string roles in the users collection', async () => {
     docSnapshots['users/uid_numrole'] = { role: 42, branchIds: ['branch_surat_01'] };
     await expect(resolveUserProfile(firebaseUser('uid_numrole'))).resolves.toBeNull();
   });

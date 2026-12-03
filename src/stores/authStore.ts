@@ -111,6 +111,18 @@ const VALID_OPERATOR_ROLES: UserRole[] = [
 
 // Exported for tests: pins the fail-closed contract (unknown role → null →
 // denied login), which no caller may weaken without breaking the suite.
+//
+// Role authority: admins/{uid} is the SOLE source of the operator role.
+// users/{uid}.role is brand-writable (firestore.rules users-update arm) and
+// is never trusted for the operator UI — only for suspension state and
+// display-field (name/avatar/phone) fallback. Token claims survive only as a
+// last resort when no admins doc exists.
+//
+// Suspension: an explicit `active === false` on EITHER the admins doc or the
+// users doc (the server-owned suspension mirror consulted by firestore.rules
+// staffActive()) denies the session. A missing `active` reads as
+// legacy-active — the flag postdates existing docs, so only explicit false
+// suspends.
 export async function resolveUserProfile(firebaseUser: FirebaseUser): Promise<User | null> {
   try {
     // 1. Check admins collection (Primary administrative registry)
@@ -130,6 +142,24 @@ export async function resolveUserProfile(firebaseUser: FirebaseUser): Promise<Us
       }
       const role = rawRole as UserRole;
 
+      // Display-field fallback only: the users doc is best-effort here — a
+      // definitive read denial must not break an admins-doc login, while an
+      // offline failure still propagates to offline grace via the outer catch.
+      let userData: Record<string, any> | null = null;
+      try {
+        const userDocSnap = await getDoc(doc(db, 'users', firebaseUser.uid));
+        if (userDocSnap.exists()) userData = userDocSnap.data() as Record<string, any>;
+      } catch (err) {
+        if (isTransientAuthError(err)) throw err;
+      }
+
+      // Suspended operators get no session: explicit active === false on the
+      // admins doc or on the server-owned users suspension mirror denies.
+      if (data.active === false || userData?.active === false) {
+        console.warn(`[auth] Denying login: suspended operator account "${firebaseUser.uid}"`);
+        return null;
+      }
+
       const branchIds: string[] = Array.isArray(data.branchIds)
         ? data.branchIds
         : data.assignedStoreId
@@ -146,57 +176,49 @@ export async function resolveUserProfile(firebaseUser: FirebaseUser): Promise<Us
 
       return {
         id: firebaseUser.uid,
-        name: data.fullName || data.name || firebaseUser.email?.split('@')[0] || 'Administrator',
+        name:
+          data.fullName ||
+          data.name ||
+          (typeof userData?.fullName === 'string' && userData.fullName) ||
+          (typeof userData?.name === 'string' && userData.name) ||
+          firebaseUser.email?.split('@')[0] ||
+          'Administrator',
         email: firebaseUser.email || data.email || '',
         role,
         branchIds,
         cityIds,
-        phone: data.phone || '',
-        avatar: data.avatar || undefined,
+        phone:
+          data.phone ||
+          (typeof userData?.phone === 'string' && userData.phone) ||
+          '',
+        avatar:
+          data.avatar ||
+          (typeof userData?.avatar === 'string' && userData.avatar) ||
+          undefined,
         createdAt: data.createdAt || Timestamp.now(),
       };
     }
 
-    // 2. Check users collection (Branch staff / operators)
+    // 2. Check users collection — suspension state and display fields ONLY.
+    // The users doc NEVER confers an operator role: role/tenant fields are
+    // brand-writable, so a forged users/{uid}.role must not render operator
+    // UI (the server already 403s such callers via staffActive()). A
+    // definitive read failure here denies (fail closed, as before); only
+    // offline failures propagate to grace. Operators without an admins doc
+    // fall through to the server-minted token claim below.
     const userDocRef = doc(db, 'users', firebaseUser.uid);
     const userDocSnap = await getDoc(userDocRef);
+    const suspendedUserData = userDocSnap.exists()
+      ? (userDocSnap.data() as Record<string, any>)
+      : null;
 
-    if (userDocSnap.exists()) {
-      const data = userDocSnap.data();
-      // Unwrap {name}-shaped roles and reject non-strings, mirroring the
-      // admins-doc path: a malformed role must deny, never escalate.
-      const rawRole = typeof data.role === 'object' ? (data.role as any)?.name : data.role;
-      const role = rawRole as UserRole;
-
-      // Ensure user is an authorized operator, not a generic customer
-      if (typeof rawRole === 'string' && VALID_OPERATOR_ROLES.includes(role) && (rawRole as string) !== 'customer') {
-        const branchIds: string[] = Array.isArray(data.branchIds)
-          ? data.branchIds.filter((b): b is string => typeof b === 'string')
-          : typeof data.branchId === 'string'
-          ? [data.branchId]
-          : [];
-
-        const cityIds: string[] = Array.isArray(data.cityIds)
-          ? data.cityIds
-          : data.city
-          ? [data.city]
-          : ['Surat'];
-
-        return {
-          id: firebaseUser.uid,
-          name: data.name || data.fullName || firebaseUser.email?.split('@')[0] || 'Operator',
-          email: firebaseUser.email || data.email || '',
-          role,
-          branchIds,
-          cityIds,
-          phone: data.phone || '',
-          avatar: data.avatar || undefined,
-          createdAt: data.createdAt || Timestamp.now(),
-        };
-      }
+    if (suspendedUserData?.active === false) {
+      console.warn(`[auth] Denying login: suspended operator account "${firebaseUser.uid}"`);
+      return null;
     }
 
-    // 3. Check custom claims on token
+    // 3. Check custom claims on token — last resort only (no admins doc, so
+    // no registry role to contradict). Server-minted, unlike users/{uid}.role.
     const tokenResult = await firebaseUser.getIdTokenResult();
     const rawTokenRole =
       typeof tokenResult.claims.role === 'object'
@@ -281,6 +303,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (!profile) {
         await firebaseSignOut(auth);
         clearCachedProfile();
+        clearAppCaches(); // Suspended/unknown operators leave no app state behind.
         throw new Error(GENERIC_AUTH_ERROR);
       }
 
@@ -389,9 +412,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             set({ user: null, firebaseUser: null, loading: false, offlineNotice: null });
           }
         } else {
-          // Account signed in but lacking partner/admin role
+          // Account signed in but lacking partner/admin role (or suspended):
+          // sign out, drop every trace of the session, and surface the
+          // existing generic copy — never which of the two applied.
           await firebaseSignOut(auth);
           clearCachedProfile();
+          clearAppCaches(); // Suspended/unknown operators leave no app state behind.
           set({
             user: null,
             firebaseUser: null,
