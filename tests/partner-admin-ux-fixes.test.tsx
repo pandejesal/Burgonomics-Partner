@@ -18,14 +18,12 @@ vi.mock('@/config/firebase', () => ({
   app: {},
   auth: { currentUser: null },
   db: {},
-  messaging: null,
 }));
 
 vi.mock('@/core/config/firebase', () => ({
   app: {},
   auth: { currentUser: null },
   db: {},
-  messaging: null,
 }));
 
 const mockAuthStore = vi.hoisted(() => ({

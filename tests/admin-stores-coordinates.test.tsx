@@ -17,8 +17,8 @@ import { MemoryRouter } from "react-router-dom";
 
 const storeFixtures = vi.hoisted(() => ({ rows: [] as Array<Record<string, any>> }));
 
-vi.mock("@/config/firebase", () => ({ app: {}, auth: { currentUser: null }, db: {}, messaging: null }));
-vi.mock("@/core/config/firebase", () => ({ app: {}, auth: { currentUser: null }, db: {}, messaging: null }));
+vi.mock("@/config/firebase", () => ({ app: {}, auth: { currentUser: null }, db: {} }));
+vi.mock("@/core/config/firebase", () => ({ app: {}, auth: { currentUser: null }, db: {} }));
 vi.mock("@/stores/authStore", () => ({
   useAuthStore: () => ({ user: { id: "usr_1", role: "brand_owner" } }),
 }));

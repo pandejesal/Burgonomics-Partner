@@ -154,9 +154,15 @@ async function runLiveSmokeTest() {
     console.log(`  Order lifecycle note: ${err.message}`);
   }
 
-  console.log("\n[5/5] Checking FCM Gating Guard...");
-  const { messaging } = await import("../src/config/firebase");
-  console.log(`✓ FCM messaging export: ${messaging} (correctly null when VITE_FCM_ENABLED=false & 0 cloud keys)`);
+  console.log("\n[5/5] Checking Web FCM Guard...");
+  // Web FCM was removed from src/config/firebase.ts: partner push is native-only
+  // (@capacitor/push-notifications). A `messaging` export coming back means the
+  // static `firebase/messaging` import is back on the boot path of every route.
+  const firebaseModule = await import("../src/config/firebase");
+  if ("messaging" in firebaseModule) {
+    throw new Error("FCM web messaging export returned to src/config/firebase.ts");
+  }
+  console.log("✓ No web FCM `messaging` export (native push via @capacitor/push-notifications)");
 
   console.log("\n=== LIVE FIRESTORE VERIFICATION PASS ===");
 }

@@ -44,7 +44,7 @@ vi.mock('@/stores/appStore', () => ({
     getState: () => ({ selectedCity: null, selectedBranchId: h.selectedBranchId }),
   }),
 }));
-vi.mock('@/config/firebase', () => ({ db: {}, auth: {}, app: {}, messaging: null }));
+vi.mock('@/config/firebase', () => ({ db: {}, auth: {}, app: {} }));
 vi.mock('@/core/config/firebase', () => ({ db: {} }));
 vi.mock('@/utils/orderContract', async (original) => ({
   ...await original<typeof import('../src/utils/orderContract')>(),

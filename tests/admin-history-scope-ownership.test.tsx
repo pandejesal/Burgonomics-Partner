@@ -43,8 +43,8 @@ const h = vi.hoisted(() => ({
   }>,
 }));
 
-vi.mock('@/config/firebase', () => ({ app: {}, auth: {}, db: {}, messaging: null }));
-vi.mock('@/core/config/firebase', () => ({ app: {}, auth: {}, db: {}, messaging: null }));
+vi.mock('@/config/firebase', () => ({ app: {}, auth: {}, db: {} }));
+vi.mock('@/core/config/firebase', () => ({ app: {}, auth: {}, db: {} }));
 
 vi.mock('@/stores/authStore', () => {
   const listeners = new Set<(state: any) => void>();
