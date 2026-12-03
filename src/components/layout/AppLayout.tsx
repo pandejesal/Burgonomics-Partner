@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { Suspense, useEffect, useRef } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
+import { RouteChunkFallback } from '@/components/ui/RouteChunkFallback';
 import { useAppStore } from '@/stores/appStore';
 
 export function AppLayout() {
@@ -45,7 +46,14 @@ export function AppLayout() {
       <div className="lg:ml-64">
         <Header />
         <main id="main-content" ref={mainRef} tabIndex={-1} className="p-4 lg:p-6">
-          <Outlet />
+          {/* One Suspense boundary for every route-level `lazy()` page: the
+              sidebar + header stay mounted while the page chunk arrives, so a
+              cold navigation shows the real frame with a spinner in it rather
+              than a blank screen. The eager routes (dashboard, orders, the
+              delivery queue) never suspend, so their render path is unchanged. */}
+          <Suspense fallback={<RouteChunkFallback />}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>
