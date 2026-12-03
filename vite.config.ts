@@ -26,6 +26,31 @@ export default defineConfig({
         // small per-component chunks) for -121 kB gzipped at boot.
         advancedChunks: {
           groups: [
+            // `firebase/app-check` is the ONLY Firebase product reached through
+            // a dynamic import (`initAppCheck()` in src/config/firebase.ts).
+            // The four products reached statically from that same module — app,
+            // auth, firestore, messaging — cannot be kept off the boot path by
+            // any chunk group, because `src/config/firebase.ts` itself is
+            // fetched at boot and imports them statically. Splitting those four
+            // per product was measured (2026-12): boot JS 441.3 -> 443.5 kB
+            // gzip (worse, per-chunk gzip loses shared context), total JS
+            // 842.8 -> 845.1 kB gzip, +5 chunks. They stay in one chunk.
+            //
+            // App Check is different: the broad `(firebase|@firebase)` test
+            // silently hoisted app-check out of its lazy chunk into the boot
+            // chunk, so every session parsed 14.2 kB it only needs once
+            // `initAppCheck()` runs (and never needs on native, where App Check
+            // goes through @capacitor-firebase/app-check). A higher-priority
+            // group restores the lazy chunk: boot 445.8 -> 441.3 kB gzip.
+            // `includeDependenciesRecursively: false` is REQUIRED — with the
+            // default `true` the group swallows app/auth/firestore (its
+            // dependencies) and the chunk lands back on the boot path.
+            {
+              name: 'vendor-firebase-app-check',
+              priority: 10,
+              includeDependenciesRecursively: false,
+              test: /[\\/](firebase|@firebase)[\\/]app-check[\\/]/,
+            },
             {
               name: 'vendor-firebase',
               test: /[\\/]node_modules[\\/](firebase|@firebase)[\\/]/,
