@@ -1,5 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <external-path name="my_images" path="." />
+    <!-- A10 (native hardening, 2026-12-03): the shared external-storage root
+         used to be exposed here as an external-path with a whole-root scope
+         (path="."), so any URI the app granted could resolve to all of
+         external storage. No shipped code takes a FileProvider URI
+         (MainActivity.java extends BridgeActivity, no plugin shares files),
+         so the entry is removed rather than narrowed. Only the app's own cache
+         dir stays shared; add a narrower external scope if a feature ever
+         needs one. Mirrors the customer app's file_paths.xml, and
+         tests/partner-native-config.pins.test.ts fails if a whole-root scope
+         comes back. -->
     <cache-path name="my_cache_images" path="." />
 </paths>

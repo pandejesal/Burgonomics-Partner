@@ -25,6 +25,33 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- HTTPS App Links. The partner app already published both
+                 association documents before this filter existed
+                 (public/.well-known/assetlinks.json for com.burgonomics.partner,
+                 scripts/generate-aasa.mjs for the Apple equivalent), and iOS
+                 claims all three hosts in App.entitlements, so Android claiming
+                 none was the stale side, not the other way round.
+
+                 The host set is exactly the iOS `applinks:` set (order and
+                 spelling), pinned by tests/partner-native-config.pins.test.ts.
+                 Changing one platform without the other fails that test.
+
+                 Deploy gate: autoVerify only succeeds when
+                 https://<host>/.well-known/assetlinks.json is served without
+                 redirects and lists this package with the fingerprint of the
+                 signing certificate that shipped. Where a host is shared with
+                 the customer app, that file must list both packages
+                 (NATIVE-RELEASE.md). Until then these links open the browser,
+                 which is the pre-existing behaviour. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="burgonomics.com" />
+                <data android:scheme="https" android:host="partner.burgonomics.com" />
+                <data android:scheme="https" android:host="burgonomics.netlify.app" />
+            </intent-filter>
+
         </activity>
 
         <provider

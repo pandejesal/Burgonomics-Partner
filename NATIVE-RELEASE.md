@@ -15,4 +15,25 @@ ASC_API_KEY_BASE64 (base64 .p8), ASC_KEY_ID, ASC_ISSUER_ID, APPLE_TEAM_ID, IOS_C
 ## Apple web association
 Set build environment TEAM_ID to the real Apple application-identifier prefix. Native CI maps APPLE_TEAM_ID secret to TEAM_ID. Every npm production/mobile build generates AASA; unset omits it, invalid fails and removes stale output. Host generated JSON without redirects; merge both app entries when sharing a host. No placeholder document is committed.
 
+## App Links / Universal Links release gates
+
+Claimed hosts, identical on both platforms and pinned by
+`tests/partner-native-config.pins.test.ts`: `burgonomics.com`,
+`partner.burgonomics.com`, `burgonomics.netlify.app`.
+
+- Android `autoVerify` passes only when `https://<host>/.well-known/assetlinks.json`
+  is served without redirects and lists `com.burgonomics.partner` with the
+  fingerprint of the certificate that actually shipped. A new keystore means
+  updating that file before publishing; a mismatch leaves the link in the
+  browser (no crash, no visible error), so verify per release.
+- iOS universal links need `/.well-known/apple-app-site-association` from a build
+  that had `TEAM_ID` set, and iOS caches association files per install — a
+  re-install, not an update, is what proves verification.
+- `burgonomics.com` and `burgonomics.netlify.app` are shared with the customer
+  app: their `.well-known` files must list both packages, or Android binds the
+  host to a single app.
+- Residual: nothing in the app consumes an incoming URL. A verified link opens
+  the console at its current route; routing still comes from the push payload
+  (`deepLinkRouter.ts`). Adding a handler is a feature, not a config change.
+
 Simulator jobs use an explicit macOS-only non-live fixture and --mode staging to compile without account credentials. These jobs never archive/export a store artifact. Production Android and Apple archive jobs still require all production configuration secrets and fail clearly if absent. Do not submit simulator artifacts.
