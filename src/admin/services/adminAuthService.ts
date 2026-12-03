@@ -61,6 +61,16 @@ class AdminAuthService {
         );
       }
 
+      // Suspension: explicit active === false denies login. Same generic
+      // credential-failure copy as a wrong password — an unauthenticated
+      // caller must not learn whether the account exists, the password was
+      // right, or the account is suspended. Placed before the profile build
+      // and session tracking below, so nothing is minted or persisted.
+      if (adminData.active === false) {
+        await signOut(auth);
+        throw new Error("Invalid email or password.");
+      }
+
       const adminUser: AdminUser = {
         id: user.uid,
         email: user.email || email,
@@ -143,6 +153,23 @@ class AdminAuthService {
               // doc with a missing/unrecognized role restores nothing
               // (fail closed), never a session with default permissions.
               if (!adminData.role || !KNOWN_ADMIN_ROLES.includes(adminData.role)) {
+                resolve(null);
+                return;
+              }
+              // Suspension: a restorable Firebase session for a suspended
+              // operator restores nothing — sign out and drop the session id
+              // so the next bootstrap does not retry a dead session.
+              if (adminData.active === false) {
+                try {
+                  await signOut(auth);
+                } catch {
+                  /* best-effort: resolving null is what matters */
+                }
+                try {
+                  await secureStorage.remove("admin_session_id");
+                } catch {
+                  /* best-effort */
+                }
                 resolve(null);
                 return;
               }
