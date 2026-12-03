@@ -427,7 +427,7 @@ describe.skipIf(!JSDOM)('Sidebar live focus/keyboard/responsive behaviour (real 
     expect(doc.activeElement).toBe(toggle);
   });
 
-  it('choosing a nav route closes the drawer and hands focus back to the toggle', async () => {
+  it('choosing a nav route closes the drawer and moves focus to the main content', async () => {
     const { aside, toggle } = await mountAt(390);
     await act(async () => {
       toggle.click();
@@ -441,7 +441,11 @@ describe.skipIf(!JSDOM)('Sidebar live focus/keyboard/responsive behaviour (real 
 
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(aside.getAttribute('inert')).toBe('');
-    expect(doc.activeElement).toBe(toggle);
+    // A11Y lane 2: a route change owns focus — the layout's route-change
+    // effect moves it to <main>, so the drawer's toggle restoration (which
+    // still applies to the non-navigating dismissals above) must not steal
+    // it back once navigation happened.
+    expect(doc.activeElement).toBe(container!.querySelector('#main-content'));
     expect(container!.querySelector('#page-root')).not.toBeNull(); // navigation happened
   });
 

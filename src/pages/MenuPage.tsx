@@ -410,9 +410,10 @@ export function MenuPage() {
       {/* Search Bar & Filters */}
       <div className="flex flex-col sm:flex-row gap-3 items-center justify-between bg-[#112415] p-3 rounded-2xl border border-[#1E3A24]">
         <div className="relative w-full sm:w-80">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
+          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" aria-hidden="true" />
           <input
             type="text"
+            aria-label="Search menu items"
             placeholder="Search items, ingredients, code..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -423,6 +424,7 @@ export function MenuPage() {
         <div className="flex items-center gap-2 w-full sm:w-auto overflow-x-auto">
           <button
             onClick={() => setOnlyJainFilter(!onlyJainFilter)}
+            aria-pressed={onlyJainFilter}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer border ${
               onlyJainFilter
                 ? 'bg-amber-950 text-amber-300 border-amber-800'
@@ -438,6 +440,7 @@ export function MenuPage() {
       <div className="flex items-center space-x-2 border-b border-[#1E3A24] pb-3 overflow-x-auto">
         <button
           onClick={() => setSelectedCategory('all')}
+          aria-pressed={selectedCategory === 'all'}
           className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
             selectedCategory === 'all'
               ? 'bg-[#0E4825] text-white shadow-sm border border-[#4ADE80]/30'
@@ -451,6 +454,7 @@ export function MenuPage() {
           <button
             key={cat.id}
             onClick={() => setSelectedCategory(cat.id)}
+            aria-pressed={selectedCategory === cat.id}
             className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
               selectedCategory === cat.id
                 ? 'bg-[#0E4825] text-white shadow-sm border border-[#4ADE80]/30'

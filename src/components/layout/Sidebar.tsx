@@ -105,17 +105,28 @@ export function Sidebar() {
   // whenever focus was inside it or already dropped to <body>, e.g. after a
   // backdrop click. React applies `inert` before effects run, so focus can
   // arrive here either still on a link or already reset to the body.
+  //
+  // A close caused by choosing a nav link also changes the route: focus
+  // ownership then passes to the layout's route-change effect (main content),
+  // so the toggle must not steal it back here.
+  const openPathnameRef = useRef(location.pathname);
+  useEffect(() => {
+    if (sidebarOpen && !isDocked) {
+      openPathnameRef.current = location.pathname;
+    }
+  }, [sidebarOpen, isDocked, location.pathname]);
   useEffect(() => {
     const wasOffCanvas = previouslyOffCanvasRef.current;
     previouslyOffCanvasRef.current = isOffCanvas;
     if (wasOffCanvas === isOffCanvas || !isOffCanvas) return;
+    if (location.pathname !== openPathnameRef.current) return;
     const active = document.activeElement;
     const aside = asideRef.current;
     const focusWasInside = aside !== null && active !== null && aside.contains(active);
     if (focusWasInside || active === null || active === document.body) {
       document.getElementById(NAV_TOGGLE_ID)?.focus();
     }
-  }, [isOffCanvas]);
+  }, [isOffCanvas, location.pathname]);
 
   return (
     <aside
