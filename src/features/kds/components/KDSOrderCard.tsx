@@ -31,6 +31,8 @@ interface KDSOrderCardProps {
   onBumpOrder: (orderId: string, targetStatus: OrderStatus) => void;
   /** True while this order's bump mutation is in flight (button locks). */
   isBumping?: boolean;
+  /** Fired once when this order's SLA timer enters the overdue tier. */
+  onSlaBreach?: (orderId: string) => void;
   className?: string;
 }
 
@@ -40,6 +42,7 @@ export function KDSOrderCard({
   onToggleItemCheck,
   onBumpOrder,
   isBumping = false,
+  onSlaBreach,
   className = '',
 }: KDSOrderCardProps) {
   const shortOrderNumber =
@@ -123,7 +126,10 @@ export function KDSOrderCard({
         </div>
 
         {/* Live SLA Countdown Timer Badge */}
-        <KOTTimerBadge createdAt={order.createdAt} />
+        <KOTTimerBadge
+          createdAt={order.createdAt}
+          onSlaBreach={onSlaBreach ? () => onSlaBreach(order.id) : undefined}
+        />
       </div>
 
       {/* Customer / Ticket Sub-info */}
@@ -185,13 +191,24 @@ export function KDSOrderCard({
             // the whole kitchen wall mid-rush.
             const modifiers = modifierLabelsFrom(item);
 
+            // The tick certifies quantity + add-ons + the item note: the
+            // accessible name carries all three (aria-checked already carries
+            // the done state, so no '(done)' suffix here).
+            const itemAccessibleName = [
+              `${item.quantity}x ${item.name}`,
+              ...modifiers,
+              item.specialInstructions ? `note: ${item.specialInstructions}` : '',
+            ]
+              .filter(Boolean)
+              .join(', ');
+
             return (
               <button
                 key={idx}
                 type="button"
                 role="checkbox"
                 aria-checked={isChecked}
-                aria-label={`${item.quantity}x ${item.name}${isChecked ? ' (done)' : ''}`}
+                aria-label={itemAccessibleName}
                 onClick={() => onToggleItemCheck(order.id, idx)}
                 className={`p-2.5 rounded-xl border transition-all cursor-pointer flex items-start gap-3 w-full text-left ${
                   isChecked

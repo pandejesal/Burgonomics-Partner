@@ -1,0 +1,55 @@
+import { describe, it, expect } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { KDSOrderCard } from './KDSOrderCard';
+import type { Order } from '@/types';
+
+const baseOrder = {
+  id: 'ord_ck_1042',
+  orderType: 'delivery',
+  status: 'preparing',
+  customerName: 'Test Kitchen',
+  createdAt: new Date(Date.now() - 60_000),
+  items: [
+    {
+      itemId: 'itm_burger',
+      name: 'Classic Burger',
+      quantity: 2,
+      price: 150,
+      modifiers: ['Extra Cheese', 'No Onion'],
+      specialInstructions: 'no onion',
+    },
+  ],
+} as unknown as Order;
+
+/**
+ * Lane 2 (also): the item checkbox name was `2x Name[(done)]` — modifiers and
+ * the item note were dropped while `aria-label` overrode the visible content,
+ * and the done state duplicated `aria-checked`.
+ */
+describe('KDSOrderCard item checkbox accessible name', () => {
+  const render = (checked: boolean) =>
+    renderToStaticMarkup(
+      <KDSOrderCard
+        order={baseOrder}
+        checkedItems={checked ? { 'ord_ck_1042::0': true } : {}}
+        onToggleItemCheck={() => {}}
+        onBumpOrder={() => {}}
+      />
+    );
+
+  it('names quantity, modifiers and the item note', () => {
+    const html = render(false);
+    expect(html).toContain('2x Classic Burger');
+    expect(html).toContain('Extra Cheese');
+    expect(html).toContain('note: no onion');
+  });
+
+  it('does not append a (done) suffix — aria-checked carries the state', () => {
+    expect(render(false)).not.toContain('(done)');
+    expect(render(true)).not.toContain('(done)');
+  });
+
+  it('keeps the note in the name even after the line is ticked', () => {
+    expect(render(true)).toContain('note: no onion');
+  });
+});

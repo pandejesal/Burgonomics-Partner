@@ -1,5 +1,5 @@
 import { LegalLinks } from '@/components/LegalLinks';
-import { useState, type FormEvent } from 'react';
+import { useState, useRef, type FormEvent } from 'react';
 import { useAuthContext } from '@/core/auth/AuthContext';
 import { useAuthStore } from '@/stores/authStore';
 import { useNavigate } from 'react-router-dom';
@@ -39,6 +39,12 @@ export function LoginPage() {
   const [failedAttempts, setFailedAttempts] = useState(0);
   const [lockedUntil, setLockedUntil] = useState<number | null>(null);
 
+  // Credential errors mark BOTH fields invalid and move focus to the first
+  // invalid field, so a screen-reader user lands on the problem.
+  const emailRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const LOGIN_ERROR_ID = 'operator-login-error';
+
   const { signIn, loading } = useAuthContext();
   const offlineNotice = useAuthStore((s) => s.offlineNotice);
   const navigate = useNavigate();
@@ -53,11 +59,14 @@ export function LoginPage() {
 
     if (isLocked) {
       setLocalError(`Too many attempts. Try again in ${lockedRemainingSec} second(s).`);
+      emailRef.current?.focus();
       return;
     }
 
     if (!email.trim() || !password.trim()) {
       setLocalError('Please enter both your operator email and password.');
+      if (!email.trim()) emailRef.current?.focus();
+      else passwordRef.current?.focus();
       return;
     }
 
@@ -82,6 +91,7 @@ export function LoginPage() {
         setLocalError(GENERIC_LOGIN_ERROR);
       }
       setIsSubmitting(false);
+      emailRef.current?.focus();
     }
   };
 
@@ -136,6 +146,7 @@ export function LoginPage() {
                 <Mail className="w-4 h-4 text-zinc-500 absolute left-3.5 top-3" />
                 <input
                   id="operator-email"
+                  ref={emailRef}
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -143,6 +154,8 @@ export function LoginPage() {
                   placeholder="operator@burgonomics.com"
                   required
                   autoComplete="username"
+                  aria-invalid={localError ? true : undefined}
+                  aria-describedby={localError ? LOGIN_ERROR_ID : undefined}
                 />
               </div>
             </div>
@@ -153,6 +166,7 @@ export function LoginPage() {
                 <Lock className="w-4 h-4 text-zinc-500 absolute left-3.5 top-3" />
                 <input
                   id="operator-password"
+                  ref={passwordRef}
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -160,6 +174,8 @@ export function LoginPage() {
                   placeholder="••••••••••••"
                   required
                   autoComplete="current-password"
+                  aria-invalid={localError ? true : undefined}
+                  aria-describedby={localError ? LOGIN_ERROR_ID : undefined}
                 />
                 <button
                   type="button"
@@ -174,7 +190,7 @@ export function LoginPage() {
             </div>
 
             {localError && (
-              <div role="alert" className="p-3 rounded-xl bg-rose-950/60 border border-rose-800/60 text-rose-300 text-xs flex items-start space-x-2">
+              <div id={LOGIN_ERROR_ID} role="alert" className="p-3 rounded-xl bg-rose-950/60 border border-rose-800/60 text-rose-300 text-xs flex items-start space-x-2">
                 <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                 <span className="leading-relaxed">{localError}</span>
               </div>

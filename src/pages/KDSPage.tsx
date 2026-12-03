@@ -21,6 +21,7 @@ import {
   acknowledgeKDSAlarm,
 } from '@/utils/kdsAudio';
 import { scopeTruncationNotice } from '@/utils/branchScope';
+import { orderRef } from '@/features/orders/utils/orderRef';
 import {
   deriveKdsColumnState,
   formatKdsDataAge,
@@ -368,6 +369,11 @@ export function KDSPage() {
   useEffect(() => {
     if (isLoading || streamError) return;
     const live = new Set(activeOrders.map((o: Order) => o.id));
+    // Breach announcements are per order, not per render: drop ids that left
+    // the makeline so the set (and a re-fired breach) stays truthful.
+    for (const id of announcedSlaBreachesRef.current) {
+      if (!live.has(id)) announcedSlaBreachesRef.current.delete(id);
+    }
     setCheckedItems((prev) => {
       const keys = Object.keys(prev).filter((k) => {
         const orderId = k.split(CHECKLIST_SEP).slice(0, -1).join(CHECKLIST_SEP);
@@ -385,6 +391,19 @@ export function KDSPage() {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoading, streamError, liveOrderIdsKey]);
+
+  // SLA-breach announcer: each card reports its breach once (KOTTimerBadge
+  // guards per mount); the page announces each breached order exactly once
+  // through this single polite live region.
+  const announcedSlaBreachesRef = useRef<Set<string>>(new Set());
+  const [slaBreachAnnouncement, setSlaBreachAnnouncement] = useState('');
+  const handleSlaBreach = (orderId: string) => {
+    if (announcedSlaBreachesRef.current.has(orderId)) return;
+    announcedSlaBreachesRef.current.add(orderId);
+    const breached = activeOrders.find((o: Order) => o.id === orderId);
+    const ref = breached ? orderRef(breached) : orderId.slice(0, 6);
+    setSlaBreachAnnouncement(`Order #${ref} is overdue, over 10 minutes`);
+  };
 
   // Filter column orders by selected channel
   const filteredPending = useMemo(() => {
@@ -455,6 +474,7 @@ export function KDSPage() {
         checkedItems={checkedItems}
         onToggleItemCheck={handleToggleItemCheck}
         onBumpOrder={bumpOrder} isBumping={!!bumpingIds[order.id]}
+        onSlaBreach={handleSlaBreach}
       />
     ));
   };
@@ -557,6 +577,13 @@ export function KDSPage() {
           </button>
         </div>
       )}
+
+      {/* SLA-breach announcer: a single polite live region. Sighted staff see
+          the red pulsing timer; screen-reader staff hear each breached order
+          announced once here. */}
+      <div role="status" aria-live="polite" data-testid="kds-sla-breach-live-region" className="sr-only">
+        {slaBreachAnnouncement}
+      </div>
 
       {/* Non-audio new-order signal (A11Y-14): visible OVERLAY + persistent
           polite live region. Sound is best-effort; this is not. UX #15: it used

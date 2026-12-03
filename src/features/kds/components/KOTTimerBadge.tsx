@@ -106,8 +106,9 @@ export function KOTTimerBadge({ createdAt, className = '', onSlaBreach }: KOTTim
         className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-neutral-900 border border-neutral-700 text-neutral-400 font-mono font-bold text-xs sm:text-sm tracking-wider select-none ${className}`}
         title="Order time unknown"
       >
-        <Clock className="w-3.5 h-3.5 shrink-0" />
-        <span>—</span>
+        <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        <span aria-hidden="true">—</span>
+        <span className="sr-only">Order time unknown</span>
       </div>
     );
   }
@@ -118,8 +119,9 @@ export function KOTTimerBadge({ createdAt, className = '', onSlaBreach }: KOTTim
         className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-red-950/80 border border-red-500/80 text-red-300 font-mono font-black text-xs sm:text-sm tracking-wider animate-pulse shadow-sm shadow-red-900/40 select-none ${className}`}
         title="Kitchen Prep SLA Delayed (>10 Mins)"
       >
-        <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0 stroke-[2.5]" />
-        <span>{formatted}</span>
+        <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0 stroke-[2.5]" aria-hidden="true" />
+        <span aria-hidden="true">{formatted}</span>
+        <span className="sr-only">Overdue, over 10 minutes, {formatted} elapsed</span>
       </div>
     );
   }
@@ -130,8 +132,9 @@ export function KOTTimerBadge({ createdAt, className = '', onSlaBreach }: KOTTim
         className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-950/60 border border-amber-500/50 text-amber-300 font-mono font-bold text-xs sm:text-sm tracking-wider select-none ${className}`}
         title="Prep Warning (5–10 Mins)"
       >
-        <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-        <span>{formatted}</span>
+        <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+        <span aria-hidden="true">{formatted}</span>
+        <span className="sr-only">Warning, 5 to 10 minutes, {formatted} elapsed</span>
       </div>
     );
   }
@@ -141,8 +144,9 @@ export function KOTTimerBadge({ createdAt, className = '', onSlaBreach }: KOTTim
       className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 font-mono font-bold text-xs sm:text-sm tracking-wider select-none ${className}`}
       title="Freshly Placed (<5 Mins)"
     >
-      <Clock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-      <span>{formatted}</span>
+      <Clock className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+      <span aria-hidden="true">{formatted}</span>
+      <span className="sr-only">Fresh, under 5 minutes, {formatted} elapsed</span>
     </div>
   );
 }

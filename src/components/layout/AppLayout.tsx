@@ -1,13 +1,35 @@
-import { Outlet } from 'react-router-dom';
+import { useEffect, useRef } from 'react';
+import { Outlet, useLocation } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
 import { useAppStore } from '@/stores/appStore';
 
 export function AppLayout() {
   const { sidebarOpen, setSidebarOpen } = useAppStore();
+  const { pathname } = useLocation();
+  const mainRef = useRef<HTMLElement>(null);
+  const isFirstRenderRef = useRef(true);
+
+  // Every route change leaves focus on the sidebar/nav link that was
+  // activated. Move focus to the main content once per navigation so
+  // keyboard and screen-reader users start at the new page, not behind.
+  useEffect(() => {
+    if (isFirstRenderRef.current) {
+      isFirstRenderRef.current = false;
+      return;
+    }
+    mainRef.current?.focus({ preventScroll: true });
+  }, [pathname]);
 
   return (
     <div className="min-h-screen bg-bg">
+      {/* First focusable element: jumps keyboard users past sidebar + header. */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:top-2 focus:left-2 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-[#0E4825] focus:text-white focus:font-bold focus:text-sm"
+      >
+        Skip to main content
+      </a>
       {/* Mobile sidebar overlay */}
       {sidebarOpen && (
         <div
@@ -22,7 +44,7 @@ export function AppLayout() {
       {/* Main content */}
       <div className="lg:ml-64">
         <Header />
-        <main className="p-4 lg:p-6">
+        <main id="main-content" ref={mainRef} tabIndex={-1} className="p-4 lg:p-6">
           <Outlet />
         </main>
       </div>

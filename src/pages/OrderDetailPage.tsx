@@ -416,6 +416,7 @@ export function OrderDetailPage() {
             onClick={() => navigate('/orders')}
             className="p-2.5 rounded-xl bg-neutral-950 border border-neutral-700 text-neutral-400 hover:text-white transition-colors cursor-pointer"
             title="Back to Orders Stream"
+            aria-label="Back to Orders Stream"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
@@ -430,6 +431,7 @@ export function OrderDetailPage() {
                 onClick={handleCopyId}
                 className="p-1 rounded text-neutral-400 hover:text-white cursor-pointer"
                 title="Copy Full Order ID"
+                aria-label={copiedId ? 'Order ID copied to clipboard' : 'Copy full order ID'}
               >
                 {copiedId ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
               </button>
