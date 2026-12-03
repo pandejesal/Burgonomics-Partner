@@ -121,6 +121,48 @@ describe("AdminNotificationsPage - creator copy states what is real", () => {
   });
 });
 
+describe("AdminNotificationsPage - no misleading cohort control", () => {
+  it("renders no cohort selector or cohort option in either render path", () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <AdminNotificationsPage />
+      </MemoryRouter>,
+    );
+
+    // The server broadcast schema has no target field: a selector would let an
+    // operator pick a cohort that the send cannot honour.
+    expect(html).not.toMatch(/<select\b/i);
+    expect(html).not.toMatch(/Target Cohort Segment/i);
+    expect(html).not.toMatch(/High Frequency Buyers/i);
+    expect(html).toContain("All registered devices — cohort targeting is not available yet");
+  });
+
+  it("keeps the confirm dialog device-wide and the send payload title/body only", async () => {
+    const sendSpy = vi
+      .spyOn(partnerFunctionsApi, "sendBroadcast")
+      .mockResolvedValue(broadcastResult);
+
+    await renderPage();
+    expect(document.querySelector("select")).toBeNull();
+
+    setValue(document.querySelector<HTMLInputElement>('input[type="text"]')!, "Test campaign");
+    setValue(document.querySelector<HTMLTextAreaElement>("textarea")!, "Test body copy");
+
+    await click(findButton("Broadcast to Devices"));
+    expect(textOf(document.querySelector('[role="dialog"]'))).toContain(
+      "every registered device",
+    );
+    await click(findButton("Send Broadcast"));
+    await flush();
+
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+    expect(sendSpy).toHaveBeenCalledWith({
+      title: "Test campaign",
+      body: "Test body copy",
+    });
+  });
+});
+
 describe("AdminNotificationsPage - the broadcast cannot skip confirmation", () => {
   it("does not send from the draft form's submit path", async () => {
     const sendSpy = vi
