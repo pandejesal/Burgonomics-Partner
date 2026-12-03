@@ -1,6 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import { useBranchMenu } from '@/features/menu/hooks/useBranchMenu';
+import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
+import { ModalPortal } from '@/components/ui/ModalPortal';
 import type { MenuItem } from '@/types';
 
 export interface KDSQuick86DrawerProps {
@@ -60,6 +62,17 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName }: KDSQ
     [items, query],
   );
 
+  // A11Y: the drawer is destructive-by-omission (86'ing the wrong SKU stops
+  // sales), so it must not be reachable only by tabbing past every ticket.
+  // Focus enters on the search field, Tab stays inside, Escape closes and
+  // focus returns to the '86 / Stock' trigger that opened it.
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useDialogFocusTrap<HTMLDivElement>({
+    active: isOpen,
+    onEscape: onClose,
+    initialFocusRef: searchInputRef,
+  });
+
   if (!isOpen) return null;
 
   type ToggleArgs = { itemId: string; available: boolean };
@@ -83,12 +96,14 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName }: KDSQ
   const inStockCount = (items ?? []).filter(isItemInStock).length;
   const outCount = (items ?? []).length - inStockCount;
 
-  return (
+  const drawer = (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="fixed inset-0 z-50"
       role="dialog"
       aria-modal="true"
-      aria-label="86 quick toggle drawer"
+      aria-labelledby="kds-quick86-title"
     >
       <div
         className="absolute inset-0 bg-black/70"
@@ -99,7 +114,7 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName }: KDSQ
       <aside className="fixed right-0 top-0 bottom-0 z-50 w-full max-w-md shadow-2xl bg-[#121212] border-l border-neutral-800 text-white flex flex-col">
         <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-neutral-800">
           <div className="min-w-0">
-            <h2 className="text-sm font-black uppercase tracking-wider">86 / Stock</h2>
+            <h2 id="kds-quick86-title" className="text-sm font-black uppercase tracking-wider">86 / Stock</h2>
             <p className="text-[11px] text-neutral-400 font-medium">
               1-tap out-of-stock toggle &bull; {inStockCount} in stock &bull; {outCount} 86&rsquo;d
             </p>
@@ -141,6 +156,7 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName }: KDSQ
           <div className="relative">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500" />
             <input
+              ref={searchInputRef}
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -204,6 +220,9 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName }: KDSQ
       </aside>
     </div>
   );
+
+  // Portal: the drawer is a page-level dialog, not a child of the makeline.
+  return <ModalPortal>{drawer}</ModalPortal>;
 }
 
 export default KDSQuick86Drawer;

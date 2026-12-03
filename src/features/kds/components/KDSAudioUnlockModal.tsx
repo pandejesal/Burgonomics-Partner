@@ -1,5 +1,6 @@
 import React from 'react';
 import { BellRing, VolumeX } from 'lucide-react';
+import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
 
 interface KDSAudioUnlockModalProps {
   open: boolean;
@@ -12,11 +13,21 @@ interface KDSAudioUnlockModalProps {
  * Persist the dismissal in localStorage so it never repeats.
  */
 export function KDSAudioUnlockModal({ open, onEnable, onDismiss }: KDSAudioUnlockModalProps) {
+  // Same modal contract as the other dialogs: focus enters on the primary
+  // action, Tab stays inside, Escape is the "Not now" path, and focus returns
+  // to whatever opened the intro.
+  const dialogRef = useDialogFocusTrap<HTMLDivElement>({
+    active: open,
+    onEscape: onDismiss,
+  });
+
   if (!open) return null;
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="kds-audio-title"
