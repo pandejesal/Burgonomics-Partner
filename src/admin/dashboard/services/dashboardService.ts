@@ -1,7 +1,6 @@
 import { db } from "@/core/config/firebase";
 import {
   collection,
-  collectionGroup,
   query,
   where,
   orderBy,
@@ -195,44 +194,26 @@ export class DashboardService {
    * Helper: Retrieve all orders from Firestore (with optional storeId filter)
    */
   protected async fetchOrders(storeId?: string): Promise<any[]> {
-    try {
-      let q;
-      // Loop 15/120: orders is the highest-volume collection — never pull it
-      // unbounded (same class as the Loop 3/11 fixes). 1000 keeps live
-      // counts exact at real scale while capping catastrophe.
-      const ORDER_LIMIT = 1000;
-      if (storeId && storeId !== "all") {
-        q = query(collectionGroup(db, "orders"), where("store.id", "==", storeId), limit(ORDER_LIMIT));
-      } else {
-        q = query(collectionGroup(db, "orders"), limit(ORDER_LIMIT));
-      }
-
-      const snap = await getDocs(q);
-      const orders: any[] = [];
-      snap.forEach((doc) => {
-        orders.push({ id: doc.id, ...doc.data() });
-      });
-      return orders;
-    } catch (err) {
-      console.warn(
-        "dashboardService.fetchOrders via collectionGroup failed, trying root collection:",
-        err,
-      );
-      try {
-        const rootSnap = await getDocs(query(collection(db, "orders"), limit(1000)));
-        const orders: any[] = [];
-        rootSnap.forEach((doc) => {
-          const data = doc.data();
-          if (!storeId || storeId === "all" || data?.store?.id === storeId) {
-            orders.push({ id: doc.id, ...data });
-          }
-        });
-        return orders;
-      } catch (fallbackErr) {
-        console.error("dashboardService.fetchOrders fallback failed:", fallbackErr);
-        return [];
-      }
-    }
+    // Loop 15/120: orders is the highest-volume collection — never pull it
+    // unbounded (same class as the Loop 3/11 fixes). 1000 keeps live
+    // counts exact at real scale while capping catastrophe.
+    const ORDER_LIMIT = 1000;
+    // Root orders carry the outlet reference at `store.id` (the checkout
+    // writer stamps both storeId and the nested map; the KDS alias reader uses
+    // the same field). Scope on that field so the old client-side fallback
+    // filter becomes a single-field equality read — no composite index, and
+    // the same orders are selected. A failed read now rejects to the caller's
+    // error path instead of being masked as an empty dashboard.
+    const constraints = [
+      ...(storeId && storeId !== "all" ? [where("store.id", "==", storeId)] : []),
+      limit(ORDER_LIMIT),
+    ];
+    const snap = await getDocs(query(collection(db, "orders"), ...constraints));
+    const orders: any[] = [];
+    snap.forEach((doc) => {
+      orders.push({ id: doc.id, ...doc.data() });
+    });
+    return orders;
   }
 
   /**
