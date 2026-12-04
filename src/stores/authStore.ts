@@ -35,15 +35,22 @@ export const GENERIC_AUTH_ERROR =
 const OFFLINE_GRACE_TTL_MS = 12 * 60 * 60 * 1000;
 const CACHED_PROFILE_KEY = 'burg.partner.auth.cachedProfile';
 
+/**
+ * Only the fields the offline UI renders are written to localStorage. Email,
+ * phone and the remaining `User` fields stay in memory: a cached profile is
+ * device-resident PII, so it carries the minimum needed for the grace banner.
+ */
+type CachedUserProfile = Pick<User, 'id' | 'name' | 'role' | 'branchIds'>;
+
 interface CachedProfile {
   /**
    * A3 #5: the Firebase UID this profile was verified for. Restoring a cache
-   * without it let operator B's terminal boot show operator A's name, email,
-   * phone, role and branchIds (A's PII and A's branch-scoped views) whenever
-   * the transient-failure path was reached after a user switch.
+   * without it let operator B's terminal boot show operator A's identity,
+   * role and branchIds (A's PII and A's branch-scoped views) whenever the
+   * transient-failure path was reached after a user switch.
    */
   uid: string;
-  profile: Omit<User, 'createdAt'> & { createdAt?: unknown };
+  profile: CachedUserProfile;
   savedAt: number;
 }
 
@@ -58,7 +65,18 @@ function readCachedProfile(firebaseUid: string | null | undefined): User | null 
     // profile, and neither is one with a missing/mismatched id.
     if (typeof parsed.uid !== 'string' || parsed.uid !== firebaseUid) return null;
     if (Date.now() - parsed.savedAt > OFFLINE_GRACE_TTL_MS) return null;
-    return { ...parsed.profile, createdAt: Timestamp.now() } as User;
+    // Explicit field pick: a cache written by an older build may still hold
+    // email/phone. Never rehydrate those into the offline session.
+    return {
+      id: parsed.profile.id,
+      name: parsed.profile.name,
+      email: '',
+      role: parsed.profile.role,
+      branchIds: parsed.profile.branchIds,
+      cityIds: [],
+      phone: '',
+      createdAt: Timestamp.now(),
+    };
   } catch {
     return null;
   }
@@ -67,10 +85,14 @@ function readCachedProfile(firebaseUid: string | null | undefined): User | null 
 function writeCachedProfile(uid: string, profile: User): void {
   try {
     if (typeof window === 'undefined') return;
-    const { createdAt: _ignored, ...rest } = profile;
+    const { id, name, role, branchIds } = profile;
     window.localStorage.setItem(
       CACHED_PROFILE_KEY,
-      JSON.stringify({ uid, profile: rest, savedAt: Date.now() } satisfies CachedProfile)
+      JSON.stringify({
+        uid,
+        profile: { id, name, role, branchIds },
+        savedAt: Date.now(),
+      } satisfies CachedProfile)
     );
   } catch {
     /* quota exceeded or restricted — grace simply unavailable */
