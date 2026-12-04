@@ -93,12 +93,17 @@ export const FailureFeedbackState: React.FC<{
 };
 
 // SkeletonTable
-export const SkeletonTable: React.FC<{ rows?: number; cols?: number }> = ({
+export const SkeletonTable: React.FC<{ rows?: number; cols?: number; label?: string }> = ({
   rows = 5,
   cols = 5,
+  label = "Loading table data",
 }) => {
   return (
-    <div className="w-full border border-gray-100 dark:border-gray-800 rounded-[20px] overflow-hidden bg-white dark:bg-[#1A1A1A] animate-pulse">
+    <div
+      className="w-full border border-gray-100 dark:border-gray-800 rounded-[20px] overflow-hidden bg-white dark:bg-[#1A1A1A] animate-pulse"
+      role="status"
+    >
+      <span className="sr-only">{label}</span>
       <div className="h-14 bg-gray-50 dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 flex items-center px-6 gap-4">
         {Array.from({ length: cols }).map((_, i) => (
           <div key={i} className="h-3.5 bg-gray-200 dark:bg-gray-800 rounded-md flex-1" />

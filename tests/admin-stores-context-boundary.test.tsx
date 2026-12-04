@@ -321,6 +321,21 @@ function allButtonsByText(text: string): HTMLButtonElement[] {
   ) as HTMLButtonElement[];
 }
 
+/** Text of the nodes named by aria-describedby (A11Y lane 3). */
+function describedText(element: Element): string {
+  return (element.getAttribute("aria-describedby") ?? "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(
+      (id) =>
+        Array.from((container as HTMLDivElement).querySelectorAll("[id]")).find(
+          (node) => node.id === id,
+        )?.textContent ?? "",
+    )
+    .join(" ")
+    .trim();
+}
+
 async function click(el: Element | undefined) {
   expect(el).toBeTruthy();
   await act(async () => {
@@ -520,7 +535,12 @@ describe("regional_manager cannot run a private-metadata POS sync", () => {
 
     const batch = allButtonsByText("POS Batch Sync")[0] as HTMLButtonElement | undefined;
     expect(batch).toBeTruthy();
-    expect(batch!.disabled).toBe(true);
+    // A11Y lane 3: unavailable is announced and focusable instead of being a
+    // natively disabled, tooltip-only control.
+    expect(batch!.hasAttribute("disabled")).toBe(false);
+    expect(batch!.getAttribute("aria-disabled")).toBe("true");
+    expect(batch!.getAttribute("tabindex") ?? "0").not.toBe("-1");
+    expect(describedText(batch!)).toMatch(/not available for your role/i);
     expect(batch!.getAttribute("title") ?? "").toMatch(/not available for your role/i);
 
     // The per-row control lives in the LIST view (the grid card has no sync
@@ -531,7 +551,10 @@ describe("regional_manager cannot run a private-metadata POS sync", () => {
       (b) => /^Sync Menu for /.test(b.getAttribute("aria-label") ?? ""),
     ) as HTMLButtonElement | undefined;
     expect(rowSync).toBeTruthy();
-    expect(rowSync!.disabled).toBe(true);
+    expect(rowSync!.hasAttribute("disabled")).toBe(false);
+    expect(rowSync!.getAttribute("aria-disabled")).toBe("true");
+    expect(rowSync!.getAttribute("tabindex") ?? "0").not.toBe("-1");
+    expect(describedText(rowSync!)).toMatch(/not available for your role/i);
 
     await click(batch);
     await click(rowSync);

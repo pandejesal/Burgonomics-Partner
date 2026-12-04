@@ -33,6 +33,10 @@ interface CreateForm {
   validTo: string;
 }
 
+// A11Y lane 3: a disabled control must still say WHY it cannot be edited.
+export const MAX_DISCOUNT_UNAVAILABLE_REASON =
+  "Only applies to percent coupons — choose Percent as the discount type to enter a maximum discount.";
+
 const EMPTY_FORM: CreateForm = {
   code: "",
   title: "",
@@ -155,6 +159,7 @@ export const AdminCouponsPage: React.FC = () => {
 
   const activeCount = coupons.filter((c) => c.active).length;
   const redeemedCount = coupons.reduce((sum, c) => sum + (c.committed || 0), 0);
+  const maxDiscountUnavailable = form.discountType !== "percent";
 
   const columns: TableColumn<PartnerCoupon & { id: string }>[] = [
     {
@@ -308,17 +313,33 @@ export const AdminCouponsPage: React.FC = () => {
               className="mt-1 w-full rounded-lg border border-gray-150 bg-gray-50 p-2 text-xs dark:border-gray-800 dark:bg-gray-900 dark:text-white"
             />
           </label>
-          <label className="text-[10px] font-bold uppercase tracking-widest text-gray-400 font-mono">
-            Max discount (₹)
+          <div>
+            <label
+              htmlFor="coupon-max-discount"
+              className="text-[10px] font-bold uppercase tracking-widest text-gray-400 font-mono"
+            >
+              Max discount (₹)
+            </label>
             <input
+              id="coupon-max-discount"
+              aria-label="Max discount (₹)"
               type="number"
               min={0}
-              disabled={form.discountType !== "percent"}
+              // A11Y lane 3: stay in the tab order with a discoverable reason
+              // instead of a native `disabled` + tooltip only.
+              readOnly={maxDiscountUnavailable}
+              aria-disabled={maxDiscountUnavailable || undefined}
+              aria-describedby={maxDiscountUnavailable ? "coupon-max-discount-reason" : undefined}
               value={form.maxDiscount}
               onChange={(e) => setForm({ ...form, maxDiscount: e.target.value })}
-              className="mt-1 w-full rounded-lg border border-gray-150 bg-gray-50 p-2 text-xs disabled:opacity-50 dark:border-gray-800 dark:bg-gray-900 dark:text-white"
+              className="mt-1 w-full rounded-lg border border-gray-150 bg-gray-50 p-2 text-xs aria-disabled:opacity-50 dark:border-gray-800 dark:bg-gray-900 dark:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
             />
-          </label>
+            {maxDiscountUnavailable && (
+              <span id="coupon-max-discount-reason" className="sr-only">
+                {MAX_DISCOUNT_UNAVAILABLE_REASON}
+              </span>
+            )}
+          </div>
           <label className="text-[10px] font-bold uppercase tracking-widest text-gray-400 font-mono">
             Total uses (blank = none)
             <input
