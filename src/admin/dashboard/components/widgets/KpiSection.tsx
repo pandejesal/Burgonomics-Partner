@@ -1,5 +1,5 @@
 import React from "react";
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import {
   TrendingUp,
   TrendingDown,
@@ -117,9 +117,11 @@ const CANCELLED_STATUSES = ["CANCELLED"];
 interface SparklineProps {
   points: number[];
   isPositive: boolean;
+  /** Text alternative for the trend shape; total only, no invented detail. */
+  label?: string;
 }
 
-const Sparkline: React.FC<SparklineProps> = ({ points, isPositive }) => {
+const Sparkline: React.FC<SparklineProps> = ({ points, isPositive, label }) => {
   // A series needs at least two real buckets to draw a shape; anything
   // less (empty query, single bucket) renders no line rather than a
   // fabricated or degenerate one.
@@ -141,7 +143,13 @@ const Sparkline: React.FC<SparklineProps> = ({ points, isPositive }) => {
   const strokeColor = isPositive ? "#16A34A" : "#EF4444";
 
   return (
-    <svg width={width} height={height} className="overflow-visible">
+    <svg
+      width={width}
+      height={height}
+      className="overflow-visible"
+      role="img"
+      aria-label={label ?? "Trend sparkline"}
+    >
       <path
         d={pathData}
         fill="none"
@@ -163,6 +171,8 @@ interface KpiCardProps {
     isPositive: boolean;
   };
   sparklineData?: number[];
+  /** Text alternative for the sparkline (series + total), if one renders. */
+  sparklineLabel?: string;
   lastUpdated?: string;
   /** What basis the value is measured on — stated, never implied. */
   caption?: string;
@@ -178,6 +188,7 @@ const KpiCard: React.FC<KpiCardProps> = ({
   icon: Icon,
   trend,
   sparklineData,
+  sparklineLabel,
   lastUpdated,
   caption,
   isLoading,
@@ -185,8 +196,6 @@ const KpiCard: React.FC<KpiCardProps> = ({
   refetch,
   navigateTo,
 }) => {
-  const navigate = useNavigate();
-
   if (isLoading) {
     return (
       <div className="rounded-[20px] border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] p-5 h-[155px] flex flex-col justify-between animate-pulse">
@@ -235,8 +244,8 @@ const KpiCard: React.FC<KpiCardProps> = ({
   const isPositive = trend?.isPositive ?? true;
 
   return (
-    <div
-      onClick={() => navigate(navigateTo as any )}
+    <Link
+      to={navigateTo}
       className="rounded-[20px] border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] p-5 shadow-[0_4px_16px_rgba(0,0,0,0.01)] hover:shadow-[0_8px_24px_rgba(0,0,0,0.03)] dark:hover:border-emerald-950 hover:border-primary transition-all duration-300 flex flex-col justify-between h-[155px] cursor-pointer group relative overflow-hidden"
     >
       <div className="flex justify-between items-start">
@@ -275,7 +284,7 @@ const KpiCard: React.FC<KpiCardProps> = ({
             </span>
           ) : null}
           {sparklineData ? (
-            <Sparkline points={sparklineData} isPositive={isPositive} />
+            <Sparkline points={sparklineData} isPositive={isPositive} label={sparklineLabel} />
           ) : null}
         </div>
         {/* P0-4: freshness chip renders only when a real label exists
@@ -287,7 +296,7 @@ const KpiCard: React.FC<KpiCardProps> = ({
           </span>
         ) : null}
       </div>
-    </div>
+    </Link>
   );
 };
 
@@ -342,6 +351,18 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange }) => {
     orderSeries && orderSeries.length > 1
       ? orderSeries.map((point) => point.value)
       : undefined;
+  // A11y lane 2: sparkline text alternative is label + total only, derived
+  // from the same real buckets that draw the shape — never a literal.
+  const revenueSparkTotal = revenueSparkline?.reduce((sum, v) => sum + v, 0);
+  const orderSparkTotal = orderSparkline?.reduce((sum, v) => sum + v, 0);
+  const revenueSparkLabel =
+    revenueSparkTotal === undefined
+      ? undefined
+      : `Revenue trend, total ₹${(revenueSparkTotal / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} across ${revenueSparkline!.length} periods`;
+  const orderSparkLabel =
+    orderSparkTotal === undefined
+      ? undefined
+      : `Orders trend, total ${orderSparkTotal} orders across ${orderSparkline!.length} periods`;
 
   // Metrics details
   const todayRevenue = summaryData?.revenue?.totalRevenuePaise
@@ -406,6 +427,7 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange }) => {
         icon={IndianRupee}
         trend={revenueTrend}
         sparklineData={revenueSparkline}
+        sparklineLabel={revenueSparkLabel}
         lastUpdated={summaryFreshness}
         caption="Paid + completed cash, net of refunds"
         isLoading={isSummaryLoading}
@@ -421,6 +443,7 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange }) => {
         icon={ShoppingBag}
         trend={ordersTrend}
         sparklineData={orderSparkline}
+        sparklineLabel={orderSparkLabel}
         lastUpdated={summaryFreshness}
         caption="Paid + completed cash orders"
         isLoading={isSummaryLoading}
