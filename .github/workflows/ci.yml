@@ -26,7 +26,9 @@ jobs:
       # Android workflow validators, AASA generator, native-config preflight and
       # dependency guards. They ran in no CI, so a broken pin sat unnoticed on
       # main. No build, network or secrets: pure node --test on the repo files.
-      - run: node --test "scripts/*.test.cjs" "scripts/*.test.mjs"
+      # The rules-mirror workflow test lives in tests/ but is deliberately run
+      # here too: it needs js-yaml from npm ci, and the mirror job stays cheap.
+      - run: node --test "scripts/*.test.cjs" "scripts/*.test.mjs" "tests/rules-mirror.workflow.test.mjs"
       - run: npm run build
       # Boot-weight guard: the pre-paint graph, gzipped. src/main.tsx awaits
       # import('./App') and import('./config/firebase') before the first render,
@@ -46,6 +48,40 @@ jobs:
           VITE_FIREBASE_STORAGE_BUCKET: test.appspot.com
           VITE_FIREBASE_MESSAGING_SENDER_ID: "1234567890"
           VITE_FIREBASE_APP_ID: "1:1234567890:web:test"
+
+  # The partner firestore.rules is a byte-for-byte mirror of the canonical file
+  # in pandejesal/Burgonomics — the only copy Firebase actually deploys. With no
+  # CI check here the mirror drifted silently (the order_ratings tripwire was
+  # missing) and had to be re-synced by hand.
+  #
+  # This job deliberately tracks backend `main`, not a pinned commit: any rules
+  # change turns it RED until someone re-syncs this mirror and commits it. That
+  # red is the tripwire, not noise — do not pin the ref or add continue-on-error.
+  rules-mirror:
+    name: Firestore rules mirror parity
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Read-only: no token is persisted and nothing here ever writes upstream.
+      - name: Checkout backend rules (read-only)
+        uses: actions/checkout@v4
+        with:
+          repository: pandejesal/Burgonomics
+          ref: main
+          path: .backend
+          persist-credentials: false
+      # No cache and no npm ci: the comparator uses node builtins only.
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Compare rules mirror with backend canonical
+        run: node scripts/check-rules-mirror.mjs .backend/firestore.rules firestore.rules
 
   secret-scan:
     name: Secret scan (gitleaks)
