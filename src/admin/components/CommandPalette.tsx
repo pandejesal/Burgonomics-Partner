@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Command } from "cmdk";
 import { useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "motion/react";
@@ -28,17 +28,37 @@ export const CommandPalette: React.FC = () => {
   const { signOut } = useAuthStore();
   const logout = () => void signOut();
 
-  // Toggle open on CMD/CTRL + K
+  // A11Y-09: the palette is a modal dialog, so the trigger must announce the
+  // relationship (haspopup/expanded/controls), Escape must close it explicitly,
+  // and closing must return focus to the trigger.
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const wasOpenRef = useRef(false);
+  const panelId = "admin-command-palette";
+
+  const closePalette = () => setIsOpen(false);
+
+  // Toggle open on CMD/CTRL + K, close on Escape.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "k" && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         setIsOpen((prev) => !prev);
+        return;
+      }
+      if (e.key === "Escape" && isOpen) {
+        e.preventDefault();
+        closePalette();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [isOpen]);
+
+  // Hand focus back to the trigger once the palette is dismissed.
+  useEffect(() => {
+    if (wasOpenRef.current && !isOpen) triggerRef.current?.focus();
+    wasOpenRef.current = isOpen;
+  }, [isOpen]);
 
   const runCommand = (command: () => void) => {
     command();
@@ -49,7 +69,12 @@ export const CommandPalette: React.FC = () => {
     <>
       {/* Floating Helper Button indicator in header */}
       <button
+        ref={triggerRef}
+        type="button"
         onClick={() => setIsOpen(true)}
+        aria-haspopup="dialog"
+        aria-expanded={isOpen}
+        aria-controls={isOpen ? panelId : undefined}
         className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl border border-gray-100 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-900/30 text-xs font-semibold text-gray-400 hover:border-gray-200 transition-colors"
       >
         <Search size={14} />
@@ -68,12 +93,17 @@ export const CommandPalette: React.FC = () => {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => setIsOpen(false)}
+              onClick={closePalette}
+              aria-hidden="true"
               className="fixed inset-0 bg-black/40 backdrop-blur-[2px]"
             />
 
             {/* CMD Panel */}
             <motion.div
+              id={panelId}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Command palette"
               initial={{ opacity: 0, scale: 0.97, y: -10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.97, y: -10 }}
@@ -85,6 +115,7 @@ export const CommandPalette: React.FC = () => {
                 <div className="flex items-center gap-3 border-b border-gray-50 dark:border-gray-800/80 px-4 py-3.5">
                   <Search className="text-gray-400 shrink-0" size={18} />
                   <Command.Input
+                    autoFocus
                     placeholder="Search orders, customers, settings, utilities..."
                     className="w-full bg-transparent text-sm text-gray-800 dark:text-gray-100 placeholder-gray-400 outline-none"
                   />

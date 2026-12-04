@@ -44,9 +44,11 @@ export function useDialogFocusTrap<T extends HTMLElement>({
 
   useEffect(() => {
     if (!active) return;
+    // The trap is a DOM contract: node-env harnesses (and SSR) have no
+    // document to attach to, so there is nothing to trap.
+    if (typeof document === 'undefined') return;
     const node = ref.current;
-    const previouslyFocused =
-      typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
 
     const focusables = (): HTMLElement[] =>
       node ? Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)) : [];

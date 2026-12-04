@@ -184,7 +184,9 @@ async function openToggleFor(storeId: string) {
   let host: HTMLElement | null = idNode!.parentElement;
   let pill: HTMLElement | null = null;
   while (host && !pill) {
-    const candidate = Array.from(host.querySelectorAll("span")).find(
+    // A11Y-06 turned the status pill into a real <button>; the selector covers
+    // both shapes because the grid/list views are not asserted separately here.
+    const candidate = Array.from(host.querySelectorAll("span, button")).find(
       (el) =>
         ["OPEN", "CLOSED"].includes((el.textContent ?? "").trim()) &&
         (el.className ?? "").includes("rounded-full"),

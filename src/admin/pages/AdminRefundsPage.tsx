@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
 import { motion, AnimatePresence } from "motion/react";
 import {
@@ -72,6 +72,11 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
   const [approvingRefund, setApprovingRefund] = useState<RefundDetails | null>(null);
   const [rejectingRefund, setRejectingRefund] = useState<RefundDetails | null>(null);
   const [rejectionReason, setRejectionReason] = useState("");
+  // A11Y-07: the reason is required, so its failure must live on the field (and
+  // survive a screen reader that never hears the toast). The error text stays
+  // mounted so `aria-describedby` always resolves.
+  const [rejectionReasonError, setRejectionReasonError] = useState<string | null>(null);
+  const rejectionReasonRef = useRef<HTMLTextAreaElement>(null);
   // Loop 5/120: server release in flight — blocks double-submit of the
   // money action (double POST is safe server-side too: idempotent per order).
   const [isReleasing, setIsReleasing] = useState(false);
@@ -175,9 +180,16 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
     }
 
     if (!rejectionReason.trim()) {
-      toast.error("Please supply a reason for rejection.");
+      // A11Y-07: point at the field itself — aria-invalid + a persistent
+      // describedby error + focus. The toast stays as a supplement for
+      // operators who are not in the dialog.
+      const message = "Please supply a reason for rejection.";
+      setRejectionReasonError(message);
+      rejectionReasonRef.current?.focus();
+      toast.error(message);
       return;
     }
+    setRejectionReasonError(null);
 
     // Loop 7/120: rejection records server-side via POST /refunds/dispose
     // (closes the Loop 5 carryover). Loud failure, dialog stays open.
@@ -190,6 +202,7 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
       });
       setRejectingRefund(null);
       setRejectionReason("");
+      setRejectionReasonError(null);
       toast.success(`Refund request ${res.id} rejected and recorded.`);
     } catch (err) {
       toast.error("Rejection was not recorded — no change was made.", {
@@ -678,17 +691,36 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
 
               <form onSubmit={handleRejectRefund} className="space-y-4">
                 <div className="space-y-1">
-                  <label className="text-[10px] font-black text-gray-400 uppercase tracking-wider font-mono">
+                  <label
+                    htmlFor="reject-refund-reason"
+                    className="text-[10px] font-black text-gray-400 uppercase tracking-wider font-mono"
+                  >
                     Rejection Reason
                   </label>
                   <textarea
+                    id="reject-refund-reason"
+                    ref={rejectionReasonRef}
                     required
                     rows={3}
                     value={rejectionReason}
-                    onChange={(e) => setRejectionReason(e.target.value)}
+                    onChange={(e) => {
+                      setRejectionReason(e.target.value);
+                      if (rejectionReasonError) setRejectionReasonError(null);
+                    }}
+                    aria-invalid={rejectionReasonError ? true : undefined}
+                    aria-describedby="reject-refund-reason-error"
                     placeholder="Specify the reason why this refund request was rejected..."
                     className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-50 dark:border-gray-800/80 rounded-xl p-3 focus:outline-none placeholder-gray-400 leading-normal"
                   />
+                  {/* Always mounted so aria-describedby always resolves; it is
+                      empty (and silent) until the field is submitted empty. */}
+                  <p
+                    id="reject-refund-reason-error"
+                    role="alert"
+                    className="text-[10px] font-bold text-rose-600 dark:text-rose-400 empty:hidden"
+                  >
+                    {rejectionReasonError}
+                  </p>
                 </div>
 
                 <div className="flex gap-2 pt-3 border-t border-gray-50 dark:border-gray-800/60">

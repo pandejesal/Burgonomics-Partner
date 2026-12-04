@@ -79,6 +79,8 @@ export function roleOf(element: Element): string | null {
       return 'combobox';
     case 'FIELDSET':
       return 'group';
+    case 'TEXTAREA':
+      return 'textbox';
     case 'INPUT':
       return IMPLICIT_INPUT_ROLES[(element as HTMLInputElement).type] ?? null;
     case 'A':
