@@ -3,49 +3,86 @@
 //
 // Charter: no network, no build, no secrets. Read `dist/`, measure, compare.
 //
-// What "boot weight" means here: the JavaScript a browser must download,
-// decompress and execute before the app can render anything. That is the entry
-// module from `dist/index.html` plus the `modulepreload` links Vite emits, plus
-// everything those chunks import *statically*. Async chunks (route splits
-// reached only through `import()`) are deliberately excluded — they do not
-// block boot, and counting them would make the number meaningless.
+// WHAT COUNTS AS BOOT HERE
+// `src/main.tsx` does NOT statically import the app. It awaits
 //
-// The closure is walked from the built output rather than from a hardcoded
-// file list, so renaming a chunk, splitting a vendor bundle or adding a new
-// preload cannot silently slip past the budget.
+//     const [{ default: App }, { initAppCheck }] = await Promise.all([
+//       import('./App'),
+//       import('./config/firebase'),
+//     ]);
 //
-// Exit codes: 0 within budget, 1 over budget, 2 the build output is unusable.
+// inside `startBoot` *before* the first render. Those dynamic imports are
+// boot-blocking: the browser must have App, the firebase vendor chunk and the
+// whole static graph beneath them before a single pixel appears. A guard that
+// measured only `index.html` + `modulepreload` + static imports would report
+// ~130 kB gzip and miss 319 kB of real boot weight — including every regression
+// this guard exists to catch (App chunk growth, firebase vendor growth).
+//
+// App's *own* dynamic imports are a different thing: those are the React.lazy
+// route/page chunks, reached only when a route renders. Following them would
+// add ~298 kB gzip of lazy chart and admin pages to a number that is supposed
+// to describe first paint.
+//
+// SOURCE OF TRUTH: `dist/.vite/manifest.json` (enabled in vite.config.ts).
+// The built entry JS cannot describe this graph by itself — the preload helper
+// flattens static deps into an index array, so there is no way to tell an
+// awaited import from a lazy route split by reading the chunk. The manifest
+// carries `imports` (static) and `dynamicImports` separately per module, which
+// is exactly the distinction needed.
+//
+// POLICY (stated, so a future reader can judge it):
+//   * static edges  — always boot, followed to fixpoint;
+//   * dynamic edges — followed for the HTML entry module only, then static-only
+//     beneath them. Rationale: every `import()` in the entry module is either
+//     awaited before render or fired from a user gesture; every `import()` below
+//     it is a route/page split. The manifest cannot label "awaited", so this is
+//     the closest faithful reading.
+// This is an UPPER BOUND at the entry: it also admits `void import('sonner')`
+// (back-button toast) and the three Capacitor plugin shims pulled in by the
+// native shell, which are strictly post-paint. They cost 735 B gzip combined
+// and `sonner` is statically imported by App anyway, so the upper bound is
+// cheap; under-counting would not be.
+//
+// Exit codes: 0 within budget, 1 over budget, 2 the build output or manifest is
+// unusable (missing, inconsistent, or a chunk it names is not on disk).
 //
 // Usage:
 //   node scripts/check-boot-budget.mjs
-//   node scripts/check-boot-budget.mjs --dist=dist --budget=120000   # diagnostics only
+//   node scripts/check-boot-budget.mjs --budget=120000     # prove it fails
+//   node scripts/check-boot-budget.mjs --dist=dist
 //
-// The flags exist to prove the guard actually fails. CI runs it with no flags.
+// CI runs it with no flags.
 //
-// Measurement is per-chunk gzip summed, matching the gzip column Vite prints:
-// each chunk is compressed on its own, exactly as it travels over the wire.
+// MEASUREMENT: gzip per chunk, summed, matching the gzip column Vite prints —
+// each chunk is compressed on its own, as it travels over the wire.
 //
-// Budget: 129,574 B gzip measured on 2026-12-04 at 08f03d9 — 5 chunks,
-// 402,739 B raw (index entry 12,503 B, rolldown-runtime 726 B, vendor-motion
-// 131,318 B, vendor-react 250,344 B, dist 7,848 B).
+// Budget: 449,081 B gzip measured on 2026-12-04 at 08f03d9 — 20 chunks,
+// 1,505,043 B raw. Largest: vendor-firebase 194,462 B gz, App 83,609 B gz,
+// vendor-react 78,447 B gz, vendor-motion 42,354 B gz.
 //
-// Headroom is +9.6% (12,426 B) and it is there for two reasons: dependency
-// patch bumps and gzip/Node-version differences between the dev box and the
-// ubuntu-latest runner both move the number by a few hundred bytes, and a red
-// gate for that churn trains people to bump the constant. It is NOT enough
-// room to re-admit anything that actually caused the regression this week:
-// the firebase vendor chunk alone is 196 kB gzip, FCM and app-check add tens
-// of kB, and a chart library pulled into the entry adds ~100 kB. Any of those
-// reappearing blows through the headroom immediately.
+// Headroom is +10.0% (44,919 B) for dependency patch churn and for gzip/zlib
+// differences between the dev box (Node 24) and the ubuntu-latest runner
+// (Node 22) — both move the total by hundreds of bytes, and a gate that goes
+// red for that teaches people to bump the constant.
+//
+// What that buys, and what it costs: a chart library back on the entry path
+// (+121 kB gz) or a whole vendor chunk re-entering fails immediately; a single
+// small addition such as app-check returning (+14.2 kB gz, the regression
+// vite.config.ts documents) fits inside the headroom and only pushes usage up
+// ~3 points. That is the trade a percentage budget makes — it caps cumulative
+// drift and catches the large jumps, not every 15 kB step, and it is the trade
+// this lane asked for. A per-chunk ceiling would catch the small steps; that is
+// deliberately not added here.
+export const BOOT_GZIP_BUDGET_BYTES = 494_000;
+
 import { readFileSync } from 'node:fs';
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
-export const BOOT_GZIP_BUDGET_BYTES = 142_000;
-
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DIST_DIR = resolve(SCRIPT_DIR, '..', 'dist');
+const MANIFEST_PATH = '.vite/manifest.json';
 
 /** Raised for anything that makes the measurement impossible or meaningless. */
 export class BootBudgetError extends Error {
@@ -56,13 +93,13 @@ export class BootBudgetError extends Error {
 }
 
 // ---------------------------------------------------------------------------
-// HTML: which chunks does the document ask for?
+// HTML: which chunk is the document's entry module?
 // ---------------------------------------------------------------------------
 
 /**
  * Reads one attribute from a single HTML tag.
  * Quoted values only — that is all Vite emits, and refusing to guess keeps a
- * malformed document from quietly resolving to an empty boot closure.
+ * malformed document from quietly resolving to some other chunk.
  */
 export function readAttribute(tag, name) {
   const match = new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, 'i').exec(tag);
@@ -89,8 +126,10 @@ export function normalizeReference(reference) {
 }
 
 /**
- * Extracts the boot seeds from `dist/index.html`: the `type="module"` script(s)
- * and every `<link rel="modulepreload">`.
+ * Extracts the boot anchors from `dist/index.html`: the `type="module"`
+ * script(s) and every `<link rel="modulepreload">`.
+ * The script is the manifest lookup key; the preloads are used as a
+ * consistency check, because a preloaded chunk is by construction boot.
  * Throws when there is no module entry — measuring nothing must never pass.
  */
 export function parseBootReferences(html) {
@@ -113,7 +152,6 @@ export function parseBootReferences(html) {
     const tag = match[0];
     const relations = (readAttribute(tag, 'rel') || '').toLowerCase().split(/\s+/);
     if (!relations.includes('modulepreload')) continue;
-    // Href is looked up as one of the tokens above; Vite writes `href`.
     const href = normalizeReference(readAttribute(tag, 'href'));
     if (href) preloads.push(href);
   }
@@ -122,49 +160,88 @@ export function parseBootReferences(html) {
 }
 
 // ---------------------------------------------------------------------------
-// JS: what does a chunk import statically?
+// Manifest: the boot graph the bundler actually produced
 // ---------------------------------------------------------------------------
 
-// Matches `import{a as b}from"./x.js"`, `export*from'./y.js'`, `import "./z.js"`.
-// The interrupter excludes parentheses so a dynamic `import("./x.js")` — and
-// `import.meta` — cannot be mistaken for a static edge. Bare specifiers
-// (`from"react"`) are ignored: the bundler has already inlined or resolved them.
-const STATIC_IMPORT_RE =
-  /(?:^|[;{}\s])(?:import|export)\s*(?:[^;'"`()]*?\bfrom\s*)?["'`](\.{1,2}\/[^"'`]+)["'`]/g;
+const JAVASCRIPT_FILE_RE = /\.[cm]?js$/i;
 
-/** Relative static import specifiers, in source order, deduplicated. */
-export function collectStaticImports(source) {
-  const specifiers = new Set();
-  for (const match of source.matchAll(STATIC_IMPORT_RE)) {
-    specifiers.add(match[1].split(/[?#]/, 1)[0]);
-  }
-  return [...specifiers];
-}
-
-/** Resolves a specifier against the importing chunk's dist-relative path. */
-export function resolveChunkReference(fromPath, specifier) {
-  return posix.normalize(posix.join(posix.dirname(fromPath), specifier));
+/** A chunk record is boot JS only if it is a JavaScript file. */
+function isBootJavaScript(file) {
+  return typeof file === 'string' && JAVASCRIPT_FILE_RE.test(file);
 }
 
 /**
- * Follows static imports from `seedPaths` until fixpoint.
- * `readSource` receives a dist-relative path and may throw; a missing chunk is
- * a broken build, not a smaller boot, so the throw is allowed to propagate.
- * Returns an insertion-ordered Map<path, source> — seeds first.
+ * Validates the parsed manifest and returns it.
+ * A manifest without any entry record is a build we cannot measure.
  */
-export function collectBootClosure(seedPaths, readSource) {
-  const closure = new Map();
-  const pending = [...seedPaths];
+export function parseManifest(parsed) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new BootBudgetError('manifest is not an object — refusing to measure an unknown format');
+  }
+  const entries = Object.entries(parsed);
+  if (!entries.some(([, record]) => record && record.isEntry === true)) {
+    throw new BootBudgetError('manifest has no isEntry record — refusing to measure');
+  }
+  return parsed;
+}
+
+/** Finds the manifest record for a dist-relative entry file. */
+export function resolveEntryRecord(manifest, entryFile) {
+  const match = Object.entries(manifest).find(
+    ([, record]) => record && record.isEntry === true && record.file === entryFile
+  );
+  if (!match) {
+    throw new BootBudgetError(
+      `manifest has no entry record for ${entryFile} — index.html and the manifest disagree, re-run \`npm run build\``
+    );
+  }
+  return { key: match[0], record: match[1] };
+}
+
+/**
+ * Walks the manifest from the HTML entry module(s) and returns the dist-relative
+ * files a browser must load before first paint, in discovery order.
+ *
+ * Static edges are followed everywhere. Dynamic edges are followed only for the
+ * entry module — see the POLICY note at the top of this file. Anything the
+ * manifest names but cannot resolve, or names as a file on disk that does not
+ * exist later, is an error: a broken build must not read as a smaller boot.
+ */
+export function collectBootClosure(manifest, entryFiles) {
+  if (!Array.isArray(entryFiles) || entryFiles.length === 0) {
+    throw new BootBudgetError('collectBootClosure needs at least one entry file');
+  }
+
+  const files = [];
+  const visited = new Set();
+  const pending = entryFiles.map((entryFile) => ({
+    key: resolveEntryRecord(manifest, entryFile).key,
+    followDynamicImports: true,
+  }));
+
   while (pending.length > 0) {
-    const path = pending.shift();
-    if (closure.has(path)) continue;
-    const source = readSource(path);
-    closure.set(path, source);
-    for (const specifier of collectStaticImports(source)) {
-      pending.push(resolveChunkReference(path, specifier));
+    const { key, followDynamicImports } = pending.shift();
+    if (visited.has(key)) continue;
+    const record = manifest[key];
+    if (!record) {
+      throw new BootBudgetError(`manifest references "${key}", which it does not define`);
+    }
+    visited.add(key);
+
+    if (isBootJavaScript(record.file) && !files.includes(record.file)) files.push(record.file);
+
+    // Static deps are boot for every chunk; a chunk's own dynamic imports are not.
+    for (const imported of record.imports || []) {
+      pending.push({ key: imported, followDynamicImports: false });
+    }
+    if (followDynamicImports) {
+      for (const dynamic of record.dynamicImports || []) {
+        pending.push({ key: dynamic, followDynamicImports: false });
+      }
     }
   }
-  return closure;
+
+  return files;
 }
 
 // ---------------------------------------------------------------------------
@@ -172,12 +249,15 @@ export function collectBootClosure(seedPaths, readSource) {
 // ---------------------------------------------------------------------------
 
 /** Sizes every chunk in the closure; largest gzip first, since that is where cost lives. */
-export function summarizeBootClosure(closure) {
-  const chunks = [...closure].map(([path, source]) => ({
-    path,
-    rawBytes: Buffer.byteLength(source, 'utf8'),
-    gzipBytes: gzipSync(source).length,
-  }));
+export function summarizeBootClosure(files, readSource) {
+  const chunks = files.map((path) => {
+    const source = readSource(path);
+    return {
+      path,
+      rawBytes: Buffer.byteLength(source, 'utf8'),
+      gzipBytes: gzipSync(source).length,
+    };
+  });
   chunks.sort((left, right) => right.gzipBytes - left.gzipBytes);
   return {
     chunks,
@@ -237,44 +317,71 @@ function printReport(summary, budgetBytes, verdict) {
   );
   console.log(`budget: ${formatBytes(budgetBytes)} gzip (${budgetNote})`);
   for (const chunk of summary.chunks) {
-    console.log(`  ${formatBytes(chunk.gzipBytes).padStart(11)} gz  ${formatBytes(chunk.rawBytes).padStart(11)}  ${chunk.path}`);
+    console.log(
+      `  ${formatBytes(chunk.gzipBytes).padStart(11)} gz  ${formatBytes(chunk.rawBytes).padStart(11)}  ${chunk.path}`
+    );
   }
 }
 
 export function run(argv = process.argv.slice(2)) {
   const options = parseArguments(argv);
   if (options.help) {
-    console.log('usage: node scripts/check-boot-budget.mjs [--dist=<dir>] [--budget=<bytes>]');
+    console.log(
+      'usage: node scripts/check-boot-budget.mjs [--dist=<dir>] [--budget=<bytes>]'
+    );
     return 0;
   }
 
-  const htmlPath = join(options.distDir, 'index.html');
   let html;
   try {
-    html = readFileSync(htmlPath, 'utf8');
+    html = readFileSync(join(options.distDir, 'index.html'), 'utf8');
   } catch {
-    throw new BootBudgetError(`${htmlPath} is missing — run \`npm run build\` first`);
+    throw new BootBudgetError(`${join(options.distDir, 'index.html')} is missing — run \`npm run build\` first`);
   }
 
   const { entry, preloads } = parseBootReferences(html);
+
+  const manifestPath = join(options.distDir, MANIFEST_PATH);
+  let manifest;
+  try {
+    manifest = parseManifest(JSON.parse(readFileSync(manifestPath, 'utf8')));
+  } catch (error) {
+    if (error instanceof BootBudgetError) throw error;
+    throw new BootBudgetError(
+      `${manifestPath} is missing or unreadable — the boot graph needs Vite's manifest ` +
+        '(build.manifest: true in vite.config.ts); re-run `npm run build`'
+    );
+  }
+
+  const files = collectBootClosure(manifest, entry);
+
+  // A preloaded chunk is boot by construction. If the manifest walk does not
+  // reach one, the graph this guard walks is not the graph the browser loads.
+  const missingPreloads = preloads.filter((preload) => !files.includes(preload));
+  if (missingPreloads.length > 0) {
+    throw new BootBudgetError(
+      `manifest walk misses preloaded chunk(s): ${missingPreloads.join(', ')} — ` +
+        'index.html and the manifest disagree about the boot graph'
+    );
+  }
+
   const readSource = (path) => {
     try {
       return readFileSync(join(options.distDir, path), 'utf8');
     } catch {
-      throw new BootBudgetError(`boot chunk ${path} is referenced by the build but missing on disk`);
+      throw new BootBudgetError(`boot chunk ${path} is referenced by the manifest but missing on disk`);
     }
   };
 
-  const closure = collectBootClosure([...entry, ...preloads], readSource);
-  const summary = summarizeBootClosure(closure);
+  const summary = summarizeBootClosure(files, readSource);
   const verdict = evaluateBudget(summary, options.budgetBytes);
   printReport(summary, options.budgetBytes, verdict);
 
   if (!verdict.ok) {
     console.error(
       `FAIL: boot closure is ${formatBytes(verdict.overBy)} over budget. ` +
-        'Something heavy re-entered the entry graph — check for a static import of firebase, ' +
-        'a chart library, or a vendor chunk that used to be lazy.'
+        'Something heavy re-entered the pre-paint graph — check the entry module\'s awaited imports ' +
+        '(src/main.tsx), the firebase vendor chunk, or a lazy page that became a static import.'
     );
     return 1;
   }

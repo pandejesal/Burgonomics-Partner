@@ -12,6 +12,13 @@ export default defineConfig({
   },
   build: {
     sourcemap: false,
+    // `dist/.vite/manifest.json` is the only reliable description of the real
+    // boot graph: `src/main.tsx` awaits `import('./App')` and
+    // `import('./config/firebase')` before the first render, so those dynamic
+    // imports are boot-blocking and their chunk edges cannot be recovered from
+    // the entry JS alone. scripts/check-boot-budget.mjs reads this file; without
+    // it the guard cannot tell a pre-render await from a lazy route split.
+    manifest: true,
     // Warn on chunks over 800kB so admin-bundle regressions surface again
     // (heavy chart pages are React.lazy code-split; initial load stays lean).
     chunkSizeWarningLimit: 800,

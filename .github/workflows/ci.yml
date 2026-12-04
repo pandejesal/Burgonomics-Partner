@@ -28,10 +28,13 @@ jobs:
       # main. No build, network or secrets: pure node --test on the repo files.
       - run: node --test "scripts/*.test.cjs" "scripts/*.test.mjs"
       - run: npm run build
-      # Boot-weight guard: measures the gzip weight of the entry module plus its
-      # static import closure (index.html entry + modulepreload links) and fails
-      # above the budget in scripts/check-boot-budget.mjs. The App chunk went
-      # 628 -> 309 kB this week; nothing stopped it from creeping back.
+      # Boot-weight guard: the pre-paint graph, gzipped. src/main.tsx awaits
+      # import('./App') and import('./config/firebase') before the first render,
+      # so the closure comes from dist/.vite/manifest.json — the entry's static
+      # imports plus its awaited dynamic imports and everything beneath them,
+      # lazy route chunks excluded. Fails above the budget in
+      # scripts/check-boot-budget.mjs. Real boot weight is ~449 kB gzip, not the
+      # ~130 kB a static-only walk reports.
       - run: npm run check:budget
       - run: npm run typecheck
       - run: npm run lint
