@@ -21,6 +21,7 @@ const FULL_CONTROL_ROOM_PERMS = ["admin.developer"];
 const REGIONAL_MANAGER_PERMS = [
   "admin.dashboard.view",
   "admin.orders.view",
+  "admin.ratings.view",
   "admin.petpooja.sync",
   "admin.stores.view",
   "admin.menu.sync",

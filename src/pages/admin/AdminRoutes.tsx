@@ -135,6 +135,12 @@ const AdminSystemPage = lazyPage(
   () => import("@/admin/pages/AdminSystemPage"),
   "AdminSystemPage"
 );
+// Guest ratings read (GET /admin/ratings): a reporting view, not live ops, so
+// it stays route-level code-split like the other analytics surfaces.
+const AdminRatingsPage = lazyPage(
+  () => import("@/admin/pages/AdminRatingsPage"),
+  "AdminRatingsPage"
+);
 
 // Petpooja pages — direct file imports, never via the barrel (which would
 // drag them back into the eager bundle). Dashboard carries its own recharts
@@ -300,6 +306,9 @@ export function AdminRoutes() {
         <Route path="orders" element={<AdminOrdersPage />} />
         <Route path="orders/live" element={<AdminOrdersPage />} />
         <Route path="orders/:orderId" element={<AdminOrdersPage />} />
+        {/* Guest ratings report — staff roles only (the AdminPortalLayout gate
+            admits brand_owner / developer / regional_manager). */}
+        <Route path="ratings" element={<AdminRatingsPage />} />
 
         {/* Stores / Outlets */}
         <Route path="stores" element={<AdminStoresPage />} />
