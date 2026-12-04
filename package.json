@@ -23,6 +23,7 @@
     "test": "vitest run",
     "check:budget": "node scripts/check-boot-budget.mjs",
     "test:budget": "node --test scripts/check-boot-budget.test.mjs",
+    "test:rules-mirror": "node --test tests/rules-mirror.workflow.test.mjs",
     "typecheck": "tsc --noEmit",
     "typecheck:test-harness": "tsc --noEmit -p tsconfig.test-harness.json",
     "typecheck:new-tests": "tsc --noEmit -p tsconfig.new-tests.json"
