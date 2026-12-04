@@ -19,6 +19,7 @@ import {
   Moon,
   Laptop,
   Layers,
+  Star,
 } from "lucide-react";
 import { useAdmin } from "../hooks/useAdmin";
 import { useAuthStore } from "@/stores/authStore";
@@ -70,6 +71,12 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
       icon: ShoppingBag,
       to: "/admin/orders",
       perm: "admin.orders.view",
+    },
+    {
+      label: "Guest Ratings",
+      icon: Star,
+      to: "/admin/ratings",
+      perm: "admin.ratings.view",
     },
     {
       label: "Refunds",
