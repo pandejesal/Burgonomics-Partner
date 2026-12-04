@@ -1,0 +1,232 @@
+// @vitest-environment jsdom
+/**
+ * Admin → Orders: the order-details slide-over (A11Y-08, audit finding 4).
+ *
+ * BEFORE: the slide-over was a plain animated <div>. Screen readers saw loose
+ * page content, Tab walked straight out to the board behind the backdrop,
+ * Escape did nothing, and closing it dropped focus on <body> — a keyboard user
+ * had to walk the whole page again to find the row they were on.
+ *
+ * AFTER: role=dialog + aria-modal, named by the order id it shows, Tab
+ * contained, Escape closes, and focus returns to the card that opened it.
+ */
+import React, { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { getByRole, queryByRole } from "../src/test/a11yQueries";
+
+const listeners = vi.hoisted(() => ({
+  next: null as null | ((rows: unknown[], window?: unknown) => void),
+  error: null as null | ((err: Error) => void),
+}));
+
+const serviceSpy = vi.hoisted(() => ({
+  listenLiveOrders: vi.fn(
+    (
+      _filter: unknown,
+      next: (rows: unknown[], window?: unknown) => void,
+      error: (err: Error) => void,
+    ) => {
+      listeners.next = next;
+      listeners.error = error;
+      return () => undefined;
+    },
+  ),
+  getHistory: vi.fn(async () => []),
+  updateOrderStatus: vi.fn(),
+}));
+
+const toastSpy = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  info: vi.fn(),
+  warning: vi.fn(),
+  loading: vi.fn(),
+  dismiss: vi.fn(),
+}));
+
+vi.mock("sonner", () => ({ toast: toastSpy }));
+vi.mock("@/admin/services/adminOrdersService", () => ({ adminOrdersService: serviceSpy }));
+vi.mock("@/services/partnerFunctionsApi", () => ({
+  partnerFunctionsApi: { releaseRefund: vi.fn(), pushOrderToPetpooja: vi.fn() },
+}));
+vi.mock("@/config/firebase", () => ({ app: {}, auth: { currentUser: null }, db: {} }));
+vi.mock("@/core/config/firebase", () => ({
+  app: {},
+  auth: { currentUser: null },
+  db: {},
+}));
+vi.mock("@/admin/hooks/useAdmin", () => ({
+  useAdmin: () => ({
+    admin: {
+      id: "u1",
+      email: "owner@example.com",
+      fullName: "Owner",
+      avatar: null,
+      role: { name: "brand_owner", permissions: [] },
+      assignedStoreId: null,
+    },
+    assignedStoreIds: ["branch_a"],
+    role: "brand_owner",
+  }),
+}));
+vi.mock("@/admin/dashboard/hooks/useDashboardData", () => ({
+  useStores: () => ({ data: [] }),
+}));
+
+import { AdminOrdersPage } from "../src/admin/pages/AdminOrdersPage";
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+const ORDER_ID = "BUR-8201";
+
+const order = {
+  id: ORDER_ID,
+  orderStatus: "Accepted",
+  paymentStatus: "Paid",
+  fulfillment: "delivery",
+  store: { id: "branch_a", name: "Adajan" },
+  address: {
+    label: "Home",
+    line1: "12 Race Course",
+    line2: "Surat",
+    landmark: "Near circle",
+    contactName: "Pooja Dave",
+    contactPhone: "+919820011223",
+  },
+  items: [{ name: "Classic Smash", quantity: 1, price: 199 }],
+  totals: {
+    subtotal: 199,
+    grandTotal: 199,
+    tax: 0,
+    deliveryCharge: 0,
+    packagingCharge: 0,
+    discount: 0,
+  },
+  payment: { method: "online", label: "Online" },
+  petpoojaStatus: "Pending",
+  placedAt: new Date().toISOString(),
+  timeline: [],
+};
+
+let container: HTMLDivElement;
+let root: Root;
+
+async function flush(times = 6) {
+  for (let i = 0; i < times; i += 1) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+}
+
+async function render() {
+  await act(async () => {
+    root.render(
+      React.createElement(MemoryRouter, null, React.createElement(AdminOrdersPage, null)),
+    );
+  });
+  await flush();
+  // Deliver one live ticket, then let the board paint the card.
+  await act(async () => {
+    listeners.next?.([order]);
+  });
+  await flush();
+}
+
+async function click(element: Element) {
+  await act(async () => {
+    element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  await flush(4);
+}
+
+async function press(key: string) {
+  await act(async () => {
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+    );
+  });
+  await flush(2);
+}
+
+/**
+ * The drawer sits inside <AnimatePresence>, so after Escape the node stays in
+ * the tree until its exit spring finishes. Poll (bounded) instead of assuming
+ * an instant unmount.
+ */
+async function waitForDrawerToClose() {
+  for (let i = 0; i < 80; i += 1) {
+    if (queryByRole(document.body, "dialog") === null) return;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+  }
+}
+
+/** The kanban card for `orderId` — the row that opens the drawer. */
+function card(): HTMLElement {
+  const idNode = Array.from(container.querySelectorAll("span")).find(
+    (el) => (el.textContent ?? "").trim() === ORDER_ID,
+  );
+  expect(idNode, "the live board must render the order card").toBeTruthy();
+  const element = idNode!.closest("div.cursor-pointer") as HTMLElement | null;
+  expect(element, "the order card must be the clickable row").toBeTruthy();
+  return element!;
+}
+
+beforeEach(() => {
+  listeners.next = null;
+  listeners.error = null;
+  serviceSpy.listenLiveOrders.mockClear();
+  toastSpy.error.mockClear();
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  document.body.innerHTML = "";
+});
+
+describe("A11Y-08: order details slide-over is a labelled modal", () => {
+  it("exposes role=dialog, aria-modal and a name taken from the order id", async () => {
+    await render();
+    expect(queryByRole(document.body, "dialog")).toBeNull();
+
+    await click(card());
+
+    const dialog = getByRole(document.body, "dialog", { name: ORDER_ID });
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+  });
+
+  it("moves focus into the drawer and keeps Tab inside it", async () => {
+    await render();
+    await click(card());
+
+    const dialog = getByRole(document.body, "dialog", { name: ORDER_ID });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    // Walk forward past the last control: focus must wrap, not escape behind
+    // the backdrop.
+    for (let i = 0; i < 40; i += 1) await press("Tab");
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it("closes on Escape and returns focus to the invoking card", async () => {
+    await render();
+    const row = card();
+    await click(row);
+    getByRole(document.body, "dialog", { name: ORDER_ID });
+
+    await press("Escape");
+    await waitForDrawerToClose();
+
+    expect(queryByRole(document.body, "dialog")).toBeNull();
+    expect(document.activeElement).toBe(row);
+  });
+});

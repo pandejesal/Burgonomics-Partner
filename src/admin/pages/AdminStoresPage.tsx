@@ -42,6 +42,7 @@ import {
   RichStoreHours,
 } from "./storesData";
 import { useAdmin } from "@/admin/hooks/useAdmin";
+import { useDialogFocusTrap } from "@/components/ui/useDialogFocusTrap";
 import { adminStoresService, storeDirectoryReadMode } from "../services/adminStoresService";
 import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
 import {
@@ -531,6 +532,18 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
   // resolves. The shared ConfirmDialog could not do this (it fires onClose()
   // without awaiting onConfirm()), so this one flow uses its own dialog.
   const [isTogglingStore, setIsTogglingStore] = useState(false);
+  // A11Y-06: the open/close confirmation is a modal decision surface over the
+  // customer gate. It is labelled by its heading, traps Tab, closes on Escape
+  // (unless a write is in flight) and lands focus on the SAFE action (Cancel),
+  // never on the destructive one.
+  const cancelToggleRef = useRef<HTMLButtonElement>(null);
+  const confirmToggleDialogRef = useDialogFocusTrap<HTMLDivElement>({
+    active: confirmToggleStore !== null,
+    onEscape: () => {
+      if (!isTogglingStore) setConfirmToggleStore(null);
+    },
+    initialFocusRef: cancelToggleRef,
+  });
   const [viewDoc, setViewDoc] = useState<StoreDocument | null>(null);
   const [showAddStaffModal, setShowAddStaffModal] = useState(false);
 
@@ -1426,11 +1439,16 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                                   </p>
                                 </div>
 
-                                {/* Status toggles */}
+                                {/* Status toggles — real buttons so they are
+                                    keyboard-reachable and expose their state
+                                    (A11Y-06). The visual pill is unchanged. */}
                                 <div className="flex flex-col items-end gap-2">
-                                  <span
+                                  <button
+                                    type="button"
                                     onClick={() => handleToggleStoreActiveState(store.id)}
-                                    className={`cursor-pointer inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-black border ${
+                                    aria-pressed={store.isOpen}
+                                    aria-label={`${store.isOpen ? "OPEN" : "CLOSED"} — toggle store status for ${store.name}`}
+                                    className={`cursor-pointer inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-black border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current ${
                                       store.isOpen
                                         ? "bg-emerald-50 text-[#16A34A] border-emerald-200/50"
                                         : "bg-red-50 text-[#DC2626] border-red-200/50"
@@ -1438,12 +1456,15 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                                   >
                                     <span className="h-1 w-1 rounded-full bg-current" />
                                     <span>{store.isOpen ? "OPEN" : "CLOSED"}</span>
-                                  </span>
+                                  </button>
 
                                   {store.isOpen && (
-                                    <span
+                                    <button
+                                      type="button"
                                       onClick={() => handleToggleBusyState(store.id)}
-                                      className={`cursor-pointer inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-black border ${
+                                      aria-pressed={store.isBusy}
+                                      aria-label={`${store.isBusy ? "BUSY (Queue Limit)" : "NORMAL QUEUE"} — toggle queue status for ${store.name}`}
+                                      className={`cursor-pointer inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-black border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current ${
                                         store.isBusy
                                           ? "bg-amber-50 text-amber-600 border-amber-200"
                                           : "bg-gray-50 text-gray-500 border-gray-200 dark:bg-gray-800"
@@ -1452,7 +1473,7 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                                       <span>
                                         {store.isBusy ? "BUSY (Queue Limit)" : "NORMAL QUEUE"}
                                       </span>
-                                    </span>
+                                    </button>
                                   )}
                                 </div>
                               </div>
@@ -1579,16 +1600,19 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                                   </div>
                                 </td>
                                 <td className="py-4 px-6">
-                                  <span
+                                  <button
+                                    type="button"
                                     onClick={() => handleToggleStoreActiveState(store.id)}
-                                    className={`cursor-pointer inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-black border ${
+                                    aria-pressed={store.isOpen}
+                                    aria-label={`${store.isOpen ? "OPEN" : "CLOSED"} — toggle store status for ${store.name}`}
+                                    className={`cursor-pointer inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-black border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current ${
                                       store.isOpen
                                         ? "bg-emerald-50 text-[#16A34A] border-emerald-200/50"
                                         : "bg-red-50 text-[#DC2626] border-red-200/50"
                                     }`}
                                   >
                                     {store.isOpen ? "OPEN" : "CLOSED"}
-                                  </span>
+                                  </button>
                                 </td>
                                 <td className="py-4 px-6 text-right">
                                   <div className="flex items-center justify-end gap-2">
@@ -2665,7 +2689,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
           (Cancel / X / overlay) is explicit and disabled while pending. The
           page's other destructive flow (compliance document viewer) is a
           read-only metadata modal, not a confirm-with-write, so it is not
-          affected by this defect. */}
+          affected by this defect. A11Y-06: the dialog is labelled by the
+          heading + description it renders, traps Tab, closes on Escape while
+          idle, and focuses Cancel (the safe action) on open. */}
       {confirmToggleStore && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-6">
           <div
@@ -2673,8 +2699,11 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
             onClick={isTogglingStore ? undefined : () => setConfirmToggleStore(null)}
           />
           <div
+            ref={confirmToggleDialogRef}
             role="dialog"
             aria-modal="true"
+            aria-labelledby="confirm-toggle-store-title"
+            aria-describedby="confirm-toggle-store-description"
             className="relative z-50 w-full max-w-md overflow-hidden rounded-[24px] border border-gray-100 bg-white p-6 shadow-2xl dark:border-gray-800 dark:bg-[#1A1A1A]"
           >
             <div className="mb-4 flex items-start justify-between">
@@ -2692,10 +2721,16 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
               </button>
             </div>
 
-            <h3 className="font-sans text-base font-black tracking-tight text-gray-900 dark:text-white">
+            <h3
+              id="confirm-toggle-store-title"
+              className="font-sans text-base font-black tracking-tight text-gray-900 dark:text-white"
+            >
               {confirmToggleStore.isOpen ? "CLOSE" : "OPEN"} Burgonomics Outlet POS?
             </h3>
-            <p className="mt-1 text-xs font-semibold leading-relaxed text-gray-500">
+            <p
+              id="confirm-toggle-store-description"
+              className="mt-1 text-xs font-semibold leading-relaxed text-gray-500"
+            >
               Are you sure you want to toggle POS operating state of{" "}
               {confirmToggleStore.name}? Customers ordering from{" "}
               {confirmToggleStore.name} will see updated availability right away.
@@ -2704,6 +2739,7 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
             <div className="mt-6 flex justify-end gap-3">
               <button
                 type="button"
+                ref={cancelToggleRef}
                 onClick={() => setConfirmToggleStore(null)}
                 disabled={isTogglingStore}
                 className="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-xs font-bold text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-800 dark:bg-transparent dark:text-gray-300 dark:hover:bg-gray-900"

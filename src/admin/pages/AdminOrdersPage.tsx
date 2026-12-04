@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   ShoppingBag,
   Check,
@@ -47,6 +47,7 @@ import {
   describePetpoojaSyncOutcome,
 } from "@/utils/orderContract";
 import { useAdmin } from "@/admin/hooks/useAdmin";
+import { useDialogFocusTrap } from "@/components/ui/useDialogFocusTrap";
 import { useStores } from "@/admin/dashboard/hooks/useDashboardData";
 import { logger } from "@/core/logging/logger";
 import {
@@ -224,6 +225,15 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
   const [isSimulatorEnabled, setIsSimulatorEnabled] = useState(false);
   const [viewMode, setViewMode] = useState<"live" | "history">(defaultTab);
   const [selectedOrder, setSelectedOrder] = useState<RichOrder | null>(null);
+  // A11Y-08: the slide-over is a modal. It carries dialog semantics, traps Tab,
+  // closes on Escape, and returns focus to the row/card that opened it (a
+  // mouse click on the card leaves the card unfocused, so the trigger element
+  // is captured explicitly rather than relying on document.activeElement).
+  const lastOrderTriggerRef = useRef<HTMLElement | null>(null);
+  const orderDrawerRef = useDialogFocusTrap<HTMLDivElement>({
+    active: selectedOrder !== null,
+    onEscape: () => setSelectedOrder(null),
+  });
 
   // Audio & Simulation controllers
   const [isSoundEnabled, setIsSoundEnabled] = useState<boolean>(true);
@@ -302,6 +312,16 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     resetOwnedView();
     setStreamError(null);
   }
+
+  // A11Y-08: return focus to the card that opened the drawer once it closes.
+  const orderDrawerWasOpenRef = useRef(false);
+  useEffect(() => {
+    if (orderDrawerWasOpenRef.current && selectedOrder === null) {
+      lastOrderTriggerRef.current?.focus?.();
+      lastOrderTriggerRef.current = null;
+    }
+    orderDrawerWasOpenRef.current = selectedOrder !== null;
+  }, [selectedOrder]);
 
   // Fetch Live Orders. The service retires its own listeners on a session
   // change; the owner key restarts them for the new operator.
@@ -959,7 +979,11 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                           <motion.div
                             key={order.id}
                             layoutId={order.id}
-                            onClick={() => setSelectedOrder(order)}
+                            tabIndex={-1}
+                            onClick={(event) => {
+                              lastOrderTriggerRef.current = event.currentTarget;
+                              setSelectedOrder(order);
+                            }}
                             className={`p-4 rounded-2xl border bg-white dark:bg-[#1C1C1C] cursor-pointer hover:shadow-md transition-all duration-150 relative group ${
                               isLate
                                 ? "border-red-300 dark:border-red-950/40 bg-red-50/10"
@@ -1072,7 +1096,12 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
           searchPlaceholder="Search OMS core database by Customer, ID, Phone, Store..."
           searchFields={["id", "address.contactName", "address.contactPhone", "store.name"]}
           exportFileName="burgonomics-orders-audit"
-          onRowClick={(row) => setSelectedOrder(row)}
+          onRowClick={(row) => {
+            // The table path already has focusable triggers (the row's
+            // "Monitor"/details button), so the trap's own restore is correct.
+            lastOrderTriggerRef.current = null;
+            setSelectedOrder(row);
+          }}
           bulkActions={[
             {
               label: "Bulk Accept Incoming",
@@ -1117,6 +1146,10 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
 
             {/* Slide over layout container */}
             <motion.div
+              ref={orderDrawerRef}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="order-detail-dialog-title"
               initial={{ x: "100%" }}
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
@@ -1131,7 +1164,10 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="font-mono font-black text-base text-primary dark:text-emerald-400">
+                      <span
+                        id="order-detail-dialog-title"
+                        className="font-mono font-black text-base text-primary dark:text-emerald-400"
+                      >
                         {selectedOrder.id}
                       </span>
                       <span className="text-[10px] font-black uppercase tracking-wider text-accent dark:text-accent-light bg-orange-50 dark:bg-orange-950/20 px-2 py-0.5 rounded-lg">
