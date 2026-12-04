@@ -1,0 +1,27 @@
+{
+  "_note": "Per-chunk gzip ceilings for the boot closure (see scripts/check-boot-budget.mjs). Stable-name rule: a manifest key that is a real module path (src/..., node_modules/..., index.html — leading ../ segments stripped, anchored at node_modules/ when present) is used as-is; synthetic chunk keys (_name-HASH.js, whose hash changes every build) use the output filename with the trailing content hash stripped (assets/vendor-react-ABC12345.js -> vendor-react.js). Governance: do not raise a value or add a chunk without a PR that justifies the added pre-paint weight — prefer shrinking the chunk or moving it off the boot path. Refresh only with `node scripts/check-boot-budget.mjs --write-baseline` and review the diff; CI never uses --write-baseline.",
+  "defaultAllowanceBytes": 10240,
+  "growthToleranceBytes": 8192,
+  "chunks": {
+    "AnimatePresence.js": 1956,
+    "dist.js": 3145,
+    "env.js": 704,
+    "firebase.js": 720,
+    "index.html": 5199,
+    "node_modules/@capacitor/app/dist/esm/index.js": 264,
+    "node_modules/@capacitor/splash-screen/dist/esm/index.js": 271,
+    "node_modules/@capacitor/status-bar/dist/esm/index.js": 198,
+    "node_modules/sonner/dist/index.mjs": 9370,
+    "partnerFunctionsApi.js": 4188,
+    "query.js": 4952,
+    "queryClient.js": 3194,
+    "rolldown-runtime.js": 429,
+    "src/App.tsx": 83684,
+    "src/shared/platform/appLinkRouter.tsx": 994,
+    "useQuery.js": 3059,
+    "vendor-firebase.js": 194461,
+    "vendor-icons.js": 11823,
+    "vendor-motion.js": 42354,
+    "vendor-react.js": 78447
+  }
+}

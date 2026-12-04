@@ -19,14 +19,19 @@ import { fileURLToPath } from 'node:url';
 import {
   BOOT_GZIP_BUDGET_BYTES,
   BootBudgetError,
+  buildBaseline,
   collectBootClosure,
   evaluateBudget,
+  evaluateChunkCeilings,
+  mapFilesToStableNames,
   normalizeReference,
+  parseBaseline,
   parseBootReferences,
   parseManifest,
   readAttribute,
   resolveEntryRecord,
   run,
+  stableChunkName,
   summarizeBootClosure,
 } from './check-boot-budget.mjs';
 
@@ -393,6 +398,197 @@ test('CLI: rejects unknown flags and non-numeric budgets', () => {
   assert.throws(() => run(['--nope']), BootBudgetError);
   assert.throws(() => run(['--budget=abc']), BootBudgetError);
   assert.throws(() => run(['--budget=0']), BootBudgetError);
+});
+
+// ---------------------------------------------------------------------------
+// Per-chunk ceilings
+// ---------------------------------------------------------------------------
+
+test('stableChunkName: real module paths pass through (normalized), synthetic keys use the hash-stripped filename', () => {
+  assert.equal(stableChunkName('src/App.tsx', 'assets/App-CKBpZ7CK.js'), 'src/App.tsx');
+  assert.equal(stableChunkName('index.html', 'assets/index-CeYf-kM0.js'), 'index.html');
+  assert.equal(
+    stableChunkName('node_modules/sonner/dist/index.mjs', 'assets/dist-CzWbmV1R.js'),
+    'node_modules/sonner/dist/index.mjs'
+  );
+  // Checkout-dir prefixes leak into some manifest keys and must not be identity:
+  assert.equal(
+    stableChunkName(
+      '../../burgonomics-partner/node_modules/@capacitor/app/dist/esm/index.js',
+      'assets/esm-CZcl8AHc.js'
+    ),
+    'node_modules/@capacitor/app/dist/esm/index.js'
+  );
+  assert.equal(
+    stableChunkName('_vendor-motion-DQAI4f2J.js', 'assets/vendor-motion-DQAI4f2J.js'),
+    'vendor-motion.js'
+  );
+  assert.equal(
+    stableChunkName('_vendor-react-CuAnhsFw.js', 'assets/vendor-react-CuAnhsFw.js'),
+    'vendor-react.js'
+  );
+  assert.equal(stableChunkName('_firebase-1CuOrZEJ.js', 'assets/firebase-1CuOrZEJ.js'), 'firebase.js');
+  // A dash inside the 8-char hash must not eat a real name segment:
+  assert.equal(stableChunkName('_index-CeYf-kM0.js', 'assets/index-CeYf-kM0.js'), 'index.js');
+});
+
+test('mapFilesToStableNames: two files collapsing to one name fail closed', () => {
+  const manifest = {
+    '_x-AAAAAAAA.js': { file: 'assets/x-AAAAAAAA.js' },
+    '_x-BBBBBBBB.js': { file: 'assets/x-BBBBBBBB.js' },
+  };
+  assert.throws(
+    () => mapFilesToStableNames(manifest, ['assets/x-AAAAAAAA.js', 'assets/x-BBBBBBBB.js']),
+    /cannot tell them apart/
+  );
+});
+
+test('parseBaseline: rejects non-objects, missing sections, and negative ceilings', () => {
+  assert.throws(() => parseBaseline(null), BootBudgetError);
+  assert.throws(
+    () => parseBaseline({ chunks: {}, defaultAllowanceBytes: 10240 }),
+    /growthToleranceBytes/
+  );
+  assert.throws(
+    () =>
+      parseBaseline({ chunks: { 'a.js': -1 }, defaultAllowanceBytes: 10240, growthToleranceBytes: 8192 }),
+    /non-negative/
+  );
+});
+
+test('buildBaseline: sorts chunk names for stable diffs and pins the guard allowances', () => {
+  const built = buildBaseline([
+    { name: 'b.js', gzipBytes: 2 },
+    { name: 'a.js', gzipBytes: 1 },
+  ]);
+  assert.deepEqual(Object.keys(built.chunks), ['a.js', 'b.js']);
+  assert.equal(built.defaultAllowanceBytes, 10240);
+  assert.equal(built.growthToleranceBytes, 8192);
+  assert.equal(typeof built._note, 'string');
+  assert.ok(built._note.includes('PR'), 'the governance rule must travel with the file');
+});
+
+test('evaluateChunkCeilings: exact tolerance passes, one byte more fails', () => {
+  const baseline = { chunks: { 'a.js': 1000 }, defaultAllowanceBytes: 10240, growthToleranceBytes: 8192 };
+  assert.equal(evaluateChunkCeilings([{ name: 'a.js', gzipBytes: 1000 + 8192 }], baseline).ok, true);
+  const over = evaluateChunkCeilings([{ name: 'a.js', gzipBytes: 1000 + 8193 }], baseline);
+  assert.equal(over.ok, false);
+  assert.equal(over.rows[0].status, 'over');
+  assert.equal(over.rows[0].deltaBytes, 8193);
+});
+
+test('evaluateChunkCeilings: a tiny undeclared chunk passes, allowance + 1 fails as undeclared', () => {
+  const baseline = { chunks: {}, defaultAllowanceBytes: 10240, growthToleranceBytes: 8192 };
+  const small = evaluateChunkCeilings([{ name: 'new.js', gzipBytes: 10240 }], baseline);
+  assert.equal(small.ok, true);
+  assert.equal(small.rows[0].status, 'new');
+  const big = evaluateChunkCeilings([{ name: 'new.js', gzipBytes: 10241 }], baseline);
+  assert.equal(big.ok, false);
+  assert.equal(big.rows[0].status, 'undeclared');
+});
+
+/** Writes the current fixture closure as a baseline file and returns its parsed JSON. */
+function writeBaselineForDist(distDir, baselinePath) {
+  const wrote = runCli(['--dist=' + distDir, `--baseline=${baselinePath}`, '--write-baseline', '--budget=1']);
+  assert.equal(wrote.status, 0, `setup --write-baseline must exit 0:\n${wrote.stdout}\n${wrote.stderr}`);
+  return JSON.parse(readFileSync(baselinePath, 'utf8'));
+}
+
+function freshBaselinePath(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'boot-baseline-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return join(dir, 'baseline.json');
+}
+
+test('CLI: total under budget but one chunk over tolerance fails with the per-chunk message', (t) => {
+  const distDir = writeFixtureDist();
+  t.after(() => rmSync(distDir, { recursive: true, force: true }));
+  const baselinePath = freshBaselinePath(t);
+
+  // Inflate first so the baseline values stay positive when the ceiling is lowered.
+  const chunkPath = join(distDir, 'assets', 'App-CCC.js');
+  writeFileSync(chunkPath, `${readFixture('assets/App-CCC.js')}\n// ${randomBytes(12_000).toString('base64')}\n`);
+  const baseline = writeBaselineForDist(distDir, baselinePath);
+  baseline.chunks['src/App.tsx'] -= 8192 + 1;
+  writeFileSync(baselinePath, JSON.stringify(baseline));
+
+  const result = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--budget=100000']);
+  assert.equal(result.status, 1, `one over-tolerance chunk must fail:\n${result.stdout}\n${result.stderr}`);
+  assert.match(result.stderr, /FAIL: per-chunk ceiling exceeded/);
+  assert.match(result.stderr, /"src\/App\.tsx"/);
+  assert.match(result.stdout, /chunk ceilings/);
+  assert.match(result.stdout, /\bover\b/);
+  assert.doesNotMatch(result.stderr, /over budget/, 'the total-budget message must not fire when the total passes');
+});
+
+test('CLI: a new small chunk passes as undeclared-but-tiny', (t) => {
+  const distDir = writeFixtureDist();
+  t.after(() => rmSync(distDir, { recursive: true, force: true }));
+  const baselinePath = freshBaselinePath(t);
+
+  const baseline = writeBaselineForDist(distDir, baselinePath);
+  delete baseline.chunks['runtime-GGG.js'];
+  writeFileSync(baselinePath, JSON.stringify(baseline));
+
+  const result = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--budget=100000']);
+  assert.equal(result.status, 0, `a tiny new chunk must pass:\n${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /\bnew\b/);
+  assert.match(result.stdout, /runtime-GGG\.js/);
+});
+
+test('CLI: a new large chunk fails as undeclared even though the total passes', (t) => {
+  const distDir = writeFixtureDist();
+  t.after(() => rmSync(distDir, { recursive: true, force: true }));
+  const baselinePath = freshBaselinePath(t);
+
+  const baseline = writeBaselineForDist(distDir, baselinePath);
+  delete baseline.chunks['runtime-GGG.js'];
+  writeFileSync(baselinePath, JSON.stringify(baseline));
+
+  // Incompressible padding, so the growth survives gzip the way real code does.
+  const chunkPath = join(distDir, 'assets', 'runtime-GGG.js');
+  writeFileSync(chunkPath, `${readFixture('assets/runtime-GGG.js')}\n// ${randomBytes(12_000).toString('base64')}\n`);
+
+  const result = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--budget=100000']);
+  assert.equal(result.status, 1, `a large undeclared chunk must fail:\n${result.stdout}\n${result.stderr}`);
+  assert.match(result.stderr, /FAIL: per-chunk ceiling exceeded/);
+  assert.match(result.stderr, /undeclared/);
+  assert.match(result.stdout, /\bundeclared\b/);
+  assert.doesNotMatch(result.stderr, /over budget/, 'the total still fits — only the per-chunk gate may fire');
+});
+
+test('CLI: a chunk exactly at baseline + tolerance passes', (t) => {
+  const distDir = writeFixtureDist();
+  t.after(() => rmSync(distDir, { recursive: true, force: true }));
+  const baselinePath = freshBaselinePath(t);
+
+  // Inflate first so the lowered baseline stays a valid positive byte count.
+  const chunkPath = join(distDir, 'assets', 'App-CCC.js');
+  writeFileSync(chunkPath, `${readFixture('assets/App-CCC.js')}\n// ${randomBytes(12_000).toString('base64')}\n`);
+  const baseline = writeBaselineForDist(distDir, baselinePath);
+  baseline.chunks['src/App.tsx'] -= 8192;
+  writeFileSync(baselinePath, JSON.stringify(baseline));
+
+  const result = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--budget=100000']);
+  assert.equal(result.status, 0, `exact tolerance must pass:\n${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /\bok\b/);
+});
+
+test('CLI: --write-baseline writes the baseline and exits 0 even over budget', (t) => {
+  const distDir = writeFixtureDist();
+  t.after(() => rmSync(distDir, { recursive: true, force: true }));
+  const baselinePath = freshBaselinePath(t);
+
+  const result = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--write-baseline', '--budget=1']);
+  assert.equal(result.status, 0, `--write-baseline must not fail:\n${result.stdout}\n${result.stderr}`);
+  const written = JSON.parse(readFileSync(baselinePath, 'utf8'));
+  assert.equal(written.defaultAllowanceBytes, 10240);
+  assert.equal(written.growthToleranceBytes, 8192);
+  assert.equal(typeof written._note, 'string');
+  assert.equal(Object.keys(written.chunks).length, BOOT_FILES.length);
+
+  const recheck = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--budget=100000']);
+  assert.equal(recheck.status, 0, `a freshly written baseline must pass:\n${recheck.stdout}\n${recheck.stderr}`);
 });
 
 // ---------------------------------------------------------------------------
