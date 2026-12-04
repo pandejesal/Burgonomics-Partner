@@ -259,11 +259,13 @@ function codeForStatus(status: number, serverCode: AdminRatingsErrorCode | null)
   return "BAD_REQUEST";
 }
 
-async function readIdToken(): Promise<string> {
+async function readIdToken(forceRefresh = false): Promise<string> {
   const firebaseUser = useAuthStore.getState().firebaseUser;
   if (!firebaseUser) throw new AdminRatingsError("UNAUTHORIZED", null);
   try {
-    const token = await firebaseUser.getIdToken();
+    const token = forceRefresh
+      ? await firebaseUser.getIdToken(true)
+      : await firebaseUser.getIdToken();
     if (!token) throw new AdminRatingsError("UNAUTHORIZED", null);
     return token;
   } catch (error) {
@@ -271,6 +273,26 @@ async function readIdToken(): Promise<string> {
     // Token refresh needs the auth backend; a failure here is connectivity,
     // not an authorization verdict.
     throw new AdminRatingsError("NETWORK", null);
+  }
+}
+
+/** One bounded HTTP attempt; each attempt owns its own deadline. */
+async function requestRatings(targetUrl: string, token: string): Promise<Response> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), appConfig.api.timeoutMs);
+
+  try {
+    return await fetch(targetUrl, {
+      method: "GET",
+      headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    });
+  } catch (error) {
+    throw isAbortError(error)
+      ? new AdminRatingsError("TIMEOUT", null)
+      : new AdminRatingsError("NETWORK", null);
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -289,22 +311,14 @@ export async function fetchBranchRatings(
   const baseUrl = appConfig.api.baseUrl.replace(/\/+$/, "");
   const targetUrl = `${baseUrl}${RATINGS_ENDPOINT_PATH}?${query.toString()}`;
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), appConfig.api.timeoutMs);
+  let response = await requestRatings(targetUrl, token);
 
-  let response: Response;
-  try {
-    response = await fetch(targetUrl, {
-      method: "GET",
-      headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
-      signal: controller.signal,
-    });
-  } catch (error) {
-    throw isAbortError(error)
-      ? new AdminRatingsError("TIMEOUT", null)
-      : new AdminRatingsError("NETWORK", null);
-  } finally {
-    clearTimeout(timeout);
+  // A stale token is the one refusal worth a second attempt. Refresh exactly
+  // once — never loop — and fall through to the same safe payload/status
+  // mapping whether the retry succeeds or refuses again.
+  if (response.status === 401) {
+    const freshToken = await readIdToken(true);
+    response = await requestRatings(targetUrl, freshToken);
   }
 
   const payload = await readJson(response);

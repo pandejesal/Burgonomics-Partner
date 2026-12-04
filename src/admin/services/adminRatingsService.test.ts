@@ -12,7 +12,9 @@ import { appConfig } from "@/core/config/env";
 
 const authMocks = vi.hoisted(() => ({
   getToken: vi.fn(),
-  firebaseUser: { getIdToken: vi.fn() } as { getIdToken: () => Promise<string> } | null,
+  firebaseUser: { getIdToken: vi.fn() } as {
+    getIdToken: (forceRefresh?: boolean) => Promise<string>;
+  } | null,
 }));
 
 vi.mock("@/stores/authStore", () => ({
@@ -203,6 +205,42 @@ describe("fetchBranchRatings — typed refusals", () => {
       "Your session has expired. Sign in again to view ratings.",
     );
     expect((error as AdminRatingsError).message).not.toContain("Token verification");
+  });
+
+  it("retries a 401 exactly once with a forced refresh and uses the fresh token", async () => {
+    authMocks.getToken.mockResolvedValueOnce("expired").mockResolvedValueOnce("fresh");
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ code: "UNAUTHORIZED" }, 401))
+      .mockResolvedValueOnce(jsonResponse(successPayload));
+
+    const result = await fetchBranchRatings({ branchId: "br_surat" });
+
+    expect(result).toMatchObject({ ok: true, branchId: "br_surat" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(authMocks.getToken.mock.calls).toEqual([[], [true]]);
+    const [, firstInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const [, secondInit] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(firstInit.headers).toMatchObject({ Authorization: "Bearer expired" });
+    expect(secondInit.headers).toMatchObject({ Authorization: "Bearer fresh" });
+  });
+
+  it("concedes UNAUTHORIZED after a second 401 with no third request", async () => {
+    authMocks.getToken.mockResolvedValueOnce("expired").mockResolvedValueOnce("fresh");
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ error: "Token verification failed or revoked" }, 401))
+      .mockResolvedValueOnce(jsonResponse({ error: "still unauthorized" }, 401));
+
+    const error = (await fetchBranchRatings({ branchId: "br_surat" }).catch(
+      (err: unknown) => err,
+    )) as AdminRatingsError;
+
+    expect(error).toBeInstanceOf(AdminRatingsError);
+    expect(error).toMatchObject({ code: "UNAUTHORIZED", status: 401 });
+    expect(error.message).toBe("Your session has expired. Sign in again to view ratings.");
+    expect(error.message).not.toContain("unauthorized");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(authMocks.getToken).toHaveBeenCalledTimes(2);
+    expect(authMocks.getToken).toHaveBeenLastCalledWith(true);
   });
 
   it("passes the 403 BRANCH_FORBIDDEN code through so the UI can explain a scope denial", async () => {

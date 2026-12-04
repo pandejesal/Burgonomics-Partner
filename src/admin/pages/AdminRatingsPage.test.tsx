@@ -292,14 +292,17 @@ describe("AdminRatingsPage — branch selection", () => {
     expect(ratingsMocks.fetchBranchRatings).toHaveBeenCalledTimes(2);
   });
 
-  it("shows BRANCH_REQUIRED honestly for a brand account that has not chosen a branch", async () => {
+  it("explains the missing branch without leaking the BRANCH_REQUIRED literal", async () => {
     session.user = { ...session.user, role: "brand_owner", branchIds: [] };
 
     await renderPage();
     await settle();
 
     expect(ratingsMocks.fetchBranchRatings).not.toHaveBeenCalled();
-    expect(host.textContent).toContain("BRANCH_REQUIRED");
+    expect(host.textContent).toContain(
+      "A branch is required before this screen can read ratings.",
+    );
+    expect(host.textContent).not.toContain("BRANCH_REQUIRED");
     // The directory is available, so the selector is usable rather than empty.
     const hostedOptions = Array.from(branchSelect().options).map((option) => option.value);
     expect(hostedOptions).toContain("br_surat");
@@ -438,5 +441,33 @@ describe("AdminRatingsPage — accessibility", () => {
     await act(async () => retry!.focus());
     expect(document.activeElement).toBe(retry);
     expect(host.querySelector('[role="alert"]')!.contains(retry!)).toBe(true);
+  });
+
+  it("moves focus into the failure alert and to the report heading after a successful retry", async () => {
+    ratingsMocks.fetchBranchRatings.mockReset();
+    ratingsMocks.fetchBranchRatings
+      .mockRejectedValueOnce(new AdminRatingsError("RATINGS_UNAVAILABLE", 500))
+      .mockResolvedValueOnce(ratingsFixture());
+
+    await renderPage();
+    await settle();
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert!.contains(document.activeElement)).toBe(true);
+
+    const retry = Array.from(host.querySelectorAll("button")).find((button) =>
+      (button.textContent ?? "").includes("Retry"),
+    );
+    expect(retry).toBeDefined();
+    await act(async () => {
+      retry!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await settle();
+
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    const reportHeading = host.querySelector("#ratings-report-heading");
+    expect(reportHeading).not.toBeNull();
+    expect(document.activeElement).toBe(reportHeading);
   });
 });

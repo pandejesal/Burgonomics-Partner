@@ -286,6 +286,10 @@ export const AdminRatingsPage: React.FC = () => {
   const [retryCount, setRetryCount] = useState(0);
   const [loadState, setLoadState] = useState<LoadState>({ status: "idle" });
   const autoSelectedRef = useRef(false);
+  const errorRegionRef = useRef<HTMLDivElement>(null);
+  const reportHeadingRef = useRef<HTMLHeadingElement>(null);
+  const errorShownRef = useRef(false);
+  const recoveryFocusRef = useRef(false);
 
   // A single reachable branch needs no choice. A brand admin gets the whole
   // directory and must pick one; preselecting the first outlet would attribute
@@ -332,6 +336,37 @@ export const AdminRatingsPage: React.FC = () => {
       active = false;
     };
   }, [selectedBranchId, retryCount]);
+
+  // role=alert announces the failure but does not move focus; a keyboard user
+  // would otherwise be left on the branch selector. Move to the alert once per
+  // failure, then to the report heading once a retry recovers.
+  useEffect(() => {
+    if (loadState.status === "error") {
+      if (!errorShownRef.current) {
+        errorShownRef.current = true;
+        recoveryFocusRef.current = false;
+        errorRegionRef.current?.focus();
+      }
+      return;
+    }
+    if (loadState.status === "loading") {
+      // A load started from an error owns focus: recovery or the next failure.
+      recoveryFocusRef.current = errorShownRef.current;
+      errorShownRef.current = false;
+      return;
+    }
+    // A retried promise can resolve before the loading state is ever painted,
+    // so a recovery is signalled by either ref.
+    if (loadState.status === "ready" && (errorShownRef.current || recoveryFocusRef.current)) {
+      errorShownRef.current = false;
+      recoveryFocusRef.current = false;
+      reportHeadingRef.current?.focus();
+    }
+    if (loadState.status === "idle") {
+      errorShownRef.current = false;
+      recoveryFocusRef.current = false;
+    }
+  }, [loadState]);
 
   const branchHint =
     options.length === 0
@@ -387,7 +422,7 @@ export const AdminRatingsPage: React.FC = () => {
                 : "No branch is available to read."}
           </p>
           <p className="mt-1.5 text-xs font-medium text-gray-400">
-            A branch is required (BRANCH_REQUIRED) before this screen can read ratings.
+            A branch is required before this screen can read ratings.
           </p>
         </AdminCard>
       )}
@@ -395,7 +430,7 @@ export const AdminRatingsPage: React.FC = () => {
       {loadState.status === "loading" && <RatingsLoadingSkeleton />}
 
       {loadState.status === "error" && (
-        <div role="alert">
+        <div role="alert" ref={errorRegionRef} tabIndex={-1}>
           <FailureFeedbackState
             title="Ratings could not be loaded"
             description={ratingsErrorMessage(loadState.error)}
@@ -404,7 +439,14 @@ export const AdminRatingsPage: React.FC = () => {
         </div>
       )}
 
-      {loadState.status === "ready" && <RatingsReport data={loadState.data} />}
+      {loadState.status === "ready" && (
+        <>
+          <h2 id="ratings-report-heading" ref={reportHeadingRef} tabIndex={-1} className="sr-only">
+            Ratings report for {loadState.data.branchId}
+          </h2>
+          <RatingsReport data={loadState.data} />
+        </>
+      )}
     </div>
   );
 };
