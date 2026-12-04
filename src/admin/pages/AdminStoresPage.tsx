@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useState, useMemo, useEffect, useLayoutEffect, useRef } from "react";
+import React, { Suspense, lazy, useState, useMemo, useEffect, useLayoutEffect, useRef, useId } from "react";
 import {
   Store as StoreIcon,
   MapPin,
@@ -301,6 +301,15 @@ export const CDN_PURGE_UNAVAILABLE_REASON =
 export const STORE_SETTINGS_NOT_WIRED_REASON =
   "Not wired: no ordering or payment path reads these switches. Petpooja owns order acceptance and checkout decides payment methods — changing them here would not change behaviour.";
 
+// A11Y lane 3: one label for the operating state, used by the radar pins and
+// their sidebar list so the colour dot is never the only state signal.
+export function storeOperatingStateLabel(
+  isOpen: boolean,
+  isBusy: boolean,
+): "Open" | "Busy" | "Closed" {
+  return !isOpen ? "Closed" : isBusy ? "Busy" : "Open";
+}
+
 // Finding 12: store-directory RBAC derives from the real session roles
 // (brand_owner / developer / regional_manager), not the retired portal role
 // names, which matched no live session. Fail-closed: an empty role name
@@ -601,6 +610,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
   const syncAllowed = canRunSync && readMode === "brand";
   const syncUnavailableReason =
     "Petpooja sync writes store metadata that is not available for your role.";
+  // A11Y lane 3: the existing `title` alone was unreachable to keyboard and AT
+  // users. The same reason now has a stable, always-rendered description node.
+  const syncReasonId = useId();
 
   // Visible stores matching filters and RBAC constraints
   const filteredStores = useMemo(() => {
@@ -821,6 +833,8 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
       toast.error("Access denied — Petpooja sync is not permitted for your role.");
       return;
     }
+    // The aria-disabled control stays in the tab order; guard duplicate starts.
+    if (syncingStoreId === storeId) return;
     // #r4: capture the lifecycle at ENTRY. The vendor await below can outlive
     // this instance (remount on UID/role change, or unmount), and the OLD
     // continuation used to start a metadata write and claim the outcome in the
@@ -880,6 +894,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
       toast.error("Access denied — Petpooja sync is not permitted for your role.");
       return;
     }
+    // The control stays focusable when unavailable, so guard the in-flight
+    // case here rather than relying on a native `disabled` attribute.
+    if (isSyncingAll) return;
     // #r4: same lifecycle capture as the single sync. The loop below used to
     // keep issuing the NEXT vendor call after a UID/role boundary, and then
     // persist + toast in the new context.
@@ -1198,6 +1215,11 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
         description="Operational command, Petpooja rest mapping parameters, live operating shifts, API link status tracking, and performance queue logs."
         breadcrumbs={[{ label: "Stores", to: "/admin/stores" }]}
       />
+      {/* A11Y lane 3: referenced by aria-describedby on every blocked sync
+          control so the reason survives without a tooltip hover. */}
+      <span id={syncReasonId} className="sr-only">
+        {syncUnavailableReason}
+      </span>
 
       <AnimatePresence mode="wait">
         {!activeStoreId && !isCreating ? (
@@ -1208,8 +1230,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
             className="space-y-6"
           >
             {isLoadingStores ? (
-              <div className="flex h-64 items-center justify-center">
-                <RotateCw className="animate-spin text-orange-500" size={32} />
+              <div className="flex h-64 items-center justify-center" role="status">
+                <RotateCw className="animate-spin text-orange-500" size={32} aria-hidden="true" />
+                <span className="sr-only">Loading outlet directory</span>
               </div>
             ) : storesLoadError ? (
               directoryBlockedPanel
@@ -1267,12 +1290,14 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                       <Search
                         className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
                         size={18}
+                        aria-hidden="true"
                       />
                       <input
                         type="text"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         placeholder="Search by name, area, city, petpoojaRestId..."
+                        aria-label="Search by name, area, city, petpoojaRestId..."
                         className="w-full rounded-xl border border-gray-200 py-2.5 pl-10 pr-4 text-sm font-semibold outline-none focus:border-primary dark:border-gray-700 dark:bg-gray-800 focus:ring-1 focus:ring-[#0E4825]"
                       />
                     </div>
@@ -1312,8 +1337,14 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                   <div className="flex flex-wrap items-center gap-3 border-t border-gray-50 pt-4 dark:border-gray-800">
                     {/* City select */}
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[10px] font-black uppercase text-gray-400">City:</span>
+                      <label
+                        htmlFor="store-city-filter"
+                        className="text-[10px] font-black uppercase text-gray-400"
+                      >
+                        City:
+                      </label>
                       <select
+                        id="store-city-filter"
                         value={selectedCity}
                         onChange={(e) => setSelectedCity(e.target.value)}
                         className="rounded-lg border border-gray-200 bg-white px-2 py-1 text-xs font-bold dark:border-gray-700 dark:bg-gray-800 outline-none"
@@ -1328,10 +1359,14 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
 
                     {/* Status Filter */}
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[10px] font-black uppercase text-gray-400">
+                      <label
+                        htmlFor="store-pos-state-filter"
+                        className="text-[10px] font-black uppercase text-gray-400"
+                      >
                         POS State:
-                      </span>
+                      </label>
                       <select
+                        id="store-pos-state-filter"
                         value={selectedStatus}
                         onChange={(e) => setSelectedStatus(e.target.value)}
                         className="rounded-lg border border-gray-200 bg-white px-2 py-1 text-xs font-bold dark:border-gray-700 dark:bg-gray-800 outline-none"
@@ -1345,10 +1380,14 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
 
                     {/* Sync Status Filter */}
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[10px] font-black uppercase text-gray-400">
+                      <label
+                        htmlFor="store-sync-filter"
+                        className="text-[10px] font-black uppercase text-gray-400"
+                      >
                         Petpooja Sync:
-                      </span>
+                      </label>
                       <select
+                        id="store-sync-filter"
                         value={selectedSync}
                         onChange={(e) => setSelectedSync(e.target.value)}
                         className="rounded-lg border border-gray-200 bg-white px-2 py-1 text-xs font-bold dark:border-gray-700 dark:bg-gray-800 outline-none"
@@ -1362,18 +1401,24 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
 
                     <div className="ml-auto flex items-center gap-2">
                       <button
+                        type="button"
                         onClick={handleSyncAllStores}
-                        disabled={isSyncingAll || !syncAllowed}
+                        // A11Y lane 3: keyboard users can still reach and hear
+                        // why the action is blocked; the handler fails closed.
+                        aria-disabled={!syncAllowed || isSyncingAll}
+                        aria-describedby={!syncAllowed ? syncReasonId : undefined}
                         title={!syncAllowed ? syncUnavailableReason : undefined}
-                        className="flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs font-bold hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 text-gray-700 dark:text-gray-300 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs font-bold hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 text-gray-700 dark:text-gray-300 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
                       >
                         <RotateCw size={12} className={isSyncingAll ? "animate-spin" : ""} />
                         <span>POS Batch Sync</span>
                       </button>
                       <div className="h-4 w-[1px] bg-gray-200 dark:bg-gray-800" />
                       <button
+                        type="button"
                         onClick={handleExportDirectory}
-                        className="rounded-lg bg-gray-50 p-1 text-gray-400 hover:text-primary dark:bg-gray-900"
+                        aria-label="Export CSV"
+                        className="rounded-lg bg-gray-50 p-1 text-gray-400 hover:text-primary dark:bg-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
                         title="Export CSV"
                       >
                         <Download size={14} />
@@ -1617,11 +1662,13 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                                 <td className="py-4 px-6 text-right">
                                   <div className="flex items-center justify-end gap-2">
                                     <button
+                                      type="button"
                                       onClick={() => handleSyncStore(store.id)}
-                                      disabled={syncingStoreId === store.id || !syncAllowed}
+                                      aria-disabled={syncingStoreId === store.id || !syncAllowed}
+                                      aria-describedby={!syncAllowed ? syncReasonId : undefined}
                                       title={syncAllowed ? "Sync Menu" : syncUnavailableReason}
                                       aria-label={`Sync Menu for ${store.name}`}
-                                      className="rounded-lg p-1.5 text-gray-400 hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
+                                      className="rounded-lg p-1.5 text-gray-400 hover:text-primary aria-disabled:cursor-not-allowed aria-disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
                                     >
                                       <RotateCw
                                         size={14}
@@ -1786,12 +1833,24 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                                 const { x, y } = getRadarCoordinates(store.lat, store.lng);
                                 const isStoreOpen = store.isOpen;
                                 const isStoreBusy = store.isBusy;
+                                const stateLabel = storeOperatingStateLabel(
+                                  isStoreOpen,
+                                  isStoreBusy,
+                                );
 
                                 return (
                                   <g
                                     key={store.id}
-                                    className="cursor-pointer group"
+                                    role="button"
+                                    tabIndex={0}
+                                    aria-label={`${store.name} — ${stateLabel} — open outlet console on radar`}
+                                    className="cursor-pointer group focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-400"
                                     onClick={() => setActiveStoreId(store.id)}
+                                    onKeyDown={(event) => {
+                                      if (event.key !== "Enter" && event.key !== " ") return;
+                                      event.preventDefault();
+                                      setActiveStoreId(store.id);
+                                    }}
                                   >
                                     {/* Pulsing rings for open stores */}
                                     {isStoreOpen && (
@@ -1839,6 +1898,27 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                               })}
                             </svg>
                           </div>
+
+                          {/* A11Y lane 3: colour-to-state legend, so greyscale
+                              and screen-reader users get the same signal. */}
+                          <div
+                            role="group"
+                            aria-label="Radar status legend"
+                            className="relative z-10 flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-[10px] font-bold uppercase tracking-wider text-gray-300"
+                          >
+                            <span className="flex items-center gap-1.5">
+                              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[#10B981]" />
+                              Open
+                            </span>
+                            <span className="flex items-center gap-1.5">
+                              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[#F59E0B]" />
+                              Busy
+                            </span>
+                            <span className="flex items-center gap-1.5">
+                              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[#EF4444]" />
+                              Closed
+                            </span>
+                          </div>
                         </div>
 
                         {/* Sidebar: Selected Store on radar list */}
@@ -1848,12 +1928,14 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                           </h3>
                           <div className="flex-1 overflow-y-auto space-y-3 max-h-[360px] pr-2">
                             {filteredStores.map((store) => (
-                              <div
+                              <button
                                 key={store.id}
+                                type="button"
                                 onClick={() => setActiveStoreId(store.id)}
-                                className="cursor-pointer group flex items-center justify-between rounded-xl border border-gray-100 bg-gray-50/40 p-3 hover:border-primary/35 hover:bg-primary/5 dark:border-gray-800 dark:bg-gray-900/30 dark:hover:bg-emerald-950/10"
+                                aria-label={`${store.name} — ${storeOperatingStateLabel(store.isOpen, store.isBusy)} — open outlet console`}
+                                className="w-full cursor-pointer group flex items-center justify-between rounded-xl border border-gray-100 bg-gray-50/40 p-3 text-left hover:border-primary/35 hover:bg-primary/5 dark:border-gray-800 dark:bg-gray-900/30 dark:hover:bg-emerald-950/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
                               >
-                                <div>
+                                <span className="block">
                                   <span className="block font-black text-sm text-gray-900 group-hover:text-primary dark:text-white dark:group-hover:text-emerald-400">
                                     {store.name}
                                   </span>
@@ -1865,17 +1947,21 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                                       ? `COORDS: ${store.lat.toFixed(4)}, ${store.lng.toFixed(4)}`
                                       : "COORDS: not pinned"}
                                   </span>
-                                </div>
-                                <span
-                                  className={`h-2.5 w-2.5 rounded-full ${
-                                    !store.isOpen
-                                      ? "bg-red-500"
-                                      : store.isBusy
-                                        ? "bg-amber-500"
-                                        : "bg-emerald-500"
-                                  }`}
-                                />
-                              </div>
+                                </span>
+                                <span className="flex shrink-0 items-center gap-1.5 text-[10px] font-black uppercase text-gray-500">
+                                  <span
+                                    aria-hidden="true"
+                                    className={`h-2.5 w-2.5 rounded-full ${
+                                      !store.isOpen
+                                        ? "bg-red-500"
+                                        : store.isBusy
+                                          ? "bg-amber-500"
+                                          : "bg-emerald-500"
+                                    }`}
+                                  />
+                                  {storeOperatingStateLabel(store.isOpen, store.isBusy)}
+                                </span>
+                              </button>
                             ))}
                           </div>
                         </div>
@@ -2070,10 +2156,12 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                   </span>
                   <div className="h-4 w-[1px] bg-gray-200 dark:bg-gray-800" />
                   <button
+                    type="button"
                     onClick={() => handleSyncStore(activeStore.id)}
-                    disabled={syncingStoreId === activeStore.id || !syncAllowed}
+                    aria-disabled={syncingStoreId === activeStore.id || !syncAllowed}
+                    aria-describedby={!syncAllowed ? syncReasonId : undefined}
                     title={!syncAllowed ? syncUnavailableReason : undefined}
-                    className="flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-black hover:bg-gray-50 dark:bg-gray-800 dark:border-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-black hover:bg-gray-50 dark:bg-gray-800 dark:border-gray-700 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
                   >
                     <RotateCw
                       size={12}
@@ -2489,10 +2577,12 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
 
                     <div className="mt-4 flex flex-wrap gap-2">
                       <button
+                        type="button"
                         onClick={() => handleSyncStore(activeStore.id)}
-                        disabled={syncingStoreId === activeStore.id || !syncAllowed}
+                        aria-disabled={syncingStoreId === activeStore.id || !syncAllowed}
+                        aria-describedby={!syncAllowed ? syncReasonId : undefined}
                         title={!syncAllowed ? syncUnavailableReason : undefined}
-                        className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-primary text-white py-2 text-xs font-black hover:bg-[#082E17] disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed"
+                        className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-primary text-white py-2 text-xs font-black hover:bg-[#082E17] aria-disabled:bg-gray-100 aria-disabled:text-gray-400 aria-disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
                       >
                         <RotateCw
                           size={12}

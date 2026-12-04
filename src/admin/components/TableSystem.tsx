@@ -34,6 +34,8 @@ interface ResponsiveTableProps<T> {
   bulkActions?: TableBulkAction<T>[];
   onRowClick?: (row: T) => void;
   isLoading?: boolean;
+  /** Announced by the loading skeleton's status region. */
+  loadingLabel?: string;
   exportFileName?: string;
 }
 
@@ -45,6 +47,7 @@ export function ResponsiveTable<T extends { id: string | number; [key: string]: 
   bulkActions = [],
   onRowClick,
   isLoading = false,
+  loadingLabel = "Loading records",
   exportFileName = "export-data",
 }: ResponsiveTableProps<T>) {
   // States
@@ -215,7 +218,11 @@ export function ResponsiveTable<T extends { id: string | number; [key: string]: 
   };
 
   if (isLoading) {
-    return <SkeletonTable rows={pageSize} cols={columns.length} />;
+    return (
+      <div className="space-y-4 font-sans" aria-busy="true">
+        <SkeletonTable rows={pageSize} cols={columns.length} label={loadingLabel} />
+      </div>
+    );
   }
 
   const activeColumns = columns.filter((col) => visibleColumns.has(col.accessorKey));
