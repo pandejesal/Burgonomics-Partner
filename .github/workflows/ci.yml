@@ -28,6 +28,11 @@ jobs:
       # main. No build, network or secrets: pure node --test on the repo files.
       - run: node --test "scripts/*.test.cjs" "scripts/*.test.mjs"
       - run: npm run build
+      # Boot-weight guard: measures the gzip weight of the entry module plus its
+      # static import closure (index.html entry + modulepreload links) and fails
+      # above the budget in scripts/check-boot-budget.mjs. The App chunk went
+      # 628 -> 309 kB this week; nothing stopped it from creeping back.
+      - run: npm run check:budget
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run test
