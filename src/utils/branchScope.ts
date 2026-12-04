@@ -81,6 +81,28 @@ export function resolveOrderReadScope(
   return { global: false, branchIds: selected ? ids.filter((id) => id === selected) : ids };
 }
 
+/**
+ * The branch an outlet's orders are booked against, read from its store
+ * record.
+ *
+ * Canonical precedence, mirrored from the server's resolveWrite route and the
+ * admin stores console: `partnerBranchId` — the link checkout stamps on every
+ * order — wins; the legacy `branchId` written by older importers is only a
+ * fallback. Anything that is not a non-empty string is not a link, so callers
+ * never query a branch named "".
+ */
+export function resolveStoreBranchId(store: unknown): string | null {
+  if (!store || typeof store !== 'object') return null;
+  const record = store as Record<string, unknown>;
+  if (typeof record.partnerBranchId === 'string' && record.partnerBranchId) {
+    return record.partnerBranchId;
+  }
+  if (typeof record.branchId === 'string' && record.branchId) {
+    return record.branchId;
+  }
+  return null;
+}
+
 export function chunkOrderBranchIds(branchIds: readonly string[]): string[][] {
   const chunks: string[][] = [];
   for (let index = 0; index < branchIds.length; index += FIRESTORE_IN_LIMIT) {

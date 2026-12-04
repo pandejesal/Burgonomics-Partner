@@ -12,6 +12,7 @@ import {
 import type { RichStore } from "../pages/storesData";
 import { fail, ok, type ApiResult } from "@/core/network/http";
 import { logger } from "@/core/logging/logger";
+import { resolveStoreBranchId } from "@/utils/branchScope";
 
 const STORES_COLLECTION = "admin_stores";
 // F17: the brand-only half of a store record. `admin_stores` is served
@@ -644,15 +645,12 @@ export interface ListStoresOptions {
  * `partnerBranchId` (the link orders are booked against) wins; the legacy
  * `branchId` is only a fallback. Both sides must pick the SAME branch or the
  * client preflight and the server gate can disagree about closure.
+ *
+ * The rule itself lives in `@/utils/branchScope` so the dashboard's orders
+ * read cannot drift from it.
  */
 function canonicalBranchId(existing: Record<string, any>): string | null {
-  if (typeof existing.partnerBranchId === "string" && existing.partnerBranchId) {
-    return existing.partnerBranchId;
-  }
-  if (typeof existing.branchId === "string" && existing.branchId) {
-    return existing.branchId;
-  }
-  return null;
+  return resolveStoreBranchId(existing);
 }
 
 /**

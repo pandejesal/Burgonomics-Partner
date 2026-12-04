@@ -1,6 +1,8 @@
 import { db } from "@/core/config/firebase";
 import {
   collection,
+  doc,
+  getDoc,
   query,
   where,
   orderBy,
@@ -9,7 +11,7 @@ import {
   Timestamp,
 } from "firebase/firestore";
 import { useAuthStore } from "@/stores/authStore";
-import { isGlobalRole, FIRESTORE_IN_LIMIT } from "@/utils/branchScope";
+import { isGlobalRole, FIRESTORE_IN_LIMIT, resolveStoreBranchId } from "@/utils/branchScope";
 import {
   isCountedSaleOrder,
   summarizeCountedSales,
@@ -191,29 +193,87 @@ export class DashboardService {
   }
 
   /**
+   * Memoised store -> linked branch map, keyed by storeId.
+   *
+   * One dashboard load calls fetchOrders 3-5 times for the same outlet, so the
+   * link is read once per service instance instead of per panel. A branch
+   * relink therefore takes effect on reload (react-query refetch / page
+   * reload), not mid-session — an accepted staleness bound, since relinking an
+   * outlet is an administrative action, not order traffic. A FAILED read is
+   * evicted so one transient error does not freeze every later panel; the
+   * rejection still propagates to the first caller.
+   */
+  private readonly storeBranchLinks = new Map<string, Promise<string | null>>();
+
+  /** The branch an outlet's orders are booked against, or null when unlinked. */
+  protected storeBranchLink(storeId: string): Promise<string | null> {
+    const cached = this.storeBranchLinks.get(storeId);
+    if (cached) return cached;
+    // `stores` is the public outlet directory (firestore.rules:861, read: true);
+    // it carries the Delivery-store -> Partner-branch link.
+    const pending = getDoc(doc(db, "stores", storeId)).then((snap) =>
+      snap.exists() ? resolveStoreBranchId(snap.data()) : null,
+    );
+    this.storeBranchLinks.set(storeId, pending);
+    pending.catch(() => {
+      if (this.storeBranchLinks.get(storeId) === pending) this.storeBranchLinks.delete(storeId);
+    });
+    return pending;
+  }
+
+  /**
    * Helper: Retrieve all orders from Firestore (with optional storeId filter)
+   *
+   * An outlet's orders live under TWO keys in the root collection: Delivery
+   * (customer) docs carry the nested `store.id` map and no branch field, while
+   * branch/KOT docs carry `branchId`. Historically 145/173 staging orders
+   * carried `store.id` and 119 carried `branchId`, with branch-only docs
+   * invisible to a `store.id` scope. `orderContract.fetchAliasedStoreOrders`
+   * documents the same split ("where('branchId','in',…) never matches Delivery
+   * docs"). So a linked outlet reads BOTH single-field equalities and merges by
+   * doc id: nothing currently counted is dropped, and branch-only history is
+   * picked up. Neither predicate needs a composite index, and both are clamped
+   * to the outlet's own link — the scope never widens to another outlet.
    */
   protected async fetchOrders(storeId?: string): Promise<any[]> {
     // Loop 15/120: orders is the highest-volume collection — never pull it
     // unbounded (same class as the Loop 3/11 fixes). 1000 keeps live
     // counts exact at real scale while capping catastrophe.
     const ORDER_LIMIT = 1000;
-    // Root orders carry the outlet reference at `store.id` (the checkout
-    // writer stamps both storeId and the nested map; the KDS alias reader uses
-    // the same field). Scope on that field so the old client-side fallback
-    // filter becomes a single-field equality read — no composite index, and
-    // the same orders are selected. A failed read now rejects to the caller's
-    // error path instead of being masked as an empty dashboard.
-    const constraints = [
-      ...(storeId && storeId !== "all" ? [where("store.id", "==", storeId)] : []),
-      limit(ORDER_LIMIT),
-    ];
-    const snap = await getDocs(query(collection(db, "orders"), ...constraints));
-    const orders: any[] = [];
-    snap.forEach((doc) => {
-      orders.push({ id: doc.id, ...doc.data() });
-    });
-    return orders;
+    const filterStoreId = storeId && storeId !== "all" ? storeId : null;
+    const branchId = filterStoreId ? await this.storeBranchLink(filterStoreId) : null;
+
+    // Outlet scope is (linked branch) ∪ (this storefront's own store.id), read
+    // as two single-field equality queries and merged by doc id. "all"/absent
+    // keeps the unfiltered path. A failed store or orders read rejects to the
+    // caller's error path instead of being masked as an empty dashboard.
+    const scopeFilters: Array<[field: string, value: string] | null> = [];
+    if (filterStoreId) {
+      if (branchId) scopeFilters.push(["branchId", branchId]);
+      scopeFilters.push(["store.id", filterStoreId]);
+    } else {
+      scopeFilters.push(null);
+    }
+
+    const snapshots = await Promise.all(
+      scopeFilters.map((filter) =>
+        getDocs(
+          query(
+            collection(db, "orders"),
+            ...(filter ? [where(filter[0], "==", filter[1])] : []),
+            limit(ORDER_LIMIT),
+          ),
+        ),
+      ),
+    );
+
+    const merged = new Map<string, any>();
+    for (const snap of snapshots) {
+      snap.forEach((doc) => {
+        merged.set(doc.id, { id: doc.id, ...doc.data() });
+      });
+    }
+    return Array.from(merged.values());
   }
 
   /**
