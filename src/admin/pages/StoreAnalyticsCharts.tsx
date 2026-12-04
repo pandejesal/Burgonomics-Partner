@@ -31,8 +31,17 @@ export const StoreAnalyticsCharts: React.FC<StoreAnalyticsChartsProps> = ({
     typeof avgOrderValue === "number"
       ? avgOrderValue > 0
       : avgOrderValue.trim() !== "" && avgOrderValue.trim() !== "0";
+  // A11y lane 2: text alternative for the colour-only SVG — series and
+  // total derived from the weekly buckets already passed in. A fresh
+  // outlet carries seven zero buckets (unmeasured defaults, not a
+  // measured zero): all-zero reads as no-data, never as a "₹0" total.
+  const hasWeeklyData = weeklyRevenueTrend.some((v) => v !== 0);
+  const weeklyTotal = weeklyRevenueTrend.reduce((sum, v) => sum + v, 0);
+  const figureLabel = hasWeeklyData
+    ? `Weekly revenue trend, Monday to Sunday, total ₹${weeklyTotal.toLocaleString()}`
+    : "Weekly revenue trend, no data available";
   return (
-    <div className="rounded-[20px] border border-gray-100 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-[#1C1C1E]">
+    <figure className="rounded-[20px] border border-gray-100 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-[#1C1C1E]">
       <div className="flex items-center justify-between mb-4">
         <h3 className="text-sm font-black text-gray-900 dark:text-white uppercase tracking-wider">
           Outlet Sales & Traffic Analytics
@@ -60,6 +69,7 @@ export const StoreAnalyticsCharts: React.FC<StoreAnalyticsChartsProps> = ({
         <span className="block text-[10px] font-black text-gray-400 uppercase mb-2">
           Weekly Revenue Trend (INR)
         </span>
+        <div role="img" aria-label={figureLabel} className="h-full w-full">
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart
             data={weeklyRevenueTrend.map((val, idx) => ({
@@ -87,8 +97,35 @@ export const StoreAnalyticsCharts: React.FC<StoreAnalyticsChartsProps> = ({
             />
           </AreaChart>
         </ResponsiveContainer>
+        </div>
+        {/* Visually-hidden data table: same weekday buckets the SVG draws.
+            No measured data (empty or all-zero defaults) → headers and an
+            honest caption, but no rows that would print fabricated zeros. */}
+        <table className="sr-only">
+          <caption>
+            {hasWeeklyData
+              ? `Weekly revenue by weekday, total ₹${weeklyTotal.toLocaleString()}`
+              : "Weekly revenue by weekday, no data yet"}
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Weekday</th>
+              <th scope="col">Revenue (₹)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {hasWeeklyData
+              ? weeklyRevenueTrend.map((val, idx) => (
+                  <tr key={WEEK_DAYS[idx]}>
+                    <th scope="row">{WEEK_DAYS[idx]}</th>
+                    <td>{val}</td>
+                  </tr>
+                ))
+              : null}
+          </tbody>
+        </table>
       </div>
-    </div>
+    </figure>
   );
 };
 

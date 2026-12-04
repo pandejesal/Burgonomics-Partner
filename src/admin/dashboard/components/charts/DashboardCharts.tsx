@@ -108,8 +108,29 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({ dateRange, sto
     );
   }
 
+  // A11y lane 2: text alternative for the colour-only SVG — series,
+  // period and total derived from the same buckets that draw the chart.
+  const chartTotal = chartData.reduce((sum, d) => sum + d.value, 0);
+  const periodLabel = formatPeriodLabel(dateRange.from, dateRange.to);
+  const isRevenue = chartTab === "revenue";
+  // Empty or all-zero buckets draw no meaningful curve, so the
+  // alternative states "no data" — a ₹0 / 0-orders total would present
+  // unmeasured defaults as a measured zero (P0-3 honesty precedent).
+  const hasChartData = chartData.length > 0 && chartData.some((d) => d.value !== 0);
+  const figureLabel = !hasChartData
+    ? `${isRevenue ? "Revenue" : "Orders"} chart, ${periodLabel}, no data available`
+    : isRevenue
+      ? `Revenue chart, ${periodLabel}, total ₹${chartTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+      : `Orders chart, ${periodLabel}, total ${chartTotal.toLocaleString()} orders`;
+  const tableCaption = !hasChartData
+    ? `${isRevenue ? "Revenue" : "Orders"} by period, ${periodLabel}, no data yet`
+    : isRevenue
+      ? `Revenue by period, ${periodLabel}`
+      : `Orders by period, ${periodLabel}`;
+  const valueHeader = isRevenue ? "Revenue (₹)" : "Orders";
+
   return (
-    <div className="rounded-[20px] border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] p-6 shadow-[0_4px_20px_rgba(0,0,0,0.02)] h-[380px] flex flex-col justify-between">
+    <figure className="rounded-[20px] border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] p-6 shadow-[0_4px_20px_rgba(0,0,0,0.02)] h-[380px] flex flex-col justify-between">
       <div>
         <div className="flex items-center justify-between pb-4 border-b border-gray-50 dark:border-gray-800/50 mb-5 shrink-0">
           <div>
@@ -149,6 +170,7 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({ dateRange, sto
       </div>
 
       <div className="flex-1 w-full h-full min-h-0">
+        <div role="img" aria-label={figureLabel} className="h-full w-full">
         <ResponsiveContainer width="100%" height="95%">
           {chartTab === "revenue" ? (
             <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
@@ -213,7 +235,41 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({ dateRange, sto
             </BarChart>
           )}
         </ResponsiveContainer>
+        </div>
+        {/* Visually-hidden data table: same buckets the SVG draws, for
+            screen-reader users. sr-only keeps the visual design untouched. */}
+        <table className="sr-only">
+          <caption>{tableCaption}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Period</th>
+              <th scope="col">{valueHeader}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {hasChartData
+              ? chartData.map((row) => (
+                  <tr key={row.name}>
+                    <th scope="row">{row.name}</th>
+                    <td>{row.value}</td>
+                  </tr>
+                ))
+              : null}
+          </tbody>
+        </table>
       </div>
-    </div>
+    </figure>
   );
+};
+
+/** "Nov 1 to Nov 3" from ISO bounds; unparseable input stays visible, never blank. */
+function formatPeriodLabel(from: string, to: string): string {
+  const fromDate = new Date(from);
+  const toDate = new Date(to);
+  const fmt = (d: Date) =>
+    d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime())) {
+    return `${from} to ${to}`;
+  }
+  return `${fmt(fromDate)} to ${fmt(toDate)}`;
 };

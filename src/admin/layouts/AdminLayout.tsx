@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { Link, useLocation } from "react-router-dom";
 import {
@@ -40,6 +40,20 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
   const { theme, setTheme } = useAdminTheme();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const location = useLocation();
+  const mainRef = useRef<HTMLElement>(null);
+  const isFirstRenderRef = useRef(true);
+
+  // A11y lane 2: every route change leaves focus on the nav link that was
+  // activated. Move focus to the main workspace once per navigation so
+  // keyboard and screen-reader users start at the new page, not behind.
+  // The first mount must NOT steal focus (body keeps it until the user acts).
+  useEffect(() => {
+    if (isFirstRenderRef.current) {
+      isFirstRenderRef.current = false;
+      return;
+    }
+    mainRef.current?.focus({ preventScroll: true });
+  }, [location.pathname]);
 
   const permissions = admin?.role?.permissions || [];
   const roleName = admin?.role?.name || "Administrator";
@@ -109,6 +123,17 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[#F8F8F8] dark:bg-[#121212] font-sans antialiased text-[#1A1A1A] dark:text-gray-200 transition-colors duration-200">
+      {/* First focusable element: jumps keyboard users past nav + header. */}
+      <a
+        href="#admin-main"
+        onClick={(e) => {
+          e.preventDefault();
+          mainRef.current?.focus();
+        }}
+        className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:top-2 focus:left-2 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-[#0E4825] focus:text-white focus:font-bold focus:text-sm"
+      >
+        Skip to main content
+      </a>
       {/* Mobile Bottom Drawer & Backdrop */}
       <AnimatePresence>
         {isSidebarOpen && (
@@ -196,6 +221,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
                         key={item.to}
                         to={item.to as any}
                         onClick={() => setIsSidebarOpen(false)}
+                        aria-current={isItemActive ? "page" : undefined}
                         className={`flex flex-col items-start gap-2.5 p-4 rounded-2xl border transition-all duration-150 ${
                           isItemActive
                             ? "bg-primary text-white border-transparent shadow-[0_4px_12px_rgba(14,72,37,0.15)]"
@@ -299,7 +325,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
         </div>
 
         {/* Sidebar Nav Items */}
-        <nav className="flex-1 overflow-y-auto px-4 py-6 space-y-1">
+        <nav aria-label="Admin primary" className="flex-1 overflow-y-auto px-4 py-6 space-y-1">
           {filteredMenuItems.map((item) => {
             const Icon = item.icon;
             const isItemActive =
@@ -311,6 +337,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
               <Link
                 key={item.to}
                 to={item.to as any}
+                aria-current={isItemActive ? "page" : undefined}
                 className={`flex items-center gap-3 px-4 py-3 rounded-2xl text-xs font-bold uppercase tracking-wider transition-all duration-150 group ${
                   isItemActive
                     ? "bg-primary text-white shadow-[0_4px_12px_rgba(14,72,37,0.15)] dark:bg-primary dark:text-white"
@@ -422,7 +449,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
         </header>
 
         {/* Workspace Content */}
-        <main className="flex-1 overflow-y-auto bg-[#F8F8F8] dark:bg-[#121212] p-6 md:p-8 pb-24 md:pb-24 lg:pb-0">
+        <main ref={mainRef} id="admin-main" tabIndex={-1} className="flex-1 overflow-y-auto bg-[#F8F8F8] dark:bg-[#121212] p-6 md:p-8 pb-24 md:pb-24 lg:pb-0">
           {children ?? <Outlet />}
         </main>
       </div>
