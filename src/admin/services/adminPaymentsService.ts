@@ -116,8 +116,11 @@ export function normalizeTransactionSnapshotDoc(docSnap: {
     const amountPaise = normalizePaymentAmountPaise(raw.amountPaise ?? raw.amount_paise);
     const status = normalizePaymentStatus(raw.status);
     if (!amountPaise || !status) {
+      // Only a short suffix stays diagnosable; the full doc id is a customer-
+      // linked identifier, and raw money/status values add no drop signal.
       console.warn(
-        `[adminPaymentsService] Dropped payment ${docSnap.id}: amount=${String(raw.amountPaise)} status=${String(raw.status)}`,
+        `[adminPaymentsService] Dropped payment ...${docSnap.id.slice(-6)}: ` +
+          `bad_amount=${!amountPaise} bad_status=${!status}`,
       );
       return null;
     }

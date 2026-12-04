@@ -1,5 +1,6 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import Button from '@/components/ui/Button';
+import { logger } from '@/core/logging/logger';
 
 interface Props {
   children: ReactNode;
@@ -21,8 +22,11 @@ export class AppErrorBoundary extends Component<Props, State> {
     return { hasError: true, error };
   }
 
-  componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error('[AppErrorBoundary] Caught error:', error, errorInfo);
+  componentDidCatch(error: Error, _errorInfo: ErrorInfo) {
+    // The raw Error and React's componentStack can carry document paths and
+    // customer data. The allowlisted logger emits one bounded JSON line with
+    // only a recognised type/code — never a message, stack or component tree.
+    logger.error('mutation.error', error);
   }
 
   private handleReload = () => {
