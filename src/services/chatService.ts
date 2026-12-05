@@ -10,8 +10,8 @@ import {
   addDoc,
   setDoc,
   updateDoc,
-  getDoc,
   Timestamp,
+  type DocumentReference,
   type Unsubscribe,
 } from 'firebase/firestore';
 import type { ChatMessage, ChatThread, UserRole } from '@/types';
@@ -73,7 +73,11 @@ function errorCodeOf(error: unknown): string | undefined {
   return undefined;
 }
 
-type FallbackThreadFields =
+/**
+ * The identity half of a thread document. `branchId`/`branchName` are optional
+ * because a `ChatThread` handed back by the listener may omit them.
+ */
+type ThreadIdentity =
   | {
       type: 'direct_dm';
       title: string;
@@ -83,11 +87,86 @@ type FallbackThreadFields =
   | {
       type: 'branch_channel';
       title: string;
-      branchId: string;
-      branchName: string;
+      branchId?: string;
+      branchName?: string;
       participantIds: string[];
       participantNames: Record<string, string>;
     };
+
+/**
+ * The only thread keys the update mask admits on an existing document. A type
+ * alias (not an interface) so it stays assignable to Firestore's index-
+ * signature `UpdateData` without a cast.
+ */
+type ThreadReplyMetadata = {
+  lastMessageText: string;
+  lastMessageSender: string;
+  lastMessageAt: Timestamp;
+  updatedAt: Timestamp;
+};
+
+/**
+ * Firestore reports an update against a document that does not exist with
+ * `not-found`. That is the ONLY failure a create may answer: a permission
+ * denial means the caller is not a member, and inventing a document would
+ * either be refused again or hide a real authorisation bug.
+ */
+function isNotFoundError(error: unknown): boolean {
+  const code = errorCodeOf(error);
+  return code !== undefined && code.toLowerCase() === 'not-found';
+}
+
+/**
+ * The full document written on CREATE. Rules admit a create only when the
+ * caller is in `participantIds`, so this shape is never built for an existing
+ * document — create and update are separate paths, never a merge.
+ */
+function threadCreatePayload(
+  chatId: string,
+  identity: ThreadIdentity,
+  reply: ThreadReplyMetadata
+): Record<string, unknown> {
+  return {
+    id: chatId,
+    type: identity.type,
+    title: identity.title,
+    ...(identity.type === 'branch_channel'
+      ? { branchId: identity.branchId ?? null, branchName: identity.branchName ?? null }
+      : {}),
+    participantIds: identity.participantIds,
+    participantNames: identity.participantNames,
+    lastMessageText: reply.lastMessageText,
+    lastMessageSender: reply.lastMessageSender,
+    lastMessageAt: reply.lastMessageAt,
+    createdAt: reply.lastMessageAt,
+  };
+}
+
+/**
+ * Refresh a thread's reply metadata, creating the document ONLY when
+ * Firestore reports it missing.
+ *
+ * A read is never issued first: reading a room the caller has not joined is
+ * denied by rules (`resource` is null for a missing document), so a
+ * getDoc-first create probe made it impossible for a non-brand user to ever
+ * create a thread. Attempting the narrow update is itself the existence test —
+ * it is admitted by membership (participant or support arm) or reports
+ * `not-found`.
+ */
+async function refreshThreadOrCreate(
+  chatDocRef: DocumentReference,
+  chatId: string,
+  identity: ThreadIdentity,
+  reply: ThreadReplyMetadata
+): Promise<void> {
+  try {
+    await updateDoc(chatDocRef, reply);
+    return;
+  } catch (error) {
+    if (!isNotFoundError(error)) throw error;
+  }
+  await setDoc(chatDocRef, threadCreatePayload(chatId, identity, reply));
+}
 
 /**
  * A rules-legal thread can only be created with the caller in `participantIds`.
@@ -100,7 +179,7 @@ function fallbackThreadFields(
   chatId: string,
   senderId: string,
   senderName: string
-): FallbackThreadFields | null {
+): ThreadIdentity | null {
   if (chatId.startsWith('dm_')) {
     // User ids may themselves contain `_`, so the pair cannot be split on the
     // separator. The known sender is the anchor for locating the other id.
@@ -242,47 +321,29 @@ export const chatService = {
   async sendMessage(params: SendMessageParams): Promise<string> {
     const now = Timestamp.now();
     const chatDocRef = doc(db, 'chats', params.chatId);
+    const reply: ThreadReplyMetadata = {
+      lastMessageText: params.text,
+      lastMessageSender: params.senderName,
+      lastMessageAt: now,
+      updatedAt: now,
+    };
 
-    // If thread info is provided and doc might not exist, ensure the parent thread is created
-    if (params.threadInfo) {
-      await setDoc(
-        chatDocRef,
-        {
-          type: params.threadInfo.type,
-          title: params.threadInfo.title,
-          branchId: params.threadInfo.branchId || null,
-          branchName: params.threadInfo.branchName || null,
-          participantIds: params.threadInfo.participantIds,
-          participantNames: params.threadInfo.participantNames,
-          lastMessageText: params.text,
-          lastMessageSender: params.senderName,
-          lastMessageAt: now,
-          updatedAt: now,
-        },
-        { merge: true }
-      );
-    } else {
-      await updateDoc(chatDocRef, {
-        lastMessageText: params.text,
-        lastMessageSender: params.senderName,
-        lastMessageAt: now,
-        updatedAt: now,
-      }).catch(async (updateError: unknown) => {
-        // Fallback create for a room whose thread the listener has not
-        // delivered yet. Rules only admit a create stamped with the caller's
-        // membership; a thread id that cannot yield that shape is refused and
-        // the original failure is surfaced instead of swallowed.
-        const fields = fallbackThreadFields(params.chatId, params.senderId, params.senderName);
-        if (!fields) throw updateError;
-        await setDoc(chatDocRef, {
-          id: params.chatId,
-          ...fields,
-          lastMessageText: params.text,
-          lastMessageSender: params.senderName,
-          lastMessageAt: now,
-          createdAt: now,
-        });
-      });
+    // ALWAYS the narrow reply update first. Membership and identity are frozen
+    // on an existing thread, so any create-shaped field (type/title/branchId/
+    // participantIds) in an update is denied — the old `setDoc({ merge: true })`
+    // carried exactly those and could never reply to a live thread.
+    try {
+      await updateDoc(chatDocRef, reply);
+    } catch (error) {
+      if (!isNotFoundError(error)) throw error;
+      // Only a missing document is a create. `threadInfo` is the listener's
+      // view of the thread; otherwise the room id convention is the only
+      // identity available, and an unusable id surfaces the original failure.
+      const identity: ThreadIdentity | null =
+        params.threadInfo ??
+        fallbackThreadFields(params.chatId, params.senderId, params.senderName);
+      if (!identity) throw error;
+      await setDoc(chatDocRef, threadCreatePayload(params.chatId, identity, reply));
     }
 
     // Add message to messages subcollection
@@ -313,40 +374,32 @@ export const chatService = {
   ): Promise<string> {
     const chatId = `channel_${branchId}`;
     const chatDocRef = doc(db, 'chats', chatId);
-
     const now = Timestamp.now();
-    const existing = await getDoc(chatDocRef);
-    if (existing.exists()) {
-      // Rules freeze membership/identity and `createdAt` on an existing
-      // thread: only reply metadata may be refreshed.
-      await updateDoc(chatDocRef, {
+
+    await refreshThreadOrCreate(
+      chatDocRef,
+      chatId,
+      {
+        type: 'branch_channel',
+        title: `${branchName} Operations Hub`,
+        branchId,
+        branchName,
+        participantIds: [branchId, currentUser.id, 'brand_hq', 'dev_team', 'support_team'],
+        participantNames: {
+          [currentUser.id]: currentUser.name,
+          [branchId]: branchName,
+          brand_hq: 'Brand HQ',
+          dev_team: 'Developer Team',
+          support_team: 'Support Team',
+        },
+      },
+      {
         lastMessageText: 'Operational channel initialized',
         lastMessageSender: 'System',
         lastMessageAt: now,
         updatedAt: now,
-      });
-      return chatId;
-    }
-
-    await setDoc(chatDocRef, {
-      id: chatId,
-      type: 'branch_channel',
-      title: `${branchName} Operations Hub`,
-      branchId,
-      branchName,
-      participantIds: [branchId, currentUser.id, 'brand_hq', 'dev_team', 'support_team'],
-      participantNames: {
-        [currentUser.id]: currentUser.name,
-        [branchId]: branchName,
-        brand_hq: 'Brand HQ',
-        dev_team: 'Developer Team',
-        support_team: 'Support Team',
-      },
-      lastMessageText: 'Operational channel initialized',
-      lastMessageSender: 'System',
-      lastMessageAt: now,
-      createdAt: now,
-    });
+      }
+    );
 
     return chatId;
   },
@@ -362,33 +415,26 @@ export const chatService = {
     const chatId = `dm_${sortedIds[0]}_${sortedIds[1]}`;
     const chatDocRef = doc(db, 'chats', chatId);
     const now = Timestamp.now();
-    const existing = await getDoc(chatDocRef);
-    if (existing.exists()) {
-      // Rules freeze membership/identity and `createdAt` on an existing
-      // thread: only reply metadata may be refreshed.
-      await updateDoc(chatDocRef, {
+
+    await refreshThreadOrCreate(
+      chatDocRef,
+      chatId,
+      {
+        type: 'direct_dm',
+        title: `${userA.name} & ${userB.name}`,
+        participantIds: [userA.id, userB.id],
+        participantNames: {
+          [userA.id]: userA.name,
+          [userB.id]: userB.name,
+        },
+      },
+      {
         lastMessageText: 'Direct conversation initialized',
         lastMessageSender: 'System',
         lastMessageAt: now,
         updatedAt: now,
-      });
-      return chatId;
-    }
-
-    await setDoc(chatDocRef, {
-      id: chatId,
-      type: 'direct_dm',
-      title: `${userA.name} & ${userB.name}`,
-      participantIds: [userA.id, userB.id],
-      participantNames: {
-        [userA.id]: userA.name,
-        [userB.id]: userB.name,
-      },
-      lastMessageText: 'Direct conversation initialized',
-      lastMessageSender: 'System',
-      lastMessageAt: now,
-      createdAt: now,
-    });
+      }
+    );
 
     return chatId;
   },
