@@ -14,7 +14,11 @@ import {
   orderDocTimeMs,
   createKdsIngestionGate,
 } from '@/utils/orderContract';
-import { FIRESTORE_IN_LIMIT, isGlobalRole, resolveScopedBranchIds } from '@/utils/branchScope';
+import {
+  chunkOrderBranchIds,
+  isGlobalRole,
+  resolveScopedBranchIds,
+} from '@/utils/branchScope';
 import {
   OPEN_ORDER_PAGE_SIZE,
   orderWindowTruncationNotice,
@@ -1210,6 +1214,15 @@ export function useKDSRealtimeStream() {
       return;
     }
 
+    // Scoped chunked reads: a Firestore `in` accepts at most ten values, so a
+    // scope past ten outlets fans out to one onSnapshot per <=10-branch chunk
+    // (the shared chunkOrderBranchIds contract, mirroring useOrders). Chunk
+    // snapshots merge into a single doc-id-keyed map, so every assigned outlet
+    // stays live with no silent drop. A single chunk keeps the exact
+    // single-listener behaviour; an empty scope keeps the global two-feed read
+    // below; the regional path returned above and is untouched.
+    const chunks = chunkOrderBranchIds(scopeBranchIds);
+
     // A7 #2: `orderBy(createdAt) + limit(100)` with no status predicate hid the
     // OLDEST still-open ticket as soon as a branch passed 100 docs in a day —
     // the newest page fills with finished work and the pending ticket drops out
@@ -1218,10 +1231,12 @@ export function useKDSRealtimeStream() {
     // (`windowTruncationNotice`) rather than left to look complete. The index
     // definitions for a status-filtered read are published on the fix-wave bus
     // (`c11-indexes`); see `@/utils/orderWindow` for why that is not this fix.
-    const constraints: QueryConstraint[] = [
-      ...(scopeBranchIds.length
-        ? [where('branchId', 'in', scopeBranchIds.slice(0, FIRESTORE_IN_LIMIT))]
-        : []),
+    const scopedConstraints = (chunk: string[]): QueryConstraint[] => [
+      where('branchId', 'in', chunk),
+      orderBy('createdAt', 'desc'),
+      limit(OPEN_ORDER_PAGE_SIZE),
+    ];
+    const globalConstraints: QueryConstraint[] = [
       orderBy('createdAt', 'desc'),
       limit(OPEN_ORDER_PAGE_SIZE),
     ];
@@ -1377,8 +1392,120 @@ export function useKDSRealtimeStream() {
       // lastRefreshAt tracks successful deliveries, never failed reads.
     };
 
+    // Multi-chunk scope (>10 assigned outlets): one live listener per
+    // <=10-branch chunk. Chunk snapshots merge into a single doc-id-keyed map
+    // — the same order can surface in a direct page and in the aliased store
+    // read, and downstream chime dedupe is keyed by order id, so publishing a
+    // merged map (never concatenated arrays) keeps the acoustic cue firing
+    // exactly once per new ticket. Generation fencing reuses this effect's
+    // existing pattern: cleanup flips `alive` and unsubscribes EVERY chunk
+    // listener, and every late callback (snapshot or alias merge) is ignored.
+    if (chunks.length > 1) {
+      const chunkUnsubscribers: Array<() => void> = [];
+      const chunkPages = new Map<number, Array<{ id: string; data: Record<string, any> }>>();
+      const chunkSizes = new Map<number, number>();
+      const deliveredChunks = new Set<number>();
+
+      const refreshChunkedCapped = (): void => {
+        if (!alive) return;
+        const capped = [...chunkSizes.values()].some((size) => pageWasCapped(size));
+        setCappedFeeds((prev) => (prev.primary === capped ? prev : { ...prev, primary: capped }));
+      };
+
+      const publishChunkedMerge = (
+        aliased: Array<{ id: string; data: Record<string, any> }>
+      ): void => {
+        if (!alive) return;
+        // A feed that errored in this generation is terminal: a late snapshot
+        // or merge must not publish data or advertise recovery (same rule as
+        // the single-listener ingest below).
+        if (feedFailures.has('primary')) return;
+        const seen = new Set<string>();
+        const merged: Array<{ id: string; data: Record<string, any> }> = [];
+        for (const page of chunkPages.values()) {
+          for (const doc of page) {
+            if (seen.has(doc.id)) continue;
+            seen.add(doc.id);
+            merged.push(doc);
+          }
+        }
+        for (const doc of aliased) {
+          if (seen.has(doc.id)) continue;
+          seen.add(doc.id);
+          merged.push(doc);
+        }
+        merged.sort((a, b) => orderDocTimeMs(b.data) - orderDocTimeMs(a.data));
+        // Readiness — and the makeline itself — publishes only once EVERY
+        // chunk has delivered, mirroring useOrders' `complete` gate: a partial
+        // merge would briefly hide the outlets whose chunk is still in flight.
+        if (deliveredChunks.size !== chunks.length) return;
+        ingest(merged, 'primary');
+      };
+
+      chunks.forEach((chunk, index) => {
+        chunkUnsubscribers.push(
+          onSnapshot(
+            query(collection(db, 'orders'), ...scopedConstraints(chunk)),
+            (snap) => {
+              if (!alive) return;
+              if (feedFailures.has('primary')) return;
+              chunkSizes.set(index, snap.size);
+              refreshChunkedCapped();
+              chunkPages.set(
+                index,
+                snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, any> }))
+              );
+              deliveredChunks.add(index);
+              // Gate the async merge: snapshot #5 must not be overwritten by
+              // snapshot #1's slower fetch resolving later.
+              const mergeToken = ingestionGate.next();
+              // Capture the scope this merge was started for — the ref holds
+              // the LATEST rendered scope, so a resolution that outlives an
+              // identity switch is rejected.
+              const mergeScope = authScopeKey;
+              fetchAliasedStoreOrders(db, scopeBranchIds, { role: scopeRole })
+                .then((aliased) => {
+                  if (!alive) return;
+                  if (!ingestionGate.isCurrent(mergeToken)) return;
+                  if (latestAuthScopeKeyRef.current !== mergeScope) return;
+                  publishChunkedMerge(aliased);
+                })
+                .catch((err) => {
+                  logger.warn('kds.alias_stream_merge_failed', { message: err?.message });
+                  if (!alive) return;
+                  if (!ingestionGate.isCurrent(mergeToken)) return;
+                  if (latestAuthScopeKeyRef.current !== mergeScope) return;
+                  publishChunkedMerge([]);
+                });
+            },
+            (err) => {
+              // One dead chunk fails the whole makeline honestly — the same
+              // operator consequence as the single-listener PRIMARY failure.
+              recordFeedFailure('primary', err);
+            }
+          )
+        );
+      });
+
+      return () => {
+        // Generation fence: unsubscribe ALL chunk listeners and ignore late
+        // callbacks from this generation (every snapshot/merge checks `alive`).
+        alive = false;
+        for (const unsubscribeChunk of chunkUnsubscribers) unsubscribeChunk();
+        // Resubscribing is keyed by the primitive authorisation key, not the raw
+        // `user` object, so an equivalent fresh object cannot churn listeners;
+        // listenerEpoch lets refresh() force one.
+      };
+    }
+
+    // A 0/1-chunk scope keeps the exact single-listener behaviour (the empty
+    // scope keeps the global two-feed read): one onSnapshot whose snapshot
+    // either merges the single branch page or feeds the global pages.
     const unsubscribe = onSnapshot(
-      query(collection(db, 'orders'), ...constraints),
+      query(
+        collection(db, 'orders'),
+        ...(chunks.length === 1 ? scopedConstraints(chunks[0]) : globalConstraints),
+      ),
       (snap) => {
         const direct = snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, any> }));
         // A7 #2: was the page full? Decide BEFORE any merge: the alias merge
