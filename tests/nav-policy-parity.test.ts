@@ -29,6 +29,9 @@ describe('Nav/policy parity (sidebar derives from routePolicy)', () => {
     expect(byPath.get('/settings')?.roles, '/settings').not.toContain('support');
     // branch_staff menu access the policy grants is now actually offered.
     expect(byPath.get('/menu')?.roles, '/menu').toContain('branch_staff');
+    // /users is brand-only: rules deny the collection read to support and
+    // regional_manager, so the sidebar must not offer it to them.
+    expect(byPath.get('/users')?.roles, '/users').toEqual(['brand_owner', 'developer']);
   });
 
   it('notification bell target is reachable for every role that can see it', () => {

@@ -28,6 +28,9 @@ const state = vi.hoisted(() => ({
   refs: [] as { current: unknown }[],
   toggleCalls: [] as any[],
   toastErrors: [] as string[],
+  registry: null as any,
+  registryReads: 0,
+  registryError: null as null | Error,
 }));
 
 vi.mock('react', async (importOriginal) => {
@@ -74,6 +77,12 @@ vi.mock('firebase/firestore', () => ({
   orderBy: (field: string, dir: string) => ({ __orderBy: { field, dir } }),
   limit: (n: number) => ({ __limit: n }),
   doc: (_db: unknown, name: string, id: string) => ({ __doc: `${name}/${id}` }),
+  getDoc: vi.fn(async (ref: any) => {
+    state.registryReads += 1;
+    if (state.registryError) throw state.registryError;
+    const data = state.registry;
+    return { exists: () => data !== null, data: () => data ?? {} };
+  }),
   updateDoc: vi.fn(async () => undefined),
   addDoc: vi.fn(async () => undefined),
   setDoc: vi.fn(async () => undefined),
@@ -85,7 +94,15 @@ vi.mock('firebase/firestore', () => ({
   getDocs: vi.fn(async (q: any) => {
     state.queries.push(q);
     const rows = state.docs[q?.__collection] ?? [];
-    return { docs: rows, empty: rows.length === 0, size: rows.length };
+    const entries = rows.map((row: any) =>
+      row && typeof row.data === 'function' ? row : { id: row.id, data: () => row }
+    );
+    return {
+      docs: entries,
+      empty: entries.length === 0,
+      size: entries.length,
+      forEach: (fn: (d: any) => void) => entries.forEach(fn),
+    };
   }),
 }));
 
@@ -264,16 +281,68 @@ beforeEach(() => {
   state.refs = [];
   state.toggleCalls = [];
   state.toastErrors = [];
+  state.registry = null;
+  state.registryReads = 0;
+  state.registryError = null;
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe('M4 — regional-manager scope fails closed', () => {
-  it('useTickets: a manager with no cities gets no foreign-city query and no tickets', async () => {
+describe('M4 - regional-manager scope fails closed on the registry', () => {
+  it('useTickets: registry branchIds drive the ticket query, never a city query', async () => {
+    state.role = 'regional_manager';
+    state.branchIds = ['forged_session_claim'];
+    state.registry = { role: 'regional_manager', branchIds: ['b1'] };
+    state.docs = {
+      support_tickets: [
+        {
+          id: 'tkt_b1',
+          data: () => ({
+            branchId: 'b1',
+            title: 'Oven fault',
+            message: 'Oven fault in outlet b1',
+            status: 'open',
+            createdAt: { toMillis: () => Date.now() },
+            updatedAt: { toMillis: () => Date.now() },
+          }),
+        },
+      ],
+      tickets: [],
+    };
+
+    const { warnings } = useTickets({});
+    const tickets = await state.capturedQuery.queryFn();
+
+    // The session claim is ignored: the registry decides the scope.
+    expect(state.registryReads).toBeGreaterThanOrEqual(1);
+    expect(tickets.map((t: any) => t.id)).toContain('tkt_b1');
+    const ticketQueries = state.queries.filter(
+      (q) => q.__collection === 'support_tickets' || q.__collection === 'tickets'
+    );
+    expect(ticketQueries.length).toBeGreaterThan(0);
+    for (const q of ticketQueries) {
+      const branchIn = (q?.constraints ?? []).find(
+        (c: any) => c?.__where?.field === 'branchId' && c.__where.op === 'in'
+      );
+      expect(branchIn?.__where?.value).toEqual(['b1']);
+    }
+    expect(fallbackCityQueries()).toHaveLength(0);
+    expect(
+      state.queries.some((q) =>
+        (q?.constraints ?? []).some((c: any) => c?.__where?.field === 'city')
+      )
+    ).toBe(false);
+    expect([...warnings, ...((state.refs[0]?.current as string[] | undefined) ?? [])].join(' ')).not.toMatch(
+      /scope not provisioned/i
+    );
+  });
+
+  it('useTickets: an empty registry scope issues no ticket query and warns honestly', async () => {
     state.role = 'regional_manager';
     state.cityIds = [];
+    state.registry = { role: 'regional_manager', branchIds: [] };
     state.docs = {
       branches: [{ id: 'branch_foreign_1', data: () => ({ city: 'Surat' }) }],
       support_tickets: [],
@@ -297,12 +366,51 @@ describe('M4 — regional-manager scope fails closed', () => {
       )
     ).toHaveLength(0);
     expect(tickets).toEqual([]);
-    expect(queryWarnings.join(' ')).toMatch(/cities are assigned/i);
+    expect(queryWarnings.join(' ')).toMatch(/scope not provisioned/i);
   });
 
-  it('useAnalytics: a manager with no cities gets an empty, honest result', async () => {
+  it('useAnalytics: registry branchIds drive the orders query, never a city query', async () => {
+    state.role = 'regional_manager';
+    state.branchIds = ['forged_session_claim'];
+    state.registry = { role: 'regional_manager', branchIds: ['branch_surat_01'] };
+    state.docs = {
+      orders: [
+        {
+          id: 'ord_1',
+          data: () => ({
+            branchId: 'branch_surat_01',
+            status: 'delivered',
+            paymentChannel: 'razorpay',
+            items: [{ name: 'Burger', quantity: 1, price: 500 }],
+            total: 500,
+            orderType: 'delivery',
+            deliveryFee: 30,
+            createdAt: { toMillis: () => Date.now() },
+          }),
+        },
+      ],
+    };
+
+    useAnalytics('month');
+    const result = await state.capturedQuery.queryFn();
+
+    expect(state.registryReads).toBeGreaterThanOrEqual(1);
+    expect(fallbackCityQueries()).toHaveLength(0);
+    const orderQueries = state.queries.filter((q) => q.__collection === 'orders');
+    expect(orderQueries.length).toBeGreaterThan(0);
+    for (const q of orderQueries) {
+      const branchIn = (q?.constraints ?? []).find(
+        (c: any) => c?.__where?.field === 'branchId' && c.__where.op === 'in'
+      );
+      expect(branchIn?.__where?.value).toContain('branch_surat_01');
+    }
+    expect(result.totalOrders).toBeGreaterThan(0);
+  });
+
+  it('useAnalytics: an empty registry scope gets an empty, honest result', async () => {
     state.role = 'regional_manager';
     state.cityIds = [];
+    state.registry = { role: 'regional_manager', branchIds: [] };
     state.docs = {
       branches: [{ id: 'branch_foreign_1', data: () => ({ name: 'Foreign Outlet', city: 'Surat' }) }],
       orders: [
@@ -322,15 +430,16 @@ describe('M4 — regional-manager scope fails closed', () => {
 
     expect(result.totalOrders).toBe(0);
     expect(result.totalRevenue).toBe(0);
-    expect(result.warnings.join(' ')).toMatch(/cities are assigned/i);
+    expect(result.warnings.join(' ')).toMatch(/scope not provisioned/i);
     expect(fallbackCityQueries()).toHaveLength(0);
     expect(state.queries.filter((q) => q.__collection === 'orders')).toHaveLength(0);
   });
 
-  it('useAnalytics: a foreign selection is denied with a warning and no orders read', async () => {
+  it('useAnalytics: a selection outside the registry is denied with a warning and no orders read', async () => {
     state.role = 'regional_manager';
     state.cityIds = ['Surat'];
     state.selectedBranchId = 'branch_ahmedabad_01';
+    state.registry = { role: 'regional_manager', branchIds: ['branch_surat_01'] };
     state.docs = {
       branches: [{ id: 'branch_surat_01', data: () => ({ name: 'Surat Outlet', city: 'Surat' }) }],
       orders: [
@@ -350,14 +459,15 @@ describe('M4 — regional-manager scope fails closed', () => {
 
     expect(result.totalOrders).toBe(0);
     expect(result.totalRevenue).toBe(0);
-    expect(result.warnings.join(' ')).toMatch(/outside your assigned cities/i);
+    expect(result.warnings.join(' ')).toMatch(/scope not provisioned/i);
     expect(state.queries.filter((q) => q.__collection === 'orders')).toHaveLength(0);
   });
 
-  it('useAnalytics: a failed city-scope read is denied, never a brand-wide read', async () => {
+  it('useAnalytics: a failed registry read is denied, never a brand-wide read', async () => {
     state.role = 'regional_manager';
     state.cityIds = ['Surat'];
     state.selectedBranchId = null;
+    state.registryError = new Error('permission-denied');
     state.docs = {
       branches: [{ id: 'branch_surat_01', data: () => ({ name: 'Surat Outlet', city: 'Surat' }) }],
       orders: [
@@ -371,7 +481,6 @@ describe('M4 — regional-manager scope fails closed', () => {
         },
       ],
     };
-    vi.mocked(getDocs).mockRejectedValueOnce(new Error('permission-denied'));
 
     useAnalytics('month');
     const result = await state.capturedQuery.queryFn();
@@ -382,10 +491,11 @@ describe('M4 — regional-manager scope fails closed', () => {
     expect(state.queries.filter((q) => q.__collection === 'orders')).toHaveLength(0);
   });
 
-  it('useAnalytics: a city scope resolving to no outlets is denied, not read unfiltered', async () => {
+  it('useAnalytics: a registry without branchIds is denied, not read unfiltered', async () => {
     state.role = 'regional_manager';
     state.cityIds = ['Surat'];
     state.selectedBranchId = null;
+    state.registry = { role: 'regional_manager' };
     state.docs = {
       branches: [],
       orders: [
@@ -404,7 +514,7 @@ describe('M4 — regional-manager scope fails closed', () => {
     const result = await state.capturedQuery.queryFn();
 
     expect(result.totalOrders).toBe(0);
-    expect(result.warnings.join(' ')).toMatch(/no outlets were found/i);
+    expect(result.warnings.join(' ')).toMatch(/scope not provisioned/i);
     expect(state.queries.filter((q) => q.__collection === 'orders')).toHaveLength(0);
   });
 

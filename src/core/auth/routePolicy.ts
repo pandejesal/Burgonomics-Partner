@@ -38,21 +38,26 @@ export function canAccessRoute(role: UserRole | undefined, pathname: string): bo
     return !restricted.some((prefix) => path.startsWith(prefix));
   }
 
-  // Support: tickets, no admin portal, no app settings and no customer PII
-  // (the same brand-admin-only rules gate as branch owners).
+  // Support: tickets, no admin portal, no app settings, no team roster and
+  // no customer PII (the same brand-admin-only rules gate as branch owners).
+  //
+  // /users is denied: firestore.rules gates `users` reads on isUser/isAdmin
+  // (brand_owner/developer only), so a support account reaching /users only
+  // ever got a permission-denied page.
   //
   // /settlements is denied to support and regional managers: the settlement
   // read scope admits the owner, brand roles and a branch's own owner only, so
   // offering the screen would only produce a server refusal.
   if (role === 'support') {
-    const restricted = ['/admin', '/settings', '/customers', '/settlements'];
+    const restricted = ['/admin', '/settings', '/customers', '/settlements', '/users'];
     return !restricted.some((prefix) => path.startsWith(prefix));
   }
 
-  // Regional managers: console-wide reporting, but customer PII stays behind
-  // the brand-admin rules gate — the UI must not offer /customers here.
+  // Regional managers: console-wide reporting, but customer PII and the team
+  // roster stay behind the brand-admin rules gate — the UI must not offer
+  // /customers or /users here.
   if (role === 'regional_manager') {
-    const restricted = ['/customers', '/settlements'];
+    const restricted = ['/customers', '/settlements', '/users'];
     return !restricted.some((prefix) => path.startsWith(prefix));
   }
 

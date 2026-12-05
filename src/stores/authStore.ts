@@ -194,7 +194,7 @@ export async function resolveUserProfile(firebaseUser: FirebaseUser): Promise<Us
         ? data.cityIds
         : data.city
         ? [data.city]
-        : ['Surat', 'Ahmedabad'];
+        : [];
 
       return {
         id: firebaseUser.uid,
@@ -266,7 +266,7 @@ export async function resolveUserProfile(firebaseUser: FirebaseUser): Promise<Us
           ? claimCityIds.filter((c): c is string => typeof c === 'string')
           : typeof claimCityIds === 'string'
           ? [claimCityIds]
-          : ['Surat'],
+          : [],
         phone: '',
         createdAt: Timestamp.now(),
       };

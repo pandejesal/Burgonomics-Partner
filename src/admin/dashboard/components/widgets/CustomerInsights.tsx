@@ -1,5 +1,7 @@
 import React from "react";
 import { useAnalyticsSummary } from "../../hooks/useDashboardData";
+import { useAuthStore } from "@/stores/authStore";
+import { isBrandRole } from "@/core/auth/routePolicy";
 import {
   Users,
   AlertTriangle,
@@ -11,6 +13,34 @@ export const CustomerInsights: React.FC<{ dateRange: { from: string; to: string 
   dateRange,
 }) => {
   const { data: analytics, isLoading, isError, refetch } = useAnalyticsSummary(dateRange);
+  // Customer PII (`users`) is brand-readable only: for every other role the
+  // service returns an honest empty with `customersAvailable: false`, and the
+  // widget says so instead of rendering fabricated zero KPIs.
+  const { user } = useAuthStore();
+  const customersAvailable =
+    isBrandRole(user?.role) &&
+    (analytics as { customersAvailable?: boolean } | undefined)?.customersAvailable !== false;
+
+  if (!isLoading && !isError && analytics && !customersAvailable) {
+    return (
+      <div className="rounded-[20px] border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] p-6 space-y-4 h-full flex flex-col justify-between">
+        <div className="flex items-center justify-between pb-4 border-b border-gray-50 dark:border-gray-800/50 mb-5">
+          <div>
+            <h4 className="text-sm font-black text-gray-900 dark:text-white font-sans uppercase">
+              Customer Cohorts
+            </h4>
+            <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mt-0.5">
+              Demographic slice of newly acquired vs. returning customers
+            </p>
+          </div>
+          <Users size={16} className="text-primary dark:text-emerald-400 shrink-0" />
+        </div>
+        <p className="text-xs font-semibold text-gray-400">
+          Customer insights are not available for your role.
+        </p>
+      </div>
+    );
+  }
 
   if (isLoading) {
     return (

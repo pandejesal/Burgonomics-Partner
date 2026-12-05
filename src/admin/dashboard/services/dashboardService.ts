@@ -465,8 +465,15 @@ export class DashboardService {
 
   /**
    * Helper: Retrieve users from Firestore (bounded — never an open scan).
+   *
+   * `users` reads are brand-only by rules design (`users/{uid}` is
+   * owner-or-brand, so a collection query is denied for every other role).
+   * Non-brand callers get the honest empty shape with NO query — a denied
+   * read is not evidence of zero customers, and the Customer Insights widget
+   * renders its unavailable state instead of zeros (see CustomerInsights).
    */
   protected async fetchUsers(): Promise<any[]> {
+    if (!this.canReadBrandOnly()) return [];
     try {
       const usersSnap = await getDocs(query(collection(db, "users"), limit(500)));
       const users: any[] = [];
@@ -696,11 +703,17 @@ export class DashboardService {
     statusBreakdown: OrderStatusBreakdown[];
     topProducts: TopProduct[];
     customers: CustomerInsight;
+    /** False when the caller cannot read `users` — the widget must render its
+     * unavailable state instead of the (honest-empty) zero KPIs. */
+    customersAvailable: boolean;
     offerRedemptions: number;
   }> {
     const snapshot = await this.getDashboardSnapshot(params);
 
-    // Fetch user counts for CustomerInsight
+    // Fetch user counts for CustomerInsight. Non-brand roles cannot read
+    // `users` (fetchUsers returns [] without a query), so the counts stay an
+    // honest empty and the availability flag tells the widget to say so.
+    const customersAvailable = this.canReadBrandOnly();
     const users = await this.fetchUsers();
     const totalActive = users.length;
     let newCustomers = 0;
@@ -739,6 +752,7 @@ export class DashboardService {
       statusBreakdown: snapshot.statusBreakdown,
       topProducts: snapshot.topProducts,
       customers,
+      customersAvailable,
       offerRedemptions,
     };
   }

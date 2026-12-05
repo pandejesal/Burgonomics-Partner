@@ -287,11 +287,11 @@ export function useUsers() {
     queryFn: async () => {
       // Loop 43/120: bounded (same class as prior loops). Note: non-brand
       // roles read near-nothing here by rules design (users/{uid} is
-      // owner-or-brand) — empty is honest. DEV-only seed roster loads when
-      // the collection is genuinely EMPTY; a PERMISSION-DENIED for those
-      // roles is also an honest empty (documented rules design), while any
-      // OTHER read failure surfaces as an error instead of a seed roster
-      // (Runbook §8: no fake data masks broken wiring).
+      // owner-or-brand) — a permission-denied is an HONEST empty, never a
+      // seed roster (Runbook §8: no fake staff masks a rules denial). Only a
+      // genuinely EMPTY collection in DEV serves the seed roster; any OTHER
+      // read failure surfaces as an error instead of seeds (no fake data
+      // masks broken wiring).
       let usersQuery = query(collection(db, 'users'), limit(500));
 
       if (user?.role === 'regional_manager' && user.cityIds?.length) {
@@ -306,7 +306,8 @@ export function useUsers() {
         if (isPermissionDenied(err)) return null; // honest empty by design
         throw err; // real backend failure — surface, never mask with seeds
       });
-      if (usersSnap === null || usersSnap.empty) {
+      if (usersSnap === null) return [];
+      if (usersSnap.empty) {
         if (!import.meta.env.DEV) return [];
         return demoSeedRoster();
       }

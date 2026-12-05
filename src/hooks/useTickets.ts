@@ -5,6 +5,8 @@ import { useAppStore } from '@/stores/appStore';
 import { db } from '@/config/firebase';
 import {
   collection,
+  doc,
+  getDoc,
   query,
   where,
   orderBy,
@@ -12,6 +14,10 @@ import {
   Timestamp,
 } from 'firebase/firestore';
 import type { Ticket, TicketStatus, TicketType } from '@/types';
+import {
+  chunkOrderBranchIds,
+  resolveOrderReadScope,
+} from '@/utils/branchScope';
 import {
   normalizeTicketDoc,
   normalizeSupportTicketDoc,
@@ -42,27 +48,36 @@ export function useTickets(params: UseTicketsParams = {}) {
       // Loop 7: clamp explicit selection to the caller's authorized scope —
       // the old code trusted selectedBranchId verbatim (localStorage-forgeable
       // → foreign-branch queries). Global roles select freely; scoped roles
-      // only their branches (regional: their cities, verified below).
+      // only their branches. A regional manager has NO city-derived scope:
+      // the ONLY authority is the server-confirmed admins/{uid} registry
+      // (self read is rules-allowed), resolved through the same
+      // resolveOrderReadScope contract as useOrders. Session cityIds grant
+      // nothing — the backend mirrors assigned cities into branchIds, and an
+      // empty registry is a denial, never a city-wide set.
       const GLOBAL_ROLES = ['brand_owner', 'developer', 'support'];
-      if (selectedBranchId && selectedBranchId !== 'all') {
+      const selection = selectedBranchId && selectedBranchId !== 'all' ? selectedBranchId : null;
+      if (selection) {
         if (GLOBAL_ROLES.includes(user.role)) {
-          branchIds = [selectedBranchId];
-        } else if ((user.branchIds || []).includes(selectedBranchId)) {
-          branchIds = [selectedBranchId];
+          branchIds = [selection];
         } else if (user.role === 'regional_manager') {
-          // Fail closed: a manager with no assigned cities has NO scope. The
-          // old `|| ['Ahmedabad','Surat']` silently handed them two foreign
-          // cities' tickets.
-          const cityIds = user.cityIds ?? [];
-          if (cityIds.length > 0) {
-            const citySnap = await getDocs(
-              query(collection(db, 'branches'), where('city', 'in', cityIds))
+          let registry: unknown = null;
+          try {
+            const regSnap = await getDoc(doc(db, 'admins', user.id));
+            registry = regSnap.exists() ? regSnap.data() : null;
+          } catch {
+            warningsRef.current.push(
+              'Could not resolve your outlet scope - tickets are not shown.'
             );
-            const scopedBranchIds = citySnap.docs.map((d) => d.id);
-            branchIds = scopedBranchIds.includes(selectedBranchId) ? [selectedBranchId] : [];
-          } else {
-            branchIds = [];
+            return [];
           }
+          branchIds = resolveOrderReadScope(
+            user.role,
+            user.branchIds ?? [],
+            selection,
+            registry,
+          ).branchIds;
+        } else if ((user.branchIds || []).includes(selection)) {
+          branchIds = [selection];
         } else {
           branchIds = [];
         }
@@ -71,29 +86,36 @@ export function useTickets(params: UseTicketsParams = {}) {
           const branchesSnap = await getDocs(collection(db, 'branches'));
           branchIds = branchesSnap.docs.map((d) => d.id);
         } else if (user.role === 'regional_manager') {
-          // Fail closed (see above): an unknown city scope denies, it never
-          // falls back to two hardcoded cities.
-          const cityIds = user.cityIds ?? [];
-          if (cityIds.length > 0) {
-            const branchesSnap = await getDocs(
-              query(collection(db, 'branches'), where('city', 'in', cityIds))
+          let registry: unknown = null;
+          try {
+            const regSnap = await getDoc(doc(db, 'admins', user.id));
+            registry = regSnap.exists() ? regSnap.data() : null;
+          } catch {
+            warningsRef.current.push(
+              'Could not resolve your outlet scope - tickets are not shown.'
             );
-            branchIds = branchesSnap.docs.map((d) => d.id);
-          } else {
-            branchIds = [];
+            return [];
           }
+          branchIds = resolveOrderReadScope(
+            user.role,
+            user.branchIds ?? [],
+            null,
+            registry,
+          ).branchIds;
         } else {
           branchIds = user.branchIds || [];
         }
       }
 
-      // Loop 7: scoped role with no branches sees NOTHING — the old fallback
-      // handed two foreign branches (surat/ahmedabad) to unassigned roles.
+      // Loop 7: scoped role with no branches sees NOTHING. A regional
+      // manager whose registry row carries no branchIds is not scoped to any
+      // outlet — fail closed with an honest scope warning, never a city-wide
+      // query (the backend mirrors assigned cities into the registry).
       if (branchIds.length === 0) {
-        // An unknown regional scope is a denial, not a silent empty list.
-        if (user.role === 'regional_manager' && (user.cityIds ?? []).length === 0) {
+        // An unprovisioned regional scope is a denial, not a silent empty list.
+        if (user.role === 'regional_manager') {
           warningsRef.current.push(
-            'No cities are assigned to your account - tickets are scoped to your cities.'
+            'Scope not provisioned for this account - tickets are scoped to your assigned outlets.'
           );
         }
         return [];
@@ -102,9 +124,13 @@ export function useTickets(params: UseTicketsParams = {}) {
       // Dual-collection fetch, fired concurrently: the old code awaited
       // support_tickets → tickets serially (2× latency). Dedup is Set-based
       // (the old list.some() was O(n²) — ~4M comparisons at 2k+2k tickets).
-      const buildConstraints = (): any[] => {
+      // Scoped reads are chunked past the Firestore `in` cap (the same
+      // chunkOrderBranchIds contract as useOrders): a 12-outlet scope reads
+      // two chunks, never a silent first-10 slice.
+      const ticketChunks = chunkOrderBranchIds(branchIds);
+      const buildConstraints = (chunk: string[]): any[] => {
         const constraints: any[] = [
-          where("branchId", "in", branchIds.slice(0, 10)),
+          where("branchId", "in", chunk),
           orderBy("createdAt", "desc"),
         ];
         if (params.status && params.status !== "all") {
@@ -117,10 +143,10 @@ export function useTickets(params: UseTicketsParams = {}) {
 
       let fetchFailed = false;
 
-      const fetchSupportTickets = async (): Promise<Ticket[]> => {
+      const fetchSupportTickets = async (chunk: string[]): Promise<Ticket[]> => {
         try {
           const supportSnap = await getDocs(
-            query(collection(db, 'support_tickets'), ...buildConstraints())
+            query(collection(db, 'support_tickets'), ...buildConstraints(chunk))
           );
           const out: Ticket[] = [];
           supportSnap.forEach((d) => {
@@ -135,10 +161,10 @@ export function useTickets(params: UseTicketsParams = {}) {
         }
       };
 
-      const fetchLegacyTickets = async (): Promise<Ticket[]> => {
+      const fetchLegacyTickets = async (chunk: string[]): Promise<Ticket[]> => {
         try {
           const ticketsSnap = await getDocs(
-            query(collection(db, 'tickets'), ...buildConstraints())
+            query(collection(db, 'tickets'), ...buildConstraints(chunk))
           );
           const out: Ticket[] = [];
           ticketsSnap.forEach((d) => {
@@ -154,8 +180,8 @@ export function useTickets(params: UseTicketsParams = {}) {
       };
 
       const [supportList, legacyList] = await Promise.all([
-        fetchSupportTickets(),
-        fetchLegacyTickets(),
+        Promise.all(ticketChunks.map(fetchSupportTickets)).then((pages) => pages.flat()),
+        Promise.all(ticketChunks.map(fetchLegacyTickets)).then((pages) => pages.flat()),
       ]);
       const list: Ticket[] = [...supportList];
       const seenIds = new Set(supportList.map((t) => t.id));

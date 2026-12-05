@@ -37,6 +37,7 @@ import {
   chunkOrderBranchIds,
   FIRESTORE_IN_LIMIT,
   isGlobalRole,
+  resolveOrderReadScope,
   resolveScopedBranchIds,
 } from '@/utils/branchScope';
 import { canReadBranchSecrets, readAllBranchSecrets } from '@/utils/branchSecrets';
@@ -242,47 +243,34 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
 
       try {
         if (user.role === 'regional_manager') {
-          // Regional managers are CITY-scoped, so their city check runs
-          // BEFORE the explicit-selection short-circuit: a forged or stale
-          // localStorage `selectedBranchId` must never widen them past their
-          // assigned cities (the old code took it verbatim). Fail closed: no
-          // assigned cities means NO analytics scope, never a two-city guess.
-          const cityIds = user.cityIds ?? [];
-          if (cityIds.length === 0) {
+          // Regional managers are REGISTRY-scoped: the ONLY authority is the
+          // server-confirmed admins/{uid} row (self read is rules-allowed),
+          // resolved through the same resolveOrderReadScope contract as
+          // useOrders. Session cityIds grant nothing — the backend mirrors
+          // assigned cities into the registry's branchIds, so a forged or
+          // stale localStorage `selectedBranchId` can only narrow, never
+          // widen. An empty registry is a denial, never a city-wide set.
+          let registry: unknown = null;
+          try {
+            const regSnap = await getDoc(doc(db, 'admins', user.id));
+            registry = regSnap.exists() ? regSnap.data() : null;
+          } catch {
             return emptyResult(
-              'No cities are assigned to your account - analytics are scoped to your cities.'
+              'Could not resolve your outlet scope - analytics are not shown.'
             );
           }
-          const branchesSnap = await getDocs(
-            query(collection(db, 'branches'), where('city', 'in', cityIds), limit(100))
+          const scope = resolveOrderReadScope(
+            user.role,
+            user.branchIds ?? [],
+            selectedBranchId && selectedBranchId !== 'all' ? selectedBranchId : null,
+            registry,
           );
-          const allowedBranchIds = new Set<string>();
-          branchesSnap.docs.forEach((d) => {
-            allowedBranchIds.add(d.id);
-            const data = d.data();
-            branchMeta[d.id] = {
-              name: data.name || d.id,
-              city: data.city || 'Gujarat',
-            };
-          });
-          if (
-            selectedBranchId &&
-            selectedBranchId !== 'all' &&
-            !allowedBranchIds.has(selectedBranchId)
-          ) {
-            return emptyResult(
-              'Selected outlet is outside your assigned cities - analytics are scoped to your cities.'
-            );
-          }
-          branchIds =
-            selectedBranchId && selectedBranchId !== 'all'
-              ? [selectedBranchId]
-              : [...allowedBranchIds];
+          branchIds = [...scope.branchIds];
           if (branchIds.length === 0) {
-            // Mirrors useTickets: a city scope that resolves to no outlets is
-            // a denial, never an unfiltered all-outlets read.
+            // Mirrors useTickets: an unprovisioned registry is a denial, never
+            // an unfiltered all-outlets read.
             return emptyResult(
-              'No outlets were found in your assigned cities - analytics are scoped to your cities.'
+              'Scope not provisioned for this account - analytics are scoped to your assigned outlets.'
             );
           }
         } else if (isGlobalRole(user.role)) {
