@@ -173,7 +173,7 @@ describe('useUsers — permission-denied is an honest empty, other failures surf
     await expect(h.queryFn!()).rejects.toThrow('unavailable');
   });
 
-  it('a permission-denied read is an honest empty, and its dev seed roster is marked', async () => {
+  it('a permission-denied read is an honest empty, never a seed roster', async () => {
     setDev(true);
     h.readDocs = async () => {
       const denied = new Error('denied') as Error & { code?: string };
@@ -182,8 +182,7 @@ describe('useUsers — permission-denied is an honest empty, other failures surf
     };
     useUsers();
     const users = await h.queryFn!();
-    expect(users.length).toBeGreaterThan(0);
-    for (const user of users) expect(user.name.startsWith('[DEMO]')).toBe(true);
+    expect(users).toEqual([]);
   });
 
   it('production never seeds a roster for an empty collection', async () => {

@@ -19,10 +19,19 @@ describe('Enforced route policy (routePolicy — the guard reads this, not a cop
     expect(canAccessRoute('branch_owner', '/admin/x')).toBe(false);
   });
 
-  it('denies support the admin portal and app settings', () => {
+  it('denies support the admin portal, app settings and the team roster', () => {
     expect(canAccessRoute('support', '/tickets')).toBe(true);
     expect(canAccessRoute('support', '/admin')).toBe(false);
     expect(canAccessRoute('support', '/settings')).toBe(false);
+    expect(canAccessRoute('support', '/users')).toBe(false);
+    expect(canAccessRoute('support', '/users/u1')).toBe(false);
+  });
+
+  it('denies regional_manager the team roster but keeps brand access', () => {
+    expect(canAccessRoute('regional_manager', '/users')).toBe(false);
+    expect(canAccessRoute('regional_manager', '/users/u1')).toBe(false);
+    expect(canAccessRoute('brand_owner', '/users')).toBe(true);
+    expect(canAccessRoute('developer', '/users')).toBe(true);
   });
 
   it('denies everything when role is missing', () => {

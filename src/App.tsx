@@ -250,7 +250,7 @@ function App() {
                 path="/users"
                 element={
                   <ProtectedRoute
-                    allowedRoles={['brand_owner', 'developer', 'support', 'regional_manager']}
+                    allowedRoles={['brand_owner', 'developer']}
                   >
                     <UsersPage />
                   </ProtectedRoute>
