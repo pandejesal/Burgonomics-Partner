@@ -13,6 +13,7 @@
 import React, { Suspense, lazy, useState, useEffect, useMemo } from "react";
 import { useQueryClient, useIsFetching } from "@tanstack/react-query";
 import { useAdmin } from "../hooks/useAdmin";
+import { useBrandMoneyAccess } from "../components/BrandMoneyAccess";
 import { RoleChip } from "../components/Badges";
 import { PageHeader } from "../components/Headers";
 import { KpiSection, formatFreshness } from "../dashboard/components/widgets/KpiSection";
@@ -34,6 +35,9 @@ import { useStores, useAnalyticsSummary } from "../dashboard/hooks/useDashboardD
 
 export const AdminDashboardPlaceholder: React.FC = () => {
   const { role } = useAdmin();
+  // The dashboard is mounted for regional_manager too; its money widget reads
+  // brand-only ledgers, so follow the same admin.developer gate as the nav.
+  const canViewBrandMoney = useBrandMoneyAccess();
 
   // Loop 21/120 (partner blocker #2): store-directory filters now read the
   // real `admin_stores` Firestore collection via useStores. The fabricated
@@ -412,9 +416,11 @@ export const AdminDashboardPlaceholder: React.FC = () => {
 
       {/* Final operations row: Payment gateways, Cohorts and menu performers */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-1">
-          <PaymentOverview dateRange={dateRange} />
-        </div>
+        {canViewBrandMoney && (
+          <div className="lg:col-span-1">
+            <PaymentOverview dateRange={dateRange} />
+          </div>
+        )}
         <div className="lg:col-span-1">
           <CustomerInsights dateRange={dateRange} />
         </div>

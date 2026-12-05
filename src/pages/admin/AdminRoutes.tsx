@@ -6,6 +6,7 @@ import { canAccessRoute } from "@/core/auth/routePolicy";
 import { ADMIN_PORTAL_ROLES } from "@/core/auth/adminPortalRoles";
 import type { UserRole } from "@/types";
 import { AdminLayout } from "@/admin/layouts/AdminLayout";
+import { BrandMoneyRouteGate } from "@/admin/components/BrandMoneyAccess";
 import { PetpoojaOperationsLayout } from "@/admin/layouts/PetpoojaOperationsLayout";
 import { SystemOperationsLayout } from "@/admin/layouts/SystemOperationsLayout";
 import { ThemeProvider } from "@/admin/theme/ThemeContext";
@@ -360,14 +361,6 @@ export function AdminRoutes() {
         {/* Payments */}
         <Route path="payments" element={<AdminPaymentsPage />} />
         <Route path="payments/:id" element={<AdminPaymentDetailsPage />} />
-        <Route
-          path="payment-health"
-          element={
-            <Suspense fallback={<AdminLazyFallback />}>
-              <AdminPaymentHealthPage />
-            </Suspense>
-          }
-        />
         {!Capacitor.isNativePlatform() && <Route
           path="settlement-issues"
           element={
@@ -376,8 +369,20 @@ export function AdminRoutes() {
             </Suspense>
           }
         />}
-        <Route path="refunds" element={<AdminRefundsPage />} />
-        <Route path="reconciliation" element={<AdminReconciliationPage />} />
+        {/* Brand-only money surfaces: the nav hides these links for non-brand
+            roles, so direct URLs must fail closed through the same gate. */}
+        <Route element={<BrandMoneyRouteGate />}>
+          <Route
+            path="payment-health"
+            element={
+              <Suspense fallback={<AdminLazyFallback />}>
+                <AdminPaymentHealthPage />
+              </Suspense>
+            }
+          />
+          <Route path="refunds" element={<AdminRefundsPage />} />
+          <Route path="reconciliation" element={<AdminReconciliationPage />} />
+        </Route>
 
         {/* Hubs / Profile / Settings */}
         <Route
