@@ -19,10 +19,15 @@ import { fileURLToPath } from 'node:url';
 import {
   BOOT_GZIP_BUDGET_BYTES,
   BootBudgetError,
+  CHUNK_GROWTH_TOLERANCE_BYTES,
+  MIN_CHUNK_GROWTH_TOLERANCE_BYTES,
+  UNDECLARED_CHUNK_ALLOWANCE_BYTES,
   buildBaseline,
   collectBootClosure,
+  effectiveToleranceFor,
   evaluateBudget,
   evaluateChunkCeilings,
+  loadBaseline,
   mapFilesToStableNames,
   normalizeReference,
   parseBaseline,
@@ -306,8 +311,11 @@ function writeFixtureDist() {
   return distDir;
 }
 
-function runCli(args) {
-  return spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8' });
+function runCli(args, env) {
+  return spawnSync(process.execPath, [SCRIPT, ...args], {
+    encoding: 'utf8',
+    env: env ? { ...process.env, ...env } : process.env,
+  });
 }
 
 test('CLI: passes with headroom and reports the measured boot closure', (t) => {
@@ -456,6 +464,26 @@ test('parseBaseline: rejects non-objects, missing sections, and negative ceiling
   );
 });
 
+test('parseBaseline: policy keys that drift from the code constants fail closed', () => {
+  // Editing one JSON number must never silently loosen the gate while the
+  // report still prints the code constants.
+  assert.throws(
+    () => parseBaseline({ chunks: {}, defaultAllowanceBytes: 10240, growthToleranceBytes: 40960 }),
+    (error) => error instanceof BootBudgetError && /policy lives in code/.test(error.message)
+  );
+  assert.throws(
+    () => parseBaseline({ chunks: {}, defaultAllowanceBytes: 99999, growthToleranceBytes: 8192 }),
+    (error) => error instanceof BootBudgetError && /policy lives in code/.test(error.message)
+  );
+  assert.deepEqual(
+    parseBaseline({ chunks: { 'a.js': 1 }, defaultAllowanceBytes: 10240, growthToleranceBytes: 8192 }),
+    { chunks: { 'a.js': 1 }, defaultAllowanceBytes: 10240, growthToleranceBytes: 8192 }
+  );
+  // The committed baseline satisfies its own guard.
+  assert.doesNotThrow(() => loadBaseline(join(REPO_ROOT, 'scripts', 'boot-budget-baseline.json')));
+  assert.equal(UNDECLARED_CHUNK_ALLOWANCE_BYTES, 10_240);
+});
+
 test('buildBaseline: sorts chunk names for stable diffs and pins the guard allowances', () => {
   const built = buildBaseline([
     { name: 'b.js', gzipBytes: 2 },
@@ -468,13 +496,53 @@ test('buildBaseline: sorts chunk names for stable diffs and pins the guard allow
   assert.ok(built._note.includes('PR'), 'the governance rule must travel with the file');
 });
 
+test('effectiveToleranceFor: floor for tiny chunks, 10% in the middle, cap for giants', () => {
+  // 198 B (the smallest real chunk) gets the 1,024 B floor, not 8,192 B.
+  assert.equal(effectiveToleranceFor(198), MIN_CHUNK_GROWTH_TOLERANCE_BYTES);
+  assert.equal(effectiveToleranceFor(0), MIN_CHUNK_GROWTH_TOLERANCE_BYTES);
+  assert.equal(effectiveToleranceFor(10_240), 1024);
+  // Middleweights scale: 10% of 42,354 B, rounded up.
+  assert.equal(effectiveToleranceFor(42_354), 4236);
+  // Giants are capped: 10% of 194,461 B would be 19,447 B, the gate holds 8,192 B.
+  assert.equal(effectiveToleranceFor(194_461), CHUNK_GROWTH_TOLERANCE_BYTES);
+  assert.equal(effectiveToleranceFor(1_000_000), CHUNK_GROWTH_TOLERANCE_BYTES);
+});
+
 test('evaluateChunkCeilings: exact tolerance passes, one byte more fails', () => {
-  const baseline = { chunks: { 'a.js': 1000 }, defaultAllowanceBytes: 10240, growthToleranceBytes: 8192 };
-  assert.equal(evaluateChunkCeilings([{ name: 'a.js', gzipBytes: 1000 + 8192 }], baseline).ok, true);
-  const over = evaluateChunkCeilings([{ name: 'a.js', gzipBytes: 1000 + 8193 }], baseline);
+  // A 100,000 B baseline has 10% headroom (10,000 B), so the 8,192 B absolute
+  // cap binds here: the boundary below is the cap, not the percentage.
+  const baseline = { chunks: { 'a.js': 100_000 }, defaultAllowanceBytes: 10240, growthToleranceBytes: 8192 };
+  assert.equal(evaluateChunkCeilings([{ name: 'a.js', gzipBytes: 100_000 + 8192 }], baseline).ok, true);
+  const over = evaluateChunkCeilings([{ name: 'a.js', gzipBytes: 100_000 + 8193 }], baseline);
   assert.equal(over.ok, false);
   assert.equal(over.rows[0].status, 'over');
   assert.equal(over.rows[0].deltaBytes, 8193);
+  assert.equal(over.rows[0].effectiveToleranceBytes, 8192);
+});
+
+test('evaluateChunkCeilings: a 198 B chunk fails at +2000 (the 1,024 B floor binds)', () => {
+  const baseline = { chunks: { 'tiny.js': 198 }, defaultAllowanceBytes: 10240, growthToleranceBytes: 8192 };
+  const atFloor = evaluateChunkCeilings([{ name: 'tiny.js', gzipBytes: 198 + 1024 }], baseline);
+  assert.equal(atFloor.ok, true);
+  assert.equal(atFloor.rows[0].effectiveToleranceBytes, 1024);
+  const over = evaluateChunkCeilings([{ name: 'tiny.js', gzipBytes: 198 + 2000 }], baseline);
+  assert.equal(over.ok, false);
+  assert.equal(over.rows[0].status, 'over');
+});
+
+test('evaluateChunkCeilings: a 194,461 B chunk is capped at the absolute tolerance', () => {
+  const baseline = {
+    chunks: { 'vendor-firebase.js': 194_461 },
+    defaultAllowanceBytes: 10240,
+    growthToleranceBytes: 8192,
+  };
+  assert.equal(
+    evaluateChunkCeilings([{ name: 'vendor-firebase.js', gzipBytes: 194_461 + 8192 }], baseline).ok,
+    true
+  );
+  const over = evaluateChunkCeilings([{ name: 'vendor-firebase.js', gzipBytes: 194_461 + 8193 }], baseline);
+  assert.equal(over.ok, false);
+  assert.equal(over.rows[0].effectiveToleranceBytes, 8192);
 });
 
 test('evaluateChunkCeilings: a tiny undeclared chunk passes, allowance + 1 fails as undeclared', () => {
@@ -557,21 +625,73 @@ test('CLI: a new large chunk fails as undeclared even though the total passes', 
   assert.doesNotMatch(result.stderr, /over budget/, 'the total still fits — only the per-chunk gate may fire');
 });
 
-test('CLI: a chunk exactly at baseline + tolerance passes', (t) => {
+test('CLI: a chunk exactly at baseline + effective tolerance passes', (t) => {
   const distDir = writeFixtureDist();
   t.after(() => rmSync(distDir, { recursive: true, force: true }));
   const baselinePath = freshBaselinePath(t);
 
-  // Inflate first so the lowered baseline stays a valid positive byte count.
+  // Inflate App to ~120 KB gzip so the 8,192 B absolute cap binds (10% alone
+  // would allow ~11.2 KB). Lowering the ceiling by exactly the cap must pass.
   const chunkPath = join(distDir, 'assets', 'App-CCC.js');
-  writeFileSync(chunkPath, `${readFixture('assets/App-CCC.js')}\n// ${randomBytes(12_000).toString('base64')}\n`);
+  writeFileSync(chunkPath, `${readFixture('assets/App-CCC.js')}\n// ${randomBytes(120_000).toString('base64')}\n`);
   const baseline = writeBaselineForDist(distDir, baselinePath);
+  assert.ok(
+    baseline.chunks['src/App.tsx'] - 8192 >= 81_920,
+    'the lowered baseline must stay where the cap (not the percentage) binds'
+  );
   baseline.chunks['src/App.tsx'] -= 8192;
   writeFileSync(baselinePath, JSON.stringify(baseline));
 
-  const result = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--budget=100000']);
+  const result = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--budget=1000000']);
   assert.equal(result.status, 0, `exact tolerance must pass:\n${result.stdout}\n${result.stderr}`);
   assert.match(result.stdout, /\bok\b/);
+});
+
+test('CLI: a small chunk growing past its proportional tolerance fails the per-chunk gate', (t) => {
+  const distDir = writeFixtureDist();
+  t.after(() => rmSync(distDir, { recursive: true, force: true }));
+  const baselinePath = freshBaselinePath(t);
+
+  writeBaselineForDist(distDir, baselinePath);
+  // runtime-GGG is tens of bytes gz, so its effective tolerance is the
+  // 1,024 B floor: +~3 KB fails it while the total stays far under budget.
+  const chunkPath = join(distDir, 'assets', 'runtime-GGG.js');
+  writeFileSync(chunkPath, `${readFixture('assets/runtime-GGG.js')}\n// ${randomBytes(3_000).toString('base64')}\n`);
+
+  const result = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--budget=100000']);
+  assert.equal(result.status, 1, `a small over-tolerance chunk must fail:\n${result.stdout}\n${result.stderr}`);
+  assert.match(result.stderr, /FAIL: per-chunk ceiling exceeded/);
+  assert.match(result.stderr, /runtime-GGG\.js/);
+  assert.doesNotMatch(result.stderr, /over budget/, 'the total still fits — only the per-chunk gate may fire');
+});
+
+test('CLI: a baseline with loosened growthToleranceBytes throws (exit 2), never a lying pass', (t) => {
+  const distDir = writeFixtureDist();
+  t.after(() => rmSync(distDir, { recursive: true, force: true }));
+  const baselinePath = freshBaselinePath(t);
+
+  writeBaselineForDist(distDir, baselinePath);
+  const doctored = JSON.parse(readFileSync(baselinePath, 'utf8'));
+  doctored.growthToleranceBytes = 40960;
+  writeFileSync(baselinePath, JSON.stringify(doctored));
+
+  const result = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--budget=100000']);
+  assert.equal(result.status, 2, `a loosened policy must be an error, not a pass:\n${result.stdout}\n${result.stderr}`);
+  assert.match(result.stderr, /ERROR: baseline "growthToleranceBytes"/);
+  assert.doesNotMatch(result.stdout, /growth tolerance/, 'a rejected baseline must not print a tolerance header');
+});
+
+test('CLI: the per-chunk header prints the enforced code constants', (t) => {
+  const distDir = writeFixtureDist();
+  t.after(() => rmSync(distDir, { recursive: true, force: true }));
+  const baselinePath = freshBaselinePath(t);
+
+  writeBaselineForDist(distDir, baselinePath);
+  const result = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--budget=100000']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /\+8,192 B growth tolerance cap/);
+  assert.match(result.stdout, /undeclared allowance 10,240 B/);
+  assert.match(result.stdout, /tolerance/);
 });
 
 test('CLI: --write-baseline writes the baseline and exits 0 even over budget', (t) => {
@@ -589,6 +709,87 @@ test('CLI: --write-baseline writes the baseline and exits 0 even over budget', (
 
   const recheck = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--budget=100000']);
   assert.equal(recheck.status, 0, `a freshly written baseline must pass:\n${recheck.stdout}\n${recheck.stderr}`);
+  assert.match(result.stdout, /no previous baseline/, 'a fresh path has nothing to diff against');
+});
+
+test('CLI: --write-baseline previews every raised ceiling as `name: old -> new (+delta)` with a count', (t) => {
+  const distDir = writeFixtureDist();
+  t.after(() => rmSync(distDir, { recursive: true, force: true }));
+  const baselinePath = freshBaselinePath(t);
+
+  writeBaselineForDist(distDir, baselinePath);
+  // Grow two chunks behind real-path stable names.
+  for (const chunk of ['assets/App-CCC.js', 'assets/index-AAA.js']) {
+    const path = join(distDir, chunk);
+    writeFileSync(path, `${readFixture(chunk)}\n// ${randomBytes(2_000).toString('base64')}\n`);
+  }
+
+  const result = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--write-baseline', '--budget=1']);
+  assert.equal(result.status, 0, `--write-baseline must not fail:\n${result.stdout}\n${result.stderr}`);
+  const raisedLines = result.stdout
+    .split('\n')
+    .filter((line) => line.includes(' -> ') && line.includes('(+'));
+  assert.equal(raisedLines.length, 2, `both grown chunks must be named:\n${result.stdout}`);
+  assert.ok(raisedLines.some((line) => line.startsWith('src/App.tsx:')), 'App growth must be named');
+  assert.ok(raisedLines.some((line) => line.startsWith('index.html:')), 'entry growth must be named');
+  assert.match(result.stdout, /raised ceilings: 2 chunk\(s\)/);
+});
+
+test('CLI: --write-baseline with a single raised chunk prints exactly one raised line', (t) => {
+  const distDir = writeFixtureDist();
+  t.after(() => rmSync(distDir, { recursive: true, force: true }));
+  const baselinePath = freshBaselinePath(t);
+
+  writeBaselineForDist(distDir, baselinePath);
+  const chunkPath = join(distDir, 'assets', 'App-CCC.js');
+  writeFileSync(chunkPath, `${readFixture('assets/App-CCC.js')}\n// ${randomBytes(2_000).toString('base64')}\n`);
+
+  const result = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--write-baseline', '--budget=1']);
+  assert.equal(result.status, 0, `--write-baseline must not fail:\n${result.stdout}\n${result.stderr}`);
+  const raisedLines = result.stdout
+    .split('\n')
+    .filter((line) => line.includes(' -> ') && line.includes('(+'));
+  assert.equal(raisedLines.length, 1, `one growth must print one line:\n${result.stdout}`);
+  assert.ok(raisedLines[0].startsWith('src/App.tsx:'), 'the grown chunk must be named');
+  assert.match(result.stdout, /raised ceilings: 1 chunk\(s\)/);
+});
+
+test('CLI: --write-baseline lists entries missing from the new closure', (t) => {
+  const distDir = writeFixtureDist();
+  t.after(() => rmSync(distDir, { recursive: true, force: true }));
+  const baselinePath = freshBaselinePath(t);
+
+  writeBaselineForDist(distDir, baselinePath);
+  const edited = JSON.parse(readFileSync(baselinePath, 'utf8'));
+  edited.chunks['ghost/chunk.js'] = 1234;
+  writeFileSync(baselinePath, JSON.stringify(edited));
+
+  const result = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--write-baseline', '--budget=1']);
+  assert.equal(result.status, 0, `--write-baseline must not fail:\n${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /removed from baseline: ghost\/chunk\.js \(was 1,234 B\)/);
+  assert.match(result.stdout, /removed chunks: 1 chunk\(s\)/);
+  // The rewrite stays deterministic: the ghost entry is gone, nothing else moved.
+  const rewritten = JSON.parse(readFileSync(baselinePath, 'utf8'));
+  assert.ok(!('ghost/chunk.js' in rewritten.chunks), 'a disappeared chunk must not survive the rewrite');
+  assert.equal(rewritten.defaultAllowanceBytes, 10240);
+  assert.equal(rewritten.growthToleranceBytes, 8192);
+});
+
+test('CLI: --write-baseline refuses under CI (exit 2) and writes no file', (t) => {
+  const distDir = writeFixtureDist();
+  t.after(() => rmSync(distDir, { recursive: true, force: true }));
+  const dir = mkdtempSync(join(tmpdir(), 'boot-baseline-ci-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const baselinePath = join(dir, 'baseline.json');
+
+  const result = runCli(
+    [`--dist=${distDir}`, `--baseline=${baselinePath}`, '--write-baseline'],
+    { CI: 'true' }
+  );
+  assert.equal(result.status, 2, `CI must refuse --write-baseline:\n${result.stdout}\n${result.stderr}`);
+  assert.match(result.stderr, /disabled under CI/);
+  assert.equal(result.stdout, '', 'a refused refresh must print no measurement');
+  assert.equal(existsSync(baselinePath), false, 'a refused refresh must not write a baseline file');
 });
 
 // ---------------------------------------------------------------------------

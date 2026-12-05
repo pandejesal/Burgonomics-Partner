@@ -77,14 +77,16 @@
 // drift and catches the large jumps, not every 15 kB step.
 //
 // The small steps are caught one layer down: scripts/boot-budget-baseline.json
-// pins a per-chunk gzip ceiling (baseline + 8,192 B growth tolerance) for every
-// chunk in the boot closure, and an undeclared chunk fails unless it is tiny
+// pins a per-chunk gzip ceiling (baseline + an effective tolerance: 10% of the
+// baseline, floored at 1,024 B and capped at 8,192 B — policy lives in the
+// guard constants, the file only stores the baselines) for every chunk in the
+// boot closure, and an undeclared chunk fails unless it is tiny
 // (<= 10,240 B gzip). A ~15 kB regression in any single chunk fails the guard
 // even when the total is still under budget. Raising a ceiling or adding a
 // chunk needs a PR justification; see the `_note` in the baseline file.
 export const BOOT_GZIP_BUDGET_BYTES = 494_000;
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
@@ -264,7 +266,8 @@ export function collectBootClosure(manifest, entryFiles) {
 // The total budget leaves ~10% headroom, so a single ~15 kB gzip regression in
 // one chunk passes the total while still costing real pre-paint weight. The
 // baseline file (scripts/boot-budget-baseline.json) pins each boot chunk, and
-// the guard fails a chunk that grows past baseline + tolerance even when the
+// the guard fails a chunk that grows past baseline + its effective tolerance
+// (10% of baseline, floor 1,024 B, cap 8,192 B) even when the
 // total is under budget.
 //
 // STABLE-NAME RULE: a manifest key that is a real module path (src/...,
@@ -278,6 +281,28 @@ export function collectBootClosure(manifest, entryFiles) {
 
 /** A chunk may grow this far past its baseline before the guard fails it. */
 export const CHUNK_GROWTH_TOLERANCE_BYTES = 8_192;
+
+/**
+ * Floor for a chunk's effective growth tolerance. The absolute cap above is
+ * 42x a 198 B chunk, so the effective tolerance scales with the baseline:
+ * 10% of the baseline, never below this floor, never above the absolute cap.
+ */
+export const MIN_CHUNK_GROWTH_TOLERANCE_BYTES = 1_024;
+
+/** Fraction of a chunk's baseline that sets its proportional growth tolerance. */
+export const CHUNK_GROWTH_FRACTION = 0.1;
+
+/**
+ * The growth a single declared chunk may absorb past its baseline. Small
+ * chunks get the floor (1,024 B, not 8,192 B); large chunks are capped at the
+ * absolute tolerance so the proportional rule only ever tightens the gate.
+ */
+export function effectiveToleranceFor(baselineBytes) {
+  return Math.min(
+    CHUNK_GROWTH_TOLERANCE_BYTES,
+    Math.max(MIN_CHUNK_GROWTH_TOLERANCE_BYTES, Math.ceil(baselineBytes * CHUNK_GROWTH_FRACTION))
+  );
+}
 
 /** An undeclared chunk passes only when it fits inside this gzip size. */
 export const UNDECLARED_CHUNK_ALLOWANCE_BYTES = 10_240;
@@ -368,6 +393,23 @@ export function parseBaseline(parsed) {
       throw new BootBudgetError(`baseline "${label}" must be a non-negative integer byte count`);
     }
   }
+  // Policy lives in code, not in data: a baseline that loosens either number
+  // must fail closed instead of silently widening the gate while the report
+  // still prints the code constants.
+  if (defaultAllowanceBytes !== UNDECLARED_CHUNK_ALLOWANCE_BYTES) {
+    throw new BootBudgetError(
+      `baseline "defaultAllowanceBytes" is ${defaultAllowanceBytes} but the guard enforces ` +
+        `${UNDECLARED_CHUNK_ALLOWANCE_BYTES} — policy lives in code ` +
+        '(UNDECLARED_CHUNK_ALLOWANCE_BYTES), not in data'
+    );
+  }
+  if (growthToleranceBytes !== CHUNK_GROWTH_TOLERANCE_BYTES) {
+    throw new BootBudgetError(
+      `baseline "growthToleranceBytes" is ${growthToleranceBytes} but the guard enforces ` +
+        `${CHUNK_GROWTH_TOLERANCE_BYTES} — policy lives in code ` +
+        '(CHUNK_GROWTH_TOLERANCE_BYTES), not in data'
+    );
+  }
   return { chunks, defaultAllowanceBytes, growthToleranceBytes };
 }
 
@@ -386,27 +428,32 @@ export function loadBaseline(baselinePath) {
 
 /**
  * Compares each current boot chunk against its baseline entry. A declared
- * chunk fails only past baseline + tolerance (exact tolerance passes); a
- * chunk with no entry passes only when it fits inside the undeclared
- * allowance, otherwise it fails as undeclared.
+ * chunk fails only past baseline + its effective tolerance (exact tolerance
+ * passes); a chunk with no entry passes only when it fits inside the
+ * undeclared allowance, otherwise it fails as undeclared. The allowances
+ * come from the guard constants above — the baseline file's policy keys are
+ * validated on load (parseBaseline) and never consulted here, so editing the
+ * file cannot loosen the gate.
  */
 export function evaluateChunkCeilings(currentChunks, baseline) {
   const rows = currentChunks.map(({ name, gzipBytes }) => {
     const baselineBytes = baseline.chunks[name];
     if (baselineBytes === undefined) {
-      const ok = gzipBytes <= baseline.defaultAllowanceBytes;
+      const ok = gzipBytes <= UNDECLARED_CHUNK_ALLOWANCE_BYTES;
       return {
         name,
         baselineBytes: null,
         currentBytes: gzipBytes,
         deltaBytes: gzipBytes,
+        effectiveToleranceBytes: UNDECLARED_CHUNK_ALLOWANCE_BYTES,
         status: ok ? 'new' : 'undeclared',
         ok,
       };
     }
+    const effectiveToleranceBytes = effectiveToleranceFor(baselineBytes);
     const deltaBytes = gzipBytes - baselineBytes;
-    const ok = gzipBytes <= baselineBytes + baseline.growthToleranceBytes;
-    return { name, baselineBytes, currentBytes: gzipBytes, deltaBytes, status: ok ? 'ok' : 'over', ok };
+    const ok = gzipBytes <= baselineBytes + effectiveToleranceBytes;
+    return { name, baselineBytes, currentBytes: gzipBytes, deltaBytes, effectiveToleranceBytes, status: ok ? 'ok' : 'over', ok };
   });
   const failures = rows.filter((row) => !row.ok);
   return { ok: failures.length === 0, rows, failures };
@@ -521,20 +568,27 @@ function printReport(summary, budgetBytes, verdict) {
   }
 }
 
-function printChunkCeilings(ceilings, baselinePath) {
+/**
+ * Prints the per-chunk table. `policy` carries the EFFECTIVE allowances (the
+ * guard constants from this file), never the baseline file's numbers, so the
+ * header cannot claim a tolerance the gate did not enforce. Each row also
+ * shows its own effective tolerance, which varies per chunk under the
+ * proportional rule.
+ */
+function printChunkCeilings(ceilings, baselinePath, policy) {
   console.log(
     `chunk ceilings from ${baselinePath} ` +
-      `(+${formatBytes(CHUNK_GROWTH_TOLERANCE_BYTES)} growth tolerance; ` +
-      `undeclared allowance ${formatBytes(UNDECLARED_CHUNK_ALLOWANCE_BYTES)}):`
+      `(+${formatBytes(policy.growthToleranceBytes)} growth tolerance cap; ` +
+      `undeclared allowance ${formatBytes(policy.defaultAllowanceBytes)}):`
   );
-  console.log('   baseline     current       delta  status      chunk');
+  console.log('   baseline     current       delta   tolerance  status      chunk');
   for (const row of ceilings.rows) {
     const baselineText = row.baselineBytes === null ? '—' : formatBytes(row.baselineBytes);
     const sign = row.deltaBytes >= 0 ? '+' : '-';
     const deltaText = `${sign}${formatBytes(Math.abs(row.deltaBytes))}`;
     console.log(
       `  ${baselineText.padStart(10)}  ${formatBytes(row.currentBytes).padStart(10)}  ` +
-        `${deltaText.padStart(10)}  ${row.status.padEnd(10)}  ${row.name}`
+        `${deltaText.padStart(10)}  ${formatBytes(row.effectiveToleranceBytes).padStart(9)}  ${row.status.padEnd(10)}  ${row.name}`
     );
   }
 }
@@ -546,6 +600,14 @@ export function run(argv = process.argv.slice(2)) {
       'usage: node scripts/check-boot-budget.mjs [--dist=<dir>] [--budget=<bytes>] [--baseline=<path>] [--write-baseline]'
     );
     return 0;
+  }
+
+  // Refusing here — before any measurement, evaluation, or write — guarantees
+  // CI can never refresh the baseline it is supposed to enforce.
+  if (options.writeBaseline && process.env.CI === 'true') {
+    throw new BootBudgetError(
+      '--write-baseline is disabled under CI (CI=true): refresh the baseline locally and land it as a reviewed diff'
+    );
   }
 
   let html;
@@ -602,11 +664,44 @@ export function run(argv = process.argv.slice(2)) {
   });
 
   if (options.writeBaseline) {
+    // The allowances the gate actually enforces — the code constants, never
+    // the file's numbers.
+    const policy = {
+      growthToleranceBytes: CHUNK_GROWTH_TOLERANCE_BYTES,
+      defaultAllowanceBytes: UNDECLARED_CHUNK_ALLOWANCE_BYTES,
+    };
+    // Diff against the committed baseline first, so the preview shows what
+    // this refresh changes instead of comparing the fresh file to itself
+    // (which would print all +0). An existing but unparsable baseline fails
+    // closed rather than being silently clobbered.
+    const previous = existsSync(options.baselinePath) ? loadBaseline(options.baselinePath) : null;
     const fresh = buildBaseline(current);
     writeFileSync(options.baselinePath, `${JSON.stringify(fresh, null, 2)}\n`);
     const preview = evaluateChunkCeilings(current, fresh);
     printReport(summary, options.budgetBytes, evaluateBudget(summary, options.budgetBytes));
-    printChunkCeilings(preview, options.baselinePath);
+    printChunkCeilings(preview, options.baselinePath, policy);
+    if (previous !== null) {
+      const raised = current
+        .filter(({ name, gzipBytes }) => previous.chunks[name] !== undefined && gzipBytes > previous.chunks[name])
+        .map(({ name, gzipBytes }) => ({ name, oldBytes: previous.chunks[name], newBytes: gzipBytes }))
+        .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+      for (const entry of raised) {
+        console.log(
+          `${entry.name}: ${formatBytes(entry.oldBytes)} -> ${formatBytes(entry.newBytes)} ` +
+            `(+${formatBytes(entry.newBytes - entry.oldBytes)})`
+        );
+      }
+      console.log(`raised ceilings: ${raised.length} chunk(s)`);
+      const removed = Object.keys(previous.chunks)
+        .filter((name) => !(name in fresh.chunks))
+        .sort();
+      for (const name of removed) {
+        console.log(`removed from baseline: ${name} (was ${formatBytes(previous.chunks[name])})`);
+      }
+      if (removed.length > 0) console.log(`removed chunks: ${removed.length} chunk(s)`);
+    } else {
+      console.log(`no previous baseline at ${options.baselinePath} — wrote a fresh one`);
+    }
     console.log(`wrote baseline: ${current.length} chunks -> ${options.baselinePath} (explicit refresh, not a pass)`);
     return 0;
   }
@@ -614,8 +709,14 @@ export function run(argv = process.argv.slice(2)) {
   const baseline = loadBaseline(options.baselinePath);
   const ceilings = evaluateChunkCeilings(current, baseline);
   const verdict = evaluateBudget(summary, options.budgetBytes);
+  // Effective allowances, from code — the printer must show what the gate
+  // enforced, not what the file claimed.
+  const policy = {
+    growthToleranceBytes: CHUNK_GROWTH_TOLERANCE_BYTES,
+    defaultAllowanceBytes: UNDECLARED_CHUNK_ALLOWANCE_BYTES,
+  };
   printReport(summary, options.budgetBytes, verdict);
-  printChunkCeilings(ceilings, options.baselinePath);
+  printChunkCeilings(ceilings, options.baselinePath, policy);
 
   if (!verdict.ok) {
     console.error(
@@ -631,9 +732,9 @@ export function run(argv = process.argv.slice(2)) {
       .map((failure) =>
         failure.status === 'undeclared'
           ? `"${failure.name}" is new to the boot path at ${formatBytes(failure.currentBytes)} gzip ` +
-            `(undeclared allowance ${formatBytes(baseline.defaultAllowanceBytes)})`
+            `(undeclared allowance ${formatBytes(UNDECLARED_CHUNK_ALLOWANCE_BYTES)})`
           : `"${failure.name}" is ${formatBytes(failure.currentBytes - failure.baselineBytes)} over its ` +
-            `baseline ceiling (${formatBytes(failure.baselineBytes)} + ${formatBytes(baseline.growthToleranceBytes)} tolerance)`
+            `baseline ceiling (${formatBytes(failure.baselineBytes)} + ${formatBytes(failure.effectiveToleranceBytes)} tolerance)`
       )
       .join('; ');
     console.error(
