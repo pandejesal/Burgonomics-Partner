@@ -59,7 +59,7 @@ vi.mock('@/stores/authStore', () => ({
 }));
 
 import { DashboardService } from './dashboardService';
-import { regionalScope } from '@/utils/branchScope';
+import { FIRESTORE_IN_LIMIT, regionalScope } from '@/utils/branchScope';
 
 type FakeDoc = { id: string; data: Record<string, unknown> };
 type FakeConstraint = { kind: string; field?: string; op?: string; value?: unknown; count?: number };
@@ -83,6 +83,9 @@ class ExposedDashboardService extends DashboardService {
   }
   readReconciliation(from: string, to: string) {
     return this.getPaymentReconciliation(from, to);
+  }
+  readScopedOrderIds(strict = false) {
+    return this.scopedOrderIds(strict);
   }
 }
 
@@ -269,6 +272,15 @@ describe('DashboardService regional scoping', () => {
     expect(queries).toHaveLength(2);
     expectAllBranchScoped([queries[0]], twelve.slice(0, 10));
     expectAllBranchScoped([queries[1]], twelve.slice(10));
+    // Stricter than before: every chunk fits the Firestore cap AND the chunks
+    // together cover the whole assignment — no branch is silently dropped.
+    const chunkValues = queries.map(
+      (q) => q.constraints.find((c) => c.kind === 'where')?.value as string[],
+    );
+    for (const chunk of chunkValues) {
+      expect(chunk.length).toBeLessThanOrEqual(FIRESTORE_IN_LIMIT);
+    }
+    expect(chunkValues.flat()).toEqual(twelve);
   });
 
   it('store-filtered regional read stays branch-scoped: no store.id predicate, no composite shape', async () => {
@@ -356,6 +368,139 @@ describe('DashboardService regional scoping', () => {
     expect(fake.where).toHaveBeenCalledTimes(0);
     expect(fake.orderBy).toHaveBeenCalledWith('createdAt', 'desc');
     expect(payments.map((p) => p.orderId)).toEqual(['ord_any']);
+  });
+});
+
+/**
+ * `scopedOrderIds` is the allow-list the money panels intersect against. It
+ * used to read `where('branchId', 'in', assigned.slice(0, 10))`: a scoped admin
+ * with 11+ outlets got ids for ten of them, and the non-strict path returned
+ * that truncated set as if it were the whole scope. Every assigned branch must
+ * be read in <=10-value chunks, and a chunk that fills its 1000-doc page is
+ * NOT proof of completeness — it must fail closed instead of being merged.
+ */
+describe('DashboardService scopedOrderIds branch chunking', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    session.user = null;
+    registry.role = 'regional_manager';
+    registry.branchIds = [];
+    serveDocuments([]);
+    serveStores({});
+    service = new ExposedDashboardService();
+  });
+
+  const branchesNamed = (count: number) =>
+    Array.from({ length: count }, (_, index) => `branch_${index}`);
+
+  const whereValues = (queries: FakeQuery[]): string[][] =>
+    queries.map((q) => q.constraints.find((c) => c.kind === 'where')?.value as string[]);
+
+  it('23 branches: three <=10-value queries, every order id merged (no truncation)', async () => {
+    const branches = branchesNamed(23);
+    session.user = { role: 'branch_owner', branchIds: branches };
+    const inScope = branches.flatMap((branchId, index) => [
+      { id: `ord_${index}_a`, data: { branchId } },
+      { id: `ord_${index}_b`, data: { branchId } },
+    ]);
+    serveDocuments([...inScope, { id: 'ord_other', data: { branchId: 'branch_other' } }]);
+
+    const ids = await service.readScopedOrderIds();
+
+    expect(ids).not.toBeNull();
+    expect(ids!.size).toBe(inScope.length);
+    for (const doc of inScope) expect(ids!.has(doc.id)).toBe(true);
+    expect(ids!.has('ord_other')).toBe(false);
+
+    const queries = builtQueries();
+    expect(queries).toHaveLength(3);
+    expect(whereValues(queries)).toEqual([
+      branches.slice(0, 10),
+      branches.slice(10, 20),
+      branches.slice(20),
+    ]);
+    for (const chunk of whereValues(queries)) {
+      expect(chunk.length).toBeLessThanOrEqual(FIRESTORE_IN_LIMIT);
+    }
+    for (const q of queries) {
+      expect(q.constraints.find((c) => c.kind === 'limit')?.count).toBe(1000);
+    }
+  });
+
+  it('dedupes repeated branch assignments before chunking', async () => {
+    const branches = branchesNamed(20);
+    // 21 entries, one repeat: chunking the raw list would need a third query.
+    session.user = { role: 'branch_owner', branchIds: [...branches, branches[0]] };
+    serveDocuments(branches.map((branchId, index) => ({ id: `ord_${index}`, data: { branchId } })));
+
+    const ids = await service.readScopedOrderIds();
+
+    expect(ids!.size).toBe(20);
+    const queries = builtQueries();
+    expect(queries).toHaveLength(2);
+    expect(whereValues(queries).flat()).toEqual(branches);
+  });
+
+  it('strict: a multi-chunk scope that fits its pages resolves instead of throwing', async () => {
+    const branches = branchesNamed(12);
+    session.user = { role: 'branch_owner', branchIds: branches };
+    serveDocuments(branches.map((branchId, index) => ({ id: `ord_${index}`, data: { branchId } })));
+
+    const ids = await service.readScopedOrderIds(true);
+
+    expect(ids!.size).toBe(12);
+    expect(builtQueries()).toHaveLength(2);
+  });
+
+  const saturationFixture = () => {
+    const branches = branchesNamed(23);
+    session.user = { role: 'branch_owner', branchIds: branches };
+    // The second chunk (branch_10..branch_19) serves exactly its 1000-doc page,
+    // so more in-scope orders may exist behind the cap.
+    const saturatedChunk = branches.slice(10, 20);
+    serveDocuments([
+      { id: 'ord_first', data: { branchId: branches[0] } },
+      ...Array.from({ length: 1000 }, (_, index) => ({
+        id: `ord_cap_${index}`,
+        data: { branchId: saturatedChunk[index % saturatedChunk.length] },
+      })),
+    ]);
+    return branches;
+  };
+
+  it('strict: a saturated chunk throws instead of merging a capped page', async () => {
+    saturationFixture();
+
+    await expect(service.readScopedOrderIds(true)).rejects.toThrow(
+      'Branch order scope is incomplete',
+    );
+  });
+
+  it('non-strict: a saturated chunk is reported, never returned as a complete scope', async () => {
+    saturationFixture();
+
+    await expect(service.readScopedOrderIds()).rejects.toThrow(
+      'Branch order scope is incomplete',
+    );
+  });
+
+  it('zero branches: resolves an empty set without querying', async () => {
+    session.user = { role: 'branch_owner', branchIds: [] };
+
+    const ids = await service.readScopedOrderIds();
+
+    expect(ids).toBeInstanceOf(Set);
+    expect(ids!.size).toBe(0);
+    expect(fake.getDocs).toHaveBeenCalledTimes(0);
+    expect(fake.query).toHaveBeenCalledTimes(0);
+  });
+
+  it('brand roles keep the brand-wide null scope without a query', async () => {
+    session.user = { role: 'brand_owner', branchIds: ['b1', 'b2'] };
+
+    await expect(service.readScopedOrderIds(true)).resolves.toBeNull();
+    expect(fake.getDocs).toHaveBeenCalledTimes(0);
+    expect(fake.query).toHaveBeenCalledTimes(0);
   });
 });
 
