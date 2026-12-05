@@ -35,11 +35,11 @@ import {
 } from '@/utils/analyticsMath';
 import {
   chunkOrderBranchIds,
-  FIRESTORE_IN_LIMIT,
   isGlobalRole,
   resolveOrderReadScope,
   resolveScopedBranchIds,
 } from '@/utils/branchScope';
+import { fetchOrdersForBranchChunks } from '@/utils/analyticsOrders';
 import { canReadBranchSecrets, readAllBranchSecrets } from '@/utils/branchSecrets';
 import { statementFeeForBranch } from '@/utils/commercialFees';
 
@@ -156,6 +156,11 @@ export interface AnalyticsResult {
   logistics: LogisticsSummary;
   /** Data sources that failed — numbers below may be partial. Never silent. */
   warnings: string[];
+  /**
+   * True when any `orders` page hit its bound (`ORDER_CAP`). The figures are a
+   * window, not the full period — surfaced instead of presented as complete.
+   */
+  windowCapped: boolean;
 }
 
 export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
@@ -223,6 +228,7 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
             avgDeliveryDistanceKm: 0,
           },
           warnings: [warning],
+          windowCapped: false,
         };
       };
 
@@ -351,34 +357,44 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
 
       let orders: any[] = [];
       let aliasedOrders: Array<{ id: string; data: Record<string, any> }> = [];
+      // A capped page is a window, not the period: it travels with the result.
+      let windowCapped = false;
       try {
         // Loop 51/120: bounded — a year view must not pull unbounded history.
         const ORDER_CAP = 2000;
         // `in` + `createdAt >=` + `orderBy createdAt` needs the composite
         // index. An undeployed index is a query error, never an unordered
         // page: arbitrary documents must not be presented as period totals.
-        const ordersQuery =
-          branchIds.length > 0
-            ? query(
-                collection(db, 'orders'),
-                where('branchId', 'in', branchIds.slice(0, FIRESTORE_IN_LIMIT)),
-                where('createdAt', '>=', startTimestamp),
-                orderBy('createdAt', 'asc'),
-                limit(ORDER_CAP)
-              )
-            : query(
-                collection(db, 'orders'),
-                where('createdAt', '>=', startTimestamp),
-                orderBy('createdAt', 'asc'),
-                limit(ORDER_CAP)
-              );
-
         let rawDocs: Array<{ id: string; data: Record<string, any> }>;
-        const ordersSnap = await getDocs(ordersQuery);
-        rawDocs = ordersSnap.docs.map((d) => ({
-          id: d.id,
-          data: d.data() as Record<string, any>,
-        }));
+        if (branchIds.length > 0) {
+          // The ten-value `in` cap is PER QUERY. Slicing the scope to ten
+          // silently dropped every outlet past the tenth, so a regional
+          // manager's "total" was really "the first ten branches' total".
+          // Read one chunk per ten branches with the same window/limit and
+          // merge the pages by document id.
+          const scopedWindow = await fetchOrdersForBranchChunks(
+            db,
+            branchIds,
+            startDate,
+            ORDER_CAP
+          );
+          rawDocs = scopedWindow.docs;
+          windowCapped = scopedWindow.windowCapped;
+        } else {
+          const ordersSnap = await getDocs(
+            query(
+              collection(db, 'orders'),
+              where('createdAt', '>=', startTimestamp),
+              orderBy('createdAt', 'asc'),
+              limit(ORDER_CAP)
+            )
+          );
+          rawDocs = ordersSnap.docs.map((d) => ({
+            id: d.id,
+            data: d.data() as Record<string, any>,
+          }));
+          if (ordersSnap.docs.length >= ORDER_CAP) windowCapped = true;
+        }
 
         // Linked Delivery stores (registry; no extra reads when unmapped).
         if (branchIds.length > 0) {
@@ -511,23 +527,30 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
       const statementStart = startOfIstMonthKey(previousMonthKey);
       if (statementStart) {
         try {
-          const statementQuery =
-            branchIds.length > 0
-              ? query(
-                  collection(db, 'orders'),
-                  where('branchId', 'in', branchIds.slice(0, FIRESTORE_IN_LIMIT)),
-                  where('createdAt', '>=', Timestamp.fromDate(statementStart)),
-                  orderBy('createdAt', 'asc'),
-                  limit(2000)
-                )
-              : query(
-                  collection(db, 'orders'),
-                  where('createdAt', '>=', Timestamp.fromDate(statementStart)),
-                  orderBy('createdAt', 'asc'),
-                  limit(2000)
-                );
-          const snap = await getDocs(statementQuery);
-          const rawStatement = snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, any> }));
+          let rawStatement: Array<{ id: string; data: Record<string, any> }>;
+          if (branchIds.length > 0) {
+            // Same per-query `in` cap as the period read: chunk the branch
+            // scope so the statement covers every assigned outlet.
+            const statementWindow = await fetchOrdersForBranchChunks(
+              db,
+              branchIds,
+              statementStart,
+              2000
+            );
+            rawStatement = statementWindow.docs;
+            windowCapped = windowCapped || statementWindow.windowCapped;
+          } else {
+            const snap = await getDocs(
+              query(
+                collection(db, 'orders'),
+                where('createdAt', '>=', Timestamp.fromDate(statementStart)),
+                orderBy('createdAt', 'asc'),
+                limit(2000)
+              )
+            );
+            rawStatement = snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, any> }));
+            if (snap.docs.length >= 2000) windowCapped = true;
+          }
           const seen = new Set(rawStatement.map((d) => d.id));
           for (const order of aliasedOrders) {
             if (!seen.has(order.id)) {
@@ -541,6 +564,12 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
         } catch {
           warnings.push('Monthly statement orders could not be loaded.');
         }
+      }
+
+      if (windowCapped) {
+        warnings.push(
+          'Some outlets returned a full order page — figures below may be incomplete.'
+        );
       }
 
       type LedgerRow = {
@@ -965,6 +994,7 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
         totalRevenue,
         totalOrders,
         warnings,
+        windowCapped,
         averageOrderValue: Math.round(averageOrderValue),
         razorpayRevenue,
         razorpayOrders,
