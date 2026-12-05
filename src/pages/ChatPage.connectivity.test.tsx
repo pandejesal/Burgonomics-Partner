@@ -34,8 +34,14 @@ vi.mock('@/stores/authStore', () => ({
   useAuthStore: () => ({ user: authState.user }),
 }));
 
+// Branch fixtures are mutable so a case can exercise the empty-list "Open room"
+// affordance without replacing the module boundary.
+const branchesState = vi.hoisted(() => ({
+  branches: [] as Array<{ id: string; name: string }>,
+}));
+
 vi.mock('@/hooks/useBranches', () => ({
-  useBranches: () => ({ branches: [], isLoading: false }),
+  useBranches: () => ({ branches: branchesState.branches, isLoading: false }),
 }));
 
 // The attach modal pulls the order/ticket feeds, so this boundary stub stands in
@@ -359,6 +365,7 @@ function createRejectionProbe() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  branchesState.branches = [];
   attachStub.closed = null;
   attachStub.selectOrder = null;
   attachStub.selectTicket = null;
@@ -2830,4 +2837,88 @@ describe('ChatPage send attempt identity across owner round trips', () => {
     expect(attachChipText()).toMatch(/Order #/);
     expect(sendAlert()).toBeUndefined();
   });
+});
+
+/**
+ * Regional managers are read-only outside this page: their channel membership is
+ * oversight, not authorship. The page must therefore never render a composer or
+ * an affordance that would call `getOrCreateBranchChannel` (whose create writes
+ * the regional uid into participantIds and grants a write-capable membership).
+ */
+describe('ChatPage regional read-only oversight', () => {
+  const canonicalUser = { ...authState.user };
+
+  const branchRoom = {
+    threads: [thread],
+    activeThreadId: 'thread_a',
+    activeThread: thread,
+    messages: [message],
+    loadingMessages: false,
+    messagesSynced: true,
+  };
+
+  const sendButton = () => container.querySelector('button[aria-label="Send message"]');
+  const attachButton = () => container.querySelector('button[title^="Attach Order"]');
+  const openRoomButton = () =>
+    Array.from(container.querySelectorAll('button')).find((button) =>
+      /^\+\s*Open\s+.+\s+room$/i.test((button.textContent ?? '').trim())
+    );
+
+  beforeEach(() => {
+    authState.user = {
+      ...canonicalUser,
+      id: 'usr_regional_mgr',
+      name: 'Regional Manager',
+      role: 'regional_manager',
+      branchIds: ['branch_surat_01'],
+    };
+    branchesState.branches = [{ id: 'branch_surat_01', name: 'Surat' }];
+  });
+
+  afterEach(() => {
+    authState.user = { ...canonicalUser };
+    branchesState.branches = [];
+  });
+
+  it('renders the channel read-only: no composer, Send, Attach or open-room, but keeps history', async () => {
+    setChatState(branchRoom);
+    await render();
+
+    expect(composerInput()).toBeNull();
+    expect(container.querySelector('form')).toBeNull();
+    expect(sendButton()).toBeNull();
+    expect(attachButton()).toBeNull();
+    // The message history is the point of the oversight view: never hidden.
+    expect(text()).toMatch(/hello there/);
+    // A short, explicit read-only note replaces the composer.
+    expect(text()).toMatch(/read-only oversight/i);
+  });
+
+  it('hides the "+ Open <branch> room" affordance for an empty branch list', async () => {
+    setChatState({ threads: [], activeThreadId: null, activeThread: undefined });
+    await render();
+
+    expect(openRoomButton()).toBeUndefined();
+    expect(text()).toMatch(/Branch channels appear/i);
+  });
+
+  it.each(['branch_owner', 'brand_owner', 'support'] as const)(
+    'leaves %s with the composer and the "+ Open room" affordance',
+    async (role) => {
+      authState.user = { ...canonicalUser, role, branchIds: ['branch_surat_01'] };
+
+      setChatState(branchRoom);
+      await render();
+
+      expect(composerInput()).not.toBeNull();
+      expect(sendButton()).not.toBeNull();
+      expect(attachButton()).not.toBeNull();
+      expect(text()).not.toMatch(/read-only oversight/i);
+
+      setChatState({ threads: [], activeThreadId: null, activeThread: undefined });
+      await render();
+
+      expect(openRoomButton()).toBeDefined();
+    }
+  );
 });

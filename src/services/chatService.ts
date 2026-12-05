@@ -76,6 +76,38 @@ function errorCodeOf(error: unknown): string | undefined {
 }
 
 /**
+ * The only failure codes that may mean "the target document does not exist".
+ * Firestore reports an update against a missing document as `permission-denied`
+ * (the rule reads `resource.data` on a null resource), and the alternate
+ * transport shapes surface the same condition as `not-found` /
+ * `failed-precondition` (numeric gRPC 5 / 7 / 9).
+ *
+ * Everything else — `unavailable`, `deadline-exceeded`, `aborted`, an internal
+ * error, or an unknown thrown value — is a transport/unknown failure. Retrying
+ * such a failure as a create could overwrite an existing thread for a role
+ * whose update rule is unmasked (brand owner / developer), so it is never a
+ * create signal.
+ */
+const MISSING_DOCUMENT_STATUS_CODES = new Set<number>([5, 7, 9]);
+const MISSING_DOCUMENT_ERROR_CODES = new Set<string>([
+  'permission-denied',
+  'permission_denied',
+  'not-found',
+  'not_found',
+  'failed-precondition',
+  'failed_precondition',
+]);
+
+/** True only when an update rejection is evidence that the document may be missing. */
+function isMissingDocumentRejection(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return false;
+  const code = error.code;
+  if (typeof code === 'number') return MISSING_DOCUMENT_STATUS_CODES.has(code);
+  if (typeof code === 'string') return MISSING_DOCUMENT_ERROR_CODES.has(code.trim().toLowerCase());
+  return false;
+}
+
+/**
  * Chat listeners deliberately have no Firestore `orderBy`: the membership
  * filters would need an undeployed composite index, and a missing index fails
  * the listener to empty. Sorting the bounded snapshot client-side is safe and
@@ -224,11 +256,13 @@ type ThreadReplyMetadata = {
  * Note on the missing-document signal: Firestore does NOT report an update
  * against a missing document as `not-found`. The update rule is evaluated with
  * `resource == null`, the rule reads `resource.data`, and the whole update
- * fails as `permission-denied`. Branching on the error code is therefore
- * unusable: the create below is attempted after ANY rejected update, and the
- * create rule decides whether the write is legitimate. An existing document
- * turns that second write into an update, which the hasOnly mask denies for
- * membership fields — the correct refusal for a caller who is not a member.
+ * fails as `permission-denied`. The create is therefore armed by
+ * `permission-denied`/`not-found`/`failed-precondition` (and numeric 7/5/9) —
+ * see `isMissingDocumentRejection` — and NOT by a transient failure, which
+ * could otherwise overwrite an existing thread. The create rule still decides
+ * whether the write is legitimate: an existing document turns the second write
+ * into an update, which the hasOnly mask denies for membership fields — the
+ * correct refusal for a caller who is not a member.
  */
 function threadCreatePayload(
   chatId: string,
@@ -253,15 +287,18 @@ function threadCreatePayload(
 
 /**
  * Refresh a thread's reply metadata, creating the document when the narrow
- * update is rejected.
+ * update is rejected in a way that means the document may be missing.
  *
  * A read is never issued first: reading a room the caller has not joined is
  * denied by rules (`resource` is null for a missing document), so a
  * getDoc-first create probe made it impossible for a non-brand user to ever
- * create a thread. The narrow update is the existence probe, and the create is
- * its answer regardless of the error code — see `threadCreatePayload` and the
- * note above: a missing document surfaces as `permission-denied`, never
- * `not-found`.
+ * create a thread. The narrow update is the existence probe; the create is
+ * armed ONLY by `permission-denied`/`not-found`/`failed-precondition` (and the
+ * numeric 7/5/9 forms) — see `isMissingDocumentRejection`.
+ *
+ * A transient or unknown update failure (`unavailable`, `deadline-exceeded`,
+ * `aborted`, …) is re-thrown WITHOUT creating: the document may well exist, and
+ * an unmerged setDoc would reset `createdAt` and clobber membership.
  *
  * A failed create re-throws the ORIGINAL update error so the caller sees the
  * real cause (the update is the first and most informative failure), and
@@ -277,6 +314,7 @@ async function refreshThreadOrCreate(
     await updateDoc(chatDocRef, reply);
     return;
   } catch (updateError) {
+    if (!isMissingDocumentRejection(updateError)) throw updateError;
     try {
       await setDoc(chatDocRef, threadCreatePayload(chatId, identity, reply));
     } catch {
@@ -455,12 +493,13 @@ export const chatService = {
     try {
       await updateDoc(chatDocRef, reply);
     } catch (updateError) {
-      // Any rejection is the existence probe's answer: a missing document is
-      // reported as `permission-denied` (the update rule reads
-      // `resource.data` on a null resource), so the create is attempted
-      // unconditionally. `threadInfo` is the listener's view of the thread;
-      // otherwise the room id convention is the only identity available, and
-      // an unusable id surfaces the original failure.
+      // Only a missing-document signal may arm the create. A transient failure
+      // (unavailable/deadline/aborted) or an unknown error is re-thrown: the
+      // thread may exist, and an unmerged setDoc would overwrite it.
+      if (!isMissingDocumentRejection(updateError)) throw updateError;
+      // `threadInfo` is the listener's view of the thread; otherwise the room
+      // id convention is the only identity available, and an unusable id
+      // surfaces the original failure.
       const identity: ThreadIdentity | null =
         params.threadInfo ??
         fallbackThreadFields(params.chatId, params.senderId, params.senderName);

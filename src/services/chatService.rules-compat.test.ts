@@ -9,10 +9,14 @@
  *    that carries `type`/`title`/`branchId`/`participantIds` is denied and is
  *    never sent;
  *  - a MISSING thread is created by attempting that narrow update first and,
- *    when it rejects, attempting the full create regardless of the error code,
- *    so no read of a not-yet-visible document is ever issued (a read of a
- *    missing room is denied by rules, which is what made creation impossible
- *    for non-brand users);
+ *    when it rejects with a missing-document signal
+ *    (`permission-denied`/`not-found`/`failed-precondition` or 7/5/9), attempting
+ *    the full create, so no read of a not-yet-visible document is ever issued
+ *    (a read of a missing room is denied by rules, which is what made creation
+ *    impossible for non-brand users);
+ *  - a TRANSIENT update rejection (unavailable/deadline/aborted or an unknown
+ *    error) is re-thrown WITHOUT a create, because the thread may exist and an
+ *    unmerged setDoc would overwrite it;
  *  - a failed create surfaces the ORIGINAL update error, never the create's,
  *    and membership is never merged onto an existing document.
  *
@@ -80,9 +84,13 @@ function callPayload(mockCalls: unknown[][], index = 0): WritePayload {
   return call[1] as WritePayload;
 }
 
-/** A Firestore error carrying the SDK code the service branches on. */
-function firestoreError(code: string): Error & { code: string } {
-  return Object.assign(new Error(code), { code });
+/**
+ * A Firestore error carrying the SDK code the service branches on. The code may
+ * be the SDK string form or the numeric gRPC status an alternate transport
+ * reports (7 permission-denied, 5 not-found, 9 failed-precondition).
+ */
+function firestoreError(code: string | number): Error & { code: string | number } {
+  return Object.assign(new Error(String(code)), { code });
 }
 
 beforeEach(() => {
@@ -461,4 +469,122 @@ describe('getOrCreate thread write contract', () => {
     expect(firestore.setDoc).toHaveBeenCalledTimes(1);
     expect(firestore.getDoc).not.toHaveBeenCalled();
   });
+});
+
+/**
+ * Only a rejection that can mean "the document does not exist" may arm the
+ * create. Everything else is a transport or unknown failure: attempting a
+ * setDoc then would overwrite an existing thread for a role whose update rule
+ * is unmasked (brand owner / developer), resetting createdAt and clobbering
+ * membership.
+ */
+describe('thread create is gated on a missing-document signal', () => {
+  const missingDocumentSignals: Array<string | number> = [
+    'permission-denied',
+    'not-found',
+    'failed-precondition',
+    // Numeric gRPC status forms of the same three conditions.
+    7,
+    5,
+    9,
+  ];
+
+  const transientSignals: Array<string | number> = [
+    'unavailable',
+    'deadline-exceeded',
+    'aborted',
+    // Numeric gRPC forms: 14 UNAVAILABLE, 4 DEADLINE_EXCEEDED, 10 ABORTED.
+    14,
+    4,
+    10,
+  ];
+
+  const replyParams = {
+    chatId: 'dm_usr_a_usr_b',
+    senderId: 'usr_a',
+    senderName: 'Agent A',
+    senderRole: 'branch_owner' as UserRole,
+    text: 'hello',
+    threadInfo: {
+      type: 'direct_dm' as const,
+      title: 'Agent A & Agent B',
+      participantIds: ['usr_a', 'usr_b'],
+      participantNames: { usr_a: 'Agent A', usr_b: 'Agent B' },
+    },
+  };
+
+  it.each(missingDocumentSignals)(
+    'sendMessage attempts the create after a %s update rejection',
+    async (code) => {
+      firestore.updateDoc.mockRejectedValueOnce(firestoreError(code));
+
+      await expect(chatService.sendMessage(replyParams)).resolves.toBe('msg_new');
+
+      expect(firestore.updateDoc).toHaveBeenCalledTimes(1);
+      expect(firestore.setDoc).toHaveBeenCalledTimes(1);
+      expect(firestore.addDoc).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each(transientSignals)(
+    'sendMessage rethrows a transient %s update rejection WITHOUT creating or replying',
+    async (code) => {
+      const failure = firestoreError(code);
+      firestore.updateDoc.mockRejectedValueOnce(failure);
+
+      await expect(chatService.sendMessage(replyParams)).rejects.toBe(failure);
+
+      expect(firestore.updateDoc).toHaveBeenCalledTimes(1);
+      // No create: a transient update failure is not evidence the thread is
+      // missing, and an unmerged setDoc would overwrite it.
+      expect(firestore.setDoc).not.toHaveBeenCalled();
+      expect(firestore.addDoc).not.toHaveBeenCalled();
+    }
+  );
+
+  it('rethrows a code-less unknown update failure without creating', async () => {
+    const failure = new Error('transport exploded');
+    firestore.updateDoc.mockRejectedValueOnce(failure);
+
+    await expect(chatService.sendMessage(replyParams)).rejects.toBe(failure);
+
+    expect(firestore.setDoc).not.toHaveBeenCalled();
+    expect(firestore.addDoc).not.toHaveBeenCalled();
+  });
+
+  it.each(transientSignals)(
+    'getOrCreateBranchChannel rethrows a transient %s update rejection WITHOUT creating',
+    async (code) => {
+      const failure = firestoreError(code);
+      firestore.updateDoc.mockRejectedValueOnce(failure);
+
+      await expect(
+        chatService.getOrCreateBranchChannel('branch_01', 'Surat', {
+          id: 'usr_a',
+          name: 'Agent A',
+        })
+      ).rejects.toBe(failure);
+
+      expect(firestore.updateDoc).toHaveBeenCalledTimes(1);
+      expect(firestore.setDoc).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(transientSignals)(
+    'getOrCreateDirectDm rethrows a transient %s update rejection WITHOUT creating',
+    async (code) => {
+      const failure = firestoreError(code);
+      firestore.updateDoc.mockRejectedValueOnce(failure);
+
+      await expect(
+        chatService.getOrCreateDirectDm(
+          { id: 'usr_a', name: 'Agent A' },
+          { id: 'usr_b', name: 'Agent B' }
+        )
+      ).rejects.toBe(failure);
+
+      expect(firestore.updateDoc).toHaveBeenCalledTimes(1);
+      expect(firestore.setDoc).not.toHaveBeenCalled();
+    }
+  );
 });
