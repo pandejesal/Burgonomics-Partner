@@ -11,10 +11,12 @@ import {
   setDoc,
   updateDoc,
   Timestamp,
+  type CollectionReference,
   type DocumentReference,
   type Unsubscribe,
 } from 'firebase/firestore';
 import type { ChatMessage, ChatThread, UserRole } from '@/types';
+import { chunkOrderBranchIds, resolveOrderReadScope } from '@/utils/branchScope';
 
 export interface SendMessageParams {
   chatId: string;
@@ -71,6 +73,115 @@ function errorCodeOf(error: unknown): string | undefined {
     if (typeof code === 'string' && code.trim().length > 0) return code;
   }
   return undefined;
+}
+
+/**
+ * Chat listeners deliberately have no Firestore `orderBy`: the membership
+ * filters would need an undeployed composite index, and a missing index fails
+ * the listener to empty. Sorting the bounded snapshot client-side is safe and
+ * keeps every role's feed on the same newest-first contract.
+ */
+function sortThreadsByRecency(threads: readonly ChatThread[]): ChatThread[] {
+  return [...threads].sort((a, b) => {
+    const timeA = a.lastMessageAt?.toMillis?.() || a.createdAt?.toMillis?.() || 0;
+    const timeB = b.lastMessageAt?.toMillis?.() || b.createdAt?.toMillis?.() || 0;
+    return timeB - timeA;
+  });
+}
+
+/**
+ * Regional managers have no membership in branch channels, so uid
+ * `array-contains` finds nothing. The server-owned `admins/{uid}` registry is
+ * the ONLY scope authority (the same contract as useOrders/useTickets): a
+ * session's `branchIds`/`cityIds` are stale-local and never widen the read.
+ *
+ * Firestore caps `in` at 10 values, so each chunk gets its own listener; each
+ * snapshot is merged into one id-keyed map (a chat cannot appear twice) and
+ * sorted before delivery. A missing/cached/pending registry, a malformed
+ * scope or an empty assignment fails closed: one empty callback, zero queries.
+ */
+function subscribeToRegionalThreads(
+  userId: string,
+  sessionBranchIds: readonly string[],
+  chatsRef: CollectionReference,
+  callback: (threads: ChatThread[]) => void,
+  onError?: (message: string, code?: string) => void
+): Unsubscribe {
+  let chatUnsubscribers: Unsubscribe[] = [];
+  let disposed = false;
+
+  const stopChatListeners = (): void => {
+    chatUnsubscribers.forEach((unsubscribe) => unsubscribe());
+    chatUnsubscribers = [];
+  };
+
+  const fail = (error: unknown): void => {
+    if (disposed) return;
+    console.error('Error fetching chat threads:', error);
+    onError?.(errorMessageOf(error, 'Chat threads failed to load'), errorCodeOf(error));
+  };
+
+  const startBranchListeners = (registry: unknown): void => {
+    if (disposed) return;
+    stopChatListeners();
+    const { global, branchIds } = resolveOrderReadScope(
+      'regional_manager',
+      sessionBranchIds,
+      null,
+      registry
+    );
+    // `global` is unreachable for this role, but never let a resolver change
+    // turn a scoped read into an unfiltered all-threads listener.
+    if (global || branchIds.length === 0) {
+      callback([]);
+      return;
+    }
+
+    const pages = new Map<number, ChatThread[]>();
+    chunkOrderBranchIds(branchIds).forEach((chunk, index) => {
+      const unsubscribe = onSnapshot(
+        query(chatsRef, where('branchId', 'in', chunk), limit(50)),
+        (snapshot) => {
+          if (disposed) return;
+          pages.set(
+            index,
+            snapshot.docs.map((docSnap) => ({
+              id: docSnap.id,
+              ...docSnap.data(),
+            })) as ChatThread[]
+          );
+          const merged = new Map<string, ChatThread>();
+          for (const page of pages.values()) {
+            for (const thread of page) merged.set(thread.id, thread);
+          }
+          callback(sortThreadsByRecency([...merged.values()]));
+        },
+        fail
+      );
+      chatUnsubscribers.push(unsubscribe);
+    });
+  };
+
+  const unsubscribeRegistry = onSnapshot(
+    doc(db, 'admins', userId),
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      if (disposed) return;
+      // Cached registry data cannot prove a current assignment.
+      if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites || !snapshot.exists()) {
+        startBranchListeners(null);
+        return;
+      }
+      startBranchListeners(snapshot.data());
+    },
+    fail
+  );
+
+  return () => {
+    disposed = true;
+    unsubscribeRegistry();
+    stopChatListeners();
+  };
 }
 
 /**
@@ -239,6 +350,13 @@ export const chatService = {
   ): Unsubscribe {
     const chatsRef = collection(db, 'chats');
 
+    // Regional scope resolves from the live registry, not the session copy
+    // passed in by useChats; it owns several listeners and returns a composite
+    // unsubscribe. Every other role keeps the single bounded listener below.
+    if (userRole === 'regional_manager') {
+      return subscribeToRegionalThreads(userId, branchIds, chatsRef, callback, onError);
+    }
+
     // Brand Owner and Developer see all threads; Support sees threads that
     // admit the support team; Branch Owner/Staff see their own DMs.
     // Bounded: the old code subscribed with no limit (and client-sorted) —
@@ -261,14 +379,7 @@ export const chatService = {
           ...docSnap.data(),
         })) as ChatThread[];
 
-        // Client-side sort by most recent message or creation timestamp
-        threads.sort((a, b) => {
-          const timeA = a.lastMessageAt?.toMillis?.() || a.createdAt?.toMillis?.() || 0;
-          const timeB = b.lastMessageAt?.toMillis?.() || b.createdAt?.toMillis?.() || 0;
-          return timeB - timeA;
-        });
-
-        callback(threads);
+        callback(sortThreadsByRecency(threads));
       },
       (error) => {
         console.error('Error fetching chat threads:', error);
