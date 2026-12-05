@@ -33,7 +33,12 @@ import {
   summarizeCountedSales,
   summarizeOrderRevenue,
 } from '@/utils/analyticsMath';
-import { FIRESTORE_IN_LIMIT, isGlobalRole, resolveScopedBranchIds } from '@/utils/branchScope';
+import {
+  chunkOrderBranchIds,
+  FIRESTORE_IN_LIMIT,
+  isGlobalRole,
+  resolveScopedBranchIds,
+} from '@/utils/branchScope';
 import { canReadBranchSecrets, readAllBranchSecrets } from '@/utils/branchSecrets';
 import { statementFeeForBranch } from '@/utils/commercialFees';
 
@@ -559,26 +564,55 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
       const ledgerRows = new Map<string, LedgerRow>();
       let ledgerAvailable = true;
       let ledgerUnavailableReason: MonthlyStatementMonth['unavailableReason'];
+      // The ledger rule is `isBrandOwner() || ownsBranch(resource.data.branchId)`
+      // (firestore.rules:1657). Brand roles read the whole ledger; branch roles
+      // MUST carry a branchId filter or Firestore denies the list query. Scope
+      // the read first — a denial is not the same as "no fee data exists".
+      const canViewFees = canReadBranchSecrets(readRole);
+      const ledgerBranchChunks = canViewFees ? [] : chunkOrderBranchIds(branchIds);
       try {
-        const snap = await getDocs(
-          query(
-            collection(db, 'branch_monthly_fees'),
-            where('monthKey', 'in', [currentMonthKey, previousMonthKey]),
-            limit(500)
-          )
-        );
-        snap.docs.forEach((d) => {
-          const data = d.data() as Record<string, any>;
-          const branchId = String(data.branchId ?? '');
-          const monthKey = String(data.monthKey ?? '');
-          if (!branchId || !monthKey) return;
-          ledgerRows.set(`${monthKey}|${branchId}`, {
-            branchId,
-            monthKey,
-            feePaise: Number(data.feePaise) || 0,
-            feeCollectedPaise: Number(data.feeCollectedPaise) || 0,
+        const collectLedger = (docs: Array<{ data: () => Record<string, any> }>) => {
+          docs.forEach((d) => {
+            const data = d.data();
+            const branchId = String(data.branchId ?? '');
+            const monthKey = String(data.monthKey ?? '');
+            if (!branchId || !monthKey) return;
+            ledgerRows.set(`${monthKey}|${branchId}`, {
+              branchId,
+              monthKey,
+              feePaise: Number(data.feePaise) || 0,
+              feeCollectedPaise: Number(data.feeCollectedPaise) || 0,
+            });
           });
-        });
+        };
+        if (canViewFees) {
+          const snap = await getDocs(
+            query(
+              collection(db, 'branch_monthly_fees'),
+              where('monthKey', 'in', [currentMonthKey, previousMonthKey]),
+              limit(500)
+            )
+          );
+          collectLedger(snap.docs);
+        } else {
+          for (const branchChunk of ledgerBranchChunks) {
+            const snap = await getDocs(
+              query(
+                collection(db, 'branch_monthly_fees'),
+                where('branchId', 'in', branchChunk),
+                where('monthKey', 'in', [currentMonthKey, previousMonthKey]),
+                limit(500)
+              )
+            );
+            collectLedger(snap.docs);
+          }
+          if (ledgerBranchChunks.length === 0) {
+            // No assigned branch and no brand grant: issuing a query could only
+            // be denied. Say so instead of presenting an empty ledger as fact.
+            ledgerAvailable = false;
+            ledgerUnavailableReason = 'not_available_for_role';
+          }
+        }
       } catch (err: any) {
         ledgerAvailable = false;
         ledgerUnavailableReason =
@@ -594,7 +628,6 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
       // value at all (`null` renders as the neutral placeholder — never a
       // false 0 or an invented number). Read here, beside the other statement
       // inputs, so the orders queries keep their original order.
-      const canViewFees = canReadBranchSecrets(readRole);
       let secretsFees: Record<string, number> = {};
       if (canViewFees) {
         try {
