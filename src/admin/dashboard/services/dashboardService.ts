@@ -12,7 +12,8 @@ import {
 } from "firebase/firestore";
 import { useAuthStore } from "@/stores/authStore";
 import { isBrandRole } from "@/core/auth/routePolicy";
-import { isGlobalRole, FIRESTORE_IN_LIMIT, chunkOrderBranchIds, regionalScope, resolveStoreBranchId } from "@/utils/branchScope";
+import { isGlobalRole, FIRESTORE_IN_LIMIT, chunkOrderBranchIds, resolveStoreBranchId } from "@/utils/branchScope";
+import { readOrderReadScope } from "@/utils/liveRegistryScope";
 import {
   isCountedSaleOrder,
   summarizeCountedSales,
@@ -254,7 +255,10 @@ export class DashboardService {
     // unbounded (same class as the Loop 3/11 fixes). 1000 keeps live
     // counts exact at real scale while capping catastrophe.
     const ORDER_LIMIT = 1000;
-    const scope = regionalScope(useAuthStore.getState().user);
+    // A regional manager's assignment lives in `admins/{uid}`, not in the
+    // login-time session. Resolve it on EVERY call so a relink or demotion
+    // between two dashboard reads changes the scope immediately.
+    const scope = await readOrderReadScope(useAuthStore.getState().user);
 
     // Scoped readers (regional_manager, branch_owner, branch_staff, unknown
     // roles, signed-out sessions) satisfy the `orders` rules ONLY through a
@@ -330,7 +334,7 @@ export class DashboardService {
    */
   protected async fetchPayments(): Promise<PaymentStats[]> {
     try {
-      const scope = regionalScope(useAuthStore.getState().user);
+      const scope = await readOrderReadScope(useAuthStore.getState().user);
       // Fail closed: a scoped session with no branches issues no query.
       // An unfiltered `orders` read is denied for these roles, so issuing
       // it would only surface permission-denied where an empty board belongs.

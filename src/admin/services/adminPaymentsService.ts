@@ -8,7 +8,9 @@ import {
   onSnapshot,
 } from "firebase/firestore";
 import { useAuthStore } from "@/stores/authStore";
-import { chunkOrderBranchIds, regionalScope } from "@/utils/branchScope";
+import { chunkOrderBranchIds } from "@/utils/branchScope";
+import { subscribeOrderReadScope } from "@/utils/liveRegistryScope";
+import type { OrderReadScope } from "@/utils/branchScope";
 import { TransactionDetails, RefundDetails, DiscrepancyDetails } from "../pages/paymentsData";
 import { normalizeDisplayTime, safeNormalizeRefundDoc } from "./adminRefundContract";
 
@@ -366,69 +368,122 @@ export const adminPaymentsService = {
     onError: (err: Error) => void,
     limitCount = PAYMENT_LEDGER_READ_LIMIT,
   ) {
-    const scope = regionalScope(useAuthStore.getState().user);
-    if (!scope.global && scope.branchIds.length === 0) {
-      onUpdate([]);
-      return () => {};
-    }
-    if (scope.global) {
-      // Reads the CAPTURE SOURCE OF TRUTH (`orders`), not the unwritten `payments`
-      // collection. See describePaymentLedgerCoverage: this is a bounded page.
-      const q = query(collection(db, "orders"), orderBy("createdAt", "desc"), limit(limitCount));
-
-      return onSnapshot(
-        q,
-        (snapshot) => {
-          const liveTransactions: TransactionDetails[] = [];
-          snapshot.forEach((docSnap) => {
-            // Per-document isolation: one malformed order (bad timestamp, missing
-            // nested customer, unreadable payload) must not reject the whole
-            // snapshot and blank the route.
-            const normalized = normalizeOrderPaymentDoc(docSnap as any);
-            if (normalized) liveTransactions.push(normalized);
-          });
-          onUpdate(liveTransactions);
-        },
-        (error) => onError(error),
-      );
-    }
-
-    const pages = new Map<string, TransactionDetails[]>();
-    const unsubscribers: Array<() => void> = [];
+    const user = useAuthStore.getState().user;
     let tornDown = false;
-    const publish = () => {
-      if (tornDown) return;
-      // Display times are ISO strings, so lexicographic order is newest-first.
-      const merged = [...pages.values()]
-        .flat()
-        .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
-      onUpdate(merged.slice(0, limitCount));
+    let revision = 0;
+    let orderUnsubscribers: Array<() => void> = [];
+    let unsubscribeRegistry: () => void = () => {};
+
+    // A registry callback from a session that has since changed is stale: it
+    // must never open listeners for a branch scope the current user cannot
+    // claim. The registry subscription itself is torn down with the caller.
+    const isCurrentSession = () => {
+      const current = useAuthStore.getState().user;
+      return current?.id === user?.id && current?.role === user?.role;
     };
-    chunkOrderBranchIds(scope.branchIds).forEach((chunk, index) => {
-      const key = `branch:${index}`;
-      pages.set(key, []);
-      const unsubscribe = onSnapshot(
-        query(collection(db, "orders"), where("branchId", "in", chunk), limit(limitCount)),
-        (snapshot) => {
-          if (tornDown) return;
-          const liveTransactions: TransactionDetails[] = [];
-          snapshot.forEach((docSnap) => {
-            const normalized = normalizeOrderPaymentDoc(docSnap as any);
-            if (normalized) liveTransactions.push(normalized);
-          });
-          pages.set(key, liveTransactions);
-          publish();
-        },
-        (error) => {
-          if (!tornDown) onError(error);
-        },
-      );
-      unsubscribers.push(unsubscribe);
-    });
-    publish();
+
+    const clearOrderListeners = () => {
+      orderUnsubscribers.forEach((unsubscribe) => unsubscribe());
+      orderUnsubscribers = [];
+    };
+
+    const startScope = (scope: OrderReadScope) => {
+      if (tornDown || !isCurrentSession()) return;
+      revision++;
+      const currentRevision = revision;
+      clearOrderListeners();
+
+      if (!scope.global && scope.branchIds.length === 0) {
+        // Cached/pending registry, demotion, or an empty assignment: no
+        // `orders` listener, no forged rows.
+        onUpdate([]);
+        return;
+      }
+
+      if (scope.global) {
+        // Reads the CAPTURE SOURCE OF TRUTH (`orders`), not the unwritten
+        // `payments` collection. See describePaymentLedgerCoverage: bounded.
+        const q = query(collection(db, "orders"), orderBy("createdAt", "desc"), limit(limitCount));
+        orderUnsubscribers.push(
+          onSnapshot(
+            q,
+            (snapshot) => {
+              if (tornDown || currentRevision !== revision) return;
+              const liveTransactions: TransactionDetails[] = [];
+              snapshot.forEach((docSnap) => {
+                // Per-document isolation: one malformed order (bad timestamp,
+                // missing nested customer, unreadable payload) must not reject
+                // the whole snapshot and blank the route.
+                const normalized = normalizeOrderPaymentDoc(docSnap as any);
+                if (normalized) liveTransactions.push(normalized);
+              });
+              onUpdate(liveTransactions);
+            },
+            (error) => {
+              if (!tornDown && currentRevision === revision) onError(error);
+            },
+          ),
+        );
+        return;
+      }
+
+      const pages = new Map<string, TransactionDetails[]>();
+      const publish = () => {
+        if (tornDown || currentRevision !== revision) return;
+        // Display times are ISO strings, so lexicographic order is newest-first.
+        const merged = [...pages.values()]
+          .flat()
+          .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+        onUpdate(merged.slice(0, limitCount));
+      };
+      chunkOrderBranchIds(scope.branchIds).forEach((chunk, index) => {
+        const key = `branch:${index}`;
+        pages.set(key, []);
+        orderUnsubscribers.push(
+          onSnapshot(
+            query(collection(db, "orders"), where("branchId", "in", chunk), limit(limitCount)),
+            (snapshot) => {
+              if (tornDown || currentRevision !== revision) return;
+              const liveTransactions: TransactionDetails[] = [];
+              snapshot.forEach((docSnap) => {
+                const normalized = normalizeOrderPaymentDoc(docSnap as any);
+                if (normalized) liveTransactions.push(normalized);
+              });
+              pages.set(key, liveTransactions);
+              publish();
+            },
+            (error) => {
+              if (!tornDown && currentRevision === revision) onError(error);
+            },
+          ),
+        );
+      });
+      publish();
+    };
+
+    // A failed registry read is an honest empty ledger + error, never a
+    // continuation of rows from a scope that can no longer be proven.
+    const registryFailed = (error: Error) => {
+      if (tornDown || !isCurrentSession()) return;
+      revision++;
+      clearOrderListeners();
+      onUpdate([]);
+      onError(error);
+    };
+
+    unsubscribeRegistry = subscribeOrderReadScope(
+      user,
+      null,
+      startScope,
+      registryFailed,
+      isCurrentSession,
+    );
+
     return () => {
       tornDown = true;
-      unsubscribers.forEach((unsubscribe) => unsubscribe());
+      revision++;
+      unsubscribeRegistry();
+      clearOrderListeners();
     };
   },
 

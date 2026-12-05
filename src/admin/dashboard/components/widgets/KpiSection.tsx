@@ -20,6 +20,8 @@ import {
   useOrderSeries,
 } from "../../hooks/useDashboardData";
 import type { OrderStatusBreakdown } from "../../types";
+import { useAuthStore } from "@/stores/authStore";
+import { isBrandRole } from "@/core/auth/routePolicy";
 
 /* ------------------------------------------------------------------ *
  * P0-4 honesty helpers — pure, unit-tested in KpiSection.trend.test.ts.
@@ -179,7 +181,8 @@ interface KpiCardProps {
   isLoading: boolean;
   isError: boolean;
   refetch: () => void;
-  navigateTo: string;
+  /** Absent when the metric is unavailable to this role: no denied link. */
+  navigateTo?: string;
 }
 
 const KpiCard: React.FC<KpiCardProps> = ({
@@ -242,12 +245,11 @@ const KpiCard: React.FC<KpiCardProps> = ({
   }
 
   const isPositive = trend?.isPositive ?? true;
+  const surfaceClass =
+    "rounded-[20px] border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] p-5 shadow-[0_4px_16px_rgba(0,0,0,0.01)] hover:shadow-[0_8px_24px_rgba(0,0,0,0.03)] dark:hover:border-emerald-950 hover:border-primary transition-all duration-300 flex flex-col justify-between h-[155px] relative overflow-hidden";
 
-  return (
-    <Link
-      to={navigateTo}
-      className="rounded-[20px] border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] p-5 shadow-[0_4px_16px_rgba(0,0,0,0.01)] hover:shadow-[0_8px_24px_rgba(0,0,0,0.03)] dark:hover:border-emerald-950 hover:border-primary transition-all duration-300 flex flex-col justify-between h-[155px] cursor-pointer group relative overflow-hidden"
-    >
+  const body = (
+    <>
       <div className="flex justify-between items-start">
         <div className="space-y-1">
           <span className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider group-hover:text-primary dark:group-hover:text-emerald-400 transition-colors">
@@ -296,6 +298,17 @@ const KpiCard: React.FC<KpiCardProps> = ({
           </span>
         ) : null}
       </div>
+    </>
+  );
+
+  // An unavailable metric stays a non-clickable surface: offering a link to
+  // a route Firestore denies would imply the number behind it is real.
+  if (!navigateTo) {
+    return <div className={`${surfaceClass} cursor-default`}>{body}</div>;
+  }
+  return (
+    <Link to={navigateTo} className={`${surfaceClass} cursor-pointer group`}>
+      {body}
     </Link>
   );
 };
@@ -306,6 +319,7 @@ interface KpiSectionProps {
 }
 
 export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange }) => {
+  const { user } = useAuthStore();
   const {
     data: summaryData,
     isLoading: isSummaryLoading,
@@ -374,7 +388,15 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange }) => {
     ? `₹${(summaryData.revenue.aov / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
     : "₹0.00";
 
-  const newCustomers = summaryData?.customers?.newCustomers ?? 0;
+  // `users` is brand-readable only. Non-brand roles get an honest unavailable
+  // KPI here, matching CustomerInsights, instead of a real-looking zero and a
+  // link into a route whose data Firestore denies them.
+  const customersAvailable =
+    isBrandRole(user?.role) &&
+    (summaryData as { customersAvailable?: boolean } | undefined)?.customersAvailable !== false;
+  const newCustomers: string | number = customersAvailable
+    ? (summaryData?.customers?.newCustomers ?? 0)
+    : "—";
 
   // Extract completed/cancelled counts from statusBreakdown
   const completedCount =
@@ -511,11 +533,12 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange }) => {
         title="New Customers"
         value={newCustomers}
         icon={Users}
-        lastUpdated={summaryFreshness}
+        caption={customersAvailable ? undefined : "Not available for your role"}
+        lastUpdated={customersAvailable ? summaryFreshness : undefined}
         isLoading={isSummaryLoading}
         isError={isSummaryError}
         refetch={refetchSummary}
-        navigateTo="/admin/customers"
+        navigateTo={customersAvailable ? "/admin/customers" : undefined}
       />
 
       {/* Active Stores */}
