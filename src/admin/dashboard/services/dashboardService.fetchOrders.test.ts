@@ -49,7 +49,12 @@ vi.mock('firebase/firestore', () => ({
   getDoc: fake.getDoc,
   Timestamp: fake.Timestamp,
 }));
-vi.mock('@/stores/authStore', () => ({ useAuthStore: { getState: () => ({ user: null }) } }));
+vi.mock('@/stores/authStore', () => ({
+  // Brand-wide reader: the unfiltered + outlet-union paths below are the
+  // brand behaviour. Scoped roles never reach them (regionalScope fail-closed
+  // + branchId-in chunks, pinned in dashboardService.regionalScope.test.ts).
+  useAuthStore: { getState: () => ({ user: { role: 'brand_owner', branchIds: [] } }) },
+}));
 
 import { DashboardService } from './dashboardService';
 

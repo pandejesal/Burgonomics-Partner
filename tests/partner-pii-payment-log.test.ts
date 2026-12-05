@@ -7,6 +7,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
  */
 
 vi.mock('@/core/config/firebase', () => ({ db: {} }));
+vi.mock('@/stores/authStore', () => ({
+  // The service under test reads the session for branch scope; these suites
+  // pin pure row normalization, so no session is signed in.
+  useAuthStore: { getState: () => ({ user: null }) },
+}));
 vi.mock('firebase/firestore', () => ({
   collection: vi.fn(),
   query: vi.fn(),

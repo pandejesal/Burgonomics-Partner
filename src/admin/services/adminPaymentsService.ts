@@ -2,10 +2,13 @@ import { db } from "@/core/config/firebase";
 import {
   collection,
   query,
+  where,
   orderBy,
   limit,
   onSnapshot,
 } from "firebase/firestore";
+import { useAuthStore } from "@/stores/authStore";
+import { chunkOrderBranchIds, regionalScope } from "@/utils/branchScope";
 import { TransactionDetails, RefundDetails, DiscrepancyDetails } from "../pages/paymentsData";
 import { normalizeDisplayTime, safeNormalizeRefundDoc } from "./adminRefundContract";
 
@@ -348,31 +351,85 @@ export function normalizeRefundSnapshotDoc(docSnap: {
 export const adminPaymentsService = {
   /**
    * Listen for live incoming payment transactions.
+   *
+   * Scoped readers (regional_manager, branch_owner, branch_staff, unknown
+   * roles, signed-out sessions) satisfy the `orders` rules ONLY through a
+   * `branchId` predicate (`regionalOrderRead` / `ownsBranch`): the old
+   * unfiltered subscription was denied outright for them, rules are not
+   * filters. They subscribe once per branch chunk (no `orderBy` — no
+   * (branchId, createdAt) composite index exists), merged client-side and
+   * still bounded at `limitCount`. A scoped session with no branches gets an
+   * empty ledger and no listener at all (fail closed).
    */
   listenLiveTransactions(
     onUpdate: (transactions: TransactionDetails[]) => void,
     onError: (err: Error) => void,
     limitCount = PAYMENT_LEDGER_READ_LIMIT,
   ) {
-    // Reads the CAPTURE SOURCE OF TRUTH (`orders`), not the unwritten `payments`
-    // collection. See describePaymentLedgerCoverage: this is a bounded page.
-    const q = query(collection(db, "orders"), orderBy("createdAt", "desc"), limit(limitCount));
+    const scope = regionalScope(useAuthStore.getState().user);
+    if (!scope.global && scope.branchIds.length === 0) {
+      onUpdate([]);
+      return () => {};
+    }
+    if (scope.global) {
+      // Reads the CAPTURE SOURCE OF TRUTH (`orders`), not the unwritten `payments`
+      // collection. See describePaymentLedgerCoverage: this is a bounded page.
+      const q = query(collection(db, "orders"), orderBy("createdAt", "desc"), limit(limitCount));
 
-    return onSnapshot(
-      q,
-      (snapshot) => {
-        const liveTransactions: TransactionDetails[] = [];
-        snapshot.forEach((docSnap) => {
-          // Per-document isolation: one malformed order (bad timestamp, missing
-          // nested customer, unreadable payload) must not reject the whole
-          // snapshot and blank the route.
-          const normalized = normalizeOrderPaymentDoc(docSnap as any);
-          if (normalized) liveTransactions.push(normalized);
-        });
-        onUpdate(liveTransactions);
-      },
-      (error) => onError(error),
-    );
+      return onSnapshot(
+        q,
+        (snapshot) => {
+          const liveTransactions: TransactionDetails[] = [];
+          snapshot.forEach((docSnap) => {
+            // Per-document isolation: one malformed order (bad timestamp, missing
+            // nested customer, unreadable payload) must not reject the whole
+            // snapshot and blank the route.
+            const normalized = normalizeOrderPaymentDoc(docSnap as any);
+            if (normalized) liveTransactions.push(normalized);
+          });
+          onUpdate(liveTransactions);
+        },
+        (error) => onError(error),
+      );
+    }
+
+    const pages = new Map<string, TransactionDetails[]>();
+    const unsubscribers: Array<() => void> = [];
+    let tornDown = false;
+    const publish = () => {
+      if (tornDown) return;
+      // Display times are ISO strings, so lexicographic order is newest-first.
+      const merged = [...pages.values()]
+        .flat()
+        .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+      onUpdate(merged.slice(0, limitCount));
+    };
+    chunkOrderBranchIds(scope.branchIds).forEach((chunk, index) => {
+      const key = `branch:${index}`;
+      pages.set(key, []);
+      const unsubscribe = onSnapshot(
+        query(collection(db, "orders"), where("branchId", "in", chunk), limit(limitCount)),
+        (snapshot) => {
+          if (tornDown) return;
+          const liveTransactions: TransactionDetails[] = [];
+          snapshot.forEach((docSnap) => {
+            const normalized = normalizeOrderPaymentDoc(docSnap as any);
+            if (normalized) liveTransactions.push(normalized);
+          });
+          pages.set(key, liveTransactions);
+          publish();
+        },
+        (error) => {
+          if (!tornDown) onError(error);
+        },
+      );
+      unsubscribers.push(unsubscribe);
+    });
+    publish();
+    return () => {
+      tornDown = true;
+      unsubscribers.forEach((unsubscribe) => unsubscribe());
+    };
   },
 
   /**

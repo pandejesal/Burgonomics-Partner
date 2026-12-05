@@ -11,7 +11,7 @@ import {
   Timestamp,
 } from "firebase/firestore";
 import { useAuthStore } from "@/stores/authStore";
-import { isGlobalRole, FIRESTORE_IN_LIMIT, resolveStoreBranchId } from "@/utils/branchScope";
+import { isGlobalRole, FIRESTORE_IN_LIMIT, chunkOrderBranchIds, regionalScope, resolveStoreBranchId } from "@/utils/branchScope";
 import {
   isCountedSaleOrder,
   summarizeCountedSales,
@@ -240,6 +240,40 @@ export class DashboardService {
     // unbounded (same class as the Loop 3/11 fixes). 1000 keeps live
     // counts exact at real scale while capping catastrophe.
     const ORDER_LIMIT = 1000;
+    const scope = regionalScope(useAuthStore.getState().user);
+
+    // Scoped readers (regional_manager, branch_owner, branch_staff, unknown
+    // roles, signed-out sessions) satisfy the `orders` rules ONLY through a
+    // `branchId` predicate (`regionalOrderRead` / `ownsBranch`); an unfiltered
+    // query is denied outright, rules are not filters. The outlet filter is
+    // intentionally NOT combined with it: `branchId in` + `store.id ==`
+    // needs a composite index that does not exist (see
+    // firestore.indexes.json), and a `store.id`-only read is denied for
+    // scoped roles anyway (orderContract.canReadAliasedStoreOrders). The
+    // branch assignment is the unit of a scoped dashboard read.
+    if (!scope.global) {
+      // Fail closed: no branches, no query — never an unfiltered read.
+      if (scope.branchIds.length === 0) return [];
+      const snapshots = await Promise.all(
+        chunkOrderBranchIds(scope.branchIds).map((chunk) =>
+          getDocs(
+            query(
+              collection(db, "orders"),
+              where("branchId", "in", chunk),
+              limit(ORDER_LIMIT),
+            ),
+          ),
+        ),
+      );
+      const merged = new Map<string, any>();
+      for (const snap of snapshots) {
+        snap.forEach((doc) => {
+          merged.set(doc.id, { id: doc.id, ...doc.data() });
+        });
+      }
+      return Array.from(merged.values()).slice(0, ORDER_LIMIT);
+    }
+
     const filterStoreId = storeId && storeId !== "all" ? storeId : null;
     const branchId = filterStoreId ? await this.storeBranchLink(filterStoreId) : null;
 
@@ -282,16 +316,56 @@ export class DashboardService {
    */
   protected async fetchPayments(): Promise<PaymentStats[]> {
     try {
+      const scope = regionalScope(useAuthStore.getState().user);
+      // Fail closed: a scoped session with no branches issues no query.
+      // An unfiltered `orders` read is denied for these roles, so issuing
+      // it would only surface permission-denied where an empty board belongs.
+      if (!scope.global && scope.branchIds.length === 0) return [];
       // Reads CAPTURES from `orders` - the server's capture source of truth.
       // There is no production `payments` collection (the backend never writes
       // one), so the old read made every payment KPI a permanent zero.
-      const snap = await getDocs(
-        query(collection(db, "orders"), orderBy("createdAt", "desc"), limit(200)),
-      );
-      const allowed = await this.scopedOrderIds();
+      //
+      // Scoped readers cannot issue the brand-wide newest-first page (no
+      // `branchId` predicate, so the rules deny it). No
+      // (branchId, createdAt) composite index exists, so each branch chunk is
+      // read unordered and newest-first is restored client-side; the page
+      // stays bounded at the same 200 the brand-wide read uses.
+      const orderedDocs: Array<{ id: string; data: Record<string, any> }> = [];
+      if (scope.global) {
+        const snap = await getDocs(
+          query(collection(db, "orders"), orderBy("createdAt", "desc"), limit(200)),
+        );
+        snap.forEach((doc) => {
+          orderedDocs.push({ id: doc.id, data: doc.data() as Record<string, any> });
+        });
+      } else {
+        const snaps = await Promise.all(
+          chunkOrderBranchIds(scope.branchIds).map((chunk) =>
+            getDocs(
+              query(collection(db, "orders"), where("branchId", "in", chunk), limit(200)),
+            ),
+          ),
+        );
+        const merged = new Map<string, Record<string, any>>();
+        for (const snap of snaps) {
+          snap.forEach((doc) => {
+            if (!merged.has(doc.id)) merged.set(doc.id, doc.data() as Record<string, any>);
+          });
+        }
+        for (const [id, data] of [...merged.entries()].sort(
+          ([, a], [, b]) =>
+            toMillis(b.createdAt ?? b.placedAt) - toMillis(a.createdAt ?? a.placedAt),
+        )) {
+          if (orderedDocs.length >= 200) break;
+          orderedDocs.push({ id, data });
+        }
+      }
+      // The scoped chunks already prove the branch scope, so the
+      // order-id allow-list only still applies to the brand-wide read
+      // (where it is a no-op null).
+      const allowed = scope.global ? await this.scopedOrderIds() : null;
       const payments: PaymentStats[] = [];
-      snap.forEach((doc) => {
-        const data = doc.data() as Record<string, any>;
+      for (const { id, data } of orderedDocs) {
         const nestedPayment =
           data.payment && typeof data.payment === "object" && !Array.isArray(data.payment)
             ? (data.payment as Record<string, any>)
@@ -309,17 +383,17 @@ export class DashboardService {
         ).toLowerCase();
         const captured = status === "completed" || status === "captured" || status === "paid";
         // An unpaid online order is not a payment.
-        if (!captured) return;
-        if (allowed && !allowed.has(doc.id)) return;
+        if (!captured) continue;
+        if (allowed && !allowed.has(id)) continue;
         const capturedPaise =
           Number(readPaymentField("capturedAmountPaise")) ||
           (Number(data.pricing?.grandTotal) > 0
             ? Math.round(Number(data.pricing.grandTotal) * 100)
             : 0);
-        if (!Number.isFinite(capturedPaise) || capturedPaise <= 0) return;
+        if (!Number.isFinite(capturedPaise) || capturedPaise <= 0) continue;
         payments.push({
-          id: doc.id,
-          orderId: doc.id,
+          id,
+          orderId: id,
           amountPaise: capturedPaise,
           currency: "INR",
           gateway: data.paymentChannel || data.paymentMethod || "RAZORPAY",
@@ -332,7 +406,7 @@ export class DashboardService {
             new Date().toISOString(),
           createdAt: data.createdAt || new Date().toISOString(),
         });
-      });
+      }
       return payments;
     } catch (err) {
       console.warn("dashboardService.fetchPayments failed:", err);
