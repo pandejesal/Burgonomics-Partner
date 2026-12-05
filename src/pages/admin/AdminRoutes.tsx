@@ -7,6 +7,7 @@ import { ADMIN_PORTAL_ROLES } from "@/core/auth/adminPortalRoles";
 import type { UserRole } from "@/types";
 import { AdminLayout } from "@/admin/layouts/AdminLayout";
 import { BrandMoneyRouteGate } from "@/admin/components/BrandMoneyAccess";
+import { BrandOnlyRouteGate } from "@/admin/components/BrandOnlyAccess";
 import { PetpoojaOperationsLayout } from "@/admin/layouts/PetpoojaOperationsLayout";
 import { SystemOperationsLayout } from "@/admin/layouts/SystemOperationsLayout";
 import { ThemeProvider } from "@/admin/theme/ThemeContext";
@@ -313,7 +314,19 @@ export function AdminRoutes() {
 
         {/* Stores / Outlets */}
         <Route path="stores" element={<AdminStoresPage />} />
-        <Route path="stores/create" element={<AdminStoresPage />} />
+        {/* Outlet registration writes brand-owned store documents
+            (admin_stores create is brand-only) — block the typed URL. */}
+        <Route
+          element={
+            <BrandOnlyRouteGate
+              title="Outlet registration is unavailable for this role"
+              description="Registering a new outlet writes brand-only store documents (admin_stores creation is limited to brand owners and developers). Your role keeps the outlet directory, operating controls and Petpooja sync."
+              backTo="/admin/stores"
+            />
+          }
+        >
+          <Route path="stores/create" element={<AdminStoresPage />} />
+        </Route>
         <Route path="stores/:storeId" element={<AdminStoresPage />} />
 
         {/* Catalog / Menu — R22 (PA-02): the old /admin/menu mounted a
@@ -397,7 +410,17 @@ export function AdminRoutes() {
         <Route path="settings-hub" element={<AdminSettingsPage />} />
         <Route path="settings" element={<AdminSettingsPage />} />
         <Route path="profile" element={<AdminProfilePage />} />
-        <Route path="developer" element={<AdminDeveloperPage />} />
+        {/* admin_audit_logs is brand-only; a typed URL must fail closed. */}
+        <Route
+          element={
+            <BrandOnlyRouteGate
+              title="Developer audit log is unavailable for this role"
+              description="The administrative audit trail (admin_audit_logs) is a brand-only surface. Your role keeps the order, outlet and Petpooja operations in the Control Room."
+            />
+          }
+        >
+          <Route path="developer" element={<AdminDeveloperPage />} />
+        </Route>
 
         {/* Petpooja POS Bridge & Delivery Operations */}
         <Route path="petpooja" element={<PetpoojaOperationsLayout />}>
@@ -410,8 +433,21 @@ export function AdminRoutes() {
             }
           />
           <Route path="stores" element={<PetpoojaStoresPage />} />
-          <Route path="logs" element={<PetpoojaLogsPage />} />
-          <Route path="webhooks" element={<PetpoojaWebhooksPage />} />
+          {/* Sync/webhook logs are read from brand-only collections
+              (petpooja_sync_logs / petpooja_webhook_logs): URL deep links must
+              fail closed for non-brand roles, not paint a denied empty table. */}
+          <Route
+            element={
+              <BrandOnlyRouteGate
+                title="Petpooja sync logs and webhooks are unavailable for this role"
+                description="Sync logs and webhook payloads are brand-only surfaces (petpooja_sync_logs and petpooja_webhook_logs admit brand owners and developers only). Your role keeps the connected stores, queues and health views."
+                backTo="/admin/petpooja"
+              />
+            }
+          >
+            <Route path="logs" element={<PetpoojaLogsPage />} />
+            <Route path="webhooks" element={<PetpoojaWebhooksPage />} />
+          </Route>
           <Route path="queues" element={<PetpoojaQueuesPage />} />
           <Route path="health" element={<PetpoojaHealthPage />} />
         </Route>

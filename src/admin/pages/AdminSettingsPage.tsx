@@ -6,6 +6,7 @@ import { AdminButton } from "../components/Buttons";
 import { db } from "@/core/config/firebase";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { toast } from "sonner";
+import { useBrandOnlyAccess } from "@/admin/components/BrandOnlyAccess";
 
 // Loop 8/120: the single source of truth for partner-level operating config.
 // Persisted at app_settings/partner_settings (rules: brand-only writes).
@@ -69,6 +70,11 @@ export function mergePartnerSettings(saved: Partial<PartnerSettings>): PartnerSe
 }
 
 export const AdminSettingsPage: React.FC = () => {
+  // app_settings is publicly readable (the customer app reads it) but its
+  // WRITE is brand-only (`allow write: if isBrandOwner()`). A regional manager
+  // legitimately holds admin.settings.manage to view this page; the save must
+  // fail closed for them instead of offering an action Firestore denies.
+  const canSaveSettings = useBrandOnlyAccess();
   const [gstRate, setGstRate] = useState(DEFAULT_PARTNER_SETTINGS.gstRate);
   const [deliveryFee, setDeliveryFee] = useState(DEFAULT_PARTNER_SETTINGS.deliveryFee);
   const [minOrder, setMinOrder] = useState(DEFAULT_PARTNER_SETTINGS.minOrder);
@@ -102,6 +108,10 @@ export const AdminSettingsPage: React.FC = () => {
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canSaveSettings) {
+      toast.error("Partner settings are brand-only — your role cannot save them.");
+      return;
+    }
     if (!supportPhone.trim()) {
       toast.error("Enter a real helpdesk number — blanks and placeholders are rejected.");
       return;
@@ -139,10 +149,21 @@ export const AdminSettingsPage: React.FC = () => {
       />
 
       <div className="max-w-2xl">
+        {!canSaveSettings && (
+          <div
+            role="status"
+            className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs font-semibold leading-relaxed text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-200"
+          >
+            Read-only for your role: partner settings are a brand-only surface
+            (app_settings writes are limited to brand owners and developers).
+            The current values are shown, but saving is disabled.
+          </div>
+        )}
         <AdminCard
           title="Operating Configuration Form"
           subtitle="Saved to shared settings (app_settings/partner_settings). Checkout wiring pending — values do not affect live checkouts yet."
         >
+          <fieldset disabled={!canSaveSettings} className="m-0 min-w-0 border-0 p-0">
           <form onSubmit={handleSaveSettings} className="space-y-5">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1.5">
@@ -242,6 +263,7 @@ export const AdminSettingsPage: React.FC = () => {
               </AdminButton>
             </div>
           </form>
+          </fieldset>
         </AdminCard>
       </div>
     </div>

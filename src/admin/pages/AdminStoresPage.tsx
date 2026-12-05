@@ -42,6 +42,7 @@ import {
   RichStoreHours,
 } from "./storesData";
 import { useAdmin } from "@/admin/hooks/useAdmin";
+import { BrandOnlyUnavailable } from "@/admin/components/BrandOnlyAccess";
 import { useDialogFocusTrap } from "@/components/ui/useDialogFocusTrap";
 import { adminStoresService, storeDirectoryReadMode } from "../services/adminStoresService";
 import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
@@ -966,6 +967,15 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
   // verified phone or it is not created.
   const handleCreateStore = async (e: React.FormEvent) => {
     e.preventDefault();
+    // Defense-in-depth: the REGISTER control is hidden for read-only roles and
+    // the /admin/stores/create URL is route-gated, but the form must never
+    // persist brand-owned store documents from a non-brand session.
+    if (isReadOnly) {
+      toast.error(
+        "Access denied — outlet registration is limited to brand owners and developers.",
+      );
+      return;
+    }
     if (!newStoreName || !newStoreArea || !newStoreAddress) {
       toast.error("Please fill in all required fields.");
       return;
@@ -1972,6 +1982,12 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
               </>
             )}
           </motion.div>
+        ) : isCreating && isReadOnly ? (
+          <BrandOnlyUnavailable
+            title="Outlet registration is unavailable for this role"
+            description="Creating an outlet writes brand-only store documents (admin_stores creation is limited to brand owners and developers). Your role keeps the outlet directory, operating controls and Petpooja sync."
+            backTo="/admin/stores"
+          />
         ) : isCreating && storesLoadError ? (
           directoryBlockedPanel
         ) : isCreating ? (
