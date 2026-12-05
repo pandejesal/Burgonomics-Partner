@@ -1,0 +1,314 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * Regional data-scope for the money dashboard (PARTNER data-scope lane).
+ *
+ * `regional_manager` is admitted to every `/admin/*` route, but Firestore
+ * only allows its `orders` reads through `regionalOrderRead(branchId)` /
+ * `ownsBranch` — an UNFILTERED `orders` query is denied outright (rules are
+ * not filters). So for every non-brand role, `fetchOrders` / `fetchPayments`
+ * must carry `where("branchId", "in", assigned)` on EVERY query, return empty
+ * without querying when the caller has zero branches (fail closed), and chunk
+ * past the Firestore `in` cap. Brand roles keep today's queries unchanged.
+ */
+
+const fake = vi.hoisted(() => {
+  const db = { id: 'hermetic-fake-db' };
+  return {
+    db,
+    collection: vi.fn((_db: unknown, name: string) => ({ kind: 'collection', name })),
+    doc: vi.fn((_db: unknown, collectionName: string, id: string) => ({
+      kind: 'doc',
+      collection: collectionName,
+      id,
+    })),
+    where: vi.fn((field: string, op: string, value: unknown) => ({ kind: 'where', field, op, value })),
+    orderBy: vi.fn((field: string, direction: string) => ({ kind: 'orderBy', field, direction })),
+    limit: vi.fn((count: number) => ({ kind: 'limit', count })),
+    query: vi.fn((source: unknown, ...constraints: unknown[]) => ({ source, constraints })),
+    getDocs: vi.fn(),
+    getDoc: vi.fn(),
+    Timestamp: class FakeTimestamp {},
+  };
+});
+
+const session = vi.hoisted(() => ({
+  user: null as null | { role: string; branchIds: string[] },
+}));
+
+vi.mock('@/core/config/firebase', () => ({ db: fake.db }));
+vi.mock('firebase/firestore', () => ({
+  collection: fake.collection,
+  doc: fake.doc,
+  where: fake.where,
+  orderBy: fake.orderBy,
+  limit: fake.limit,
+  query: fake.query,
+  getDocs: fake.getDocs,
+  getDoc: fake.getDoc,
+  Timestamp: fake.Timestamp,
+}));
+vi.mock('@/stores/authStore', () => ({
+  useAuthStore: { getState: () => ({ user: session.user }) },
+}));
+
+import { DashboardService } from './dashboardService';
+import { regionalScope } from '@/utils/branchScope';
+
+type FakeDoc = { id: string; data: Record<string, unknown> };
+type FakeConstraint = { kind: string; field?: string; op?: string; value?: unknown; count?: number };
+type FakeQuery = { source: unknown; constraints: FakeConstraint[] };
+
+class ExposedDashboardService extends DashboardService {
+  readOrders(storeId?: string) {
+    return this.fetchOrders(storeId);
+  }
+  readPayments() {
+    return this.fetchPayments();
+  }
+}
+
+let service: ExposedDashboardService;
+
+function snapshotFor(docs: FakeDoc[]) {
+  return {
+    forEach: (callback: (doc: { id: string; data: () => Record<string, unknown> }) => void) => {
+      docs.forEach((doc) => callback({ id: doc.id, data: () => doc.data }));
+    },
+  };
+}
+
+function fieldAt(data: Record<string, unknown>, dottedPath: string): unknown {
+  return dottedPath.split('.').reduce<unknown>((value, part) => {
+    if (!value || typeof value !== 'object') return undefined;
+    return (value as Record<string, unknown>)[part];
+  }, data);
+}
+
+/** Serves `orders` reads, honouring `==` and `in` equality filters plus the cap. */
+function serveDocuments(documents: FakeDoc[]): void {
+  fake.getDocs.mockImplementation((requested: unknown) => {
+    const { constraints } = requested as FakeQuery;
+    const equality = constraints.filter((c) => c.kind === 'where');
+    const cap = constraints.find((c) => c.kind === 'limit');
+    const matched = documents.filter((doc) =>
+      equality.every((c) => {
+        const actual = fieldAt(doc.data, c.field ?? '');
+        if (c.op === 'in') return Array.isArray(c.value) && (c.value as unknown[]).includes(actual);
+        return actual === c.value;
+      }),
+    );
+    return Promise.resolve(snapshotFor(cap?.count === undefined ? matched : matched.slice(0, cap.count)));
+  });
+}
+
+function serveStores(stores: Record<string, Record<string, unknown>>): void {
+  fake.getDoc.mockImplementation((requested: unknown) => {
+    const reference = requested as { kind?: string; collection?: string; id?: string };
+    if (reference.kind !== 'doc' || reference.collection !== 'stores') {
+      return Promise.reject(new Error(`unexpected getDoc on ${String(reference.collection)}`));
+    }
+    const data = stores[reference.id ?? ''];
+    return Promise.resolve({
+      exists: () => data !== undefined,
+      data: () => data ?? {},
+    });
+  });
+}
+
+/** Every query the service built for this test. */
+function builtQueries(): FakeQuery[] {
+  return fake.query.mock.results.map((result) => result.value as FakeQuery);
+}
+
+/** Pins the defect fix: no query without a branchId-in predicate. */
+function expectAllBranchScoped(queries: FakeQuery[], expected: string[]): void {
+  expect(queries.length).toBeGreaterThan(0);
+  for (const q of queries) {
+    const wheres = q.constraints.filter((c) => c.kind === 'where');
+    expect(wheres.length).toBeGreaterThan(0);
+    for (const w of wheres) {
+      expect(w.field).toBe('branchId');
+      expect(w.op).toBe('in');
+    }
+    expect(wheres.map((w) => w.value)).toContainEqual(expected);
+  }
+}
+
+const asRegional = (branchIds: string[]) => {
+  session.user = { role: 'regional_manager', branchIds };
+};
+
+describe('regionalScope()', () => {
+  it('is brand-wide only for brand_owner/developer/support', () => {
+    expect(regionalScope({ role: 'brand_owner', branchIds: [] }).global).toBe(true);
+    expect(regionalScope({ role: 'developer', branchIds: [] }).global).toBe(true);
+    expect(regionalScope({ role: 'support', branchIds: [] }).global).toBe(true);
+  });
+
+  it('scopes regional_manager even though isGlobalRole admits it for selection', () => {
+    expect(regionalScope({ role: 'regional_manager', branchIds: ['b1', 'b2'] })).toEqual({
+      global: false,
+      branchIds: ['b1', 'b2'],
+    });
+  });
+
+  it('scopes branch roles and denies null/unknown sessions', () => {
+    expect(regionalScope({ role: 'branch_owner', branchIds: ['b1'] }).global).toBe(false);
+    expect(regionalScope({ role: 'branch_staff', branchIds: ['b1'] }).global).toBe(false);
+    expect(regionalScope(null)).toEqual({ global: false, branchIds: [] });
+    expect(regionalScope(undefined)).toEqual({ global: false, branchIds: [] });
+  });
+
+  it('dedupes the assignment', () => {
+    expect(regionalScope({ role: 'branch_staff', branchIds: ['b1', 'b1'] }).branchIds).toEqual(['b1']);
+  });
+});
+
+describe('DashboardService regional scoping', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    session.user = null;
+    serveDocuments([]);
+    serveStores({});
+    service = new ExposedDashboardService();
+  });
+
+  it('regional_manager: every fetchOrders query carries branchId in the assignment, never unfiltered', async () => {
+    asRegional(['b1', 'b2']);
+    serveDocuments([
+      { id: 'ord_b1', data: { branchId: 'b1' } },
+      { id: 'ord_b3', data: { branchId: 'b3' } },
+    ]);
+
+    const orders = await service.readOrders();
+
+    expectAllBranchScoped(builtQueries(), ['b1', 'b2']);
+    expect(orders.map((o) => o.id)).toEqual(['ord_b1']);
+  });
+
+  it('regional_manager with zero branches: no query, empty result (fail closed)', async () => {
+    asRegional([]);
+
+    const orders = await service.readOrders();
+
+    expect(orders).toEqual([]);
+    expect(fake.getDocs).toHaveBeenCalledTimes(0);
+    expect(fake.getDoc).toHaveBeenCalledTimes(0);
+  });
+
+  it('signed-out session: no query, empty result (fail closed)', async () => {
+    session.user = null;
+
+    const orders = await service.readOrders();
+
+    expect(orders).toEqual([]);
+    expect(fake.getDocs).toHaveBeenCalledTimes(0);
+    expect(fake.getDoc).toHaveBeenCalledTimes(0);
+  });
+
+  it('branch_staff is scoped to its own branch', async () => {
+    session.user = { role: 'branch_staff', branchIds: ['b9'] };
+
+    await service.readOrders();
+
+    expectAllBranchScoped(builtQueries(), ['b9']);
+  });
+
+  it('chunks past the Firestore in cap instead of dropping branches', async () => {
+    const twelve = Array.from({ length: 12 }, (_, i) => `branch_${i}`);
+    session.user = { role: 'branch_owner', branchIds: twelve };
+
+    await service.readOrders();
+
+    const queries = builtQueries();
+    expect(queries).toHaveLength(2);
+    expectAllBranchScoped([queries[0]], twelve.slice(0, 10));
+    expectAllBranchScoped([queries[1]], twelve.slice(10));
+  });
+
+  it('store-filtered regional read stays branch-scoped: no store.id predicate, no composite shape', async () => {
+    asRegional(['b1', 'b2']);
+    serveStores({ str_001: { partnerBranchId: 'b1' } });
+    serveDocuments([{ id: 'ord_b1', data: { branchId: 'b1', store: { id: 'str_001' } } }]);
+
+    const orders = await service.readOrders('str_001');
+
+    // The outlet link is never even read: the branch assignment is the unit.
+    expect(fake.getDoc).toHaveBeenCalledTimes(0);
+    const queries = builtQueries();
+    expectAllBranchScoped(queries, ['b1', 'b2']);
+    // No composite shape: at most one predicate per query (branchId in).
+    for (const q of queries) {
+      expect(q.constraints.filter((c) => c.kind === 'where')).toHaveLength(1);
+      expect(fake.where.mock.calls.map((call) => call[0])).not.toContain('store.id');
+    }
+    expect(orders.map((o) => o.id)).toEqual(['ord_b1']);
+  });
+
+  it('brand_owner: fetchOrders keeps the unfiltered query', async () => {
+    session.user = { role: 'brand_owner', branchIds: [] };
+
+    await service.readOrders();
+
+    expect(fake.query).toHaveBeenCalledTimes(1);
+    expect(builtQueries()[0].constraints.filter((c) => c.kind === 'where')).toHaveLength(0);
+  });
+
+  it('regional_manager: every fetchPayments query is branch-scoped and out-of-scope captures are excluded', async () => {
+    asRegional(['b1', 'b2']);
+    serveDocuments([
+      {
+        id: 'ord_b1',
+        data: {
+          branchId: 'b1',
+          payment: { status: 'completed', capturedAmountPaise: 26000 },
+          createdAt: '2026-01-02T00:00:00.000Z',
+        },
+      },
+      {
+        id: 'ord_b3',
+        data: {
+          branchId: 'b3',
+          payment: { status: 'completed', capturedAmountPaise: 99000 },
+          createdAt: '2026-01-03T00:00:00.000Z',
+        },
+      },
+    ]);
+
+    const payments = await service.readPayments();
+
+    expectAllBranchScoped(builtQueries(), ['b1', 'b2']);
+    expect(payments.map((p) => p.orderId)).toEqual(['ord_b1']);
+    expect(payments[0].amountPaise).toBe(26000);
+  });
+
+  it('regional_manager with zero branches: fetchPayments issues no query and returns empty', async () => {
+    asRegional([]);
+
+    const payments = await service.readPayments();
+
+    expect(payments).toEqual([]);
+    expect(fake.getDocs).toHaveBeenCalledTimes(0);
+  });
+
+  it('brand_owner: fetchPayments keeps the newest-first unfiltered page', async () => {
+    session.user = { role: 'brand_owner', branchIds: [] };
+    serveDocuments([
+      {
+        id: 'ord_any',
+        data: {
+          branchId: 'b9',
+          payment: { status: 'paid', capturedAmountPaise: 10000 },
+          createdAt: '2026-01-02T00:00:00.000Z',
+        },
+      },
+    ]);
+
+    const payments = await service.readPayments();
+
+    expect(fake.where).toHaveBeenCalledTimes(0);
+    expect(fake.orderBy).toHaveBeenCalledWith('createdAt', 'desc');
+    expect(payments.map((p) => p.orderId)).toEqual(['ord_any']);
+  });
+});

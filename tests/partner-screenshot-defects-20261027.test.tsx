@@ -48,12 +48,18 @@ vi.mock('firebase/firestore', () => ({
   },
 }));
 
-vi.mock('@/stores/authStore', () => ({
-  useAuthStore: () => ({
+vi.mock('@/stores/authStore', () => {
+  // The live ledger is branch-scoped from the session; this suite pins the
+  // brand-wide read, so it signs in as brand_owner. The mock stays callable
+  // as a hook for the components under test.
+  const session = {
     user: { id: 'usr_test', name: 'Test Operator', role: 'brand_owner', branchIds: ['branch_surat_01'] },
     loading: false,
-  }),
-}));
+  };
+  return {
+    useAuthStore: Object.assign(() => session, { getState: () => session }),
+  };
+});
 
 vi.mock('@/stores/appStore', () => ({
   useAppStore: () => ({ selectedBranchId: 'branch_surat_01' }),

@@ -4,6 +4,11 @@ import { describe, it, expect, vi } from 'vitest';
 // stuck zeros), and the orders directory read must stay bounded.
 
 vi.mock('@/core/config/firebase', () => ({ db: {} }));
+vi.mock('@/stores/authStore', () => ({
+  // getLiveCounts reads orders through the session scope; this suite pins the
+  // brand-wide bounded read, so it signs in as brand_owner.
+  useAuthStore: { getState: () => ({ user: { role: 'brand_owner', branchIds: [] } }) },
+}));
 
 const seen = vi.hoisted(() => ({ limits: [] as unknown[] }));
 

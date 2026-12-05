@@ -111,6 +111,43 @@ export function chunkOrderBranchIds(branchIds: readonly string[]): string[][] {
   return chunks;
 }
 
+/**
+ * Data-scope for money/admin `orders` reads (dashboard, payments ledger).
+ *
+ * - Brand-wide (`global: true`): brand_owner / developer / support. These are
+ *   the only roles the `orders` rules grant a brand-wide read
+ *   (`hasRole(['support'])` + brand ownership), so they keep today's
+ *   unfiltered queries.
+ * - Scoped (`global: false`): regional_manager, branch_owner, branch_staff,
+ *   unknown roles, and signed-out (null) sessions. Every `orders` query for
+ *   these callers must carry `where("branchId", "in", branchIds)` (chunked
+ *   past FIRESTORE_IN_LIMIT) so the query can satisfy `regionalOrderRead` /
+ *   `ownsBranch`. An empty `branchIds` means NO access: callers must return
+ *   empty without issuing any query (fail closed).
+ *
+ * Deliberately NOT `isGlobalRole`: that list admits `regional_manager` for
+ * outlet-SELECTION visibility only, and its own doc comment says it is not a
+ * licence for brand-wide data access. Using it here is exactly the bug that
+ * left the regional dashboard unfiltered (rules denied the read).
+ */
+export interface RegionalScope {
+  readonly global: boolean;
+  readonly branchIds: string[];
+}
+
+export function regionalScope(
+  user: Pick<User, 'role' | 'branchIds'> | null | undefined,
+): RegionalScope {
+  const role = user?.role;
+  if (role === 'brand_owner' || role === 'developer' || role === 'support') {
+    return { global: true, branchIds: [] };
+  }
+  const assigned = (user?.branchIds ?? []).filter(
+    (b): b is string => typeof b === 'string' && b.length > 0,
+  );
+  return { global: false, branchIds: [...new Set(assigned)] };
+}
+
 export function isScopeTruncated(branchIds?: string[] | null): boolean {
   return (branchIds?.length ?? 0) > FIRESTORE_IN_LIMIT;
 }
