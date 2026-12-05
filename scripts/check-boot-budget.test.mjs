@@ -311,10 +311,12 @@ function writeFixtureDist() {
   return distDir;
 }
 
-function runCli(args, env) {
+function runCli(args, env = process.env) {
+  // `env` replaces the child's environment wholesale: callers that need a
+  // scrubbed variable must spread process.env themselves and delete it.
   return spawnSync(process.execPath, [SCRIPT, ...args], {
     encoding: 'utf8',
-    env: env ? { ...process.env, ...env } : process.env,
+    env,
   });
 }
 
@@ -555,9 +557,23 @@ test('evaluateChunkCeilings: a tiny undeclared chunk passes, allowance + 1 fails
   assert.equal(big.rows[0].status, 'undeclared');
 });
 
+/** Environment for intentional --write-baseline spawns: CI scrubbed so the
+ *  production refusal under CI=true cannot fail the harness that exercises
+ *  the refresh flow itself. The dedicated refusal test pins the guard with
+ *  an explicit CI: 'true' spawn instead. */
+function writeBaselineEnv() {
+  const scrubbed = { ...process.env };
+  delete scrubbed.CI;
+  return scrubbed;
+}
+
 /** Writes the current fixture closure as a baseline file and returns its parsed JSON. */
 function writeBaselineForDist(distDir, baselinePath) {
-  const wrote = runCli(['--dist=' + distDir, `--baseline=${baselinePath}`, '--write-baseline', '--budget=1']);
+  // A fixture setup refresh, never a CI refresh: strip CI (see writeBaselineEnv).
+  const wrote = runCli(
+    ['--dist=' + distDir, `--baseline=${baselinePath}`, '--write-baseline', '--budget=1'],
+    writeBaselineEnv()
+  );
   assert.equal(wrote.status, 0, `setup --write-baseline must exit 0:\n${wrote.stdout}\n${wrote.stderr}`);
   return JSON.parse(readFileSync(baselinePath, 'utf8'));
 }
@@ -699,7 +715,7 @@ test('CLI: --write-baseline writes the baseline and exits 0 even over budget', (
   t.after(() => rmSync(distDir, { recursive: true, force: true }));
   const baselinePath = freshBaselinePath(t);
 
-  const result = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--write-baseline', '--budget=1']);
+  const result = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--write-baseline', '--budget=1'], writeBaselineEnv());
   assert.equal(result.status, 0, `--write-baseline must not fail:\n${result.stdout}\n${result.stderr}`);
   const written = JSON.parse(readFileSync(baselinePath, 'utf8'));
   assert.equal(written.defaultAllowanceBytes, 10240);
@@ -724,7 +740,7 @@ test('CLI: --write-baseline previews every raised ceiling as `name: old -> new (
     writeFileSync(path, `${readFixture(chunk)}\n// ${randomBytes(2_000).toString('base64')}\n`);
   }
 
-  const result = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--write-baseline', '--budget=1']);
+  const result = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--write-baseline', '--budget=1'], writeBaselineEnv());
   assert.equal(result.status, 0, `--write-baseline must not fail:\n${result.stdout}\n${result.stderr}`);
   const raisedLines = result.stdout
     .split('\n')
@@ -744,7 +760,7 @@ test('CLI: --write-baseline with a single raised chunk prints exactly one raised
   const chunkPath = join(distDir, 'assets', 'App-CCC.js');
   writeFileSync(chunkPath, `${readFixture('assets/App-CCC.js')}\n// ${randomBytes(2_000).toString('base64')}\n`);
 
-  const result = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--write-baseline', '--budget=1']);
+  const result = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--write-baseline', '--budget=1'], writeBaselineEnv());
   assert.equal(result.status, 0, `--write-baseline must not fail:\n${result.stdout}\n${result.stderr}`);
   const raisedLines = result.stdout
     .split('\n')
@@ -764,7 +780,7 @@ test('CLI: --write-baseline lists entries missing from the new closure', (t) => 
   edited.chunks['ghost/chunk.js'] = 1234;
   writeFileSync(baselinePath, JSON.stringify(edited));
 
-  const result = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--write-baseline', '--budget=1']);
+  const result = runCli([`--dist=${distDir}`, `--baseline=${baselinePath}`, '--write-baseline', '--budget=1'], writeBaselineEnv());
   assert.equal(result.status, 0, `--write-baseline must not fail:\n${result.stdout}\n${result.stderr}`);
   assert.match(result.stdout, /removed from baseline: ghost\/chunk\.js \(was 1,234 B\)/);
   assert.match(result.stdout, /removed chunks: 1 chunk\(s\)/);
@@ -784,7 +800,7 @@ test('CLI: --write-baseline refuses under CI (exit 2) and writes no file', (t) =
 
   const result = runCli(
     [`--dist=${distDir}`, `--baseline=${baselinePath}`, '--write-baseline'],
-    { CI: 'true' }
+    { ...process.env, CI: 'true' }
   );
   assert.equal(result.status, 2, `CI must refuse --write-baseline:\n${result.stdout}\n${result.stderr}`);
   assert.match(result.stderr, /disabled under CI/);
