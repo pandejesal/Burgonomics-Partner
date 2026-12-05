@@ -33,7 +33,13 @@ const fake = vi.hoisted(() => {
 });
 
 const session = vi.hoisted(() => ({
-  user: null as null | { role: string; branchIds: string[] },
+  user: null as null | { id?: string; role: string; branchIds: string[] },
+}));
+
+/** The live `admins/{uid}` registry — the authority for regional scope. */
+const registry = vi.hoisted(() => ({
+  role: 'regional_manager',
+  branchIds: [] as string[],
 }));
 
 vi.mock('@/core/config/firebase', () => ({ db: fake.db }));
@@ -118,6 +124,13 @@ function serveDocuments(documents: FakeDoc[]): void {
 function serveStores(stores: Record<string, Record<string, unknown>>): void {
   fake.getDoc.mockImplementation((requested: unknown) => {
     const reference = requested as { kind?: string; collection?: string; id?: string };
+    if (reference.kind === 'doc' && reference.collection === 'admins') {
+      return Promise.resolve({
+        exists: () => true,
+        metadata: { fromCache: false, hasPendingWrites: false },
+        data: () => ({ role: registry.role, branchIds: registry.branchIds }),
+      });
+    }
     if (reference.kind !== 'doc' || reference.collection !== 'stores') {
       return Promise.reject(new Error(`unexpected getDoc on ${String(reference.collection)}`));
     }
@@ -139,6 +152,13 @@ function queriedCollections(): string[] {
   return fake.collection.mock.calls.map((call) => String(call[1]));
 }
 
+/** Doc reads grouped by collection (registry vs outlet link). */
+function docReadsOf(collectionName: string): unknown[] {
+  return fake.getDoc.mock.calls.filter(
+    (call) => (call[0] as { collection?: string }).collection === collectionName,
+  );
+}
+
 /** Pins the defect fix: no query without a branchId-in predicate. */
 function expectAllBranchScoped(queries: FakeQuery[], expected: string[]): void {
   expect(queries.length).toBeGreaterThan(0);
@@ -154,7 +174,9 @@ function expectAllBranchScoped(queries: FakeQuery[], expected: string[]): void {
 }
 
 const asRegional = (branchIds: string[]) => {
-  session.user = { role: 'regional_manager', branchIds };
+  session.user = { id: 'admin_regional', role: 'regional_manager', branchIds };
+  registry.role = 'regional_manager';
+  registry.branchIds = branchIds;
 };
 
 describe('regionalScope()', () => {
@@ -187,6 +209,8 @@ describe('DashboardService regional scoping', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     session.user = null;
+    registry.role = 'regional_manager';
+    registry.branchIds = [];
     serveDocuments([]);
     serveStores({});
     service = new ExposedDashboardService();
@@ -212,7 +236,9 @@ describe('DashboardService regional scoping', () => {
 
     expect(orders).toEqual([]);
     expect(fake.getDocs).toHaveBeenCalledTimes(0);
-    expect(fake.getDoc).toHaveBeenCalledTimes(0);
+    // The registry IS read (it is empty), but no outlet link and no orders.
+    expect(docReadsOf('admins')).toHaveLength(1);
+    expect(docReadsOf('stores')).toHaveLength(0);
   });
 
   it('signed-out session: no query, empty result (fail closed)', async () => {
@@ -252,8 +278,10 @@ describe('DashboardService regional scoping', () => {
 
     const orders = await service.readOrders('str_001');
 
-    // The outlet link is never even read: the branch assignment is the unit.
-    expect(fake.getDoc).toHaveBeenCalledTimes(0);
+    // The outlet link is never even read: the registry branch assignment is
+    // the unit of a scoped dashboard read.
+    expect(docReadsOf('stores')).toHaveLength(0);
+    expect(docReadsOf('admins')).toHaveLength(1);
     const queries = builtQueries();
     expectAllBranchScoped(queries, ['b1', 'b2']);
     // No composite shape: at most one predicate per query (branchId in).
@@ -343,6 +371,8 @@ describe('DashboardService brand-only ledger gates', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     session.user = null;
+    registry.role = 'regional_manager';
+    registry.branchIds = [];
     serveDocuments([]);
     serveStores({});
     service = new ExposedDashboardService();

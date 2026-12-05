@@ -14,6 +14,11 @@ const fake = vi.hoisted(() => {
   return {
     db,
     collection: vi.fn((_db: unknown, name: string) => ({ kind: 'collection', name })),
+    doc: vi.fn((_db: unknown, collectionName: string, id: string) => ({
+      kind: 'doc',
+      collection: collectionName,
+      id,
+    })),
     where: vi.fn((field: string, op: string, value: unknown) => ({ kind: 'where', field, op, value })),
     orderBy: vi.fn((field: string, direction: string) => ({ kind: 'orderBy', field, direction })),
     limit: vi.fn((count: number) => ({ kind: 'limit', count })),
@@ -23,12 +28,16 @@ const fake = vi.hoisted(() => {
 });
 
 const session = vi.hoisted(() => ({
-  user: null as null | { role: string; branchIds: string[] },
+  user: null as null | { id?: string; role: string; branchIds: string[] },
 }));
+
+/** The live `admins/{uid}` authority used by the registry-driven listener. */
+const registry = vi.hoisted(() => ({ role: 'regional_manager', branchIds: [] as string[] }));
 
 vi.mock('@/core/config/firebase', () => ({ db: fake.db }));
 vi.mock('firebase/firestore', () => ({
   collection: fake.collection,
+  doc: fake.doc,
   where: fake.where,
   orderBy: fake.orderBy,
   limit: fake.limit,
@@ -69,14 +78,41 @@ function capturedOrder(id: string, branchId: string, createdAt: string): Snapsho
   };
 }
 
-/** Snapshot callbacks captured per onSnapshot subscription, in call order. */
+/** Emit a server-confirmed registry snapshot synchronously on subscription. */
+function routeSnapshots() {
+  fake.onSnapshot.mockImplementation((target: unknown, ...rest: unknown[]) => {
+    const reference = target as { kind?: string; collection?: string };
+    if (reference.kind === 'doc' && reference.collection === 'admins') {
+      const callback = rest.find((entry) => typeof entry === 'function') as (snap: unknown) => void;
+      callback({
+        exists: () => true,
+        metadata: { fromCache: false, hasPendingWrites: false },
+        data: () => ({ role: registry.role, branchIds: registry.branchIds }),
+      });
+      return () => {};
+    }
+    return () => {};
+  });
+}
+
+/** Order snapshot callbacks only (the registry doc callback is not a ledger). */
 function snapshotCallbacks(): Array<(snap: unknown) => void> {
-  return fake.onSnapshot.mock.calls.map((call) => call[1] as (snap: unknown) => void);
+  return fake.onSnapshot.mock.calls
+    .filter((call) => (call[0] as { kind?: string }).kind !== 'doc')
+    .map((call) => call[1] as (snap: unknown) => void);
 }
 
 function subscribedQueries(): FakeQuery[] {
-  return fake.onSnapshot.mock.calls.map((call) => call[0] as unknown as FakeQuery);
+  return fake.onSnapshot.mock.calls
+    .filter((call) => (call[0] as { kind?: string }).kind !== 'doc')
+    .map((call) => call[0] as unknown as FakeQuery);
 }
+
+const asRegional = (branchIds: string[]) => {
+  session.user = { id: 'admin_regional', role: 'regional_manager', branchIds };
+  registry.role = 'regional_manager';
+  registry.branchIds = branchIds;
+};
 
 function expectAllBranchScoped(queries: FakeQuery[], expected: string[]): void {
   expect(queries.length).toBeGreaterThan(0);
@@ -95,11 +131,13 @@ describe('adminPaymentsService.listenLiveTransactions regional scoping', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     session.user = null;
-    fake.onSnapshot.mockImplementation(() => () => {});
+    registry.role = 'regional_manager';
+    registry.branchIds = [];
+    routeSnapshots();
   });
 
   it('regional_manager: every subscription carries branchId in the assignment, never unfiltered', () => {
-    session.user = { role: 'regional_manager', branchIds: ['b1', 'b2'] };
+    asRegional(['b1', 'b2']);
     const received: unknown[][] = [];
 
     adminPaymentsService.listenLiveTransactions(
@@ -109,7 +147,9 @@ describe('adminPaymentsService.listenLiveTransactions regional scoping', () => {
     );
 
     const queries = subscribedQueries();
-    expect(fake.onSnapshot).toHaveBeenCalledTimes(1);
+    // One registry subscription + one branch-scoped orders subscription.
+    expect(fake.onSnapshot).toHaveBeenCalledTimes(2);
+    expect(fake.doc).toHaveBeenCalledWith(fake.db, 'admins', 'admin_regional');
     expectAllBranchScoped(queries, ['b1', 'b2']);
     // No orderBy: no (branchId, createdAt) composite index exists, newest-first
     // is restored client-side instead.
@@ -118,7 +158,7 @@ describe('adminPaymentsService.listenLiveTransactions regional scoping', () => {
   });
 
   it('regional_manager: live rows arrive through the branch-scoped subscription', () => {
-    session.user = { role: 'regional_manager', branchIds: ['b1', 'b2'] };
+    asRegional(['b1', 'b2']);
     const received: Array<Array<{ orderId: string }>> = [];
 
     adminPaymentsService.listenLiveTransactions(
@@ -137,7 +177,7 @@ describe('adminPaymentsService.listenLiveTransactions regional scoping', () => {
   });
 
   it('regional_manager with zero branches: no listener, empty ledger (fail closed)', () => {
-    session.user = { role: 'regional_manager', branchIds: [] };
+    asRegional([]);
     const received: unknown[][] = [];
 
     const unsubscribe = adminPaymentsService.listenLiveTransactions(
@@ -147,7 +187,9 @@ describe('adminPaymentsService.listenLiveTransactions regional scoping', () => {
     );
 
     expect(received).toEqual([[]]);
-    expect(fake.onSnapshot).toHaveBeenCalledTimes(0);
+    // The registry is subscribed, but no `orders` listener is opened.
+    expect(subscribedQueries()).toHaveLength(0);
+    expect(fake.onSnapshot).toHaveBeenCalledTimes(1);
     expect(() => unsubscribe()).not.toThrow();
   });
 

@@ -45,6 +45,13 @@ vi.mock("../../hooks/useDashboardData", () => {
   };
 });
 
+// This file pins the BRAND card set: every KPI is a native link for a role
+// that can actually read the data behind it. The non-brand unavailable state
+// is pinned in KpiSection.customerGate.test.tsx.
+vi.mock("@/stores/authStore", () => ({
+  useAuthStore: () => ({ user: { id: "brand_owner", role: "brand_owner" } }),
+}));
+
 import { KpiSection } from "./KpiSection";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
