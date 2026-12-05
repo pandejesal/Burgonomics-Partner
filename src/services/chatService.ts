@@ -10,6 +10,7 @@ import {
   addDoc,
   setDoc,
   updateDoc,
+  getDoc,
   Timestamp,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -72,6 +73,80 @@ function errorCodeOf(error: unknown): string | undefined {
   return undefined;
 }
 
+type FallbackThreadFields =
+  | {
+      type: 'direct_dm';
+      title: string;
+      participantIds: string[];
+      participantNames: Record<string, string>;
+    }
+  | {
+      type: 'branch_channel';
+      title: string;
+      branchId: string;
+      branchName: string;
+      participantIds: string[];
+      participantNames: Record<string, string>;
+    };
+
+/**
+ * A rules-legal thread can only be created with the caller in `participantIds`.
+ * The missing-thread fallback runs for a room the listener has not delivered
+ * yet, so the room id convention is the only identity available:
+ * `dm_<a>_<b>` or `channel_<branchId>`. Anything else must surface the original
+ * update failure instead of inventing an illegal document.
+ */
+function fallbackThreadFields(
+  chatId: string,
+  senderId: string,
+  senderName: string
+): FallbackThreadFields | null {
+  if (chatId.startsWith('dm_')) {
+    // User ids may themselves contain `_`, so the pair cannot be split on the
+    // separator. The known sender is the anchor for locating the other id.
+    const pair = chatId.slice('dm_'.length);
+    if (senderId.length === 0) return null;
+    const leading = `${senderId}_`;
+    const trailing = `_${senderId}`;
+    const otherId = pair.startsWith(leading)
+      ? pair.slice(leading.length)
+      : pair.endsWith(trailing)
+        ? pair.slice(0, -trailing.length)
+        : null;
+    if (!otherId) return null;
+    const participantIds = [...new Set([senderId, otherId])];
+    const participantNames: Record<string, string> = { [senderId]: senderName || senderId };
+    if (!(otherId in participantNames)) participantNames[otherId] = otherId;
+    return {
+      type: 'direct_dm',
+      title: participantIds.map((id) => participantNames[id] ?? id).join(' & '),
+      participantIds,
+      participantNames,
+    };
+  }
+
+  if (chatId.startsWith('channel_')) {
+    const branchId = chatId.slice('channel_'.length);
+    if (branchId.length === 0) return null;
+    return {
+      type: 'branch_channel',
+      title: `${branchId} Operations Hub`,
+      branchId,
+      branchName: branchId,
+      participantIds: [...new Set([branchId, senderId, 'brand_hq', 'dev_team', 'support_team'])],
+      participantNames: {
+        [senderId]: senderName || senderId,
+        [branchId]: branchId,
+        brand_hq: 'Brand HQ',
+        dev_team: 'Developer Team',
+        support_team: 'Support Team',
+      },
+    };
+  }
+
+  return null;
+}
+
 export const chatService = {
   /**
    * Subscribe to chat threads for a user (either by participation or branch scoping)
@@ -85,16 +160,19 @@ export const chatService = {
   ): Unsubscribe {
     const chatsRef = collection(db, 'chats');
 
-    // Brand Owner, Developer, Support see all threads; Branch Owner/Staff see branch channels + their DMs.
+    // Brand Owner and Developer see all threads; Support sees threads that
+    // admit the support team; Branch Owner/Staff see their own DMs.
     // Bounded: the old code subscribed with no limit (and client-sorted) —
     // history grew the listener, bandwidth, and bill without bound. Scoped
     // roles keep client-side sort deliberately: array-contains + orderBy on
     // another field needs a composite index that is not deployed, and a
     // missing index fails the listener to empty (worse than sorting 50).
     const q =
-      userRole === 'brand_owner' || userRole === 'developer' || userRole === 'support'
+      userRole === 'brand_owner' || userRole === 'developer'
         ? query(chatsRef, orderBy('lastMessageAt', 'desc'), limit(30))
-        : query(chatsRef, where('participantIds', 'array-contains', userId), limit(50));
+        : userRole === 'support'
+          ? query(chatsRef, where('participantIds', 'array-contains', 'support_team'), limit(30))
+          : query(chatsRef, where('participantIds', 'array-contains', userId), limit(50));
 
     return onSnapshot(
       q,
@@ -189,18 +267,21 @@ export const chatService = {
         lastMessageSender: params.senderName,
         lastMessageAt: now,
         updatedAt: now,
-      }).catch(async () => {
-        // Fallback create if thread was missing
-        await setDoc(
-          chatDocRef,
-          {
-            lastMessageText: params.text,
-            lastMessageSender: params.senderName,
-            lastMessageAt: now,
-            updatedAt: now,
-          },
-          { merge: true }
-        );
+      }).catch(async (updateError: unknown) => {
+        // Fallback create for a room whose thread the listener has not
+        // delivered yet. Rules only admit a create stamped with the caller's
+        // membership; a thread id that cannot yield that shape is refused and
+        // the original failure is surfaced instead of swallowed.
+        const fields = fallbackThreadFields(params.chatId, params.senderId, params.senderName);
+        if (!fields) throw updateError;
+        await setDoc(chatDocRef, {
+          id: params.chatId,
+          ...fields,
+          lastMessageText: params.text,
+          lastMessageSender: params.senderName,
+          lastMessageAt: now,
+          createdAt: now,
+        });
       });
     }
 
@@ -234,29 +315,38 @@ export const chatService = {
     const chatDocRef = doc(db, 'chats', chatId);
 
     const now = Timestamp.now();
-    await setDoc(
-      chatDocRef,
-      {
-        id: chatId,
-        type: 'branch_channel',
-        title: `${branchName} Operations Hub`,
-        branchId,
-        branchName,
-        participantIds: [branchId, currentUser.id, 'brand_hq', 'dev_team', 'support_team'],
-        participantNames: {
-          [currentUser.id]: currentUser.name,
-          [branchId]: branchName,
-          brand_hq: 'Brand HQ',
-          dev_team: 'Developer Team',
-          support_team: 'Support Team',
-        },
+    const existing = await getDoc(chatDocRef);
+    if (existing.exists()) {
+      // Rules freeze membership/identity and `createdAt` on an existing
+      // thread: only reply metadata may be refreshed.
+      await updateDoc(chatDocRef, {
         lastMessageText: 'Operational channel initialized',
         lastMessageSender: 'System',
         lastMessageAt: now,
-        createdAt: now,
+        updatedAt: now,
+      });
+      return chatId;
+    }
+
+    await setDoc(chatDocRef, {
+      id: chatId,
+      type: 'branch_channel',
+      title: `${branchName} Operations Hub`,
+      branchId,
+      branchName,
+      participantIds: [branchId, currentUser.id, 'brand_hq', 'dev_team', 'support_team'],
+      participantNames: {
+        [currentUser.id]: currentUser.name,
+        [branchId]: branchName,
+        brand_hq: 'Brand HQ',
+        dev_team: 'Developer Team',
+        support_team: 'Support Team',
       },
-      { merge: true }
-    );
+      lastMessageText: 'Operational channel initialized',
+      lastMessageSender: 'System',
+      lastMessageAt: now,
+      createdAt: now,
+    });
 
     return chatId;
   },
@@ -272,25 +362,33 @@ export const chatService = {
     const chatId = `dm_${sortedIds[0]}_${sortedIds[1]}`;
     const chatDocRef = doc(db, 'chats', chatId);
     const now = Timestamp.now();
-
-    await setDoc(
-      chatDocRef,
-      {
-        id: chatId,
-        type: 'direct_dm',
-        title: `${userA.name} & ${userB.name}`,
-        participantIds: [userA.id, userB.id],
-        participantNames: {
-          [userA.id]: userA.name,
-          [userB.id]: userB.name,
-        },
+    const existing = await getDoc(chatDocRef);
+    if (existing.exists()) {
+      // Rules freeze membership/identity and `createdAt` on an existing
+      // thread: only reply metadata may be refreshed.
+      await updateDoc(chatDocRef, {
         lastMessageText: 'Direct conversation initialized',
         lastMessageSender: 'System',
         lastMessageAt: now,
-        createdAt: now,
+        updatedAt: now,
+      });
+      return chatId;
+    }
+
+    await setDoc(chatDocRef, {
+      id: chatId,
+      type: 'direct_dm',
+      title: `${userA.name} & ${userB.name}`,
+      participantIds: [userA.id, userB.id],
+      participantNames: {
+        [userA.id]: userA.name,
+        [userB.id]: userB.name,
       },
-      { merge: true }
-    );
+      lastMessageText: 'Direct conversation initialized',
+      lastMessageSender: 'System',
+      lastMessageAt: now,
+      createdAt: now,
+    });
 
     return chatId;
   },
