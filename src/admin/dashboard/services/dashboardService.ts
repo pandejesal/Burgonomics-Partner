@@ -11,6 +11,7 @@ import {
   Timestamp,
 } from "firebase/firestore";
 import { useAuthStore } from "@/stores/authStore";
+import { isBrandRole } from "@/core/auth/routePolicy";
 import { isGlobalRole, FIRESTORE_IN_LIMIT, chunkOrderBranchIds, regionalScope, resolveStoreBranchId } from "@/utils/branchScope";
 import {
   isCountedSaleOrder,
@@ -157,6 +158,19 @@ function orderPaise(order: any): number {
 }
 
 export class DashboardService {
+  /**
+   * True only for the roles firestore.rules admits through `isBrandOwner()`
+   * (brand_owner / developer). The brand-only ledgers — refunds,
+   * payment_discrepancies, unmatched_* parking, admin_audit_logs — deny every
+   * other role, and rules are not filters: issuing the query can only paint a
+   * permission-denied error state. The service therefore returns the honest
+   * empty shape without a query, exactly like the scoped-orders fail-closed
+   * path. The same predicate gates the Control Room nav (`admin.developer`).
+   */
+  protected canReadBrandOnly(): boolean {
+    return isBrandRole(useAuthStore.getState().user?.role);
+  }
+
   /**
    * Branch scope for money dashboards (product decision 2026-09-23).
    * Returns null for global roles (brand-wide view) or the set of order
@@ -417,8 +431,13 @@ export class DashboardService {
   /**
    * Helper: Retrieve refunds from Firestore (branch-scoped for non-global
    * roles via the linked order id).
+   *
+   * `refunds` is a brand-only collection (`allow read: if isBrandOwner()`),
+   * so a non-brand caller gets the honest empty ledger without a query —
+   * never a denied read rendered as an error board.
    */
   protected async fetchRefunds(): Promise<RefundStats[]> {
+    if (!this.canReadBrandOnly()) return [];
     try {
       const snap = await getDocs(
         query(collection(db, "refunds"), orderBy("createdAt", "desc"), limit(100)),
@@ -469,6 +488,9 @@ export class DashboardService {
    * (role/denied) degrades to 0 with a loud warn, like siblings.
    */
   protected async fetchUnmatchedWebhookCount(): Promise<number> {
+    // `unmatched_payments` is brand-only; a scoped session has no readable
+    // backlog here, so report 0 without a denied query.
+    if (!this.canReadBrandOnly()) return 0;
     try {
       const snap = await getDocs(query(collection(db, "unmatched_payments"), limit(100)));
       return snap.size;
@@ -479,6 +501,8 @@ export class DashboardService {
   }
 
   protected async fetchUnmatchedPetpoojaCount(): Promise<number> {
+    // `unmatched_petpooja_orders` is brand-only (same fail-closed rule).
+    if (!this.canReadBrandOnly()) return 0;
     try {
       const snap = await getDocs(query(collection(db, "unmatched_petpooja_orders"), limit(100)));
       return snap.size;
@@ -868,6 +892,9 @@ export class DashboardService {
    * never manufactured when the identity evidence is absent.
    */
   async getDuplicatePayments(windowMinutes = 60): Promise<DuplicatePayment[]> {
+    // `payment_discrepancies` is brand-only: no readable duplicate queue for a
+    // scoped role, and an unqueryable denial is not evidence of "no duplicates".
+    if (!this.canReadBrandOnly()) return [];
     try {
       const snap = await getDocs(query(collection(db, "payment_discrepancies"), limit(200)));
       const allowed = await this.scopedOrderIds();
@@ -938,33 +965,39 @@ export class DashboardService {
 
     const discrepancies: Array<{ paymentId: string; reason: string }> = [];
     let reconciliationStatus: "clear" | "needs_review" | "unavailable" = "unavailable";
-    try {
-      const [snap, allowed] = await Promise.all([
-        getDocs(query(
-          collection(db, "payment_discrepancies"),
-          where("status", "==", "needs_review"),
-          where("createdAt", ">=", new Date(fromMillis)),
-          where("createdAt", "<=", new Date(toMillisVal)),
-          limit(201),
-        )),
-        this.scopedOrderIds(true),
-      ]);
-      snap.forEach((doc) => {
-        const data = doc.data();
-        const createdMillis = toMillis(data.createdAt);
-        if (data.status !== "needs_review" || !createdMillis || createdMillis < fromMillis || createdMillis > toMillisVal) return;
-        if (allowed && !allowed.has(data.orderId)) return;
-        discrepancies.push({
-          paymentId: typeof data.razorpayPaymentId === "string" ? data.razorpayPaymentId : doc.id,
-          reason: typeof data.reason === "string" ? data.reason : "Failure reason unavailable",
+    // `payment_discrepancies` is brand-only. A scoped caller cannot read the
+    // queue at all, so the honest outcome stays "unavailable" — issuing the
+    // query would only surface permission-denied, and a denied read is not
+    // proof that the queue is clear.
+    if (this.canReadBrandOnly()) {
+      try {
+        const [snap, allowed] = await Promise.all([
+          getDocs(query(
+            collection(db, "payment_discrepancies"),
+            where("status", "==", "needs_review"),
+            where("createdAt", ">=", new Date(fromMillis)),
+            where("createdAt", "<=", new Date(toMillisVal)),
+            limit(201),
+          )),
+          this.scopedOrderIds(true),
+        ]);
+        snap.forEach((doc) => {
+          const data = doc.data();
+          const createdMillis = toMillis(data.createdAt);
+          if (data.status !== "needs_review" || !createdMillis || createdMillis < fromMillis || createdMillis > toMillisVal) return;
+          if (allowed && !allowed.has(data.orderId)) return;
+          discrepancies.push({
+            paymentId: typeof data.razorpayPaymentId === "string" ? data.razorpayPaymentId : doc.id,
+            reason: typeof data.reason === "string" ? data.reason : "Failure reason unavailable",
+          });
         });
-      });
-      // A capped read is not proof that the scoped queue is empty.
-      if (snap.size < 201) reconciliationStatus = discrepancies.length ? "needs_review" : "clear";
-    } catch (err) {
-      logger.warn("dashboardService.reconciliation_unavailable", {
-        message: err instanceof Error ? err.message : String(err),
-      });
+        // A capped read is not proof that the scoped queue is empty.
+        if (snap.size < 201) reconciliationStatus = discrepancies.length ? "needs_review" : "clear";
+      } catch (err) {
+        logger.warn("dashboardService.reconciliation_unavailable", {
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
 
     return {

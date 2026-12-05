@@ -100,6 +100,12 @@ export function BranchesPage() {
   const isGlobalRole =
     user?.role === 'brand_owner' || user?.role === 'developer' || user?.role === 'support';
 
+  // `branches` create is brand-only (`allow create: if isBrandOwner()` =
+  // brand_owner + developer). support and regional_manager reach this page but
+  // must not be offered an onboarding form that can only end in a rules
+  // denial. Same predicate as firestore.rules, reused from routePolicy.
+  const canCreateBranch = isBrandRole(user?.role);
+
   // Franchise lead PII is readable by brand roles only (canonical rules:
   // isBrandOwner() = brand_owner + developer). support/regional_manager reach
   // /branches but must not be offered a tab that can only fail or show empty.
@@ -119,6 +125,10 @@ export function BranchesPage() {
   });
 
   const handleCreateBranch = async (data: CreateBranchInput) => {
+    if (!canCreateBranch) {
+      toast.error('Branch creation is brand-only — your role cannot onboard an outlet.');
+      return;
+    }
     await createBranch.mutateAsync(data);
     setBranchInitialData(null);
   };
@@ -254,7 +264,7 @@ export function BranchesPage() {
           </p>
         </div>
 
-        {isGlobalRole && (
+        {canCreateBranch && (
           <button
             onClick={() => {
               setBranchInitialData(null);

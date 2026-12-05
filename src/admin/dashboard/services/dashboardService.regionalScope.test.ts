@@ -66,12 +66,25 @@ class ExposedDashboardService extends DashboardService {
   readPayments() {
     return this.fetchPayments();
   }
+  readRefunds() {
+    return this.fetchRefunds();
+  }
+  readUnmatchedCounts() {
+    return Promise.all([this.fetchUnmatchedWebhookCount(), this.fetchUnmatchedPetpoojaCount()]);
+  }
+  readDuplicates(windowMinutes = 60) {
+    return this.getDuplicatePayments(windowMinutes);
+  }
+  readReconciliation(from: string, to: string) {
+    return this.getPaymentReconciliation(from, to);
+  }
 }
 
 let service: ExposedDashboardService;
 
 function snapshotFor(docs: FakeDoc[]) {
   return {
+    size: docs.length,
     forEach: (callback: (doc: { id: string; data: () => Record<string, unknown> }) => void) => {
       docs.forEach((doc) => callback({ id: doc.id, data: () => doc.data }));
     },
@@ -119,6 +132,11 @@ function serveStores(stores: Record<string, Record<string, unknown>>): void {
 /** Every query the service built for this test. */
 function builtQueries(): FakeQuery[] {
   return fake.query.mock.results.map((result) => result.value as FakeQuery);
+}
+
+/** Collection names the service queried (from `collection(db, name)`). */
+function queriedCollections(): string[] {
+  return fake.collection.mock.calls.map((call) => String(call[1]));
 }
 
 /** Pins the defect fix: no query without a branchId-in predicate. */
@@ -310,5 +328,123 @@ describe('DashboardService regional scoping', () => {
     expect(fake.where).toHaveBeenCalledTimes(0);
     expect(fake.orderBy).toHaveBeenCalledWith('createdAt', 'desc');
     expect(payments.map((p) => p.orderId)).toEqual(['ord_any']);
+  });
+});
+
+/**
+ * Brand-only ledgers (client-vs-rules audit): `refunds`, `payment_discrepancies`,
+ * `unmatched_payments` and `unmatched_petpooja_orders` all read through
+ * `isBrandOwner()` (brand_owner/developer). A regional dashboard mounts the same
+ * widgets, and the dashboard calls these helpers unconditionally — so a scoped
+ * session must get the honest empty shape with NO query, while brand roles keep
+ * today's query.
+ */
+describe('DashboardService brand-only ledger gates', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    session.user = null;
+    serveDocuments([]);
+    serveStores({});
+    service = new ExposedDashboardService();
+  });
+
+  it('regional_manager: fetchRefunds issues no query and returns an empty ledger', async () => {
+    asRegional(['b1']);
+
+    const refunds = await service.readRefunds();
+
+    expect(refunds).toEqual([]);
+    expect(fake.getDocs).toHaveBeenCalledTimes(0);
+    expect(queriedCollections()).not.toContain('refunds');
+  });
+
+  it('regional_manager: unmatched backlog gauges are 0 without reading brand-only parking', async () => {
+    asRegional(['b1']);
+
+    const counts = await service.readUnmatchedCounts();
+
+    expect(counts).toEqual([0, 0]);
+    expect(fake.getDocs).toHaveBeenCalledTimes(0);
+    expect(queriedCollections()).not.toContain('unmatched_payments');
+    expect(queriedCollections()).not.toContain('unmatched_petpooja_orders');
+  });
+
+  it('regional_manager: duplicate detection issues no query and reports no duplicates', async () => {
+    asRegional(['b1']);
+
+    const duplicates = await service.readDuplicates(60);
+
+    expect(duplicates).toEqual([]);
+    expect(fake.getDocs).toHaveBeenCalledTimes(0);
+    expect(queriedCollections()).not.toContain('payment_discrepancies');
+  });
+
+  it('regional_manager: reconciliation is unavailable, never "clear", and reads no discrepancy queue', async () => {
+    asRegional([]);
+
+    const result = await service.readReconciliation('2026-01-01', '2026-01-31');
+
+    expect(result.reconciliationStatus).toBe('unavailable');
+    expect(result.discrepancies).toEqual([]);
+    expect(fake.getDocs).toHaveBeenCalledTimes(0);
+    expect(queriedCollections()).not.toContain('payment_discrepancies');
+  });
+
+  it('support is not brand: the brand-only helpers stay fail-closed', async () => {
+    // support is a staff role (isStaff) but not isBrandOwner(), so the ledger
+    // rules deny it exactly like regional_manager.
+    session.user = { role: 'support', branchIds: [] };
+
+    await expect(service.readRefunds()).resolves.toEqual([]);
+    await expect(service.readDuplicates(60)).resolves.toEqual([]);
+    expect(fake.getDocs).toHaveBeenCalledTimes(0);
+  });
+
+  it('brand_owner: fetchRefunds keeps the refunds query', async () => {
+    session.user = { role: 'brand_owner', branchIds: [] };
+    serveDocuments([
+      {
+        id: 'ref_1',
+        data: { orderId: 'ord_1', amountPaise: 5000, status: 'COMPLETED', createdAt: '2026-01-02' },
+      },
+    ]);
+
+    const refunds = await service.readRefunds();
+
+    expect(queriedCollections()).toContain('refunds');
+    expect(refunds.map((r) => r.id)).toEqual(['ref_1']);
+  });
+
+  it('brand_owner: duplicate detection keeps the discrepancy query', async () => {
+    session.user = { role: 'brand_owner', branchIds: [] };
+    serveDocuments([
+      {
+        id: 'disc_1',
+        data: {
+          orderId: 'ord_1',
+          reason: 'SECOND_CAPTURE_MISMATCH',
+          status: 'needs_review',
+          razorpayPaymentId: 'pay_2',
+          recordedPaymentId: 'pay_1',
+          createdAt: new Date().toISOString(),
+        },
+      },
+    ]);
+
+    const duplicates = await service.readDuplicates(60);
+
+    expect(queriedCollections()).toContain('payment_discrepancies');
+    expect(duplicates).toEqual([{ orderId: 'ord_1', count: 2 }]);
+  });
+
+  it('brand_owner: unmatched backlog gauges still read the parking collections', async () => {
+    session.user = { role: 'brand_owner', branchIds: [] };
+    serveDocuments([{ id: 'u1', data: {} }, { id: 'u2', data: {} }]);
+
+    const counts = await service.readUnmatchedCounts();
+
+    expect(counts).toEqual([2, 2]);
+    expect(queriedCollections()).toContain('unmatched_payments');
+    expect(queriedCollections()).toContain('unmatched_petpooja_orders');
   });
 });
