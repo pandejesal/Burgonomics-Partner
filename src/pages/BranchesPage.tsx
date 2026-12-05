@@ -4,7 +4,6 @@ import { useBranches, type CreateBranchInput } from '@/hooks/useBranches';
 import { useAuthStore } from '@/stores/authStore';
 import { canReadFranchiseLeads, canPublishBranchAnnouncement, isBrandRole } from '@/core/auth/routePolicy';
 import { BranchConfigModal } from '@/features/branches/components/BranchConfigModal';
-import { BranchFeeBadge } from '@/features/branches/components/BranchFeeBadge';
 import { BranchSettingsModal } from '@/components/stores/BranchSettingsModal';
 import {
   applyStaffStoreStatus,
@@ -75,9 +74,6 @@ export function BranchesPage() {
   const [branchSecrets, setBranchSecrets] = useState<Record<string, BranchSecrets>>({});
   const canSeeSecrets = canReadBranchSecrets(user?.role);
   const visibleSecrets = canSeeSecrets ? branchSecrets : {};
-  // Commercial terms are brand-only: the fee badge renders for these roles
-  // alone, sourced from `branch_secrets` — never from the branch directory.
-  const canViewFees = canSeeSecrets;
   useEffect(() => {
     if (!canSeeSecrets) return;
     let active = true;
@@ -231,8 +227,8 @@ export function BranchesPage() {
       status: 'active',
       // SEC-11: the retired Route account id is never seeded — it is not a
       // concept any more. The POS store id is entered on the new outlet's
-      // branch_secrets record, not on the directory document.
-      monthlyFee: 2500,
+      // branch_secrets record, not on the directory document. The retired flat
+      // monthly fee is never seeded either: settlement is the server statement.
     });
     setShowAddBranchModal(true);
   };
@@ -431,7 +427,7 @@ export function BranchesPage() {
                       </div>
 
                       {/* Store Metrics Badges */}
-                      <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#1E3A24] text-[10px]">
+                      <div className="grid grid-cols-1 gap-2 pt-2 border-t border-[#1E3A24] text-[10px]">
                         <div className="p-2 rounded-xl bg-[#0A0A0A] border border-[#1E3A24]">
                           <div className="text-zinc-400 flex items-center gap-1">
                             <Bike className="w-3 h-3 text-[#4ADE80]" />
@@ -443,11 +439,7 @@ export function BranchesPage() {
                               : 'Not configured'}
                           </div>
                         </div>
-
-                        <BranchFeeBadge
-                          fee={visibleSecrets[branch.id]?.monthlyFee}
-                          canView={canViewFees}
-                        />
+                        
                       </div>
 
                       {/* Petpooja Integration Tag — SEC-11: the POS id is read
@@ -522,9 +514,6 @@ export function BranchesPage() {
         onClose={() => setShowAddBranchModal(false)}
         onSubmit={handleCreateBranch}
         initialData={branchInitialData}
-        isSuperAdmin={isGlobalRole}
-        canViewMonthlyFee={isBrandRole(user?.role)}
-        canEditMonthlyFee={isBrandRole(user?.role)}
         loading={createBranch.isPending}
       />
 

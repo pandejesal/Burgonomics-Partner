@@ -43,7 +43,8 @@ describe('createEmptyBranchDraft', () => {
     const draft = createEmptyBranchDraft();
     expect(draft.status).toBe('active');
     expect(draft.deliveryRadiusKm).toBe(7);
-    expect(draft.monthlyFee).toBe(2500);
+    // The flat monthly fee is retired: a new outlet is never seeded with one.
+    expect(draft.monthlyFee).toBeUndefined();
   });
 });
 
@@ -86,11 +87,9 @@ describe('validateBranchDraft — submit gate', () => {
     expect(validateBranchDraft(complete())).toBeNull();
   });
 
-  it('still bounds the radius and the monthly fee', () => {
+  it('still bounds the delivery radius', () => {
     expect(validateBranchDraft({ ...complete(), deliveryRadiusKm: 0 })).toMatch(/radius/i);
     expect(validateBranchDraft({ ...complete(), deliveryRadiusKm: 21 })).toMatch(/radius/i);
-    expect(validateBranchDraft({ ...complete(), monthlyFee: -1 })).toMatch(/Monthly fee/i);
-    expect(validateBranchDraft({ ...complete(), monthlyFee: 0 })).toBeNull();
   });
 });
 

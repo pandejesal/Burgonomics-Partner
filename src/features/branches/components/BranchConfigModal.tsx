@@ -7,21 +7,12 @@ import {
 } from 'lucide-react';
 import type { CreateBranchInput } from '@/hooks/useBranches';
 import { GeofenceRadiusSlider } from './GeofenceRadiusSlider';
-import { RazorpayRouteAccountCard } from './RazorpayRouteAccountCard';
+
 interface BranchConfigModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSubmit: (branchData: CreateBranchInput) => Promise<void>;
   initialData?: Partial<CreateBranchInput> | null;
-  isSuperAdmin?: boolean;
-  /** Monthly fee is brand-level; branch roles see it read-only. */
-  canEditMonthlyFee?: boolean;
-  /**
-   * Commercial terms are brand-only: the fee card renders only when this is
-   * true. Defaults to `canEditMonthlyFee`, fail-closed (hidden) when neither
-   * is provided — a non-brand role never sees the fee, not even read-only.
-   */
-  canViewMonthlyFee?: boolean;
   loading?: boolean;
 }
 
@@ -42,7 +33,6 @@ export function createEmptyBranchDraft(): CreateBranchInput {
     expectedLaunchDate: '',
     bannerImage: '',
     petpoojaStoreId: '',
-    monthlyFee: 2500,
     deliveryRadiusKm: 7,
     prepTimeMinutes: 20,
     operatingHours: { open: '11:00 AM', close: '11:30 PM' },
@@ -67,7 +57,6 @@ export function mergeBranchDraft(
     status: overrides.status || base.status,
     deliveryRadiusKm: overrides.deliveryRadiusKm ?? base.deliveryRadiusKm,
     petpoojaStoreId: overrides.petpoojaStoreId || base.petpoojaStoreId,
-    monthlyFee: overrides.monthlyFee ?? base.monthlyFee,
     operatingHours: overrides.operatingHours || base.operatingHours,
     coordinates: overrides.coordinates ?? base.coordinates,
     bannerImage: overrides.bannerImage ?? base.bannerImage,
@@ -109,13 +98,6 @@ export function validateBranchDraft(draft: CreateBranchInput): string | null {
     return 'Delivery geofence radius must be between 1.0 km and 20.0 km.';
   }
 
-  if (
-    draft.monthlyFee !== undefined &&
-    (!Number.isFinite(draft.monthlyFee) || draft.monthlyFee < 0)
-  ) {
-    return 'Monthly fee must be a non-negative amount in rupees (0 means no fee).';
-  }
-
   return null;
 }
 
@@ -124,9 +106,6 @@ export function BranchConfigModal({
   onClose,
   onSubmit,
   initialData,
-  isSuperAdmin = true,
-  canEditMonthlyFee,
-  canViewMonthlyFee,
   loading = false,
 }: BranchConfigModalProps) {
   // Lazy init already carries edit-mode data, so the first paint is never an
@@ -144,10 +123,6 @@ export function BranchConfigModal({
   }, [initialData, isOpen]);
 
   if (!isOpen) return null;
-
-  // Commercial terms are brand-only. The fee card mounts for brand roles
-  // alone — hidden roles get no input, no value, and no tooltip/title.
-  const canViewFee = canViewMonthlyFee ?? canEditMonthlyFee ?? false;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -337,20 +312,9 @@ export function BranchConfigModal({
             coordinates={formData.coordinates}
           />
 
-          {/* Fixed monthly fee — brand roles only. SEC-11 retired the Razorpay
-              Route account id, so the card mounts in fee-only mode and never
-              shows/stores one. Non-brand roles see no fee field at all. */}
-          {canViewFee && (
-          <RazorpayRouteAccountCard
-            monthlyFeeOnly
-            accountId=""
-            onChange={() => {}}
-            monthlyFee={formData.monthlyFee ?? 2500}
-            onMonthlyFeeChange={(monthlyFee) => setFormData({ ...formData, monthlyFee })}
-            canEditMonthlyFee={canEditMonthlyFee ?? isSuperAdmin}
-            isSuperAdmin={isSuperAdmin}
-          />
-          )}
+          {/* Franchise terms: there is no flat monthly fee to set. Online money
+              is collected centrally and each month-end statement deducts the
+              commission, its GST and the courier fee (see Settlements). */}
 
           {/* Petpooja RestID POS Bridge */}
           <div className="p-4 bg-[#0A0A0A] border border-[#1E3A24] rounded-2xl space-y-2">

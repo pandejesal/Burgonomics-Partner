@@ -416,7 +416,8 @@ export function summarizeCountedSales(
  * fully refunded orders contribute nothing; partially refunded orders
  * contribute their net amount; unpaid orders count as order volume but earn 0.
  * Cash counts only once the order is completed — in-progress counter money is
- * a receivable. No per-order royalty exists any more (fixed monthly fee).
+ * a receivable. Commission and courier terms are settled on the server
+ * statement, not in this revenue split.
  */
 export function summarizeOrderRevenue(
   orders: readonly OrderRevenueShape[]

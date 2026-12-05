@@ -4,9 +4,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { BranchConfigModal } from './BranchConfigModal';
 
 /**
- * Commercial terms are brand-only: the create/edit form must not render the
- * fee value (or its input) to non-brand roles at all — not even read-only,
- * and not inside a tooltip/title.
+ * The flat monthly fee is RETIRED: franchise settlement is the server
+ * month-end statement (commission + GST + courier), so the create/edit form no
+ * longer carries a fee input at all — for any role. A leftover value on a
+ * legacy record must not leak into the form either.
  */
 const complete = () => ({
   name: 'Burgonomics Adajan',
@@ -23,31 +24,21 @@ const render = (props: Partial<Parameters<typeof BranchConfigModal>[0]> = {}) =>
     <BranchConfigModal isOpen onClose={() => {}} onSubmit={vi.fn()} {...props} />,
   );
 
-describe('BranchConfigModal — commercial fee visibility', () => {
-  it('renders no fee value, input or label for a non-brand role', () => {
-    const html = render({ initialData: complete(), canEditMonthlyFee: false });
+describe('BranchConfigModal — retired commercial fee', () => {
+  it('renders no fee value, input or label for any role', () => {
+    const html = render({ initialData: complete() });
 
     expect(html).not.toContain('Monthly Branch Fee');
     expect(html).not.toContain('monthly-branch-fee');
     expect(html).not.toContain('9999');
     expect(html).not.toContain('9,999');
+    expect(html).not.toContain('₹2,500');
   });
 
-  it('renders no fee field by default (fail closed when the role is unknown)', () => {
+  it('does not advertise a Razorpay Route account or split', () => {
     const html = render({ initialData: complete() });
 
-    expect(html).not.toContain('Monthly Branch Fee');
-    expect(html).not.toContain('9999');
-  });
-
-  it('keeps the editable fee input for a brand role', () => {
-    const html = render({
-      initialData: complete(),
-      canViewMonthlyFee: true,
-      canEditMonthlyFee: true,
-    });
-
-    expect(html).toContain('Monthly Branch Fee');
-    expect(html).toContain('9999');
+    expect(html).not.toContain('Route Linked');
+    expect(html).not.toContain('Route Split');
   });
 });

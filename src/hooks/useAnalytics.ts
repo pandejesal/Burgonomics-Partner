@@ -22,26 +22,20 @@ import {
   istDayKey,
   istDayRange,
   istMonthKey,
-  istMonthLabel,
   orderNetEarnings,
   orderPaymentChannel,
-  previousIstMonthKey,
   startOfIstDay,
   startOfIstMonth,
-  startOfIstMonthKey,
   startOfIstWeek,
   summarizeCountedSales,
   summarizeOrderRevenue,
 } from '@/utils/analyticsMath';
 import {
-  chunkOrderBranchIds,
   isGlobalRole,
   resolveOrderReadScope,
   resolveScopedBranchIds,
 } from '@/utils/branchScope';
 import { fetchOrdersForBranchChunks } from '@/utils/analyticsOrders';
-import { canReadBranchSecrets, readAllBranchSecrets } from '@/utils/branchSecrets';
-import { statementFeeForBranch } from '@/utils/commercialFees';
 
 export interface DailyRevenue {
   date: string;
@@ -107,32 +101,6 @@ export interface LogisticsSummary {
   avgDeliveryDistanceKm: number;
 }
 
-export interface MonthlyStatementRow {
-  branchId: string;
-  branchName: string;
-  city: string;
-  linkedAccountId: string;
-  linkedStatus: 'active' | 'pending' | 'verified' | 'retired';
-  razorpayEarnings: number;
-  cashEarnings: number;
-  /** Delivery fees the brand paid on completed cash orders (owed by branch). */
-  courierOnCash: number;
-  /** Null when the ledger read was denied: never a false 0. */
-  fee: number | null;
-  collected: number | null;
-  due: number | null;
-}
-
-export interface MonthlyStatementMonth {
-  monthKey: string;
-  label: string;
-  rows: MonthlyStatementRow[];
-  summary?: { razorpayRevenue: number; cashRevenue: number };
-  /** False when `branch_monthly_fees` could not be read for this role. */
-  available: boolean;
-  unavailableReason?: 'not_available_for_role' | 'read_failed';
-}
-
 export interface AnalyticsResult {
   period: 'week' | 'month' | 'year';
   totalRevenue: number;
@@ -144,10 +112,6 @@ export interface AnalyticsResult {
   cashOrders: number;
   cashPendingOrders: number;
   unpaidOrders: number;
-  monthlyStatements: {
-    current: MonthlyStatementMonth;
-    previous: MonthlyStatementMonth;
-  };
   dailyRevenue: DailyRevenue[];
   topItems: TopItem[];
   branchStats: BranchStats[];
@@ -198,8 +162,6 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
       // Empty, honest result for fail-closed scopes (assigned branches
       // missing) — never unfiltered brand-wide numbers for a scoped role.
       const emptyResult = (warning: string): AnalyticsResult => {
-        const mk = istMonthKey(new Date());
-        const pk = previousIstMonthKey(mk);
         return {
           period,
           totalRevenue: 0,
@@ -211,10 +173,6 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
           cashOrders: 0,
           cashPendingOrders: 0,
           unpaidOrders: 0,
-          monthlyStatements: {
-            current: { monthKey: mk, label: istMonthLabel(mk), rows: [], available: true },
-            previous: { monthKey: pk, label: istMonthLabel(pk), rows: [], available: true },
-          },
           dailyRevenue: [],
           topItems: [],
           branchStats: [],
@@ -309,9 +267,9 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
       }
 
       // Scoped roles (branch_owner/staff) did not read branch docs above; their
-      // outlet NAMES are needed for the monthly statement. Rules allow a
+      // outlet NAMES are needed to label the per-branch report. Rules allow a
       // member to read their own branch. Commercial terms are NEVER read from
-      // the branch directory (brand-only, via `branch_secrets` below).
+      // the branch directory (brand-only, via `branch_secrets`).
       try {
         const missing = branchIds.filter((id) => !branchMeta[id]).slice(0, 100);
         if (missing.length > 0) {
@@ -326,7 +284,7 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
           });
         }
       } catch {
-        warnings.push('Branch fee settings could not be loaded.');
+        warnings.push('Branch details could not be loaded — outlet labels may be missing.');
       }
 
       // Loop 51/120: no hardcoded fallback outlets — empty scope means
@@ -483,10 +441,10 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
           ? totalRevenue / totalOrders
           : 0;
 
-      // Owner decision 1 Nov 2026: two real earnings streams, no per-order
-      // royalty (fixed monthly branch fee instead). Unpaid online orders earn
-      // nothing — only the server `paymentChannel === "razorpay"` marker proves
-      // a gateway capture.
+      // Two real earnings streams: gateway-paid and cash/counter. Unpaid online
+      // orders earn nothing — only the server `paymentChannel === "razorpay"`
+      // marker proves a gateway capture. Commission and courier terms are
+      // settled on the server statement (see features/settlements), never here.
       const razorpayRevenue = summary?.razorpayRevenue ?? 0;
       const razorpayOrders = summary?.razorpayOrders ?? 0;
       const cashRevenue = summary?.cashRevenue ?? 0;
@@ -515,234 +473,12 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
       };
       // PAR-01: cancelled / fully refunded orders are excluded from every
       // aggregation below (revenue, order volume, daily chart, top items,
-      // branch ledger, hourly rush, channel split, delivery fees).
-      // Monthly statement (fixed branch fee) — current + previous IST month.
-      // Razorpay/cash earnings come from the orders; fee/collected come from
-      // the server-written `branch_monthly_fees` ledger. A denied ledger read
-      // marks the month unavailable so the UI never shows a false 0.
-      const currentMonthKey = istMonthKey(now);
-      const previousMonthKey = previousIstMonthKey(currentMonthKey);
-
-      let statementOrders: NormOrder[] = [];
-      const statementStart = startOfIstMonthKey(previousMonthKey);
-      if (statementStart) {
-        try {
-          let rawStatement: Array<{ id: string; data: Record<string, any> }>;
-          if (branchIds.length > 0) {
-            // Same per-query `in` cap as the period read: chunk the branch
-            // scope so the statement covers every assigned outlet.
-            const statementWindow = await fetchOrdersForBranchChunks(
-              db,
-              branchIds,
-              statementStart,
-              2000
-            );
-            rawStatement = statementWindow.docs;
-            windowCapped = windowCapped || statementWindow.windowCapped;
-          } else {
-            const snap = await getDocs(
-              query(
-                collection(db, 'orders'),
-                where('createdAt', '>=', Timestamp.fromDate(statementStart)),
-                orderBy('createdAt', 'asc'),
-                limit(2000)
-              )
-            );
-            rawStatement = snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, any> }));
-            if (snap.docs.length >= 2000) windowCapped = true;
-          }
-          const seen = new Set(rawStatement.map((d) => d.id));
-          for (const order of aliasedOrders) {
-            if (!seen.has(order.id)) {
-              seen.add(order.id);
-              rawStatement.push(order);
-            }
-          }
-          statementOrders = rawStatement
-            .map((d) => normalizeOrderDoc(d.id, d.data))
-            .filter((o: any) => !branchIds.length || branchIds.includes(o.branchId)) as unknown as NormOrder[];
-        } catch {
-          warnings.push('Monthly statement orders could not be loaded.');
-        }
-      }
-
+      // hourly rush, channel split, delivery fees).
       if (windowCapped) {
         warnings.push(
           'Some outlets returned a full order page — figures below may be incomplete.'
         );
       }
-
-      type LedgerRow = {
-        branchId: string;
-        monthKey: string;
-        feePaise: number;
-        feeCollectedPaise: number;
-      };
-      const ledgerRows = new Map<string, LedgerRow>();
-      let ledgerAvailable = true;
-      let ledgerUnavailableReason: MonthlyStatementMonth['unavailableReason'];
-      // The ledger rule is `isBrandOwner() || ownsBranch(resource.data.branchId)`
-      // (firestore.rules:1657). Brand roles read the whole ledger; branch roles
-      // MUST carry a branchId filter or Firestore denies the list query. Scope
-      // the read first — a denial is not the same as "no fee data exists".
-      const canViewFees = canReadBranchSecrets(readRole);
-      const ledgerBranchChunks = canViewFees ? [] : chunkOrderBranchIds(branchIds);
-      try {
-        const collectLedger = (docs: Array<{ data: () => Record<string, any> }>) => {
-          docs.forEach((d) => {
-            const data = d.data();
-            const branchId = String(data.branchId ?? '');
-            const monthKey = String(data.monthKey ?? '');
-            if (!branchId || !monthKey) return;
-            ledgerRows.set(`${monthKey}|${branchId}`, {
-              branchId,
-              monthKey,
-              feePaise: Number(data.feePaise) || 0,
-              feeCollectedPaise: Number(data.feeCollectedPaise) || 0,
-            });
-          });
-        };
-        if (canViewFees) {
-          const snap = await getDocs(
-            query(
-              collection(db, 'branch_monthly_fees'),
-              where('monthKey', 'in', [currentMonthKey, previousMonthKey]),
-              limit(500)
-            )
-          );
-          collectLedger(snap.docs);
-        } else {
-          for (const branchChunk of ledgerBranchChunks) {
-            const snap = await getDocs(
-              query(
-                collection(db, 'branch_monthly_fees'),
-                where('branchId', 'in', branchChunk),
-                where('monthKey', 'in', [currentMonthKey, previousMonthKey]),
-                limit(500)
-              )
-            );
-            collectLedger(snap.docs);
-          }
-          if (ledgerBranchChunks.length === 0) {
-            // No assigned branch and no brand grant: issuing a query could only
-            // be denied. Say so instead of presenting an empty ledger as fact.
-            ledgerAvailable = false;
-            ledgerUnavailableReason = 'not_available_for_role';
-          }
-        }
-      } catch (err: any) {
-        ledgerAvailable = false;
-        ledgerUnavailableReason =
-          String(err?.code ?? '') === 'permission-denied' ||
-          /permission|insufficient/i.test(String(err?.message ?? ''))
-            ? 'not_available_for_role'
-            : 'read_failed';
-      }
-
-      // Commercial terms are brand-only: brand roles source the statement fee
-      // from `branch_secrets`, never from the staff-readable branch
-      // directory (which no longer carries it). Every other role gets no fee
-      // value at all (`null` renders as the neutral placeholder — never a
-      // false 0 or an invented number). Read here, beside the other statement
-      // inputs, so the orders queries keep their original order.
-      let secretsFees: Record<string, number> = {};
-      if (canViewFees) {
-        try {
-          const all = await readAllBranchSecrets();
-          for (const [id, secrets] of Object.entries(all)) {
-            const fee = Number(secrets.monthlyFee);
-            if (Number.isFinite(fee)) secretsFees[id] = fee;
-          }
-        } catch {
-          warnings.push('Branch commercial terms could not be loaded.');
-        }
-      }
-
-      const buildMonthlyStatement = (monthKey: string): MonthlyStatementMonth => {
-        // In the month view, use the exact same current-month population as
-        // the headline, including alias merges and any query cap.
-        const source = period === 'month' && monthKey === currentMonthKey ? orders : statementOrders;
-        const monthOrders: NormOrder[] = source.filter((o: NormOrder) => istMonthKey(o.createdAt) === monthKey);
-        const ids = new Set<string>();
-        branchIds.forEach((id) => ids.add(id));
-        monthOrders.forEach((o) => {
-          if (o.branchId) ids.add(String(o.branchId));
-        });
-        if (ledgerAvailable) {
-          for (const key of ledgerRows.keys()) {
-            if (key.startsWith(`${monthKey}|`)) ids.add(key.slice(monthKey.length + 1));
-          }
-        }
-
-        const rows: MonthlyStatementRow[] = [...ids]
-          .map((bid) => {
-            const branchOrders = monthOrders.filter((o) => String(o.branchId ?? '') === bid);
-            const branchSummary = summarizeOrderRevenue(branchOrders);
-            let courierOnCash = 0;
-            for (const o of branchOrders) {
-              const stream = orderPaymentChannel(o);
-              if (stream === 'cash' && isCompletedOrder(o)) {
-                courierOnCash += Number(o.deliveryFee) || 0;
-              }
-            }
-
-            const ledger = ledgerRows.get(`${monthKey}|${bid}`);
-            // Commercial terms are brand-only: scoped roles get nulls (the
-            // neutral placeholder), brand roles get the server ledger first,
-            // then `branch_secrets`, then the documented default.
-            let fee: number | null;
-            let collected: number | null;
-            let due: number | null;
-            if (!canViewFees || !ledgerAvailable) {
-              fee = null;
-              collected = null;
-              due = null;
-            } else {
-              fee = statementFeeForBranch({
-                canViewFees: true,
-                ledgerFee: ledger ? ledger.feePaise / 100 : null,
-                secretsFee: secretsFees[bid] ?? null,
-              });
-              collected = ledger ? ledger.feeCollectedPaise / 100 : 0;
-              due = Math.max(0, (fee ?? 0) - collected);
-            }
-
-            const firstOrder = branchOrders[0];
-            return {
-              branchId: bid,
-              branchName: branchMeta[bid]?.name || firstOrder?.branchName || bid,
-              city: branchMeta[bid]?.city || firstOrder?.city || '',
-              // SEC-11: the linked Route account is RETIRED. `unlinked` is what
-              // the statement says for every row — never a fabricated acc_Rzp_*
-              // pseudo-id, and never a claim of settlement.
-              linkedAccountId: 'unlinked',
-              linkedStatus: 'retired' as MonthlyStatementRow['linkedStatus'],
-              razorpayEarnings: branchSummary.razorpayRevenue,
-              cashEarnings: branchSummary.cashRevenue,
-              courierOnCash: Math.round(courierOnCash),
-              fee,
-              collected,
-              due,
-            };
-          })
-          .sort((a, b) => a.branchName.localeCompare(b.branchName));
-
-        return {
-          monthKey,
-          label: istMonthLabel(monthKey),
-          rows,
-          summary: summarizeOrderRevenue(monthOrders),
-          available: ledgerAvailable,
-          ...(ledgerUnavailableReason && !ledgerAvailable
-            ? { unavailableReason: ledgerUnavailableReason }
-            : {}),
-        };
-      };
-
-      const monthlyStatements = {
-        current: buildMonthlyStatement(currentMonthKey),
-        previous: buildMonthlyStatement(previousMonthKey),
-      };
 
       const liveOrders = billableOrders(orders) as unknown as NormOrder[];
       // Unpaid online orders: billable, visible in the order list, but never a
@@ -866,8 +602,8 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
       const topItems: TopItem[] = realTopItems;
 
       // Multi-Branch Stats — real per-branch grouping, split into the two
-      // earnings streams. No per-order royalty: the owner replaced it with a
-      // fixed monthly branch fee (see the monthly statement).
+      // earnings streams. Franchise settlement terms live on the server
+      // statement (features/settlements), not in this report.
       const branchStats: BranchStats[] = [...branchAgg.entries()].map(([bid, b]) => {
         return {
           branchId: bid,
@@ -1002,7 +738,6 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
         cashOrders,
         cashPendingOrders,
         unpaidOrders,
-        monthlyStatements,
         // Loop 51/120: real daily buckets; DEV-empty keeps the seeded demo
         // series (prod-empty is honest zeros).
         dailyRevenue: orders.length > 0 ? realDailyRevenue : seedDailyRevenue,

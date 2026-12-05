@@ -3,15 +3,22 @@ import { istMonthKey, istMonthLabel, previousIstMonthKey } from '@/utils/analyti
 
 /**
  * Franchise settlement screen: policy, display maths and ordering (owner
- * decision 2026-11-20).
+ * decision: franchise collection model, 2026-12).
  *
- * One statement per branch per Asia/Kolkata calendar month:
+ * Every outlet is franchise-owned and every online rupee is collected centrally
+ * by the brand. One statement per branch per Asia/Kolkata calendar month
+ * settles that month:
  *
- *   net payable = online collected - online refunds - ONE flat monthly fee
+ *   net payable = online net (collected - refunds)
+ *                 - customer-paid courier fee (retained by the brand)
+ *                 - brand commission (5% of pre-GST net food)
+ *                 - 18% GST on that commission
  *
- * Cash is what the branch already holds. It is shown for information and never
- * enters the net payable. Every judgement behind that sentence is listed in the
- * evidence root's `ASSUMPTIONS.md`.
+ * Cash sales stay at the outlet and are not commissioned; the courier fee on a
+ * completed cash delivery is recovered in the statement because the brand paid
+ * the courier. Beyond that recovery, cash is informational only. The
+ * ₹2,500/month flat fee and Razorpay Route per-order payouts are both RETIRED;
+ * this month-end statement is the only settlement path.
  *
  * The server computes every amount; this module only *presents* it. There is no
  * arithmetic here that could disagree with the stored statement.
@@ -45,6 +52,8 @@ export interface SettlementStatement {
   onlineNetPaise: number;
   /** Customer-paid delivery fees retained by the brand. */
   courierFeePaise?: number;
+  /** Courier fee recovered from completed cash orders (the brand paid the courier). */
+  cashCourierFeePaise?: number;
   /** 5% brand commission on the pre-GST net food. */
   brandCommissionPaise?: number;
   /** 18% GST on the commission. */
@@ -52,7 +61,7 @@ export interface SettlementStatement {
   /** Courier quote the brand absorbed on free-delivery orders. */
   deliverySubsidyPaise?: number;
   onlineOrders: number;
-  /** Cash the branch already collected. Informational: never part of the net. */
+  /** Cash the branch already collected. Informational (cash courier is recovered). */
   cashCollectedPaise: number;
   cashOrders: number;
   cashPendingOrders: number;
@@ -104,8 +113,9 @@ const BRAND_WIDE_ROLES: UserRole[] = ['brand_owner', 'developer'];
 export const SETTLEMENT_FEE_EXPLAINER =
   'Brand commission: 5% of the pre-GST net food value plus 18% GST on the commission, ' +
   'deducted from the online money collected centrally. Customer-paid courier fees stay ' +
-  'with the brand; free-delivery courier costs are the brand’s. Cash and counter money ' +
-  'stays with the branch and is never deducted.';
+  'with the brand; free-delivery courier costs are the brand’s. Cash food money stays ' +
+  'with the branch and is not commissioned; the courier fee on a completed cash ' +
+  'delivery is recovered in the statement because the brand paid the courier.';
 
 /** True when the role may open the Settlements screen at all. */
 export function canReadSettlements(role: UserRole | undefined): boolean {
@@ -277,8 +287,18 @@ export function sortStatementsForDisplay(
 
 /** Totals across the visible statements (controller view only). */
 export interface SettlementTotals {
+  /** Outstanding-based: a part-paid month counts only what is still owed. */
   netPayablePaise: number;
+  /** `platformFeePaise` as stored (already commission + GST — never add it to them). */
   feePaise: number;
+  /** 5% brand commission on pre-GST net food, summed from the stored split. */
+  brandCommissionPaise: number;
+  /** 18% GST on that commission, summed from the stored split. */
+  brandCommissionGstPaise: number;
+  /** Customer-paid courier fees the brand retained, summed as stored. */
+  courierFeePaise: number;
+  /** Courier fees recovered on completed cash orders, summed as stored. */
+  cashCourierFeePaise: number;
   onlineCollectedPaise: number;
   onlineRefundedPaise: number;
   onlineNetPaise: number;
@@ -291,6 +311,12 @@ export interface SettlementTotals {
   branchCount: number;
 }
 
+/** A stored paise field, with a missing/legacy field counting as zero. */
+const storedPaise = (value: number | null | undefined): number => {
+  const amount = Number(value);
+  return Number.isFinite(amount) ? amount : 0;
+};
+
 export function settlementTotals(
   statements: readonly SettlementStatement[],
 ): SettlementTotals {
@@ -300,6 +326,10 @@ export function settlementTotals(
       const outstanding = settlementOutstanding(statement) ?? 0;
       acc.netPayablePaise += outstanding;
       acc.feePaise += Number(statement.platformFeePaise) || 0;
+      acc.brandCommissionPaise += storedPaise(statement.brandCommissionPaise);
+      acc.brandCommissionGstPaise += storedPaise(statement.brandCommissionGstPaise);
+      acc.courierFeePaise += storedPaise(statement.courierFeePaise);
+      acc.cashCourierFeePaise += storedPaise(statement.cashCourierFeePaise);
       acc.onlineCollectedPaise += Number(statement.onlineCollectedPaise) || 0;
       acc.onlineRefundedPaise += Number(statement.onlineRefundedPaise) || 0;
       acc.onlineNetPaise += Number(statement.onlineNetPaise) || 0;
@@ -317,6 +347,10 @@ export function settlementTotals(
     {
       netPayablePaise: 0,
       feePaise: 0,
+      brandCommissionPaise: 0,
+      brandCommissionGstPaise: 0,
+      courierFeePaise: 0,
+      cashCourierFeePaise: 0,
       onlineCollectedPaise: 0,
       onlineRefundedPaise: 0,
       onlineNetPaise: 0,

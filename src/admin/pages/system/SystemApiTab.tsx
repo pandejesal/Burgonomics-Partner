@@ -52,7 +52,7 @@ const DISCOVERED_APIS: ApiEndpoint[] = [
     group: "Payments",
     auth: false,
     rateLimit: "Per-route limiter",
-    description: "HMAC verification + Route split. May answer 202 TRANSFER_IN_PROGRESS (retry same key).",
+    description: "HMAC verification + central payment capture. The 5% commission, its 18% GST and the courier fee are deducted on the month-end franchise statement.",
     requestSchema: JSON.stringify({ orderId: "...", razorpayOrderId: "...", razorpayPaymentId: "...", razorpaySignature: "..." }, null, 2),
   },
   {

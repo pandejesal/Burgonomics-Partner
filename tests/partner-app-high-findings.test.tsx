@@ -38,7 +38,6 @@ vi.mock('@/hooks/useAnalytics', () => ({
   useAnalytics: () => ({ data: undefined, isLoading: state.loading, isError: state.error, refetch: state.refetch }),
 }));
 
-import { MonthlyBranchStatement } from '@/components/analytics/MonthlyBranchStatement';
 import { DevDiagnosticsModal } from '@/components/admin/DevDiagnosticsModal';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { AnalyticsPage } from '@/pages/AnalyticsPage';
@@ -64,37 +63,7 @@ beforeEach(() => {
   state.refetch.mockReset();
 });
 
-describe('H1: account linkage never proves KYC or settlement', () => {
-  it.each([
-    ['unlinked', 'pending'],
-    ['acc_real', 'pending'],
-    ['acc_real', 'verified'],
-  ] as const)('renders honest badges for %s / %s', (linkedAccountId, linkedStatus) => {
-    const row = {
-      branchId: 'b1',
-      branchName: 'Outlet',
-      city: 'City',
-      linkedAccountId,
-      linkedStatus,
-      razorpayEarnings: 0,
-      cashEarnings: 0,
-      courierOnCash: 0,
-      fee: 2500,
-      collected: 0,
-      due: 2500,
-    };
-    const statement = { monthKey: '2026-11', label: 'November 2026', rows: [row], available: true };
-    const html = renderToStaticMarkup(
-      <MonthlyBranchStatement current={statement} previous={statement} />
-    );
-    expect(html).not.toContain('KYC Verified');
-    expect(html).not.toContain('Route Settled');
-    expect(html).not.toContain('100% Reconciled');
-    expect(html).toContain(linkedAccountId === 'unlinked' ? 'Unlinked — no Route split' : linkedStatus === 'pending' ? 'Link pending' : 'Settlement not measured');
-  });
-});
-
-describe('H2: diagnostics are restricted and not a health check', () => {
+describe('H1: diagnostics are restricted and not a health check', () => {
   it.each(['branch_staff', 'branch_owner', 'support', 'regional_manager', null])('denies entry and direct modal rendering for %s', (role) => {
     state.role = role;
     expect(renderToStaticMarkup(<SettingsPage />)).not.toContain('Dev Diagnostics');

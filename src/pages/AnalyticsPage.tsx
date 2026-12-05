@@ -1,13 +1,11 @@
 import React, { useState } from 'react';
 import { useAnalytics } from '@/hooks/useAnalytics';
-import { useAuthStore } from '@/stores/authStore';
-import { canReadBranchSecrets } from '@/utils/branchSecrets';
 import { exportToCsv } from '@/utils/exportCsv';
 import { RevenueChart } from '@/components/analytics/RevenueChart';
 import { HourlyRushHeatmap } from '@/components/analytics/HourlyRushHeatmap';
 import { FulfillmentDonut } from '@/components/analytics/FulfillmentDonut';
 import { TopItems } from '@/components/analytics/TopItems';
-import { MonthlyBranchStatement } from '@/components/analytics/MonthlyBranchStatement';
+import { FranchisePayoutSummary } from '@/components/analytics/FranchisePayoutSummary';
 import { BranchComparison } from '@/components/analytics/BranchComparison';
 import { StatsCard } from '@/components/dashboard/StatsCard';
 import { Spinner } from '@/components/ui/Spinner';
@@ -23,10 +21,6 @@ import {
 
 export function AnalyticsPage() {
   const [period, setPeriod] = useState<'week' | 'month' | 'year'>('month');
-  const { user } = useAuthStore();
-  // Commercial terms are brand-only: the statement fee columns render for
-  // these roles alone, sourced from `branch_secrets` in the hook.
-  const canViewFees = canReadBranchSecrets(user?.role);
   const { data: analytics, isLoading, isError, refetch } = useAnalytics(period);
 
   if (isLoading) {
@@ -204,12 +198,8 @@ export function AnalyticsPage() {
         <TopItems items={analytics.topItems} />
       </div>
 
-      {/* Row 3: monthly branch statement (fixed fee) */}
-      <MonthlyBranchStatement
-        current={analytics.monthlyStatements.current}
-        previous={analytics.monthlyStatements.previous}
-        canViewFees={canViewFees}
-      />
+      {/* Row 3: franchise payout summary (server month-end statements) */}
+      <FranchisePayoutSummary />
 
       {/* Row 4: Multi-Branch Performance Benchmarking */}
       <BranchComparison branches={analytics.branchStats} />

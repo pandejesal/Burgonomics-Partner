@@ -62,8 +62,10 @@ function todayIso(): string {
  *                 - brand commission (5% of pre-GST net food + 18% GST)
  *
  * Cash and counter money is what the branch already holds: it is displayed for
- * information and never added to the payable. Every amount on this screen comes
- * from the server's stored statement; the screen never re-derives money.
+ * information and is not commissioned. The courier fee on a completed cash
+ * delivery IS recovered (the brand paid the courier), so it does reduce the
+ * payable. Every amount on this screen comes from the server's stored
+ * statement; the screen never re-derives money.
  *
  * "Mark as paid" records a reference and a date. The app moves no money.
  */
@@ -451,8 +453,9 @@ export function SettlementsPage({
                                 )}
                               </ul>
                               <p className="mt-2 text-[11px] text-zinc-500">
-                                Informational only. The branch already has this money, so it is
-                                never added to the payable or deducted from it.
+                                Cash food money is not commissioned. The branch already has it,
+                                so it is never added to the payable; only the courier fee on a
+                                completed cash delivery is recovered.
                               </p>
                             </div>
 

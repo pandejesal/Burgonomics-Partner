@@ -66,7 +66,8 @@ export interface Branch {
    * document. Do not read this from a branch document; read the fee through
    * `@/utils/branchSecrets` (brand roles only). Kept only so legacy
    * documents and in-flight payloads still typecheck.
-   * Absent means the ₹2,500 default; 0 means no fee.
+   * RETIRED: the flat ₹2,500/month fee is gone (franchise settlement is the
+   * server month-end statement). Nothing writes this and settlement ignores it.
    */
   monthlyFee?: number;
   allowComingSoonSubscribers?: boolean;

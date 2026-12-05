@@ -5,7 +5,7 @@
  * `where('branchId', 'in', branchIds.slice(0, 10))`. Firestore's 10-value cap is
  * a PER-QUERY limit, not a licence to drop outlets: a regional manager with more
  * than ten assigned branches silently received numbers for the first ten only.
- * Every scoped `orders` read (period + monthly statement) must therefore be
+ * Every scoped `orders` read must therefore be
  * issued once per chunk of at most ten branches and merged by document id, and a
  * chunk that saturates its page must disclose the cap instead of presenting a
  * window as the period.
@@ -214,8 +214,8 @@ describe('useAnalytics branch chunking', () => {
     const result = await state.capturedQuery.queryFn();
 
     const queries = orderQueries();
-    // Three chunks for the period read AND three for the monthly statement.
-    expect(queries).toHaveLength(6);
+    // Three chunks, one read: the monthly statement read is retired.
+    expect(queries).toHaveLength(3);
 
     const operands = queries.map(branchInOf);
     for (const operand of operands) {
@@ -243,8 +243,8 @@ describe('useAnalytics branch chunking', () => {
     const result = await state.capturedQuery.queryFn();
 
     const queries = orderQueries();
-    // One period read + one statement read, exactly as before chunking.
-    expect(queries).toHaveLength(2);
+    // One period read for the selected outlet.
+    expect(queries).toHaveLength(1);
     for (const q of queries) {
       expect(branchInOf(q)).toEqual(['branch_9']);
     }

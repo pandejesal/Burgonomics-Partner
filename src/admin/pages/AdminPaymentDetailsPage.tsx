@@ -696,7 +696,7 @@ export const AdminPaymentDetailsPage: React.FC = () => {
                     <span className="text-[10px] block mt-0.5 leading-normal">
                       This payments board is local demo state, not the Razorpay
                       settlement ledger. Real refunds move ONLY via Ticket
-                      Resolution (server autoRefund with Route split reversal).
+                      Resolution (server autoRefund to the original payment).
                       Submitting here records nothing and refunds nobody.
                     </span>
                   </div>

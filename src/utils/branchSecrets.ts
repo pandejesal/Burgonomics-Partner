@@ -40,7 +40,7 @@ export interface BranchSecrets {
   petpoojaStoreId?: string | null;
   petpooja?: Record<string, unknown> | null;
   restIDs?: string[];
-  /** Commercial terms (brand-only). Absent monthlyFee means the ₹2,500 default. */
+  /** Commercial terms (brand-only, legacy). Retired flat fee; never a default. */
   monthlyFee?: number | null;
   settlementFee?: number | null;
   royaltyPercentage?: number | null;

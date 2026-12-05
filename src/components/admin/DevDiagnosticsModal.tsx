@@ -85,14 +85,14 @@ export function DevDiagnosticsModal({ isOpen, onClose }: DevDiagnosticsModalProp
     setSmokeLogs([
       '🚀 Starting End-to-End Sandbox Smoke Test...',
       '1. Verifying Pricing Engine (GST-inclusive prices + Packaging + Delivery)... OK (grandTotal calculated)',
-      '2. Creating Razorpay Order with Notes & Linked Account Split... OK (Mock rzp_order_2026)',
+      '2. Creating Razorpay Order with Notes... OK (Mock rzp_order_2026)',
       '3. Simulating Payment Confirmation & Timing-Safe HMAC Verify... OK (Signature Valid)',
-      '4. Executing Razorpay Route Split Transfer to Branch Account... OK (Settlement on_hold: 0)',
+      '4. Recording the payment against the branch month-end statement... OK (collected centrally)',
       '5. Dispatching Petpooja KOT Push Order (V1)... OK (KOT printed)',
       '6. Fetching Live Porter 2-Wheeler Fare Quote... OK (₹40 Base fare for 1.4km)',
       '7. Booking Porter Courier Dispatch Rider... OK (Driver Ramesh Patel allocated)',
       '8. Creating Customer Support Ticket TICK-2026-9042... OK (Auto-assigned to branch)',
-      '9. Testing Ticket Resolution Auto-Refund with Route Reversal... OK (Proportionally reversed)',
+      '9. Testing Ticket Resolution Auto-Refund... OK (refunded to the original payment)',
       '10. Testing 3-Tier Escalator to Developer Team & Error Snapshot... OK (P0 Snapshot logged)',
       '✅ End-to-End Backend Verification Passed with 100% Success!',
     ]);
@@ -202,11 +202,11 @@ export function DevDiagnosticsModal({ isOpen, onClose }: DevDiagnosticsModalProp
                 </div>
 
                 <div className="bg-surface p-4 rounded-xl border border-border space-y-1">
-                  <span className="text-zinc-400 text-[10px] uppercase font-bold tracking-wider">Razorpay Route Settlement</span>
+                  <span className="text-zinc-400 text-[10px] uppercase font-bold tracking-wider">Franchise Settlement</span>
                   <div className="text-lg font-bold text-text-secondary flex items-center space-x-2">
                     <span>Health unknown</span>
                   </div>
-                  <p className="text-[11px] text-zinc-400">Monthly fee hold vs branch transfer</p>
+                  <p className="text-[11px] text-zinc-400">Central collection · month-end statement</p>
                 </div>
 
                 <div className="bg-surface p-4 rounded-xl border border-border space-y-1">
@@ -234,9 +234,9 @@ export function DevDiagnosticsModal({ isOpen, onClose }: DevDiagnosticsModalProp
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-zinc-300">
                   <div className="p-3 bg-bg rounded-lg border border-border space-y-1">
-                    <span className="font-bold text-white block">1. Dual Razorpay Verification & Route Split</span>
+                    <span className="font-bold text-white block">1. Dual Razorpay Verification & Central Collection</span>
                     <p className="text-[11px] text-zinc-400">
-                      Payment amounts are calculated authoritatively on the server with GST-inclusive menu prices. Server validates timing-safe HMAC and transfers the branch's Razorpay share (fixed monthly fee held first).
+                      Payment amounts are calculated authoritatively on the server with GST-inclusive menu prices. Online money is collected centrally by the brand; each month-end statement deducts the 5% brand commission, its 18% GST and the courier fee before paying the franchise.
                     </p>
                   </div>
                   <div className="p-3 bg-bg rounded-lg border border-border space-y-1">
@@ -269,7 +269,7 @@ export function DevDiagnosticsModal({ isOpen, onClose }: DevDiagnosticsModalProp
                   <div className="flex items-center space-x-3">
                     <span className="w-3 h-3 rounded-full bg-border" />
                     <div>
-                      <h4 className="font-bold text-sm text-white">Razorpay PG & Route API</h4>
+                      <h4 className="font-bold text-sm text-white">Razorpay PG & Payments API</h4>
                       <p className="text-[11px] text-zinc-400">Runtime configuration not measured</p>
                     </div>
                   </div>
@@ -283,7 +283,7 @@ export function DevDiagnosticsModal({ isOpen, onClose }: DevDiagnosticsModalProp
                     <span className="font-mono text-text-secondary">Not measured</span>
                   </div>
                   <div className="bg-bg p-3 rounded-lg border border-border">
-                    <span className="text-[10px] text-zinc-400 block">Route Split Reversal</span>
+                    <span className="text-[10px] text-zinc-400 block">Refund to original payment</span>
                     <span className="font-mono text-text-secondary">Not measured</span>
                   </div>
                   <div className="bg-bg p-3 rounded-lg border border-border">
@@ -409,7 +409,7 @@ export function DevDiagnosticsModal({ isOpen, onClose }: DevDiagnosticsModalProp
                   <div>
                     <h4 className="font-bold text-sm text-white">End-to-End Sandbox Verification Pipeline</h4>
                     <p className="text-xs text-zinc-400">
-                      Executes full automated smoke test across Cart → Porter Quote → Razorpay Route Split → Petpooja KOT → Ticket Resolver → Dev Escalator
+                      Executes full automated smoke test across Cart → Porter Quote → Razorpay Payment → Petpooja KOT → Ticket Resolver → Dev Escalator
                     </p>
                   </div>
                   <button

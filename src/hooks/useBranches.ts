@@ -98,7 +98,7 @@ export interface CreateBranchInput {
   bannerImage?: string;
   /** Written to `branch_secrets`, never to `branches` (SEC-11). */
   petpoojaStoreId?: string;
-  /** Fixed monthly branch fee in rupees; absent means ₹2,500, 0 means none. */
+  /** Fixed monthly branch fee in rupees. */
   monthlyFee?: number;
   deliveryRadiusKm?: number;
   prepTimeMinutes?: number;
@@ -144,7 +144,6 @@ export function useBranches() {
           acceptingOrdersStatus: 'open',
           prepTimeMinutes: 20,
           deliveryRadiusKm: 7,
-          monthlyFee: 2500,
           announcementBanner: '🔥 Weekend Special: Flat 20% off Gourmet Burgers!',
           coordinates: { lat: 21.1959, lng: 72.7933 },
           operatingHours: { open: '11:00 AM', close: '11:30 PM' },
@@ -161,7 +160,6 @@ export function useBranches() {
           acceptingOrdersStatus: 'open',
           prepTimeMinutes: 25,
           deliveryRadiusKm: 8,
-          monthlyFee: 2500,
           coordinates: { lat: 23.0525, lng: 72.512 },
           operatingHours: { open: '11:00 AM', close: '11:30 PM' },
           createdAt: Timestamp.now(),
@@ -179,7 +177,6 @@ export function useBranches() {
             'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?w=800&auto=format&fit=crop&q=80',
           allowComingSoonSubscribers: true,
           subscribersCount: 142,
-          monthlyFee: 2500,
           coordinates: { lat: 22.3106, lng: 73.1695 },
           createdAt: Timestamp.now(),
         },
@@ -212,8 +209,8 @@ export function useBranches() {
         // `razorpayAccountId` is RETIRED (no reader anywhere): never written.
         // Commercial terms are brand-only too: they are NEVER written to the
         // branch directory, for ANY role — see the secrets write below.
-        // (Fixed monthly fee default 0 = no fee; retired per-order royalty
-        // percentage is never written on new branches.)
+        // (The flat monthly fee and per-order royalty are RETIRED: commercial
+        // terms are never written on a new branch.)
         deliveryRadiusKm: branchInput.deliveryRadiusKm || 7,
         prepTimeMinutes: branchInput.prepTimeMinutes || 20,
         operatingHours: branchInput.operatingHours || { open: '11:00 AM', close: '11:30 PM' },

@@ -1,87 +1,130 @@
-import { describe, it, expect } from 'vitest';
-import type { BranchMonthlyFeeRow } from '@/features/analytics';
+import { describe, expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
+import type { AnalyticsResult } from '@/hooks/useAnalytics';
+import type { SettlementStatement } from '@/features/settlements';
 
-describe('Prompt 33: Analytics, Sales Reporting & Monthly Fee Statement Suite', () => {
-  describe('1. Fixed Monthly Branch Fee', () => {
-    it('computes Due as Fee minus Collected, never negative', () => {
-      const fee = 2500;
-      const collected = 2000;
-      const due = Math.max(0, fee - collected);
+/**
+ * Analytics composition: the retired fixed-fee statement is gone and the
+ * franchise payout card (server statements) is in its place.
+ */
+const analytics: AnalyticsResult = {
+  period: 'month',
+  totalRevenue: 1000,
+  totalOrders: 4,
+  averageOrderValue: 250,
+  razorpayRevenue: 800,
+  razorpayOrders: 3,
+  cashRevenue: 200,
+  cashOrders: 1,
+  cashPendingOrders: 0,
+  unpaidOrders: 0,
+  dailyRevenue: [],
+  topItems: [],
+  branchStats: [],
+  hourlyRush: [],
+  fulfillmentBreakdown: [],
+  logistics: {
+    deliveryFeesCollected: 0,
+    porterIncurredCost: 0,
+    netMargin: 0,
+    totalDeliveryTrips: 0,
+    avgDeliveryDistanceKm: 0,
+  },
+  warnings: [],
+  windowCapped: false,
+};
 
-      expect(due).toBe(500);
-      expect(Math.max(0, 2500 - 2500)).toBe(0);
-      expect(Math.max(0, 2500 - 3000)).toBe(0);
-    });
+const hookState = vi.hoisted(() => ({
+  statements: [] as SettlementStatement[],
+}));
 
-    it('aggregates multi-branch statements with separate payment streams', () => {
-      const branchRecords: BranchMonthlyFeeRow[] = [
-        {
-          branchId: 'b_cg_road',
-          branchName: 'Ahmedabad - CG Road',
-          city: 'Ahmedabad',
-          razorpayEarnings: 50000,
-          cashEarnings: 12000,
-          fee: 2500,
-          collected: 2500,
-          due: 0,
-        },
-        {
-          branchId: 'b_vr_mall',
-          branchName: 'Surat - VR Mall',
-          city: 'Surat',
-          razorpayEarnings: 1200,
-          cashEarnings: 8000,
-          fee: 2500,
-          collected: 1200,
-          due: 1300,
-        },
-      ];
+vi.mock('@/hooks/useAnalytics', () => ({
+  useAnalytics: () => ({
+    data: analytics,
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
+}));
+vi.mock('@/hooks/useSettlements', () => ({
+  useSettlements: () => ({
+    statements: hookState.statements,
+    isLoading: false,
+    forbidden: false,
+    error: null,
+    refetch: vi.fn(),
+  }),
+}));
+vi.mock('@/config/firebase', () => ({ app: {}, auth: { currentUser: null }, db: {} }));
 
-      const totalRazorpay = branchRecords.reduce((sum, r) => sum + r.razorpayEarnings, 0);
-      const totalCash = branchRecords.reduce((sum, r) => sum + r.cashEarnings, 0);
-      const totalDue = branchRecords.reduce((sum, r) => sum + r.due, 0);
+// Charts are unrelated to this composition assertion and recharts does not
+// render to static markup; keep the test on the cards that carry the claim.
+vi.mock('@/components/analytics/RevenueChart', () => ({ RevenueChart: () => null }));
+vi.mock('@/components/analytics/HourlyRushHeatmap', () => ({ HourlyRushHeatmap: () => null }));
+vi.mock('@/components/analytics/FulfillmentDonut', () => ({ FulfillmentDonut: () => null }));
+vi.mock('@/components/analytics/TopItems', () => ({ TopItems: () => null }));
+vi.mock('@/components/analytics/BranchComparison', () => ({ BranchComparison: () => null }));
 
-      expect(totalRazorpay).toBe(51200);
-      expect(totalCash).toBe(20000);
-      expect(totalDue).toBe(1300);
-    });
+import { AnalyticsPage } from './AnalyticsPage';
+
+const render = () =>
+  renderToStaticMarkup(
+    <MemoryRouter>
+      <AnalyticsPage />
+    </MemoryRouter>,
+  );
+
+describe('AnalyticsPage — franchise payout section', () => {
+  it('renders the payout summary instead of the retired fixed-fee statement', () => {
+    hookState.statements = [];
+    const html = render();
+
+    expect(html).toContain('Franchise payout summary');
+    expect(html).toContain('No settlement statements for this month yet.');
+    expect(html).not.toContain('Monthly Branch Statement');
+    expect(html).not.toContain('Fixed monthly fee');
+    expect(html).not.toContain('Monthly Fee');
   });
 
-  describe('2. Peak Hour Rush Density Logic', () => {
-    it('flags peak rush hours exceeding 75% max volume threshold', () => {
-      const hourlyData = [
-        { hour: '12 PM', orderCount: 20 },
-        { hour: '1 PM', orderCount: 85 }, // peak
-        { hour: '8 PM', orderCount: 90 }, // peak
-        { hour: '4 PM', orderCount: 15 },
-      ];
+  it('shows the stored statement totals when the month has been settled', () => {
+    hookState.statements = [
+      {
+        id: 'br_surat_2026-11_v001',
+        branchId: 'br_surat',
+        branchName: 'Burgonomics - Surat',
+        monthKey: '2026-11',
+        version: 1,
+        currency: 'INR',
+        onlineCollectedPaise: 1300000,
+        onlineRefundedPaise: 20000,
+        onlineNetPaise: 1280000,
+        courierFeePaise: 30000,
+        brandCommissionPaise: 60000,
+        brandCommissionGstPaise: 10800,
+        onlineOrders: 40,
+        cashCollectedPaise: 500000,
+        cashOrders: 12,
+        cashPendingOrders: 0,
+        platformFeePaise: 70800,
+        netPayablePaise: 1171700,
+        outstandingPaise: 1171700,
+        ledgerSchema: 1,
+        complete: true,
+        current: true,
+        branchOwes: false,
+        feeApplicable: true,
+        paidStatus: 'unpaid',
+        paidAtMs: null,
+        paymentReference: null,
+        payments: [],
+        generatedAtMs: 0,
+      },
+    ];
+    const html = render();
 
-      const maxOrders = Math.max(...hourlyData.map((h) => h.orderCount));
-      const rushHours = hourlyData.filter((h) => h.orderCount / maxOrders >= 0.75);
-
-      expect(rushHours.length).toBe(2);
-      expect(rushHours.map((r) => r.hour)).toEqual(['1 PM', '8 PM']);
-    });
-  });
-
-  describe('3. CSV Export Payload Formatter', () => {
-    it('formats sanitized CSV headers and data rows for the monthly statement', () => {
-      const records = [
-        {
-          branch: 'Ahmedabad - CG Road',
-          razorpay: 50000,
-          cash: 12000,
-          fee: 2500,
-          due: 0,
-        },
-      ];
-
-      const csvHeader = 'Branch,Razorpay Earnings (INR),Cash & Counter (INR),Monthly Fee (INR),Due (INR)';
-      const csvRow = `${records[0].branch},${records[0].razorpay},${records[0].cash},${records[0].fee},${records[0].due}`;
-
-      expect(csvHeader).toContain('Cash & Counter');
-      expect(csvHeader).not.toContain('Royalty');
-      expect(csvRow).toBe('Ahmedabad - CG Road,50000,12000,2500,0');
-    });
+    expect(html).toContain('₹12,800');
+    expect(html).toContain('₹11,717');
+    expect(html).toContain('0 paid · 1 unpaid');
   });
 });
