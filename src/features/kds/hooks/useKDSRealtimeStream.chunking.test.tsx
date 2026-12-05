@@ -1,0 +1,318 @@
+// @vitest-environment jsdom
+/**
+ * KDS chunked scoped stream contract.
+ *
+ * `useKDSRealtimeStream` subscribed to `orders` with a single
+ * `where('branchId', 'in', scopeBranchIds.slice(0, 10))`, so a scoped operator
+ * assigned >10 outlets silently watched only the first ten. The scoped
+ * non-regional path must fan out to one onSnapshot per <=10-branch chunk
+ * (shared chunkOrderBranchIds contract), merge snapshots into a single
+ * doc-id-keyed map, chime exactly once per new ticket, and fence generations:
+ * a scope change unsubscribes ALL chunk listeners and late callbacks from the
+ * previous generation are ignored.
+ *
+ * The regional path is owned by useOrders (already chunked) and must stay
+ * listener-free here; 0/1-chunk scopes keep the single-listener behaviour.
+ */
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+interface FakeDoc {
+  id: string;
+  data: Record<string, unknown>;
+}
+
+interface RecordedListener {
+  constraints: Array<{ kind: string; field?: string; value?: unknown }>;
+  onNext: (snap: {
+    docs: Array<{ id: string; data: () => Record<string, unknown> }>;
+    size: number;
+  }) => void;
+  onError: (err: unknown) => void;
+  unsubscribe: ReturnType<typeof vi.fn>;
+}
+
+const h = vi.hoisted(() => ({
+  listeners: [] as RecordedListener[],
+  cueCalls: [] as Array<[boolean, number]>,
+  ordersValue: null as null | {
+    orders: unknown[];
+    isLoading: boolean;
+    error: unknown;
+    updateOrderStatus: null;
+    ordersDataScope: unknown;
+    dataUpdatedAt: number;
+    refetch: () => void;
+    windowCapped: boolean;
+  },
+}));
+
+vi.mock('firebase/firestore', () => ({
+  collection: (_db: unknown, ...segments: string[]) => ({ path: segments }),
+  doc: (_db: unknown, ...segments: string[]) => ({ path: segments }),
+  getDoc: async () => ({ exists: () => false, data: () => null }),
+  getDocs: async () => ({ docs: [] }),
+  query: (base: unknown, ...constraints: unknown[]) => ({ base, constraints }),
+  where: (field: string, op: string, value: unknown) => ({ kind: 'where', field, op, value }),
+  orderBy: (field: string, direction: string) => ({ kind: 'orderBy', field, direction }),
+  limit: (count: number) => ({ kind: 'limit', count }),
+  onSnapshot: (
+    q: { constraints: RecordedListener['constraints'] },
+    onNext: RecordedListener['onNext'],
+    onError?: RecordedListener['onError'],
+  ) => {
+    const unsubscribe = vi.fn();
+    h.listeners.push({
+      constraints: q.constraints,
+      onNext,
+      onError: onError ?? (() => {}),
+      unsubscribe,
+    });
+    return unsubscribe;
+  },
+}));
+
+vi.mock('@/config/firebase', () => ({ db: { __mockDb: true } }));
+vi.mock('@/hooks/useOrders', () => ({ useOrders: () => h.ordersValue }));
+vi.mock('@/utils/kdsAudio', () => ({
+  playKDSArrivalCue: (hasNewOrder: boolean, pendingCount: number) => {
+    h.cueCalls.push([hasNewOrder, pendingCount]);
+  },
+  stopRepeatingKDSAlarm: vi.fn(),
+  resetKDSAlarmState: vi.fn(),
+  syncKDSAlarmState: vi.fn(),
+}));
+vi.mock('@/core/logging/logger', () => ({
+  logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+vi.mock('sonner', () => ({
+  toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() },
+}));
+
+import { QueryClient, QueryClientProvider, notifyManager } from '@tanstack/react-query';
+import { useKDSRealtimeStream } from '@/features/kds/hooks/useKDSRealtimeStream';
+import { useAuthStore } from '@/stores/authStore';
+import { useAppStore } from '@/stores/appStore';
+import type { User } from '@/types';
+
+type HookResult = ReturnType<typeof useKDSRealtimeStream>;
+
+let latest: HookResult | null = null;
+
+function Harness() {
+  latest = useKDSRealtimeStream();
+  return null;
+}
+
+const branchIds23 = Array.from({ length: 23 }, (_, i) => `b${String(i).padStart(2, '0')}`);
+
+function orderDoc(id: string, branchId: string): FakeDoc {
+  const createdAt = '2026-12-01T08:00:00.000Z';
+  return {
+    id,
+    data: {
+      branchId,
+      status: 'pending',
+      paymentChannel: 'razorpay',
+      createdAt,
+      updatedAt: createdAt,
+      store: {},
+      address: {},
+      totals: {},
+      items: [],
+    },
+  };
+}
+
+function branchIdChunkOf(listener: RecordedListener): string[] {
+  const constraint = listener.constraints.find(
+    (c) => c.kind === 'where' && c.field === 'branchId',
+  );
+  return [...(constraint?.value as string[])];
+}
+
+function signInAs(user: Partial<User> & { id: string; role: User['role'] }) {
+  useAuthStore.setState({
+    user: { branchIds: [], ...user } as User,
+    loading: false,
+    error: null,
+  });
+}
+
+describe('useKDSRealtimeStream — scoped branch chunking', () => {
+  let root: Root | null = null;
+  let container: HTMLDivElement | null = null;
+  let client: QueryClient;
+
+  beforeEach(() => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    notifyManager.setScheduler(queueMicrotask);
+    notifyManager.setNotifyFunction((notify) => act(notify));
+    h.listeners.length = 0;
+    h.cueCalls.length = 0;
+    h.ordersValue = {
+      orders: [],
+      isLoading: false,
+      error: null,
+      updateOrderStatus: null,
+      ordersDataScope: null,
+      dataUpdatedAt: 0,
+      refetch: () => {},
+      windowCapped: false,
+    };
+    latest = null;
+    useAuthStore.setState({ user: null, loading: false, error: null });
+    useAppStore.setState({ selectedBranchId: null });
+    client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    if (root) await act(async () => root!.unmount());
+    root = null;
+    container?.remove();
+    container = null;
+    client.clear();
+    latest = null;
+    notifyManager.setNotifyFunction((notify) => notify());
+    notifyManager.setScheduler((callback) => setTimeout(callback, 0));
+  });
+
+  async function mount() {
+    await act(async () => {
+      root!.render(
+        <QueryClientProvider client={client}>
+          <Harness />
+        </QueryClientProvider>,
+      );
+    });
+  }
+
+  async function deliver(index: number, docs: FakeDoc[]) {
+    await act(async () => {
+      h.listeners[index].onNext({
+        docs: docs.map((d) => ({ id: d.id, data: () => ({ ...d.data }) })),
+        size: docs.length,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  it('23 outlets -> 3 listeners with 10/10/3 branch chunks covering every outlet', async () => {
+    signInAs({ id: 'owner_1', role: 'branch_owner', branchIds: branchIds23 });
+    await mount();
+
+    expect(h.listeners).toHaveLength(3);
+    const chunkSizes = h.listeners.map((l) => branchIdChunkOf(l).length);
+    expect(chunkSizes).toEqual([10, 10, 3]);
+    const watched = h.listeners.flatMap(branchIdChunkOf).sort();
+    expect(watched).toEqual([...branchIds23].sort());
+  });
+
+  it('merges chunk snapshots into one deduped makeline only once every chunk delivers', async () => {
+    signInAs({ id: 'owner_1', role: 'branch_owner', branchIds: branchIds23 });
+    await mount();
+
+    await deliver(0, [orderDoc('o-a', 'b00')]);
+    // Partial merge must not publish: the outlets behind chunks 1-2 would
+    // briefly vanish from the makeline.
+    expect(latest?.activeOrders ?? []).toHaveLength(0);
+
+    await deliver(1, [orderDoc('o-b', 'b10')]);
+    await deliver(2, [orderDoc('o-c', 'b20')]);
+
+    const ids = (latest?.activeOrders ?? []).map((o) => o.id).sort();
+    expect(ids).toEqual(['o-a', 'o-b', 'o-c']);
+  });
+
+  it('does not double-chime when the same order arrives via two chunks', async () => {
+    signInAs({ id: 'owner_1', role: 'branch_owner', branchIds: branchIds23 });
+    await mount();
+    await deliver(0, []);
+    await deliver(1, []);
+    await deliver(2, []);
+    h.cueCalls.length = 0;
+
+    await deliver(0, [orderDoc('o-new', 'b00')]);
+    // The same ticket re-surfaces in chunk 1 (alias/direct overlap across
+    // pages): the merged map dedupes by id, so the cue must not fire again.
+    await deliver(1, [orderDoc('o-new', 'b00')]);
+
+    const trueCues = h.cueCalls.filter(([fired]) => fired);
+    expect(trueCues).toHaveLength(1);
+    expect((latest?.activeOrders ?? []).filter((o) => o.id === 'o-new')).toHaveLength(1);
+  });
+
+  it('scope change tears down all chunk listeners and ignores their late callbacks', async () => {
+    signInAs({ id: 'owner_1', role: 'branch_owner', branchIds: branchIds23 });
+    await mount();
+    await deliver(0, [orderDoc('o-a', 'b00')]);
+    await deliver(1, []);
+    await deliver(2, []);
+
+    const firstGeneration = [...h.listeners];
+    expect(firstGeneration).toHaveLength(3);
+
+    await act(async () => {
+      useAppStore.setState({ selectedBranchId: 'b00' });
+    });
+
+    // One new single-chunk listener; every old chunk listener torn down.
+    expect(h.listeners).toHaveLength(4);
+    for (const old of firstGeneration) {
+      expect(old.unsubscribe).toHaveBeenCalledTimes(1);
+    }
+
+    // A late callback from the previous generation must not publish.
+    await deliver(0, [orderDoc('o-late', 'b05')]);
+    expect((latest?.activeOrders ?? []).map((o) => o.id)).not.toContain('o-late');
+  });
+
+  it('a <=10-outlet scope keeps a single listener', async () => {
+    signInAs({ id: 'owner_1', role: 'branch_owner', branchIds: ['b00', 'b01', 'b02'] });
+    await mount();
+
+    expect(h.listeners).toHaveLength(1);
+    expect(branchIdChunkOf(h.listeners[0]).sort()).toEqual(['b00', 'b01', 'b02']);
+
+    await deliver(0, [orderDoc('o-a', 'b01')]);
+    expect((latest?.activeOrders ?? []).map((o) => o.id)).toEqual(['o-a']);
+  });
+
+  it('an empty scope starts no listener and shows no orders', async () => {
+    signInAs({ id: 'owner_1', role: 'branch_owner', branchIds: [] });
+    await mount();
+
+    expect(h.listeners).toHaveLength(0);
+    expect(latest?.activeOrders ?? []).toHaveLength(0);
+  });
+
+  it('regional path is unchanged: the hook starts no listener of its own', async () => {
+    const resolvedBranchIds = ['r1'];
+    signInAs({ id: 'rm_1', role: 'regional_manager', branchIds: Array.from({ length: 23 }, (_, i) => `r${i}`) });
+    h.ordersValue = {
+      orders: [],
+      isLoading: false,
+      error: null,
+      updateOrderStatus: null,
+      ordersDataScope: {
+        userId: 'rm_1',
+        role: 'regional_manager',
+        resolvedBranchIds,
+        selectedBranchId: null,
+      },
+      dataUpdatedAt: 0,
+      refetch: () => {},
+      windowCapped: false,
+    };
+    await mount();
+
+    expect(h.listeners).toHaveLength(0);
+    expect(latest?.readsCompleteScope).toBe(true);
+  });
+});
