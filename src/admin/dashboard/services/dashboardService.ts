@@ -12,7 +12,7 @@ import {
 } from "firebase/firestore";
 import { useAuthStore } from "@/stores/authStore";
 import { isBrandRole } from "@/core/auth/routePolicy";
-import { isGlobalRole, FIRESTORE_IN_LIMIT, chunkOrderBranchIds, resolveStoreBranchId } from "@/utils/branchScope";
+import { isGlobalRole, chunkOrderBranchIds, resolveStoreBranchId } from "@/utils/branchScope";
 import { readOrderReadScope } from "@/utils/liveRegistryScope";
 import {
   isCountedSaleOrder,
@@ -158,6 +158,22 @@ function orderPaise(order: any): number {
           : 0;
 }
 
+/**
+ * The scoped order-id set is not provably complete: a chunk page came back
+ * full, so more in-scope orders may sit behind the 1000-doc cap. Callers must
+ * fail closed (render empty/unavailable), never treat the partial set as the
+ * scope — a capped allow-list silently drops real orders.
+ */
+export class BranchScopeIncompleteError extends Error {
+  constructor() {
+    super("Branch order scope is incomplete");
+    this.name = "BranchScopeIncompleteError";
+  }
+}
+
+/** Per-chunk page cap for the scoped order-id allow-list. */
+const SCOPE_ORDER_PAGE_LIMIT = 1000;
+
 export class DashboardService {
   /**
    * True only for the roles firestore.rules admits through `isBrandOwner()`
@@ -177,32 +193,57 @@ export class DashboardService {
    * Returns null for global roles (brand-wide view) or the set of order
    * ids belonging to the caller's assigned branches otherwise. An empty
    * set means no access — callers filter to nothing, never to everything.
+   *
+   * Every assigned branch is read: Firestore's `in` operator accepts at most
+   * ten values, so the assignment is chunked (`chunkOrderBranchIds`) and each
+   * chunk issues its own bounded query. Merging only the first chunk is the
+   * defect this replaces — a scoped admin with 11+ outlets used to see ids for
+   * ten of them.
+   *
+   * Honesty contract: each chunk query is capped at 1000 docs, so a chunk that
+   * returns exactly its full page is NOT proof of completeness. Any saturated
+   * chunk throws `BranchScopeIncompleteError`, in strict AND non-strict mode:
+   * the alternative — returning the partial set — would let a caller publish a
+   * truncated scope as if it were the whole one. The in-file callers already
+   * wrap this read, so they degrade to their empty/unavailable shapes instead
+   * of over-reporting, and never include an order outside the true scope.
+   * `strict` additionally propagates every other failure; non-strict still
+   * fails closed to an empty set for those (rules/permission errors).
    */
   protected async scopedOrderIds(strict = false): Promise<Set<string> | null> {
     try {
       const user = useAuthStore.getState().user;
       if (isGlobalRole(user?.role)) return null;
-      const assigned = (user?.branchIds ?? []).filter(
-        (b): b is string => typeof b === "string" && !!b
-      );
+      const assigned = [
+        ...new Set(
+          (user?.branchIds ?? []).filter((b): b is string => typeof b === "string" && !!b)
+        ),
+      ];
       if (assigned.length === 0) return new Set<string>();
-      if (strict && assigned.length > FIRESTORE_IN_LIMIT) throw new Error("Branch scope exceeds query limit");
-      const snap = await getDocs(
-        query(
-          collection(db, "orders"),
-          where("branchId", "in", assigned.slice(0, FIRESTORE_IN_LIMIT)),
-          limit(1000)
+      const snapshots = await Promise.all(
+        chunkOrderBranchIds(assigned).map((chunk) =>
+          getDocs(
+            query(
+              collection(db, "orders"),
+              where("branchId", "in", chunk),
+              limit(SCOPE_ORDER_PAGE_LIMIT)
+            )
+          )
         )
       );
-      if (strict && snap.size >= 1000) throw new Error("Branch order scope is incomplete");
       const ids = new Set<string>();
-      snap.forEach((d) => ids.add(d.id));
+      let capped = false;
+      for (const snap of snapshots) {
+        snap.forEach((d) => ids.add(d.id));
+        if (snap.size >= SCOPE_ORDER_PAGE_LIMIT) capped = true;
+      }
+      if (capped) throw new BranchScopeIncompleteError();
       return ids;
     } catch (err) {
       logger.warn("dashboardService.scope_resolve_failed", {
         message: err instanceof Error ? err.message : String(err),
       });
-      if (strict) throw err;
+      if (strict || err instanceof BranchScopeIncompleteError) throw err;
       return new Set<string>();
     }
   }
