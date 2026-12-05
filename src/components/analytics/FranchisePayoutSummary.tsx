@@ -31,6 +31,11 @@ interface FranchisePayoutSummaryProps {
  * `settlementTotals` — no client-side re-derivation, so it can never disagree
  * with the Settlements screen it links to.
  *
+ * Provisional model (2026-12-06, pending Aditya Dave): the statement also stores
+ * a 2.36% gateway fee charged to the branch and a 5% + 18% GST cash commission.
+ * Both are already inside the stored net payable, so the card shows them beside
+ * the payable and never subtracts them a second time.
+ *
  * Scope is whatever `useSettlements` already authorises: brand roles see every
  * branch, a branch owner sees its own. A role the hook refuses gets no card at
  * all (there is no second data source to fall back to).
@@ -70,7 +75,7 @@ export function FranchisePayoutSummary({
             </h2>
             <p className="text-xs text-zinc-400 mt-0.5">
               {monthLabel} month-end statements. Online money is collected centrally; cash and
-              counter money stays with the outlet.
+              counter money stay with the outlet, with cash commission billed monthly.
             </p>
           </div>
         </div>
@@ -125,6 +130,48 @@ export function FranchisePayoutSummary({
             </div>
             <div className="bg-bg rounded-xl border border-border p-4">
               <dt className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                Gateway fee (2.36%)
+              </dt>
+              <dd className="font-mono font-black text-lg text-amber-300 mt-1">
+                {settlementMoney(totals.gatewayFeePaise)}
+              </dd>
+              <p className="text-[10px] text-zinc-500 mt-1">
+                {totals.gatewayFeePaise === 0 ? 'Not on these statements' : 'Charged to the branch'}
+              </p>
+            </div>
+            <div className="bg-bg rounded-xl border border-border p-4">
+              <dt className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                Online commission (5%)
+              </dt>
+              <dd className="font-mono font-black text-lg text-purple-300 mt-1">
+                {settlementMoney(totals.brandCommissionPaise)}
+              </dd>
+            </div>
+            <div className="bg-bg rounded-xl border border-border p-4">
+              <dt className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                GST on online commission (18%)
+              </dt>
+              <dd className="font-mono font-black text-lg text-purple-300 mt-1">
+                {settlementMoney(totals.brandCommissionGstPaise)}
+              </dd>
+            </div>
+            <div className="bg-bg rounded-xl border border-border p-4">
+              <dt className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                Cash commission (5% + GST)
+              </dt>
+              <dd className="font-mono font-black text-lg text-purple-300 mt-1">
+                {settlementMoney(totals.cashCommissionTotalPaise)}
+              </dd>
+              <p className="text-[10px] text-zinc-500 mt-1">
+                {totals.cashCommissionBasePaise > 0 || totals.cashCommissionPaise > 0
+                  ? `${settlementMoney(totals.cashCommissionPaise)} commission + ${settlementMoney(
+                      totals.cashCommissionGstPaise,
+                    )} GST on ${settlementMoney(totals.cashCommissionBasePaise)} cash food`
+                  : 'Not on these statements'}
+              </p>
+            </div>
+            <div className="bg-bg rounded-xl border border-border p-4">
+              <dt className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                 Courier fees retained
               </dt>
               <dd className="font-mono font-black text-lg text-amber-300 mt-1">
@@ -133,22 +180,6 @@ export function FranchisePayoutSummary({
               <p className="text-[10px] text-zinc-500 mt-1">
                 Includes courier recovered on cash orders
               </p>
-            </div>
-            <div className="bg-bg rounded-xl border border-border p-4">
-              <dt className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                Brand commission (5%)
-              </dt>
-              <dd className="font-mono font-black text-lg text-purple-300 mt-1">
-                {settlementMoney(totals.brandCommissionPaise)}
-              </dd>
-            </div>
-            <div className="bg-bg rounded-xl border border-border p-4">
-              <dt className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                GST on commission (18%)
-              </dt>
-              <dd className="font-mono font-black text-lg text-purple-300 mt-1">
-                {settlementMoney(totals.brandCommissionGstPaise)}
-              </dd>
             </div>
             <div className="bg-bg rounded-xl border border-border p-4">
               <dt className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
@@ -176,9 +207,14 @@ export function FranchisePayoutSummary({
             </div>
           </dl>
           <p className="text-[11px] text-zinc-500">
-            Source: the stored month-end statement (online net less courier fee, brand commission
-            and GST on it). Cash sales are informational and not commissioned; courier fees on
-            completed cash deliveries are recovered.
+            Source: the stored month-end statement. Net payable is that statement&rsquo;s
+            outstanding balance — the fee lines above are read from it, never subtracted again
+            by this card.
+          </p>
+          <p className="text-[11px] text-zinc-500">
+            Provisional (2026-12-06): the 2.36% gateway fee is charged to the branch, and cash
+            commission is billed on completed cash sales at month end (5% of pre-GST cash food
+            plus 18% GST on it). Pending Aditya confirmation.
           </p>
         </>
       )}

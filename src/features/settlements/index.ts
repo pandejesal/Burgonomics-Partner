@@ -11,14 +11,18 @@ import { istMonthKey, istMonthLabel, previousIstMonthKey } from '@/utils/analyti
  *
  *   net payable = online net (collected - refunds)
  *                 - customer-paid courier fee (retained by the brand)
- *                 - brand commission (5% of pre-GST net food)
- *                 - 18% GST on that commission
+ *                 - online commission (5% of pre-GST net food)
+ *                 - 18% GST on that online commission
+ *                 - gateway fee (2.36% of online collections, charged to the branch)
+ *                 - cash commission (5% of pre-GST cash food)
+ *                 - 18% GST on that cash commission
  *
- * Cash sales stay at the outlet and are not commissioned; the courier fee on a
- * completed cash delivery is recovered in the statement because the brand paid
- * the courier. Beyond that recovery, cash is informational only. The
- * ₹2,500/month flat fee and Razorpay Route per-order payouts are both RETIRED;
- * this month-end statement is the only settlement path.
+ * Cash sales stay at the outlet, but the provisional owner model (2026-12-06,
+ * pending Aditya Dave) charges 5% commission plus 18% GST on completed cash
+ * sales, billed in the same month-end statement. The courier fee on a completed
+ * cash delivery is recovered separately because the brand paid the courier.
+ * The ₹2,500/month flat fee and Razorpay Route per-order payouts are both
+ * RETIRED; this month-end statement is the only settlement path.
  *
  * The server computes every amount; this module only *presents* it. There is no
  * arithmetic here that could disagree with the stored statement.
@@ -58,10 +62,25 @@ export interface SettlementStatement {
   brandCommissionPaise?: number;
   /** 18% GST on the commission. */
   brandCommissionGstPaise?: number;
+  /**
+   * Online commission total (`brandCommissionPaise` + `brandCommissionGstPaise`).
+   * A legacy statement carries only this; never add it to the stored split.
+   */
+  platformFeePaise: number;
+  /** 2.36% Razorpay gateway fee on online collections, charged to the branch. */
+  gatewayFeePaise?: number;
+  /** Pre-GST cash food value the cash commission is charged on. */
+  cashCommissionBasePaise?: number;
+  /** 5% commission on the pre-GST cash food value (a separate cash-sales line). */
+  cashCommissionPaise?: number;
+  /** 18% GST on that cash commission. */
+  cashCommissionGstPaise?: number;
+  /** Cash commission + its GST as the server stored it (never re-derived here). */
+  cashCommissionTotalPaise?: number;
   /** Courier quote the brand absorbed on free-delivery orders. */
   deliverySubsidyPaise?: number;
   onlineOrders: number;
-  /** Cash the branch already collected. Informational (cash courier is recovered). */
+  /** Cash the branch already collected. Its 5% + GST commission is billed in the statement. */
   cashCollectedPaise: number;
   cashOrders: number;
   cashPendingOrders: number;
@@ -72,7 +91,6 @@ export interface SettlementStatement {
   netAdjustmentPaise?: number;
   /** Online captures still pending brand review: they block this month. */
   unresolvedCaptures?: number;
-  platformFeePaise: number;
   /** Negative or zero net means the branch owes the brand. */
   netPayablePaise: number;
   branchOwes: boolean;
@@ -111,11 +129,13 @@ const BRAND_WIDE_ROLES: UserRole[] = ['brand_owner', 'developer'];
 
 /** Documentation shown beside the fee line, mirroring the server's note. */
 export const SETTLEMENT_FEE_EXPLAINER =
-  'Brand commission: 5% of the pre-GST net food value plus 18% GST on the commission, ' +
-  'deducted from the online money collected centrally. Customer-paid courier fees stay ' +
-  'with the brand; free-delivery courier costs are the brand’s. Cash food money stays ' +
-  'with the branch and is not commissioned; the courier fee on a completed cash ' +
-  'delivery is recovered in the statement because the brand paid the courier.';
+  'Online commission: 5% of the pre-GST online food value plus 18% GST on the commission, ' +
+  'deducted from the online money collected centrally; the 2.36% payment-gateway fee on ' +
+  'online collections is charged to the branch. Customer-paid courier fees stay with the ' +
+  'brand; free-delivery courier costs are the brand’s. Cash food money stays with the ' +
+  'branch, but completed cash sales carry a 5% cash commission plus 18% GST on it, billed ' +
+  'in this month-end statement; the courier fee on a completed cash delivery is recovered ' +
+  'separately. Provisional model, pending owner confirmation.';
 
 /** True when the role may open the Settlements screen at all. */
 export function canReadSettlements(role: UserRole | undefined): boolean {
@@ -300,6 +320,16 @@ export interface SettlementTotals {
   brandCommissionPaise: number;
   /** 18% GST on that commission, summed from the stored split. */
   brandCommissionGstPaise: number;
+  /** 2.36% gateway fee charged to the branches, summed as stored (missing = 0). */
+  gatewayFeePaise: number;
+  /** Pre-GST cash food the cash commission is charged on, summed as stored. */
+  cashCommissionBasePaise: number;
+  /** 5% commission on completed cash sales, summed as stored (missing = 0). */
+  cashCommissionPaise: number;
+  /** 18% GST on that cash commission, summed as stored (missing = 0). */
+  cashCommissionGstPaise: number;
+  /** Cash commission + GST as stored: display only, never re-deducted or re-added. */
+  cashCommissionTotalPaise: number;
   /** Customer-paid courier fees the brand retained, summed as stored. */
   courierFeePaise: number;
   /** Courier fees recovered on completed cash orders, summed as stored. */
@@ -333,6 +363,14 @@ export function settlementTotals(
       acc.feePaise += Number(statement.platformFeePaise) || 0;
       acc.brandCommissionPaise += storedPaise(statement.brandCommissionPaise);
       acc.brandCommissionGstPaise += storedPaise(statement.brandCommissionGstPaise);
+      // Provisional model (2026-12-06): the server already folded the gateway
+      // fee and the cash commission into `netPayablePaise`/`outstandingPaise`.
+      // Summing them here is display-only — nothing re-deducts them.
+      acc.gatewayFeePaise += storedPaise(statement.gatewayFeePaise);
+      acc.cashCommissionBasePaise += storedPaise(statement.cashCommissionBasePaise);
+      acc.cashCommissionPaise += storedPaise(statement.cashCommissionPaise);
+      acc.cashCommissionGstPaise += storedPaise(statement.cashCommissionGstPaise);
+      acc.cashCommissionTotalPaise += storedPaise(statement.cashCommissionTotalPaise);
       acc.courierFeePaise += storedPaise(statement.courierFeePaise);
       acc.cashCourierFeePaise += storedPaise(statement.cashCourierFeePaise);
       acc.onlineCollectedPaise += Number(statement.onlineCollectedPaise) || 0;
@@ -354,6 +392,11 @@ export function settlementTotals(
       feePaise: 0,
       brandCommissionPaise: 0,
       brandCommissionGstPaise: 0,
+      gatewayFeePaise: 0,
+      cashCommissionBasePaise: 0,
+      cashCommissionPaise: 0,
+      cashCommissionGstPaise: 0,
+      cashCommissionTotalPaise: 0,
       courierFeePaise: 0,
       cashCourierFeePaise: 0,
       onlineCollectedPaise: 0,

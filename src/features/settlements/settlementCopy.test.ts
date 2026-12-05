@@ -4,8 +4,8 @@ import { SETTLEMENT_FEE_EXPLAINER, settlementMoney, settlementNetLabel } from '.
 /**
  * The franchise model in one sentence, shown to users on the Settlements screen
  * and reused by the payout card. It must not re-introduce the retired flat fee
- * and must not claim cash never affects the payable (the cash-delivery courier
- * fee IS recovered).
+ * and must not claim cash is free of commission (provisional model 2026-12-06:
+ * completed cash sales carry 5% + 18% GST, billed monthly).
  */
 describe('settlement copy — franchise model', () => {
   it('describes commission + GST + courier, never a flat monthly fee', () => {
@@ -17,12 +17,23 @@ describe('settlement copy — franchise model', () => {
     expect(SETTLEMENT_FEE_EXPLAINER).not.toContain('2,500');
   });
 
-  it('says cash is not commissioned but its completed-delivery courier is recovered', () => {
-    expect(SETTLEMENT_FEE_EXPLAINER).toContain('not commissioned');
+  it('names the gateway fee as charged to the branch', () => {
+    expect(SETTLEMENT_FEE_EXPLAINER).toContain('2.36%');
+    expect(SETTLEMENT_FEE_EXPLAINER).toContain('charged to the branch');
+  });
+
+  it('says cash carries 5% + GST monthly and its courier is recovered separately', () => {
+    expect(SETTLEMENT_FEE_EXPLAINER).toContain('cash commission plus 18% GST');
     expect(SETTLEMENT_FEE_EXPLAINER).toContain(
-      'courier fee on a completed cash delivery is recovered',
+      'courier fee on a completed cash delivery is recovered separately',
     );
+    // The old model claimed cash was never commissioned; that is retired.
+    expect(SETTLEMENT_FEE_EXPLAINER).not.toContain('not commissioned');
     expect(SETTLEMENT_FEE_EXPLAINER).not.toContain('never deducted');
+  });
+
+  it('is marked provisional while the owner model is unconfirmed', () => {
+    expect(SETTLEMENT_FEE_EXPLAINER).toContain('Provisional');
   });
 
   it('still formats stored paise exactly (no client re-derivation)', () => {

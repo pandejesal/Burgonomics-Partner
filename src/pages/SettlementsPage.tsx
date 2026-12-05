@@ -53,19 +53,22 @@ function todayIso(): string {
 }
 
 /**
- * Franchise Settlements (owner decision 2026-11-20).
+ * Franchise Settlements (owner decision 2026-11-20; commission model revised
+ * provisionally 2026-12-06, pending Aditya Dave).
  *
  * One statement per branch per Asia/Kolkata calendar month:
  *
  *   net payable = online collected - online refunds
  *                 - customer-paid courier fees
- *                 - brand commission (5% of pre-GST net food + 18% GST)
+ *                 - online commission (5% of pre-GST net food + 18% GST)
+ *                 - gateway fee (2.36% of online collections)
+ *                 - cash commission (5% of pre-GST cash food + 18% GST)
  *
- * Cash and counter money is what the branch already holds: it is displayed for
- * information and is not commissioned. The courier fee on a completed cash
- * delivery IS recovered (the brand paid the courier), so it does reduce the
- * payable. Every amount on this screen comes from the server's stored
- * statement; the screen never re-derives money.
+ * Cash and counter money is what the branch already holds; its commission is
+ * billed in this same statement, so it is shown for information only and never
+ * re-deducted here. The courier fee on a completed cash delivery is recovered
+ * separately (the brand paid the courier). Every amount on this screen comes
+ * from the server's stored statement; the screen never re-derives money.
  *
  * "Mark as paid" records a reference and a date. The app moves no money.
  */
@@ -216,7 +219,7 @@ export function SettlementsPage({
           </div>
           <p className="text-xs text-zinc-400 mt-1 max-w-2xl">
             Month-end statement per branch. Online money is collected centrally; cash and
-            counter money stays with the branch. {SETTLEMENT_FEE_EXPLAINER}
+            counter money stays with the branch, with cash commission billed monthly. {SETTLEMENT_FEE_EXPLAINER}
           </p>
         </div>
 
@@ -310,7 +313,7 @@ export function SettlementsPage({
                 <th scope="col" className="px-4 py-3">Branch</th>
                 <th scope="col" className="px-4 py-3 text-right">Online collected</th>
                 <th scope="col" className="px-4 py-3 text-right">Online refunds</th>
-                <th scope="col" className="px-4 py-3 text-right">Commission</th>
+                <th scope="col" className="px-4 py-3 text-right">Online commission</th>
                 <th scope="col" className="px-4 py-3 text-right">Net payable</th>
                 <th scope="col" className="px-4 py-3">Paid</th>
                 <th scope="col" className="px-4 py-3 text-right">Actions</th>
@@ -332,6 +335,15 @@ export function SettlementsPage({
                 const hasCommissionSplit =
                   typeof statement.brandCommissionPaise === 'number' &&
                   typeof statement.brandCommissionGstPaise === 'number';
+                // Provisional model (2026-12-06): gateway fee and cash commission
+                // are stored fields. Each is rendered only when the server sent
+                // it, so an older statement claims nothing it does not have.
+                const hasGatewayFee = typeof statement.gatewayFeePaise === 'number';
+                const hasCashCommissionSplit =
+                  typeof statement.cashCommissionPaise === 'number' &&
+                  typeof statement.cashCommissionGstPaise === 'number';
+                const hasCashCommissionTotal =
+                  typeof statement.cashCommissionTotalPaise === 'number';
                 // Informational arithmetic for visibility only — the payable
                 // stays the server's outstanding (cash courier is already in it).
                 const courierFeePaise = Number(statement.courierFeePaise ?? 0);
@@ -481,34 +493,67 @@ export function SettlementsPage({
                                 )}
                               </ul>
                               <p className="mt-2 text-[11px] text-zinc-500">
-                                Cash food money is not commissioned. The branch already has it,
-                                so it is never added to the payable; only the courier fee on a
-                                completed cash delivery is recovered.
+                                Cash food money stays with the branch. Completed cash sales
+                                carry a 5% cash commission plus 18% GST billed in this
+                                statement, so it is never added to the payable here; the
+                                courier fee on a completed cash delivery is recovered
+                                separately.
                               </p>
                             </div>
 
                             <div className="rounded-xl border border-neutral-800 bg-neutral-900 p-3">
                               <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-                                Brand commission and GST
+                                Commission, fees and GST
                               </p>
                               <ul className="mt-2 space-y-1 text-zinc-200">
+                                {hasGatewayFee && (
+                                  <li className="flex justify-between gap-3">
+                                    <span>Gateway fee (2.36%)</span>
+                                    <span className="font-semibold">
+                                      {settlementMoney(statement.gatewayFeePaise)}
+                                    </span>
+                                  </li>
+                                )}
                                 {hasCommissionSplit ? (
                                   <>
                                     <li className="flex justify-between gap-3">
-                                      <span>Brand commission (5%)</span>
+                                      <span>Online commission (5%)</span>
                                       <span className="font-semibold">{settlementMoney(statement.brandCommissionPaise)}</span>
                                     </li>
                                     <li className="flex justify-between gap-3">
-                                      <span>GST on commission (18%)</span>
+                                      <span>GST on online commission (18%)</span>
                                       <span className="font-semibold">{settlementMoney(statement.brandCommissionGstPaise)}</span>
                                     </li>
                                   </>
                                 ) : (
                                   <li className="flex justify-between gap-3">
-                                    <span>Brand commission + GST</span>
+                                    <span>Online commission + GST</span>
                                     <span className="font-semibold">{settlementMoney(statement.platformFeePaise)}</span>
                                   </li>
                                 )}
+                                {hasCashCommissionSplit ? (
+                                  <>
+                                    <li className="flex justify-between gap-3">
+                                      <span>Cash commission (5%)</span>
+                                      <span className="font-semibold">
+                                        {settlementMoney(statement.cashCommissionPaise)}
+                                      </span>
+                                    </li>
+                                    <li className="flex justify-between gap-3">
+                                      <span>GST on cash commission (18%)</span>
+                                      <span className="font-semibold">
+                                        {settlementMoney(statement.cashCommissionGstPaise)}
+                                      </span>
+                                    </li>
+                                  </>
+                                ) : hasCashCommissionTotal ? (
+                                  <li className="flex justify-between gap-3">
+                                    <span>Cash commission (5% + GST)</span>
+                                    <span className="font-semibold">
+                                      {settlementMoney(statement.cashCommissionTotalPaise)}
+                                    </span>
+                                  </li>
+                                ) : null}
                                 {typeof statement.netAdjustmentPaise === 'number' && statement.netAdjustmentPaise !== 0 && (
                                   <li className="flex justify-between gap-3 text-amber-300">
                                     <span>Correction vs v{Math.max(1, statement.version - 1)}</span>
@@ -537,6 +582,14 @@ export function SettlementsPage({
                                   </li>
                                 )}
                               </ul>
+                              {typeof statement.cashCommissionBasePaise === 'number' &&
+                                statement.cashCommissionBasePaise > 0 && (
+                                  <p className="mt-2 text-[11px] text-zinc-500">
+                                    Cash commission is billed on{' '}
+                                    {settlementMoney(statement.cashCommissionBasePaise)} of pre-GST
+                                    completed cash food.
+                                  </p>
+                                )}
                               {outstanding === null && Number(statement.unresolvedCaptures ?? 0) > 0 && (
                                 <p className="mt-2 text-[11px] font-semibold text-amber-300">
                                   {statement.unresolvedCaptures} online capture

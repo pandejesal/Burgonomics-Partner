@@ -85,6 +85,45 @@ describe('settlementTotals', () => {
     expect(totals.branchUpiCollectedPaise).toBe(350000);
     expect(totals.cashCollectedPaise).toBe(500000);
   });
+
+  it('sums the gateway fee and all four cash-commission fields from the stored statement', () => {
+    const totals = settlementTotals([
+      statement({
+        gatewayFeePaise: 30272,
+        cashCommissionBasePaise: 450000,
+        cashCommissionPaise: 22500,
+        cashCommissionGstPaise: 4050,
+        cashCommissionTotalPaise: 26550,
+      }),
+      statement({
+        id: 'br_b_2026-11_v001',
+        branchId: 'br_b',
+        gatewayFeePaise: 12300,
+        cashCommissionBasePaise: 100000,
+        cashCommissionPaise: 5000,
+        cashCommissionGstPaise: 900,
+        cashCommissionTotalPaise: 5900,
+      }),
+    ]);
+    expect(totals.gatewayFeePaise).toBe(42572);
+    expect(totals.cashCommissionBasePaise).toBe(550000);
+    expect(totals.cashCommissionPaise).toBe(27500);
+    expect(totals.cashCommissionGstPaise).toBe(4950);
+    expect(totals.cashCommissionTotalPaise).toBe(32450);
+    // Display-only sums: the payable stays the stored outstanding, unchanged.
+    expect(totals.netPayablePaise).toBe(2160000);
+  });
+
+  it('counts a missing gateway fee or cash commission as zero without touching the payable', () => {
+    const totals = settlementTotals([statement()]);
+    expect(totals.gatewayFeePaise).toBe(0);
+    expect(totals.cashCommissionBasePaise).toBe(0);
+    expect(totals.cashCommissionPaise).toBe(0);
+    expect(totals.cashCommissionGstPaise).toBe(0);
+    expect(totals.cashCommissionTotalPaise).toBe(0);
+    // The stored outstanding is never re-derived from the fee lines.
+    expect(totals.netPayablePaise).toBe(1080000);
+  });
 });
 
 describe('settlementPaidLabel', () => {

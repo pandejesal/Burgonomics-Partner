@@ -7,13 +7,13 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 /**
- * Settlements screen (owner decision 2026-11-20).
+ * Settlements screen (owner decision 2026-11-20; commission model revised
+ * provisionally 2026-12-06, pending Aditya Dave).
  *
- * The owner's rule: one flat ₹2,000 per branch per active month, taken at month
- * end. The screen must show, per branch: online money collected centrally,
- * cash the branch already holds (informational), the one flat fee line and the
- * net payable — including the case where the fee is bigger than the online
- * money and the branch therefore owes the brand.
+ * Each branch statement shows: online money collected centrally, cash the
+ * branch already holds, online commission + GST, the 2.36% gateway fee, cash
+ * commission + GST, and the net payable — read from the stored statement, never
+ * re-derived. The tests below pin that the new fee lines are display-only.
  */
 
 vi.mock('@/config/firebase', () => ({
@@ -131,6 +131,8 @@ describe('SettlementsPage', () => {
     expect(html).toContain('₹2,000');
     expect(html).toContain('₹10,800');
     expect(html).toContain('Payable to branch');
+    // The commission column is labelled as ONLINE commission.
+    expect(html).toContain('Online commission');
     // Cash is shown as information and is NOT part of the payable.
     expect(html).toContain('₹5,000');
     expect(html).toContain('Cash');
@@ -284,12 +286,12 @@ describe('SettlementsPage', () => {
       const text = container.textContent ?? '';
 
       // platformFeePaise (200000 = commission + GST) is shown as its stored split.
-      expect(text).toContain('Brand commission (5%)');
-      expect(text).toContain('GST on commission (18%)');
+      expect(text).toContain('Online commission (5%)');
+      expect(text).toContain('GST on online commission (18%)');
       expect(text).toContain('₹1,694.92');
       expect(text).toContain('₹305.08');
       expect(text).not.toContain('Commission for this month');
-      expect(text).not.toContain('Brand commission + GST');
+      expect(text).not.toContain('Online commission + GST');
 
       // Both courier streams are visible; the cash one is informational.
       expect(text).toContain('Customer courier fee retained');
@@ -300,6 +302,104 @@ describe('SettlementsPage', () => {
       // The payable is the stored outstanding — the ₹45 is NOT deducted again.
       expect(text).toContain('₹10,800');
       expect(text).not.toContain('₹10,755');
+    } finally {
+      await act(async () => root.unmount());
+      env.IS_REACT_ACT_ENVIRONMENT = false;
+      container.remove();
+      queryClient.clear();
+    }
+  });
+
+  it('details show the gateway fee and the cash commission split, never re-deducting the payable', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const click = (text: string) =>
+      [...container.querySelectorAll('button')].find((b) => b.textContent?.includes(text))?.click();
+    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () =>
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <MemoryRouter>
+              <SettlementsPage
+                initialStatements={[
+                  statement({
+                    // Provisional 2026-12-06 model: the server already folded
+                    // these into the stored outstanding.
+                    gatewayFeePaise: 30272,
+                    cashCommissionBasePaise: 450000,
+                    cashCommissionPaise: 22500,
+                    cashCommissionGstPaise: 4050,
+                    cashCommissionTotalPaise: 26550,
+                    outstandingPaise: 1080000,
+                  }),
+                ]}
+                initialMonthKey="2026-11"
+              />
+            </MemoryRouter>
+          </QueryClientProvider>,
+        ),
+      );
+      await act(async () => {
+        click('Details');
+      });
+      const text = container.textContent ?? '';
+
+      expect(text).toContain('Gateway fee (2.36%)');
+      expect(text).toContain('₹302.72');
+      expect(text).toContain('Cash commission (5%)');
+      expect(text).toContain('₹225');
+      expect(text).toContain('GST on cash commission (18%)');
+      expect(text).toContain('₹40.50');
+      expect(text).toContain('billed on ₹4,500 of pre-GST');
+
+      // The payable is the stored outstanding: the new lines are not deducted again.
+      expect(text).toContain('₹10,800');
+      expect(text).not.toContain('₹10,231.78');
+    } finally {
+      await act(async () => root.unmount());
+      env.IS_REACT_ACT_ENVIRONMENT = false;
+      container.remove();
+      queryClient.clear();
+    }
+  });
+
+  it('falls back to the stored cash-commission total when the split is absent', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const click = (text: string) =>
+      [...container.querySelectorAll('button')].find((b) => b.textContent?.includes(text))?.click();
+    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () =>
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <MemoryRouter>
+              <SettlementsPage
+                initialStatements={[
+                  statement({ cashCommissionTotalPaise: 26550, outstandingPaise: 1080000 }),
+                ]}
+                initialMonthKey="2026-11"
+              />
+            </MemoryRouter>
+          </QueryClientProvider>,
+        ),
+      );
+      await act(async () => {
+        click('Details');
+      });
+      const text = container.textContent ?? '';
+
+      expect(text).toContain('Cash commission (5% + GST)');
+      expect(text).toContain('₹265.50');
+      expect(text).not.toContain('GST on cash commission');
+      expect(text).toContain('₹10,800');
     } finally {
       await act(async () => root.unmount());
       env.IS_REACT_ACT_ENVIRONMENT = false;
