@@ -109,6 +109,14 @@ export const ChatPage: React.FC = () => {
   const myBranches = branches.filter((b) => !!user?.branchIds?.includes(b.id));
   const homeBranch = branches.find((b) => b.id === user?.branchIds?.[0]);
 
+  /**
+   * Regional managers observe branch channels but are read-only by design: the
+   * server denies their writes, and a channel create would write their uid into
+   * `participantIds`, granting a write-capable membership. The page must not
+   * offer any write affordance (composer, Send, Attach, "Open room").
+   */
+  const isReadOnlyOversight = user?.role === 'regional_manager';
+
   const threadLabel = (t: ChatThread) =>
     t.title || (t.type === 'branch_channel' ? 'Branch channel' : 'Direct message');
 
@@ -455,6 +463,9 @@ export const ChatPage: React.FC = () => {
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
+    // Read-only oversight never sends: the composer is not rendered for this
+    // role, and this guard keeps a stale submit from reaching the service.
+    if (isReadOnlyOversight) return;
     // Refuse without a current owned room, operator AND authorisation scope: a
     // draft whose owner no longer matches must never be sent into whatever room
     // happens to be open.
@@ -711,7 +722,7 @@ export const ChatPage: React.FC = () => {
                     ? 'Branch channels appear when operational updates are broadcast.'
                     : 'Start a 1:1 conversation with Brand Owners, Developers or Support.'}
                 </p>
-                {myBranches.length > 0 && (
+                {!isReadOnlyOversight && myBranches.length > 0 && (
                   <div className="pt-2 flex flex-col space-y-2">
                     {myBranches.map((b) => (
                       <button
@@ -1026,37 +1037,46 @@ export const ChatPage: React.FC = () => {
                   </p>
                 </div>
               )}
-              <form
-                onSubmit={handleSend}
-                className="p-3 bg-surface border-t border-border flex items-center space-x-2"
-              >
-                <button
-                  type="button"
-                  onClick={() => setShowAttachModal(true)}
-                  className="p-2.5 rounded-xl bg-bg hover:bg-surface-hover text-zinc-400 hover:text-white border border-border transition-colors cursor-pointer"
-                  title="Attach Order or Incident Ticket Reference"
+              {isReadOnlyOversight ? (
+                <div className="p-3 bg-surface border-t border-border">
+                  <p className="text-[11px] font-bold text-zinc-400">
+                    Read-only oversight — regional managers can review this room but cannot post
+                    messages.
+                  </p>
+                </div>
+              ) : (
+                <form
+                  onSubmit={handleSend}
+                  className="p-3 bg-surface border-t border-border flex items-center space-x-2"
                 >
-                  <Paperclip className="w-4 h-4" />
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAttachModal(true)}
+                    className="p-2.5 rounded-xl bg-bg hover:bg-surface-hover text-zinc-400 hover:text-white border border-border transition-colors cursor-pointer"
+                    title="Attach Order or Incident Ticket Reference"
+                  >
+                    <Paperclip className="w-4 h-4" />
+                  </button>
 
-                <input
-                  ref={composerRef}
-                  type="text"
-                  placeholder={`Message ${displayThread.title}...`}
-                  value={inputMessage}
-                  onChange={(e) => setInputMessage(e.target.value)}
-                  className="flex-1 min-w-0 px-4 py-2.5 text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
-                />
+                  <input
+                    ref={composerRef}
+                    type="text"
+                    placeholder={`Message ${displayThread.title}...`}
+                    value={inputMessage}
+                    onChange={(e) => setInputMessage(e.target.value)}
+                    className="flex-1 min-w-0 px-4 py-2.5 text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
+                  />
 
-                <button
-                  type="submit"
-                  aria-label="Send message"
-                  disabled={!inputMessage.trim() && !attachedOrder && !attachedTicket}
-                  className="p-2.5 shrink-0 bg-accent hover:bg-accent-hover disabled:opacity-50 text-white rounded-xl transition-colors shadow-md flex items-center justify-center cursor-pointer"
-                >
-                  <Send className="w-4 h-4" />
-                </button>
-              </form>
+                  <button
+                    type="submit"
+                    aria-label="Send message"
+                    disabled={!inputMessage.trim() && !attachedOrder && !attachedTicket}
+                    className="p-2.5 shrink-0 bg-accent hover:bg-accent-hover disabled:opacity-50 text-white rounded-xl transition-colors shadow-md flex items-center justify-center cursor-pointer"
+                  >
+                    <Send className="w-4 h-4" />
+                  </button>
+                </form>
+              )}
             </>
           ) : (
             <div className="h-full flex flex-col items-center justify-center p-8 text-center text-zinc-500">
