@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SETTLEMENT_FEE_EXPLAINER, settlementMoney } from './index';
+import { SETTLEMENT_FEE_EXPLAINER, settlementMoney, settlementNetLabel } from './index';
 
 /**
  * The franchise model in one sentence, shown to users on the Settlements screen
@@ -28,5 +28,59 @@ describe('settlement copy — franchise model', () => {
   it('still formats stored paise exactly (no client re-derivation)', () => {
     expect(settlementMoney(1171700)).toBe('₹11,717');
     expect(settlementMoney(34500)).toBe('₹345');
+  });
+});
+
+describe('settlementNetLabel — sign semantics (M6)', () => {
+  const base = {
+    id: 'br_a_2026-11_v001',
+    branchId: 'br_a',
+    branchName: 'A',
+    monthKey: '2026-11',
+    version: 1,
+    currency: 'INR' as const,
+    onlineCollectedPaise: 0,
+    onlineRefundedPaise: 0,
+    onlineNetPaise: 0,
+    onlineOrders: 0,
+    cashCollectedPaise: 0,
+    cashOrders: 0,
+    cashPendingOrders: 0,
+    platformFeePaise: 0,
+    netPayablePaise: 0,
+    outstandingPaise: 0,
+    ledgerSchema: 1,
+    complete: true,
+    current: true,
+    branchOwes: false,
+    feeApplicable: true,
+    paidStatus: 'unpaid' as const,
+    paidAtMs: null,
+    paymentReference: null,
+    payments: [],
+    generatedAtMs: 0,
+  };
+
+  it('negative outstanding on a non-negative net is a collect-back', () => {
+    expect(settlementNetLabel({ ...base, netPayablePaise: 500000, outstandingPaise: -5000 })).toBe(
+      'Collect-back',
+    );
+  });
+
+  it('negative net payable (server branchOwes) is a branch debt', () => {
+    expect(
+      settlementNetLabel({
+        ...base,
+        netPayablePaise: -200000,
+        outstandingPaise: -200000,
+        branchOwes: true,
+      }),
+    ).toBe('Branch owes brand');
+  });
+
+  it('positive outstanding is payable to the branch', () => {
+    expect(settlementNetLabel({ ...base, netPayablePaise: 500000, outstandingPaise: 500000 })).toBe(
+      'Payable to branch',
+    );
   });
 });

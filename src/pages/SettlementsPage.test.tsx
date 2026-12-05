@@ -177,12 +177,27 @@ describe('SettlementsPage', () => {
     expect(html).not.toContain('Record additional payment');
   });
 
-  it('shows a late refund as a signed collection and offers only that delta', () => {
-    const html = renderWithClient([statement({ outstandingPaise: -5000 })]);
+  it('treats a negative outstanding on a non-negative net as a collect-back', () => {
+    // The brand already paid more than the revised net (regeneration/refund):
+    // this is money to COLLECT BACK, not a branch debt (M6).
+    const html = renderWithClient([
+      statement({ netPayablePaise: 500000, outstandingPaise: -5000, branchOwes: false }),
+    ]);
     expect(html).toContain('-₹50');
-    expect(html).toContain('Branch owes brand');
+    expect(html).toContain('Collect-back');
+    expect(html).not.toContain('brand owes');
+    expect(html).not.toContain('Branch owes brand');
     expect(html).toContain('Mark as paid');
     expect(html).not.toContain('₹10,800');
+  });
+
+  it('keeps "Branch owes brand" when the server says the net payable is negative', () => {
+    const html = renderWithClient([
+      statement({ netPayablePaise: -200000, outstandingPaise: -200000, branchOwes: true }),
+    ]);
+    expect(html).toContain('Branch owes brand');
+    expect(html).toContain('₹2,000');
+    expect(html).not.toContain('Collect-back');
   });
 
   it('reports gross, refunds, payable and manual collection separately in the footer', () => {
@@ -225,6 +240,107 @@ describe('SettlementsPage', () => {
       await act(async () => { change(amount!, '321.45'); change(container.querySelector('input[maxlength="120"]')!, 'UTR-PART'); });
       await act(async () => { click('Record payment'); });
       expect(apiMocks.markSettlementPaid).toHaveBeenCalledWith(expect.objectContaining({ reference: 'UTR-PART', settledNetPaise: -32145 }));
+    } finally {
+      await act(async () => root.unmount());
+      env.IS_REACT_ACT_ENVIRONMENT = false;
+      container.remove();
+      queryClient.clear();
+    }
+  });
+
+  it('expands to the stored commission split and recovered cash courier, never double-deducting', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const click = (text: string) =>
+      [...container.querySelectorAll('button')].find((b) => b.textContent?.includes(text))?.click();
+    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () =>
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <MemoryRouter>
+              <SettlementsPage
+                initialStatements={[
+                  statement({
+                    brandCommissionPaise: 169492,
+                    brandCommissionGstPaise: 30508,
+                    courierFeePaise: 30000,
+                    cashCourierFeePaise: 4500,
+                    outstandingPaise: 1080000,
+                  }),
+                ]}
+                initialMonthKey="2026-11"
+              />
+            </MemoryRouter>
+          </QueryClientProvider>,
+        ),
+      );
+      await act(async () => {
+        click('Details');
+      });
+      const text = container.textContent ?? '';
+
+      // platformFeePaise (200000 = commission + GST) is shown as its stored split.
+      expect(text).toContain('Brand commission (5%)');
+      expect(text).toContain('GST on commission (18%)');
+      expect(text).toContain('₹1,694.92');
+      expect(text).toContain('₹305.08');
+      expect(text).not.toContain('Commission for this month');
+      expect(text).not.toContain('Brand commission + GST');
+
+      // Both courier streams are visible; the cash one is informational.
+      expect(text).toContain('Customer courier fee retained');
+      expect(text).toContain('₹300');
+      expect(text).toContain('Cash courier recovered');
+      expect(text).toContain('₹45');
+
+      // The payable is the stored outstanding — the ₹45 is NOT deducted again.
+      expect(text).toContain('₹10,800');
+      expect(text).not.toContain('₹10,755');
+    } finally {
+      await act(async () => root.unmount());
+      env.IS_REACT_ACT_ENVIRONMENT = false;
+      container.remove();
+      queryClient.clear();
+    }
+  });
+
+  it('details name the branch as the one returning a collect-back amount', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const click = (text: string) =>
+      [...container.querySelectorAll('button')].find((b) => b.textContent?.includes(text))?.click();
+    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () =>
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <MemoryRouter>
+              <SettlementsPage
+                initialStatements={[
+                  statement({ netPayablePaise: 500000, outstandingPaise: -5000, branchOwes: false }),
+                ]}
+                initialMonthKey="2026-11"
+              />
+            </MemoryRouter>
+          </QueryClientProvider>,
+        ),
+      );
+      await act(async () => {
+        click('Details');
+      });
+      const text = container.textContent ?? '';
+
+      expect(text).toContain('Collect-back: brand paid above the revised net');
+      expect(text).toContain('branch returns this amount');
+      expect(text).toContain('-₹50');
+      expect(text).not.toContain('Branch owes brand');
     } finally {
       await act(async () => root.unmount());
       env.IS_REACT_ACT_ENVIRONMENT = false;

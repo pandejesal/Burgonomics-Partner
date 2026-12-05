@@ -319,7 +319,23 @@ export function SettlementsPage({
             <tbody className="divide-y divide-neutral-800">
               {statements.map((statement) => {
                 const outstanding = settlementOutstanding(statement);
-                const owing = (outstanding ?? 0) < 0;
+                // M6: `branchOwes` is the server's authoritative sign of the
+                // NET PAYABLE (before payments). A negative outstanding with
+                // branchOwes false is a collect-back — the brand already paid
+                // more than the revised net, so the BRANCH returns it — not a
+                // month whose net payable was itself negative.
+                const owesBrand = statement.branchOwes === true;
+                const collectBack = outstanding !== null && outstanding < 0 && !owesBrand;
+                const negativeNet = (outstanding ?? 0) < 0;
+                // Split only when BOTH stored parts exist: a legacy statement
+                // carries only the combined `platformFeePaise`.
+                const hasCommissionSplit =
+                  typeof statement.brandCommissionPaise === 'number' &&
+                  typeof statement.brandCommissionGstPaise === 'number';
+                // Informational arithmetic for visibility only — the payable
+                // stays the server's outstanding (cash courier is already in it).
+                const courierFeePaise = Number(statement.courierFeePaise ?? 0);
+                const cashCourierFeePaise = Number(statement.cashCourierFeePaise ?? 0);
                 return (
                   <React.Fragment key={statement.id}>
                     <tr className="align-top">
@@ -355,7 +371,7 @@ export function SettlementsPage({
                       <td className="px-4 py-3 text-right text-zinc-200">
                         {settlementMoney(statement.platformFeePaise)}
                       </td>
-                      <td className={`px-4 py-3 text-right font-black ${owing ? 'text-rose-300' : 'text-emerald-300'}`}>
+                      <td className={`px-4 py-3 text-right font-black ${negativeNet ? 'text-rose-300' : 'text-emerald-300'}`}>
                         {outstanding === null ? 'Blocked' : settlementMoney(outstanding)}
                         <div className="text-[11px] font-semibold text-zinc-400">
                           {settlementNetLabel(statement)}
@@ -424,6 +440,18 @@ export function SettlementsPage({
                                   <span>Online net</span>
                                   <span className="font-black">{settlementMoney(statement.onlineNetPaise)}</span>
                                 </li>
+                                {courierFeePaise > 0 && (
+                                  <li className="flex justify-between gap-3">
+                                    <span>Customer courier fee retained</span>
+                                    <span className="font-semibold">{settlementMoney(courierFeePaise)}</span>
+                                  </li>
+                                )}
+                                {cashCourierFeePaise > 0 && (
+                                  <li className="flex justify-between gap-3">
+                                    <span>Cash courier recovered</span>
+                                    <span className="font-semibold">{settlementMoney(cashCourierFeePaise)}</span>
+                                  </li>
+                                )}
                               </ul>
                             </div>
 
@@ -461,13 +489,26 @@ export function SettlementsPage({
 
                             <div className="rounded-xl border border-neutral-800 bg-neutral-900 p-3">
                               <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-                                Brand commission (5% + GST)
+                                Brand commission and GST
                               </p>
                               <ul className="mt-2 space-y-1 text-zinc-200">
-                                <li className="flex justify-between gap-3">
-                                  <span>Commission for this month</span>
-                                  <span className="font-semibold">{settlementMoney(statement.platformFeePaise)}</span>
-                                </li>
+                                {hasCommissionSplit ? (
+                                  <>
+                                    <li className="flex justify-between gap-3">
+                                      <span>Brand commission (5%)</span>
+                                      <span className="font-semibold">{settlementMoney(statement.brandCommissionPaise)}</span>
+                                    </li>
+                                    <li className="flex justify-between gap-3">
+                                      <span>GST on commission (18%)</span>
+                                      <span className="font-semibold">{settlementMoney(statement.brandCommissionGstPaise)}</span>
+                                    </li>
+                                  </>
+                                ) : (
+                                  <li className="flex justify-between gap-3">
+                                    <span>Brand commission + GST</span>
+                                    <span className="font-semibold">{settlementMoney(statement.platformFeePaise)}</span>
+                                  </li>
+                                )}
                                 {typeof statement.netAdjustmentPaise === 'number' && statement.netAdjustmentPaise !== 0 && (
                                   <li className="flex justify-between gap-3 text-amber-300">
                                     <span>Correction vs v{Math.max(1, statement.version - 1)}</span>
@@ -479,14 +520,20 @@ export function SettlementsPage({
                                 )}
                                 <li className="flex justify-between gap-3 border-t border-neutral-800 pt-1">
                                   <span className="font-bold">Net payable</span>
-                                  <span className={`font-black ${owing ? 'text-rose-300' : 'text-emerald-300'}`}>
+                                  <span className={`font-black ${negativeNet ? 'text-rose-300' : 'text-emerald-300'}`}>
                                     {outstanding === null ? 'Blocked' : settlementMoney(outstanding)}
                                   </span>
                                 </li>
-                                {owing && (
+                                {owesBrand && (
                                   <li className="flex justify-between gap-3 text-rose-300">
                                     <span>Branch owes brand</span>
                                     <span className="font-bold">{settlementMoney(settlementAmountDue(statement))}</span>
+                                  </li>
+                                )}
+                                {collectBack && (
+                                  <li className="flex justify-between gap-3 text-amber-300">
+                                    <span>Collect-back: brand paid above the revised net — branch returns this amount</span>
+                                    <span className="font-bold">{settlementMoney(Math.abs(outstanding ?? 0))}</span>
                                   </li>
                                 )}
                               </ul>

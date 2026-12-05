@@ -213,8 +213,13 @@ export function settlementDateLabel(ms: number | null | undefined): string {
 export function settlementNetLabel(statement: SettlementStatement): string {
   const net = settlementOutstanding(statement);
   if (net === null) return 'Payment blocked';
-  if (net < 0) return 'Branch owes brand';
   if (net === 0) return 'Settled to zero';
+  if (net < 0) {
+    // A negative outstanding is only "branch owes brand" when the SERVER says
+    // the net payable itself was negative. Otherwise the brand has already paid
+    // more than the revised net (a regeneration/refund) and must collect back.
+    return statement.branchOwes === true ? 'Branch owes brand' : 'Collect-back';
+  }
   return 'Payable to branch';
 }
 
