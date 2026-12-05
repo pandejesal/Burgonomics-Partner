@@ -8,12 +8,20 @@
  *    update mask allows (`lastMessageText/Sender/At`, `updatedAt`) — a merge
  *    that carries `type`/`title`/`branchId`/`participantIds` is denied and is
  *    never sent;
- *  - a MISSING thread is created by attempting that narrow update first and
- *    creating on `not-found` only, so no read of a not-yet-visible document is
- *    ever issued (a read of a missing room is denied by rules, which is what
- *    made creation impossible for non-brand users);
- *  - a `permission-denied` update is re-thrown and never answered with a
- *    create.
+ *  - a MISSING thread is created by attempting that narrow update first and,
+ *    when it rejects, attempting the full create regardless of the error code,
+ *    so no read of a not-yet-visible document is ever issued (a read of a
+ *    missing room is denied by rules, which is what made creation impossible
+ *    for non-brand users);
+ *  - a failed create surfaces the ORIGINAL update error, never the create's,
+ *    and membership is never merged onto an existing document.
+ *
+ * PRODUCTION SHAPE OF "MISSING": updating a document that does not exist
+ * evaluates the update rule with `resource == null`; the rule reads
+ * `resource.data`, so Firestore answers `permission-denied`, NOT `not-found`.
+ * The doubles below therefore reject with `permission-denied` for a missing
+ * document. A service that creates only on `not-found` leaves room creation
+ * dead for every non-brand user, and this file fails when that happens.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UserRole } from '@/types';
@@ -171,8 +179,12 @@ describe('sendMessage thread write contract', () => {
     }
   );
 
-  it('creates the thread with participantIds when the narrow update reports the document missing', async () => {
-    firestore.updateDoc.mockRejectedValueOnce(firestoreError('not-found'));
+  it('creates the thread with participantIds when the update is denied for a MISSING document', async () => {
+    // Production shape: a missing document makes the update rule read
+    // `resource.data` on `resource == null`, so Firestore answers
+    // `permission-denied` — not `not-found`. Creating only on `not-found`
+    // leaves this room permanently uncreatable.
+    firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
 
     const messageId = await chatService.sendMessage({
       chatId: 'dm_usr_a_usr_b',
@@ -206,6 +218,8 @@ describe('sendMessage thread write contract', () => {
       lastMessageSender: 'Agent A',
     });
     expect(callPayload(firestore.setDoc.mock.calls).createdAt).toBeDefined();
+    // A create, never a membership merge onto whatever may already be there.
+    expect(firestore.setDoc.mock.calls[0][2]).toBeUndefined();
     expect(firestore.addDoc).toHaveBeenCalledTimes(1);
   });
 
@@ -213,9 +227,10 @@ describe('sendMessage thread write contract', () => {
     { chatId: 'dm_usr_a_usr_b', target: 'usr_b', type: 'direct_dm' },
     { chatId: 'channel_branch_01', target: 'branch_01', type: 'branch_channel' },
   ])(
-    'creates a legal $type thread from the room id when the update reports missing and no threadInfo is supplied',
+    'creates a legal $type thread from the room id when the update is denied for a missing document and no threadInfo is supplied',
     async ({ chatId, target, type }) => {
-      firestore.updateDoc.mockRejectedValueOnce(firestoreError('not-found'));
+      firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
+
 
       const messageId = await chatService.sendMessage({
         chatId,
@@ -238,10 +253,15 @@ describe('sendMessage thread write contract', () => {
   );
 
   it.each([{ supplied: 'with' }, { supplied: 'without' }])(
-    're-throws a permission denial $supplied threadInfo instead of creating a thread',
+    'attempts the create on a denied update and surfaces the ORIGINAL update error when the create is refused $supplied threadInfo',
     async ({ supplied }) => {
+      // An existing document the caller may not write: the update is denied,
+      // the create attempt is an update too (the hasOnly mask rejects the
+      // membership fields), so nothing is written and the caller must see the
+      // update's error — the true cause — not the create's.
       const denial = firestoreError('permission-denied');
       firestore.updateDoc.mockRejectedValueOnce(denial);
+      firestore.setDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
 
       await expect(
         chatService.sendMessage({
@@ -263,9 +283,8 @@ describe('sendMessage thread write contract', () => {
         })
       ).rejects.toBe(denial);
 
-      // A denial is a membership problem, not a missing document: never create.
       expect(firestore.updateDoc).toHaveBeenCalledTimes(1);
-      expect(firestore.setDoc).not.toHaveBeenCalled();
+      expect(firestore.setDoc).toHaveBeenCalledTimes(1);
       expect(firestore.addDoc).not.toHaveBeenCalled();
     }
   );
@@ -355,8 +374,10 @@ describe('getOrCreate thread write contract', () => {
     expect(payload.lastMessageSender).toBe('System');
   });
 
-  it('creates a missing branch channel after a not-found update, keeping the create payload unchanged', async () => {
-    firestore.updateDoc.mockRejectedValueOnce(firestoreError('not-found'));
+  it('creates a missing branch channel after a denied update, keeping the create payload unchanged', async () => {
+    // `permission-denied` is what production returns for an update against a
+    // missing document (the rule touches `resource.data` on a null resource).
+    firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
 
     await expect(
       chatService.getOrCreateBranchChannel('branch_01', 'Surat', { id: 'usr_a', name: 'Agent A' })
@@ -389,8 +410,8 @@ describe('getOrCreate thread write contract', () => {
     });
   });
 
-  it('creates a missing direct DM after a not-found update, keeping the create payload unchanged', async () => {
-    firestore.updateDoc.mockRejectedValueOnce(firestoreError('not-found'));
+  it('creates a missing direct DM after a denied update, keeping the create payload unchanged', async () => {
+    firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
 
     await expect(
       chatService.getOrCreateDirectDm(
@@ -429,14 +450,15 @@ describe('getOrCreate thread write contract', () => {
           { id: 'usr_b', name: 'Agent B' }
         ),
     },
-  ])('re-throws a permission denial for a $label and never creates', async ({ run }) => {
+  ])('attempts the create for a $label and surfaces the ORIGINAL update error when the create is refused', async ({ run }) => {
     const denial = firestoreError('permission-denied');
     firestore.updateDoc.mockRejectedValueOnce(denial);
+    firestore.setDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
 
     await expect(run()).rejects.toBe(denial);
 
     expect(firestore.updateDoc).toHaveBeenCalledTimes(1);
-    expect(firestore.setDoc).not.toHaveBeenCalled();
+    expect(firestore.setDoc).toHaveBeenCalledTimes(1);
     expect(firestore.getDoc).not.toHaveBeenCalled();
   });
 });
