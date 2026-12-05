@@ -106,20 +106,18 @@ type ThreadReplyMetadata = {
 };
 
 /**
- * Firestore reports an update against a document that does not exist with
- * `not-found`. That is the ONLY failure a create may answer: a permission
- * denial means the caller is not a member, and inventing a document would
- * either be refused again or hide a real authorisation bug.
- */
-function isNotFoundError(error: unknown): boolean {
-  const code = errorCodeOf(error);
-  return code !== undefined && code.toLowerCase() === 'not-found';
-}
-
-/**
  * The full document written on CREATE. Rules admit a create only when the
  * caller is in `participantIds`, so this shape is never built for an existing
  * document — create and update are separate paths, never a merge.
+ *
+ * Note on the missing-document signal: Firestore does NOT report an update
+ * against a missing document as `not-found`. The update rule is evaluated with
+ * `resource == null`, the rule reads `resource.data`, and the whole update
+ * fails as `permission-denied`. Branching on the error code is therefore
+ * unusable: the create below is attempted after ANY rejected update, and the
+ * create rule decides whether the write is legitimate. An existing document
+ * turns that second write into an update, which the hasOnly mask denies for
+ * membership fields — the correct refusal for a caller who is not a member.
  */
 function threadCreatePayload(
   chatId: string,
@@ -143,15 +141,20 @@ function threadCreatePayload(
 }
 
 /**
- * Refresh a thread's reply metadata, creating the document ONLY when
- * Firestore reports it missing.
+ * Refresh a thread's reply metadata, creating the document when the narrow
+ * update is rejected.
  *
  * A read is never issued first: reading a room the caller has not joined is
  * denied by rules (`resource` is null for a missing document), so a
  * getDoc-first create probe made it impossible for a non-brand user to ever
- * create a thread. Attempting the narrow update is itself the existence test —
- * it is admitted by membership (participant or support arm) or reports
+ * create a thread. The narrow update is the existence probe, and the create is
+ * its answer regardless of the error code — see `threadCreatePayload` and the
+ * note above: a missing document surfaces as `permission-denied`, never
  * `not-found`.
+ *
+ * A failed create re-throws the ORIGINAL update error so the caller sees the
+ * real cause (the update is the first and most informative failure), and
+ * membership is never merged onto an existing document.
  */
 async function refreshThreadOrCreate(
   chatDocRef: DocumentReference,
@@ -162,10 +165,16 @@ async function refreshThreadOrCreate(
   try {
     await updateDoc(chatDocRef, reply);
     return;
-  } catch (error) {
-    if (!isNotFoundError(error)) throw error;
+  } catch (updateError) {
+    try {
+      await setDoc(chatDocRef, threadCreatePayload(chatId, identity, reply));
+    } catch {
+      // Deliberately the update's error: when the document exists, the create
+      // attempt is a denied update and the caller's first failure is the one
+      // worth reporting.
+      throw updateError;
+    }
   }
-  await setDoc(chatDocRef, threadCreatePayload(chatId, identity, reply));
 }
 
 /**
@@ -334,16 +343,24 @@ export const chatService = {
     // carried exactly those and could never reply to a live thread.
     try {
       await updateDoc(chatDocRef, reply);
-    } catch (error) {
-      if (!isNotFoundError(error)) throw error;
-      // Only a missing document is a create. `threadInfo` is the listener's
-      // view of the thread; otherwise the room id convention is the only
-      // identity available, and an unusable id surfaces the original failure.
+    } catch (updateError) {
+      // Any rejection is the existence probe's answer: a missing document is
+      // reported as `permission-denied` (the update rule reads
+      // `resource.data` on a null resource), so the create is attempted
+      // unconditionally. `threadInfo` is the listener's view of the thread;
+      // otherwise the room id convention is the only identity available, and
+      // an unusable id surfaces the original failure.
       const identity: ThreadIdentity | null =
         params.threadInfo ??
         fallbackThreadFields(params.chatId, params.senderId, params.senderName);
-      if (!identity) throw error;
-      await setDoc(chatDocRef, threadCreatePayload(params.chatId, identity, reply));
+      if (!identity) throw updateError;
+      try {
+        await setDoc(chatDocRef, threadCreatePayload(params.chatId, identity, reply));
+      } catch {
+        // The create is also refused (an existing thread denies membership
+        // fields): report the update's error, the real cause.
+        throw updateError;
+      }
     }
 
     // Add message to messages subcollection
