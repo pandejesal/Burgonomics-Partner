@@ -193,14 +193,22 @@ export function useBranches() {
           'createBranch requires caller-supplied coordinates — no default location exists.',
         );
       }
+      // sec/rules-branch-customer-gate: the customer gate is server-owned. A
+      // branch is BORN with `active: false` and a lifecycle `status`
+      // (coming_soon/paused) — the rules refuse an `active: true` /
+      // `status: 'active'` birth. An operator-chosen 'active' is a launch
+      // request, not a document state: the doc is born coming_soon and the
+      // gate moves through POST /stores/setOperatingStatus after creation,
+      // the same route `activateStore` uses. Never a client write of the gate.
+      const wantsLaunch = branchInput.status === 'active';
       const branchRef = collection(db, 'branches');
       const created = await addDoc(branchRef, {
         name: branchInput.name,
         city: branchInput.city,
         address: branchInput.address,
         phone: branchInput.phone,
-        active: branchInput.status === 'active',
-        status: branchInput.status,
+        active: false,
+        status: wantsLaunch ? 'coming_soon' : branchInput.status,
         expectedLaunchDate: branchInput.expectedLaunchDate || null,
         bannerImage: branchInput.bannerImage || null,
         // SEC-11: the POS identifiers now live in the brand-only
@@ -248,6 +256,23 @@ export function useBranches() {
           petpoojaStoreId,
           restIDs: restIDsForStoreId(petpoojaStoreId),
         });
+      }
+      // Launch request: move the customer gate through the server route. A
+      // refused launch rejects loudly — the branch stays coming_soon and the
+      // operator sees that instead of a live outlet that never opened.
+      if (wantsLaunch) {
+        try {
+          const { applyStaffStoreStatus } = await import(
+            '@/features/stores/services/storeOperatingStatus'
+          );
+          await applyStaffStoreStatus({ branchId: created.id, status: 'open' });
+        } catch (err) {
+          throw new Error(
+            `Branch created as coming soon, but launch was NOT applied: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+        }
       }
       return created;
     },

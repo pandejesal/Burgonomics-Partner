@@ -53,3 +53,58 @@ describe('KDSOrderCard item checkbox accessible name', () => {
     expect(render(true)).toContain('note: no onion');
   });
 });
+
+/**
+ * Review fix: the checklist-gated bump was a native `disabled` button with a
+ * `title` reason — unreachable by keyboard/AT, so the reason could never be
+ * read. It is now `aria-disabled` with a guarded no-op press, and the reason
+ * is a visible element referenced by `aria-describedby`.
+ */
+describe('KDSOrderCard gated bump stays focusable with a described reason', () => {
+  const gatedOrder = {
+    ...baseOrder,
+    items: [
+      { itemId: 'itm_a', name: 'Item A', quantity: 1, price: 100 },
+      { itemId: 'itm_b', name: 'Item B', quantity: 1, price: 100 },
+    ],
+  } as unknown as Order;
+
+  const renderGated = () =>
+    renderToStaticMarkup(
+      <KDSOrderCard
+        order={gatedOrder}
+        checkedItems={{}}
+        onToggleItemCheck={() => {}}
+        onBumpOrder={() => {}}
+      />
+    );
+
+  it('is not natively disabled when the checklist is incomplete', () => {
+    // Native `disabled` removes the button from the tab order; `aria-disabled`
+    // (matched separately below) keeps it focusable. The regex pins the real
+    // attribute without matching the `aria-disabled` substring.
+    expect(renderGated()).not.toMatch(/ disabled(=|\s|>|\/)/);
+  });
+
+  it('exposes aria-disabled with the reason linked by aria-describedby', () => {
+    const html = renderGated();
+    expect(html).toContain('aria-disabled="true"');
+    const describedBy = html.match(/aria-describedby="([^"]+)"/)?.[1];
+    expect(describedBy).toBeTruthy();
+    expect(html).toContain(`id="${describedBy}"`);
+    expect(html).toContain('Check every item line before marking ready');
+  });
+
+  it('drops the gate entirely once every line is ticked', () => {
+    const html = renderToStaticMarkup(
+      <KDSOrderCard
+        order={gatedOrder}
+        checkedItems={{ 'ord_ck_1042::0': true, 'ord_ck_1042::1': true }}
+        onToggleItemCheck={() => {}}
+        onBumpOrder={() => {}}
+      />
+    );
+    expect(html).not.toContain('aria-describedby');
+    expect(html).not.toContain('Check every item line before marking ready');
+  });
+});

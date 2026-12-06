@@ -64,6 +64,7 @@ vi.mock('@/utils/kdsAudio', () => ({
   isKDSAudioBlocked: () => false,
   subscribeKDSAudioBlocked: () => () => {},
   acknowledgeKDSAlarm: vi.fn(),
+  syncKDSAlarmState: vi.fn(),
 }));
 vi.mock('@/features/kds', async () => {
   const actual = await vi.importActual<any>('@/features/kds/hooks/useKDSRealtimeStream');

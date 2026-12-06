@@ -343,3 +343,58 @@ describe('kdsAudio — arrival cue is heard exactly once', () => {
     expect(mockCtx.createOscillator).not.toHaveBeenCalled();
   });
 });
+
+describe('kdsAudio — mute/unmute recovery depends on the mute state, not render churn', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    createdOscillators.length = 0;
+    createdGains.length = 0;
+    mockCtx.createOscillator.mockClear();
+    mockCtx.createGain.mockClear();
+    mockCtx.state = 'running';
+    installBrowserMocks();
+    __resetKDSAudioStateForTests();
+  });
+
+  afterEach(() => {
+    __resetKDSAudioStateForTests();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    delete (globalThis as unknown as Record<string, unknown>).window;
+    delete (globalThis as unknown as Record<string, unknown>).localStorage;
+  });
+
+  it('muting stops the loop and syncing while muted arms nothing', () => {
+    syncKDSAlarmState(3);
+    expect(isKDSAlarmRepeating()).toBe(true);
+
+    setKDSAudioMuted(true);
+    expect(isKDSAudioMuted()).toBe(true);
+    expect(isKDSAlarmRepeating()).toBe(false);
+
+    syncKDSAlarmState(3);
+    expect(isKDSAlarmRepeating()).toBe(false);
+  });
+
+  it('unmuting re-arms the loop from the live pending count with no new order', () => {
+    setKDSAudioMuted(true);
+    syncKDSAlarmState(3);
+    expect(isKDSAlarmRepeating()).toBe(false);
+    mockCtx.createOscillator.mockClear();
+
+    // No arrival cue fires here — recovery is an explicit mute-state sync.
+    setKDSAudioMuted(false);
+    expect(isKDSAudioMuted()).toBe(false);
+    expect(isKDSAlarmRepeating()).toBe(true);
+    // Single chime at most on re-arm (the A5+D6 pair), never a pile-up.
+    expect(mockCtx.createOscillator).toHaveBeenCalledTimes(2);
+  });
+
+  it('unmuting with an empty makeline arms nothing', () => {
+    setKDSAudioMuted(true);
+    syncKDSAlarmState(0);
+    setKDSAudioMuted(false);
+    expect(isKDSAlarmRepeating()).toBe(false);
+    expect(mockCtx.createOscillator).not.toHaveBeenCalled();
+  });
+});

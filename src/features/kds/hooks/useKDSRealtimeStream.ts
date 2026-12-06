@@ -856,30 +856,52 @@ export function useKDSRealtimeStream() {
   // without a branchId is unroutable (normalizeOrderDoc already resolves
   // branchId via the store↔branch registry), so it must not render on
   // every branch's makeline.
-  const activeOrders = displayedOrders.filter((o) => {
-    if (orderPaymentChannel(o) === 'unpaid') return false;
-    if (selectedBranchId && o.branchId !== selectedBranchId) {
-      return false;
-    }
-    const status = o.status as string;
-    return (
-      status === 'pending' ||
-      status === 'placed' ||
-      status === 'preparing' ||
-      status === 'accepted' ||
-      status === 'ready' ||
-      status === 'ready_for_pickup'
-    );
-  });
+  //
+  // Memoised (review finding 2): these arrays are effect dependencies of the
+  // audio-sync effect below. A fresh array identity every render re-ran that
+  // effect on every render, so mute→unmute recovery accidentally depended on
+  // render churn instead of the mute state itself.
+  const activeOrders = useMemo(
+    () =>
+      displayedOrders.filter((o) => {
+        if (orderPaymentChannel(o) === 'unpaid') return false;
+        if (selectedBranchId && o.branchId !== selectedBranchId) {
+          return false;
+        }
+        const status = o.status as string;
+        return (
+          status === 'pending' ||
+          status === 'placed' ||
+          status === 'preparing' ||
+          status === 'accepted' ||
+          status === 'ready' ||
+          status === 'ready_for_pickup'
+        );
+      }),
+    [displayedOrders, selectedBranchId]
+  );
 
-  const pendingOrders = activeOrders.filter(
-    (o) => o.status === 'pending' || (o.status as string) === 'placed'
+  const pendingOrders = useMemo(
+    () => activeOrders.filter((o) => o.status === 'pending' || (o.status as string) === 'placed'),
+    [activeOrders]
   );
-  const preparingOrders = activeOrders.filter(
-    (o) => o.status === 'preparing' || (o.status as string) === 'accepted'
+  const preparingOrders = useMemo(
+    () => activeOrders.filter((o) => o.status === 'preparing' || (o.status as string) === 'accepted'),
+    [activeOrders]
   );
-  const readyOrders = activeOrders.filter(
-    (o) => o.status === 'ready' || (o.status as string) === 'ready_for_pickup'
+  const readyOrders = useMemo(
+    () => activeOrders.filter((o) => o.status === 'ready' || (o.status as string) === 'ready_for_pickup'),
+    [activeOrders]
+  );
+
+  /**
+   * The pending tickets the alarm may sound for. DEV demo seeds
+   * (`isDemoSeed`, Runbook §8) render on the board but must never chime or
+   * arm the repeating alarm — a fixture is not a kitchen ticket.
+   */
+  const audiblePendingOrders = useMemo(
+    () => pendingOrders.filter((o) => !o.isDemoSeed),
+    [pendingOrders]
   );
 
   useEffect(() => {
@@ -900,9 +922,11 @@ export function useKDSRealtimeStream() {
     const dataReady = regional ? regionalFeedVerified : streamHydratedRef.current || !isLoading;
     if (!dataReady) return;
 
+    // Demo seeds never sound: arrival detection and the alarm both run on the
+    // audible (non-fixture) pending list.
     if (!initialLoadDoneRef.current) {
       // Prime the set of known orders on initial load so page refresh doesn't blast chime
-      pendingOrders.forEach((o) => seenOrderIdsRef.current.add(o.id));
+      audiblePendingOrders.forEach((o) => seenOrderIdsRef.current.add(o.id));
       initialLoadDoneRef.current = true;
       return;
     }
@@ -910,7 +934,7 @@ export function useKDSRealtimeStream() {
     // Check for genuinely new orders (the seen-set still tracks them)
     let hasNewOrder = false;
     const arrivedIds: string[] = [];
-    pendingOrders.forEach((o) => {
+    audiblePendingOrders.forEach((o) => {
       if (!seenOrderIdsRef.current.has(o.id)) {
         seenOrderIdsRef.current.add(o.id);
         arrivedIds.push(o.id);
@@ -933,10 +957,10 @@ export function useKDSRealtimeStream() {
 
     // Exactly one immediate cue for the arrival, without double-firing with
     // the repeating alarm or the acknowledge latch (candidate behaviour).
-    playKDSArrivalCue(hasNewOrder, pendingOrders.length);
+    playKDSArrivalCue(hasNewOrder, audiblePendingOrders.length);
 
     // Sync repeating alarm for unacknowledged orders
-    syncKDSAlarmState(pendingOrders.length);
+    syncKDSAlarmState(audiblePendingOrders.length);
 
     // Cap the chime dedupe set — bounded (no slow leak), and ACTIVE tickets
     // are never evicted (H3): the blind FIFO delete re-alarmed long-pending
@@ -947,8 +971,8 @@ export function useKDSRealtimeStream() {
     // helper could protect them; once the set passed its cap the next snapshot
     // treated an old ticket as new and re-chimed it (reproduced at the 56th
     // production-sized batch).
-    pruneKdsSeenOrderIds(seenOrderIdsRef.current, pendingOrders.map((o) => o.id));
-  }, [pendingOrders.length, activeOrders]);
+    pruneKdsSeenOrderIds(seenOrderIdsRef.current, audiblePendingOrders.map((o) => o.id));
+  }, [audiblePendingOrders, authScopeKey, scopeUserId, regional, regionalFeedVerified, isLoading]);
 
   // Clean up timer on recall-stack expiration (60s) + 1s tick while any
   // recall is live: canRecall is computed during render, so without a
@@ -1165,6 +1189,15 @@ export function useKDSRealtimeStream() {
       setVerifiedScope(null);
       setStreamHydrated(false);
       streamHydratedRef.current = false;
+      // The chime dedupe belongs to the OLD scope's ticket set: every ticket
+      // in the new scope would otherwise look "already seen" (no cue for real
+      // arrivals) or, when the new scope's tickets were never seen, every
+      // pre-existing ticket would look new (re-chime + 10s alarm on a scope
+      // switch). Reset both refs so the next snapshot primes instead of
+      // alarming. The repeating loop itself is already reset for the new
+      // scope by the dedicated resetKDSAlarmState effect on authScopeKey.
+      seenOrderIdsRef.current = new Set();
+      initialLoadDoneRef.current = false;
       setLiveError(null);
       // Clear scope-owned recall/arrival state on a real scope change so a
       // return to the previous scope cannot resurrect the old entry. (The render
@@ -1632,6 +1665,11 @@ export function useKDSRealtimeStream() {
     newOrderTotal: scopedNewOrderAlert?.total ?? 0,
     dismissNewOrderAlert,
     refresh,
+    /**
+     * Non-fixture pending count for the alarm path (KDSPage mute recovery and
+     * the acknowledge control). Demo seeds render but never sound.
+     */
+    audiblePendingCount: audiblePendingOrders.length,
     // The scoped feed stamps its last complete snapshot; before one exists the
     // mount time keeps the age label finite (columns still show unverified).
     lastRefreshAt: regional && dataUpdatedAt > 0 ? dataUpdatedAt : lastRefreshAt,

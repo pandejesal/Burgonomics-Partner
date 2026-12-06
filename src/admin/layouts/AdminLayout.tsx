@@ -103,9 +103,9 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
       perm: "admin.menu.sync",
     },
     {
-      label: "Offers & Banners",
+      label: "Coupons",
       icon: Gift,
-      to: "/admin/offers",
+      to: "/admin/coupons",
       perm: "admin.coupons.manage",
     },
     {

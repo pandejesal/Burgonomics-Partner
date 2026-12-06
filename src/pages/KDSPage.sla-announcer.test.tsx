@@ -58,6 +58,7 @@ vi.mock('@/utils/kdsAudio', () => ({
   isKDSAudioUnlocked: () => true,
   refreshKDSAudioUnlocked: () => true,
   acknowledgeKDSAlarm: vi.fn(),
+  syncKDSAlarmState: vi.fn(),
 }));
 
 vi.mock('@/features/kds/hooks/keepAwake', () => ({

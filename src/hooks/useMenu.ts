@@ -423,13 +423,21 @@ function mapProductDoc(id: string, data: Record<string, any>): MenuItem {
  * backend-state claims — no fabricated POS-sync timestamps so a row never
  * reads as "synced from Petpooja". Availability toggles on these fallback
  * items reject loudly (updateDoc on a non-existent doc id, F16 no-create).
+ *
+ * Build-time DEV gate (round-1 idiom from paymentsData.ts): the mapping lives
+ * inside an `import.meta.env.DEV ? ... : []` ternary so no fixture array is
+ * built in production bundles.
  */
+const DEMO_SEED_MENU_ITEMS: MenuItem[] = import.meta.env.DEV
+  ? (BURGONOMICS_63_ITEMS as MenuItem[]).map((item) => ({
+      ...item,
+      name: item.name?.startsWith('[DEMO]') ? item.name : `[DEMO] ${item.name}`,
+      lastSyncedAt: undefined,
+    }))
+  : [];
+
 export function demoSeedMenuItems(): MenuItem[] {
-  return (BURGONOMICS_63_ITEMS as MenuItem[]).map((item) => ({
-    ...item,
-    name: item.name?.startsWith('[DEMO]') ? item.name : `[DEMO] ${item.name}`,
-    lastSyncedAt: undefined,
-  }));
+  return DEMO_SEED_MENU_ITEMS;
 }
 
 export function useMenu(overrideBranchId?: string | null) {

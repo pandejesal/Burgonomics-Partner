@@ -18,6 +18,7 @@ const audio = vi.hoisted(() => ({
   setKDSAudioMuted: vi.fn(),
   unlockKDSAudio: vi.fn(async () => true),
   isKDSAudioUnlocked: vi.fn(() => true),
+  syncKDSAlarmState: vi.fn(),
 }));
 
 const pendingOrder = (id: string) =>
@@ -33,6 +34,7 @@ const pendingOrder = (id: string) =>
 
 const stream = vi.hoisted(() => ({
   pending: [] as any[],
+  audiblePendingCount: 0,
 }));
 
 vi.mock('@/utils/kdsAudio', () => audio);
@@ -67,6 +69,7 @@ vi.mock('@/features/kds/hooks/useKDSRealtimeStream', async () => {
     dismissNewOrderAlert: vi.fn(),
     refresh: vi.fn(),
     lastRefreshAt: Date.now(),
+    audiblePendingCount: stream.audiblePendingCount,
   }),
   };
 });
@@ -169,6 +172,7 @@ describe('KDS Acknowledge control', () => {
 
   it('KDSPage passes the live pending count so the control is reachable', () => {
     stream.pending = [pendingOrder('ord_a'), pendingOrder('ord_b')];
+    stream.audiblePendingCount = 2;
 
     const html = renderToStaticMarkup(
       <MemoryRouter>
@@ -179,6 +183,7 @@ describe('KDS Acknowledge control', () => {
     expect(html).toContain('Acknowledge');
 
     stream.pending = [];
+    stream.audiblePendingCount = 0;
     const empty = renderToStaticMarkup(
       <MemoryRouter>
         <KDSPage />

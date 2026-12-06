@@ -534,6 +534,11 @@ export function normalizeOrderDoc(id: string, data: Record<string, any>): Order 
     kotPrintedAt: data.kotPrintedAt,
     cancellationReason: data.cancellationReason,
     specialInstructions: data.specialInstructions ?? data.notes,
+    // DEV fixture marker (Runbook §8). Passed through verbatim, never
+    // inferred: the server never writes it, and the KDS alarm path excludes
+    // flagged rows while still rendering them. A forged flag requires a
+    // Firestore orders write, which is already a larger compromise.
+    ...(data.isDemoSeed === true ? { isDemoSeed: true } : {}),
     createdAt,
     updatedAt,
   };

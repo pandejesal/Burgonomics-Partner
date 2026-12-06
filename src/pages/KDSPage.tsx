@@ -19,6 +19,7 @@ import {
   isKDSAudioUnlocked,
   refreshKDSAudioUnlocked,
   acknowledgeKDSAlarm,
+  syncKDSAlarmState,
 } from '@/utils/kdsAudio';
 import { scopeTruncationNotice } from '@/utils/branchScope';
 import { orderRef } from '@/features/orders/utils/orderRef';
@@ -140,6 +141,7 @@ export function KDSPage() {
     scopeBranchIds,
     readsCompleteScope,
     windowTruncationNotice,
+    audiblePendingCount,
   } = useKDSRealtimeStream();
   // D10 (session 20261129): a kitchen tablet must not sleep mid-service. The
   // wake lock is scoped to this screen and is a no-op where the API is absent.
@@ -329,6 +331,20 @@ export function KDSPage() {
       handleUnlockAudio();
     }
   };
+
+  /**
+   * Review finding 2: unmute recovery must depend explicitly on the mute
+   * state, not on render churn. The stream's audio effect no longer re-runs
+   * every render (its order lists are memoised), so an unmute with no new
+   * ticket would leave a silent kitchen. Re-syncing from the live pending
+   * count here re-arms the loop deterministically; syncKDSAlarmState only
+   * chimes when starting the loop from rest, so this never double-fires
+   * with the arrival cue.
+   */
+  const pendingCountForAlarm = audiblePendingCount;
+  useEffect(() => {
+    if (!isMuted) syncKDSAlarmState(pendingCountForAlarm);
+  }, [isMuted, pendingCountForAlarm]);
 
   /**
    * UX audit 2026-11-26 #4: "Not now — keep silent" only persisted the
@@ -773,7 +789,7 @@ export function KDSPage() {
             audioUnlocked={audioUnlocked}
             onToggleMute={toggleMute}
             onUnlockAudio={handleUnlockAudio}
-            pendingCount={pendingOrders.length}
+            pendingCount={audiblePendingCount}
             onAcknowledge={acknowledgeKDSAlarm}
           />
 

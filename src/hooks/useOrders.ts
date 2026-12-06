@@ -36,8 +36,16 @@ const ALLOW_DEMO_SEEDS = import.meta.env.DEV;
  * ([DEMO] name prefix) and carry NO invented backend-state claims — nothing
  * here asserts a completed payment, a Petpooja push, or a printed KOT. These
  * are UI-flow fixtures, not records of money/POS/KOT events.
+ *
+ * Build-time DEV gate (round-1 idiom from paymentsData.ts): the fixture
+ * literals live inside an `import.meta.env.DEV ? ... : []` ternary so the
+ * minifier folds the whole branch away from production bundles. The exported
+ * function keeps its signature so callers and honesty tests are unchanged.
+ * Every seed carries `isDemoSeed` so the KDS alarm path can exclude demo
+ * tickets while still rendering them.
  */
-export function demoSeedOrders(): Order[] {  return [
+const DEMO_SEED_ORDERS: Order[] = import.meta.env.DEV
+  ? [
     {
       id: 'ord_901',
       customerId: 'cust_01',
@@ -74,6 +82,7 @@ export function demoSeedOrders(): Order[] {  return [
       kotPrinted: false,
       createdAt: Timestamp.now(),
       updatedAt: Timestamp.now(),
+      isDemoSeed: true,
     },
     {
       id: 'ord_902',
@@ -104,6 +113,7 @@ export function demoSeedOrders(): Order[] {  return [
       kotPrinted: false,
       createdAt: Timestamp.now(),
       updatedAt: Timestamp.now(),
+      isDemoSeed: true,
     },
     {
       id: 'ord_903',
@@ -134,6 +144,7 @@ export function demoSeedOrders(): Order[] {  return [
       kotPrinted: false,
       createdAt: Timestamp.now(),
       updatedAt: Timestamp.now(),
+      isDemoSeed: true,
     },
     {
       id: 'ord_904',
@@ -164,8 +175,13 @@ export function demoSeedOrders(): Order[] {  return [
       kotPrinted: false,
       createdAt: Timestamp.now(),
       updatedAt: Timestamp.now(),
+      isDemoSeed: true,
     },
-  ];
+  ]
+  : [];
+
+export function demoSeedOrders(): Order[] {
+  return DEMO_SEED_ORDERS;
 }
 
 interface UseOrdersParams {

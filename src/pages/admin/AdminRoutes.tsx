@@ -82,29 +82,29 @@ const named = (
 ): Promise<{ default: React.ComponentType<any> }> =>
   importer().then((m) => ({ default: m[exportName] as React.ComponentType<any> }));
 
-const AdminOffersPage = lazyPage(
-  () => named(() => import("@/admin/pages/AdminOffersPage"), "AdminOffersPage"),
-  "AdminOffersPage"
-);
 const AdminCouponsPage = lazyPage(
   () => named(() => import("@/admin/pages/AdminCouponsPage"), "AdminCouponsPage"),
   "AdminCouponsPage"
 );
+// The localStorage-only offers board (AdminOffersPage) is retired: nothing it
+// persisted ever reached Firestore or the customer coupon authority — the
+// server-backed coupon console (/admin/coupons) is the operational store, so
+// the legacy /admin/offers entry redirects there. The module is intentionally
+// not imported, keeping the fixture bundle out of the shipped app.
 // The campaigns / templates / automation / notifications-hub surfaces below are
 // retired mock routes: every path that used to mount them now redirects to
 // /admin/orders (see the route table). Their lazy loaders were dropped so the
 // bundles stop shipping — a lazy import that no route references is still a
-// real dynamic import and still emitted.
+// real dynamic import and still emitted. The same applies to the retired
+// localStorage offers board and segment workspace (see the route table).
 
 // R22 (PA-01): the localStorage-only CRM pages (AdminCustomersPage /
 // AdminCustomerProfilePage) are intentionally NOT routed here anymore —
 // /admin/customers now navigates to the authoritative console CRM, and the
 // :id deep-link fails closed with an honest unavailable page (see
 // AdminCustomerRecordUnavailable below).
-const AdminSegmentsPage = lazyPage(
-  () => named(() => import("@/admin/pages/AdminSegmentsPage"), "AdminSegmentsPage"),
-  "AdminSegmentsPage"
-);
+// (AdminOffersPage / AdminSegmentsPage loaders were removed with their routes;
+// see the route table — the modules ship no bundle while unreferenced.)
 const AdminPaymentsPage = lazyPage(
   () => import("@/admin/pages/AdminPaymentsPage"),
   "AdminPaymentsPage"
@@ -339,7 +339,7 @@ export function AdminRoutes() {
         <Route path="menu" element={<Navigate to="/menu" replace />} />
 
         {/* Marketing / Offers / Campaigns */}
-        <Route path="offers" element={<AdminOffersPage />} />
+        <Route path="offers" element={<Navigate to="/admin/coupons" replace />} />
         <Route path="coupons" element={<AdminCouponsPage />} />
         {/* Marketing / Campaigns / Automation (Retired mock routes -> redirect to active orders) */}
         <Route path="campaigns" element={<Navigate to="/admin/orders" replace />} />
@@ -368,8 +368,12 @@ export function AdminRoutes() {
           }
         />
         <Route path="customers/loyalty" element={<Navigate to="/admin/orders" replace />} />
-        <Route path="customers/segments" element={<AdminSegmentsPage />} />
-        <Route path="segments" element={<AdminSegmentsPage />} />
+        {/* The localStorage-only segment workspace (AdminSegmentsPage) reads
+            and writes a browser-local customer copy that never reaches
+            Firestore or any live customer directory. Both legacy entries
+            redirect to the orders board instead of rendering the fixture. */}
+        <Route path="customers/segments" element={<Navigate to="/admin/orders" replace />} />
+        <Route path="segments" element={<Navigate to="/admin/orders" replace />} />
 
         {/* Payments */}
         <Route path="payments" element={<AdminPaymentsPage />} />

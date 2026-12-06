@@ -86,6 +86,7 @@ vi.mock('@/utils/kdsAudio', () => ({
   unlockKDSAudio: vi.fn(async () => true),
   isKDSAudioUnlocked: () => true,
   acknowledgeKDSAlarm: vi.fn(),
+  syncKDSAlarmState: vi.fn(),
 }));
 
 const mockStream = {

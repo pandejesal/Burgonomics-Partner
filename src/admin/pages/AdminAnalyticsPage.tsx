@@ -135,8 +135,8 @@ export const AdminAnalyticsPage: React.FC = () => {
   const deliveryRate = totalSent > 0 ? ((totalDelivered / totalSent) * 100).toFixed(1) : "—";
   const ctr = totalDelivered > 0 ? ((totalClicked / totalDelivered) * 100).toFixed(1) : "—";
 
-  // Real channel stats derived from campaign records: each campaign's stats
-  // are split evenly across the channels it targets (no fabricated numbers).
+  // Channel stats derived from admin-entered campaign records: each campaign's
+  // stats are split evenly across the channels it targets (no fabricated numbers).
   const channelPerf = useMemo(() => {
     const byChannel = new Map<string, { Dispatched: number; Delivered: number; Clicked: number }>();
     for (const c of campaigns) {
@@ -153,7 +153,7 @@ export const AdminAnalyticsPage: React.FC = () => {
     return Array.from(byChannel.entries()).map(([name, v]) => ({ name, ...v }));
   }, [campaigns]);
 
-  // Real campaign revenue bucketed by launch date (no fabricated trends).
+  // Admin-entered campaign values bucketed by launch date (no fabricated trends).
   const campaignRevenueTrend = useMemo(() => {
     const byDate = new Map<string, number>();
     for (const c of campaigns) {
@@ -447,8 +447,8 @@ export const AdminAnalyticsPage: React.FC = () => {
 
             {/* Coupon Redemptions and Revenue generated */}
             <AdminCard
-              title="Campaign Revenue by Launch Date"
-              subtitle="Real voucher revenue from campaign records, bucketed by launch date"
+              title="Admin-Entered Campaign Values by Launch Date"
+              subtitle="Campaign values entered by admins, bucketed by launch date — not measured voucher revenue"
             >
               <div className="h-80 w-full font-sans text-xs mt-4">
                 <ResponsiveContainer width="100%" height="100%">
@@ -475,7 +475,7 @@ export const AdminAnalyticsPage: React.FC = () => {
                     <Area
                       type="monotone"
                       dataKey="revenue"
-                      name="Campaign Revenue (₹)"
+                      name="Campaign value (₹)"
                       stroke="#FF6600"
                       strokeWidth={3}
                       fillOpacity={1}

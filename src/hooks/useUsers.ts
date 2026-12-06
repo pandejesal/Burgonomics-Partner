@@ -32,8 +32,14 @@ export function isPermissionDenied(err: unknown): boolean {
  * a UI fixture, not a record that anyone is online. PIN hashes exist only for
  * the dev demo login and authenticate nothing (sessions roster is empty).
  */
-export function demoSeedRoster(): TeamUser[] {
-  return [
+/**
+ * Build-time DEV gate (round-1 idiom from paymentsData.ts): the roster
+ * literals live inside an `import.meta.env.DEV ? ... : []` ternary so the
+ * minifier folds the whole branch away from production bundles. The exported
+ * function keeps its signature so callers and honesty tests are unchanged.
+ */
+const DEMO_SEED_ROSTER: TeamUser[] = import.meta.env.DEV
+  ? [
     {
       id: 'user_aarav_brand',
       name: '[DEMO] Aarav Mehta',
@@ -108,7 +114,11 @@ export function demoSeedRoster(): TeamUser[] {
       hashedPin: hashPinSimple('0000'),
       createdAt: Timestamp.fromMillis(Date.now() - 90 * 24 * 60 * 60 * 1000),
     },
-  ];
+  ]
+  : [];
+
+export function demoSeedRoster(): TeamUser[] {
+  return DEMO_SEED_ROSTER;
 }
 
 export interface TeamUser {

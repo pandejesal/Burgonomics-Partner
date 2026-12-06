@@ -69,11 +69,15 @@ export function KDSOrderCard({
   // The preparing → ready bump certifies the food is packed: it stays locked
   // until every item line is checked. Other transitions need no checklist.
   const bumpGated = isPreparing && !allItemsChecked;
+  const bumpReasonId = `kds-bump-reason-${order.id}`;
 
   const handleBump = () => {
-    // Defense in depth alongside the disabled button + hook ref guard:
-    // programmatic/assistive-tech activation must not double-fire either.
-    if (isBumping) return;
+    // Defense in depth alongside the hook ref guard: programmatic/
+    // assistive-tech activation must not double-fire either. The gated
+    // (checklist-incomplete) press is a no-op — the button stays focusable
+    // (aria-disabled, never native disabled) so keyboard/AT users can reach
+    // the reason, which is a visible element referenced by aria-describedby.
+    if (isBumping || bumpGated) return;
     if (isPending) {
       onBumpOrder(order.id, 'preparing');
     } else if (isPreparing) {
@@ -276,9 +280,9 @@ export function KDSOrderCard({
         <button
           type="button"
           onClick={handleBump}
-          disabled={isBumping || bumpGated}
+          aria-disabled={isBumping || bumpGated}
           aria-busy={isBumping}
-          title={bumpGated ? 'Check every item line before marking ready' : undefined}
+          aria-describedby={bumpGated ? bumpReasonId : undefined}
           className={`w-full h-14 min-h-[56px] rounded-xl font-black text-sm uppercase tracking-wider flex items-center justify-center gap-2 shadow-md transition-all active:scale-[0.98] ${
             isBumping || bumpGated
               ? 'cursor-not-allowed'
@@ -316,6 +320,11 @@ export function KDSOrderCard({
             </>
           )}
         </button>
+        {bumpGated && (
+          <p id={bumpReasonId} className="mt-1.5 text-[11px] font-bold text-neutral-400">
+            Check every item line before marking ready
+          </p>
+        )}
       </div>
     </div>
   );

@@ -75,8 +75,8 @@ export function AcousticChimePlayer({
             ? 'bg-red-950/40 border-red-800 text-red-400 hover:bg-red-900/50'
             : 'bg-neutral-800/80 border-neutral-700 text-emerald-400 hover:bg-neutral-700'
         }`}
-        title={isMuted ? 'Unmute KDS Audio Alarm' : 'Mute KDS Audio Alarm'}
-        aria-label={isMuted ? 'Unmute KDS audio alarm' : 'Mute KDS audio alarm'}
+        title={isMuted ? 'Unmute KDS audio alarm' : 'Mute KDS audio alarm'}
+        aria-label="KDS audio alarm"
         aria-pressed={isMuted}
       >
         {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}

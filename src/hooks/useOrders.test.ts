@@ -27,5 +27,11 @@ describe('demoSeedOrders (dev-only empty-store seeds) honor Runbook §8 honesty 
       expect(order.paymentStatus).toBe('pending');
     }
   });
+
+  it('every seed carries the isDemoSeed fixture flag so the KDS alarm path can exclude it', () => {
+    for (const order of seeds) {
+      expect(order.isDemoSeed).toBe(true);
+    }
+  });
 });
 

@@ -61,6 +61,10 @@ const adminRoutesSrc = readFileSync(
   fileURLToPath(new URL('../src/pages/admin/AdminRoutes.tsx', import.meta.url)),
   'utf8'
 );
+const adminLayoutSrc = readFileSync(
+  fileURLToPath(new URL('../src/admin/layouts/AdminLayout.tsx', import.meta.url)),
+  'utf8'
+);
 const appSrc = readFileSync(
   fileURLToPath(new URL('../src/App.tsx', import.meta.url)),
   'utf8'
@@ -274,6 +278,41 @@ describe('Other admin routes preserved (R22)', () => {
     ]) {
       expect(adminRoutesSrc).toContain(pin);
     }
+  });
+});
+
+describe('Retired localStorage boards redirect to real consoles (review 5)', () => {
+  it('offers routes to the server coupon console; the fake board is unmounted and unimported', () => {
+    // Nothing the local board persisted ever reached Firestore or the
+    // customer coupon authority — /admin/coupons (server /coupons/*) is the
+    // operational store, so the legacy entry redirects there.
+    expect(adminRoutesSrc).toContain(
+      '<Route path="offers" element={<Navigate to="/admin/coupons" replace />} />'
+    );
+    expect(adminRoutesSrc).toContain('<Route path="coupons" element={<AdminCouponsPage />} />');
+    expect(adminRoutesSrc).not.toMatch(/import[^\n]*AdminOffersPage/);
+    expect(adminRoutesSrc).not.toMatch(/element=\{<AdminOffersPage/);
+  });
+
+  it('segments routes to the orders board; the browser-local copy is unmounted and unimported', () => {
+    expect(adminRoutesSrc).toContain(
+      '<Route path="customers/segments" element={<Navigate to="/admin/orders" replace />} />'
+    );
+    expect(adminRoutesSrc).toContain(
+      '<Route path="segments" element={<Navigate to="/admin/orders" replace />} />'
+    );
+    expect(adminRoutesSrc).not.toMatch(/import[^\n]*AdminSegmentsPage/);
+    expect(adminRoutesSrc).not.toMatch(/element=\{<AdminSegmentsPage/);
+    // The retired modules ship no bundle while unreferenced.
+    expect(adminRoutesSrc).not.toMatch(/from "@\/admin\/pages\/AdminOffersPage"/);
+    expect(adminRoutesSrc).not.toMatch(/from "@\/admin\/pages\/AdminSegmentsPage"/);
+  });
+
+  it('the nav lists the real coupon console instead of the fake offers board', () => {
+    expect(adminLayoutSrc).toContain('label: "Coupons"');
+    expect(adminLayoutSrc).toContain('to: "/admin/coupons"');
+    expect(adminLayoutSrc).not.toContain('/admin/offers');
+    expect(adminLayoutSrc).not.toContain('Offers & Banners');
   });
 });
 

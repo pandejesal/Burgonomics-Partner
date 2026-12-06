@@ -259,7 +259,7 @@ export function MenuPage() {
           </div>
           <p className="text-xs text-zinc-400 mt-0.5">
             {petpoojaStatus === 'online'
-              ? '100% Pure Veg catalog synced with POS. Manage instant 86ing, category switches & combo meals.'
+              ? '100% Pure Veg catalog. POS bridge connected — catalog state unconfirmed. Manage instant 86ing, category switches & combo meals.'
               : '100% Pure Veg catalog from Burgonomics — POS link not verified. Manage instant 86ing, category switches & combo meals.'}
           </p>
         </div>

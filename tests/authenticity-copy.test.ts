@@ -465,3 +465,26 @@ describe('partner authenticity copy — third pass', () => {
   });
 });
 
+/**
+ * Review-5 honesty pass: surfaces that claimed a verified backend state on
+ * the strength of a probe or hand-entered local rows now say what they
+ * actually know.
+ */
+describe('partner honesty copy — review 5', () => {
+  it('labels campaign values as admin-entered, never real voucher revenue', () => {
+    const analytics = read('src/admin/pages/AdminAnalyticsPage.tsx');
+    expect(analytics).not.toContain('Real voucher revenue');
+    expect(analytics).not.toMatch(/Real [a-z]* ?revenue/i);
+    expect(analytics).toContain('Campaign values entered by admins');
+    expect(analytics).toContain('not measured voucher revenue');
+    expect(analytics).toContain('Admin-Entered Campaign Values by Launch Date');
+  });
+
+  it('admits the POS bridge probe never confirmed catalog state', () => {
+    const menu = read('src/pages/MenuPage.tsx');
+    expect(menu).not.toContain('synced with POS');
+    expect(menu).toContain('POS bridge connected — catalog state unconfirmed');
+    expect(menu).toContain('POS link not verified');
+  });
+});
+

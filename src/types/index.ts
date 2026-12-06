@@ -209,6 +209,13 @@ export interface Order {
   // Set when status resolved to 'quarantine' — machine-readable reason for
   // the review banner. Never shown as fresh kitchen/dispatch work.
   quarantineReason?: string;
+  /**
+   * DEV-only fixture marker (Runbook §8). Seed rows from `demoSeedOrders()`
+   * carry this so the KDS alarm path can exclude them: a demo ticket must
+   * render on the board but must never chime or arm the repeating alarm.
+   * Server documents never carry it.
+   */
+  isDemoSeed?: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
