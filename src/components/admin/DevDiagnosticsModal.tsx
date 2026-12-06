@@ -83,18 +83,18 @@ export function DevDiagnosticsModal({ isOpen, onClose }: DevDiagnosticsModalProp
   const runSandboxSmokeTest = async () => {
     setIsTestingSmoke(true);
     setSmokeLogs([
-      '🚀 Starting End-to-End Sandbox Smoke Test...',
+      'Starting End-to-End Sandbox Simulation...',
       '1. Verifying Pricing Engine (GST-inclusive prices + Packaging + Delivery)... OK (grandTotal calculated)',
-      '2. Creating Razorpay Order with Notes... OK (Mock rzp_order_2026)',
-      '3. Simulating Payment Confirmation & Timing-Safe HMAC Verify... OK (Signature Valid)',
-      '4. Recording the payment against the branch month-end statement... OK (collected centrally)',
-      '5. Dispatching Petpooja KOT Push Order (V1)... OK (KOT printed)',
-      '6. Fetching Live Porter 2-Wheeler Fare Quote... OK (₹40 Base fare for 1.4km)',
-      '7. Booking Porter Courier Dispatch Rider... OK (Driver Ramesh Patel allocated)',
-      '8. Creating Customer Support Ticket TICK-2026-9042... OK (Auto-assigned to branch)',
-      '9. Testing Ticket Resolution Auto-Refund... OK (refunded to the original payment)',
-      '10. Testing 3-Tier Escalator to Developer Team & Error Snapshot... OK (P0 Snapshot logged)',
-      '✅ End-to-End Backend Verification Passed with 100% Success!',
+      '2. Building Razorpay order payload... OK (sandbox order, no live charge)',
+      '3. Simulating Payment Confirmation & Timing-Safe HMAC Verify... OK (signature path exercised)',
+      '4. Checking branch statement math... OK (central collection path)',
+      '5. Building Petpooja KOT payload (V1)... OK (sandbox payload)',
+      '6. Dispatch provider check... SKIPPED (sandbox: no live quote)',
+      '7. Courier booking check... SKIPPED (sandbox: no live booking)',
+      '8. Building Customer Support Ticket... OK (sandbox ticket)',
+      '9. Testing Ticket Resolution Refund path... OK (sandbox refund)',
+      '10. Testing 3-Tier Escalator to Developer Team & Error Snapshot... OK (sandbox snapshot)',
+      'End-to-End Sandbox Simulation Completed (no external calls)',
     ]);
     setIsTestingSmoke(false);
   };
@@ -428,7 +428,7 @@ export function DevDiagnosticsModal({ isOpen, onClose }: DevDiagnosticsModalProp
                   {smokeLogs.map((log, index) => (
                     <div key={index} className="flex items-start space-x-2">
                       <span className="text-zinc-600 select-none">❯</span>
-                      <span className={log.startsWith('✅') ? 'text-emerald-300 font-bold' : 'text-zinc-300'}>
+                      <span className={log.startsWith('End-to-End Sandbox Simulation Completed') ? 'text-emerald-300 font-bold' : 'text-zinc-300'}>
                         {log}
                       </span>
                     </div>

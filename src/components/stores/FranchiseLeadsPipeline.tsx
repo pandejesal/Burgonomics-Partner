@@ -55,7 +55,7 @@ export function FranchiseLeadsPipeline({ onConvertToBranch }: FranchiseLeadsPipe
       case 'approved':
         return (
           <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-950/90 text-emerald-300 border border-emerald-600 uppercase">
-            ✓ Approved
+            Approved
           </span>
         );
       case 'site_visit':
@@ -151,7 +151,7 @@ export function FranchiseLeadsPipeline({ onConvertToBranch }: FranchiseLeadsPipe
               { key: 'new', label: 'New' },
               { key: 'contacted', label: 'Contacted' },
               { key: 'site_visit', label: 'Site Visit' },
-              { key: 'approved', label: '✓ Approved' },
+              { key: 'approved', label: 'Approved' },
               { key: 'rejected', label: 'Archived' },
             ] as const
           ).map(({ key, label }) => (
@@ -298,7 +298,7 @@ export function FranchiseLeadsPipeline({ onConvertToBranch }: FranchiseLeadsPipe
                   <option value="new">New</option>
                   <option value="contacted">Contacted</option>
                   <option value="site_visit">Site Visit</option>
-                  <option value="approved">✓ Approved</option>
+                  <option value="approved">Approved</option>
                   <option value="rejected">Archived</option>
                 </select>
 

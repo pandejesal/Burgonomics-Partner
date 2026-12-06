@@ -90,11 +90,11 @@ describe('partner authenticity copy', () => {
   it('renders category and action glyphs as aria-hidden Lucide components', () => {
     const queue = read('src/features/tickets/components/TicketQueueTable.tsx');
     expect(queue).toContain('const CATEGORY_ICONS: Record<string, LucideIcon>');
-    expect(queue).toContain('aria-hidden');
+    expect(queue).toMatch(/<CatIcon[^>]*aria-hidden/);
 
     const modal = read('src/features/tickets/components/TicketResolutionModal.tsx');
     expect(modal).toContain('icon: LucideIcon');
-    expect(modal).toContain('aria-hidden');
+    expect(modal).toMatch(/<opt\.icon[^>]*aria-hidden/);
   });
 
   it('does not use the middot slogan pattern in interface subtitles', () => {
@@ -156,6 +156,7 @@ const EXTENDED_EMOJI = [
   '⚠',
   '😔',
   '🚀',
+  '✅',
   '⏳',
   '⚖',
   '📁',
@@ -174,6 +175,9 @@ const EXTENDED_SURFACES = [
   'src/components/stores/BranchSettingsModal.tsx',
   'src/components/analytics/BranchComparison.tsx',
   'src/hooks/useAnalytics.ts',
+  'src/hooks/useBranches.ts',
+  'src/hooks/useNavigation.ts',
+  'src/components/admin/DevDiagnosticsModal.tsx',
   'src/admin/pages/AdminAutomationPage.tsx',
   'src/admin/pages/AdminCustomersPage.tsx',
   'src/admin/pages/AdminNotificationsPage.tsx',
@@ -220,7 +224,14 @@ describe('partner authenticity copy — app-wide pass', () => {
     const leads = read('src/components/stores/FranchiseLeadsPipeline.tsx');
     expect(leads).toContain("label: 'Contacted'");
     expect(leads).toContain("label: 'Site Visit'");
-    expect(leads).toContain('✓ Approved');
+    expect(leads).toContain("label: 'Approved'");
+    expect(leads).not.toContain('✓ Approved');
+
+    const diagnostics = read('src/components/admin/DevDiagnosticsModal.tsx');
+    expect(diagnostics).toContain('End-to-End Sandbox Simulation Completed (no external calls)');
+    expect(diagnostics).not.toContain('100% Success');
+    expect(diagnostics).not.toContain('Driver Ramesh Patel');
+    expect(diagnostics).not.toContain('Live Porter');
 
     const analytics = read('src/hooks/useAnalytics.ts');
     expect(analytics).toContain("label: 'Delivery'");
@@ -236,7 +247,7 @@ describe('partner authenticity copy — app-wide pass', () => {
 
     const errorBoundary = read('src/core/errors/AppErrorBoundary.tsx');
     expect(errorBoundary).toContain('AlertTriangle');
-    expect(errorBoundary).toContain('aria-hidden="true"');
+    expect(errorBoundary).toMatch(/<AlertTriangle[^>]*aria-hidden/);
   });
 
   it('keeps campaign and notification placeholders free of emoji', () => {
