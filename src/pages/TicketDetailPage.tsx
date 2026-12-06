@@ -381,7 +381,7 @@ export function TicketDetailPage() {
                 : 'bg-rose-950/80 text-rose-400 border border-rose-800/60'
             }`}
           >
-            {isResolved ? '✅ Status: Resolved' : '⚡ Status: Active / Open'}
+            {isResolved ? 'Status: Resolved' : 'Status: Active / Open'}
           </span>
         </div>
       </div>
@@ -612,11 +612,11 @@ export function TicketDetailPage() {
             <div className="flex flex-wrap gap-2">
               {(
                 [
-                  { key: 'refund', label: '💳 Refund & Settle', icon: DollarSign },
-                  { key: 'goodwill', label: '🎁 Goodwill Voucher', icon: Gift },
-                  { key: 'escalate_brand', label: '🏢 Escalate to Brand (Tier 2)', icon: Building },
-                  { key: 'escalate_dev', label: '💻 Escalate to Dev (Tier 3)', icon: Cpu },
-                  { key: 'standard', label: '✅ Standard Resolve', icon: CheckCircle2 },
+                  { key: 'refund', label: 'Refund & Settle', icon: DollarSign },
+                  { key: 'goodwill', label: 'Goodwill Voucher', icon: Gift },
+                  { key: 'escalate_brand', label: 'Escalate to Brand (Tier 2)', icon: Building },
+                  { key: 'escalate_dev', label: 'Escalate to Dev (Tier 3)', icon: Cpu },
+                  { key: 'standard', label: 'Standard Resolve', icon: CheckCircle2 },
                 ] as const
               ).map(({ key, label }) => {
                 const isEscalationTab = key === 'escalate_brand' || key === 'escalate_dev';

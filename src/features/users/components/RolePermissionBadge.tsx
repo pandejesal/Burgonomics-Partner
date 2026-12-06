@@ -13,7 +13,7 @@ export function RolePermissionBadge({ role, className = '' }: RolePermissionBadg
         <span
           className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[10px] font-black bg-purple-950/90 text-purple-300 border border-purple-700/80 uppercase tracking-wide ${className}`}
         >
-          👑 Brand Executive
+          Brand Executive
         </span>
       );
     case 'regional_manager':
@@ -21,7 +21,7 @@ export function RolePermissionBadge({ role, className = '' }: RolePermissionBadg
         <span
           className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[10px] font-bold bg-blue-950/80 text-blue-300 border border-blue-700/60 uppercase tracking-wide ${className}`}
         >
-          🏢 Regional Manager
+          Regional Manager
         </span>
       );
     case 'branch_owner':
@@ -29,7 +29,7 @@ export function RolePermissionBadge({ role, className = '' }: RolePermissionBadg
         <span
           className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[10px] font-bold bg-emerald-950/80 text-emerald-300 border border-emerald-800/60 uppercase tracking-wide ${className}`}
         >
-          🏪 Branch Owner / GM
+          Branch Owner / GM
         </span>
       );
     case 'branch_staff':
@@ -37,7 +37,7 @@ export function RolePermissionBadge({ role, className = '' }: RolePermissionBadg
         <span
           className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[10px] font-bold bg-[#0E4825]/40 text-[#4ADE80] border border-[#4ADE80]/30 uppercase tracking-wide ${className}`}
         >
-          👨‍🍳 Kitchen Staff
+          Kitchen Staff
         </span>
       );
     case 'support':
@@ -45,7 +45,7 @@ export function RolePermissionBadge({ role, className = '' }: RolePermissionBadg
         <span
           className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[10px] font-bold bg-cyan-950/80 text-cyan-300 border border-cyan-700/60 uppercase tracking-wide ${className}`}
         >
-          🎧 Support Specialist
+          Support Specialist
         </span>
       );
     case 'developer':
@@ -53,7 +53,7 @@ export function RolePermissionBadge({ role, className = '' }: RolePermissionBadg
         <span
           className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[10px] font-black bg-rose-950/90 text-rose-300 border border-rose-700/80 uppercase tracking-wide ${className}`}
         >
-          💻 Lead Engineer
+          Lead Engineer
         </span>
       );
     default:

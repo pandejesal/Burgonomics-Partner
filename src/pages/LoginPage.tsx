@@ -64,7 +64,7 @@ export function LoginPage() {
     }
 
     if (!email.trim() || !password.trim()) {
-      setLocalError('Please enter both your operator email and password.');
+      setLocalError('Please enter both your email and password.');
       if (!email.trim()) emailRef.current?.focus();
       else passwordRef.current?.focus();
       return;
@@ -111,7 +111,7 @@ export function LoginPage() {
           <div>
             <h1 className="text-2xl font-black text-white tracking-wide">Burgonomics Partner</h1>
             <p className="text-xs text-zinc-400 mt-1">
-              Enterprise Operations, Kitchen KDS & Logistics Console
+              Orders, kitchen and delivery for your outlet.
             </p>
           </div>
         </div>
@@ -132,16 +132,16 @@ export function LoginPage() {
           <div className="flex items-center justify-between border-b border-[#1E3A24] pb-3">
             <div className="flex items-center space-x-2 text-xs font-bold text-[#4ADE80]">
               <ShieldCheck className="w-4 h-4 text-[#4ADE80]" />
-              <span>Operator Authentication</span>
+              <span>Staff sign in</span>
             </div>
             <span className="text-[10px] font-mono text-zinc-400 uppercase tracking-wider bg-[#0A0A0A] px-2 py-0.5 rounded-md border border-[#1E3A24]">
-              RBAC v2.4
+              Staff access
             </span>
           </div>
 
           <form onSubmit={handleEmailSubmit} className="space-y-4 text-xs">
             <div className="space-y-1.5">
-              <label htmlFor="operator-email" className="block text-zinc-300 font-semibold text-xs">Operator Email</label>
+              <label htmlFor="operator-email" className="block text-zinc-300 font-semibold text-xs">Email</label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-zinc-500 absolute left-3.5 top-3" />
                 <input
@@ -202,12 +202,12 @@ export function LoginPage() {
               className="w-full py-3 bg-[#0E4825] hover:bg-[#155e32] text-white rounded-xl font-bold transition-all shadow-lg hover:shadow-[#4ADE80]/10 flex items-center justify-center space-x-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer border border-[#4ADE80]/30"
             >
               {loading || isSubmitting ? (
-                <span>Verifying Identity & Permissions...</span>
+                <span>Signing in...</span>
               ) : isLocked ? (
                 <span>Locked — retry in {lockedRemainingSec}s</span>
               ) : (
                 <>
-                  <span>Sign In to Console</span>
+                  <span>Sign in</span>
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}

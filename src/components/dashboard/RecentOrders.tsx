@@ -39,7 +39,7 @@ export function RecentOrders({ orders }: RecentOrdersProps) {
           to="/orders"
           className="text-xs text-accent-light hover:text-[#f27529] font-semibold transition-colors"
         >
-          View All Live Orders →
+          View all live orders
         </Link>
       </div>
 

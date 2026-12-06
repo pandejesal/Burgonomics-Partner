@@ -7,6 +7,15 @@ import {
   CheckCircle2,
   ArrowUpRight,
   ImageIcon,
+  RefreshCw,
+  Timer,
+  UtensilsCrossed,
+  CreditCard,
+  Bug,
+  MessageSquare,
+  Package,
+  Ticket as TicketIcon,
+  type LucideIcon,
 } from 'lucide-react';
 import { EscalationTierBadge } from './EscalationTierBadge';
 import type { Ticket } from '@/types';
@@ -30,19 +39,23 @@ interface TicketQueueTableProps {
   onClearFilters?: () => void;
 }
 
-const CATEGORY_ICONS: Record<string, string> = {
-  wrong_item: '🔄',
-  late_delivery: '⏱️',
-  food_quality: '🍔',
-  payment_issue: '💳',
-  app_bug: '🐛',
-  general_inquiry: '💬',
-  LATE_DELIVERY: '⏱️',
-  MISSING_ITEM: '📦',
-  FOOD_QUALITY: '🍔',
-  WRONG_ORDER: '🔄',
-  PAYMENT_ISSUE: '💳',
-  OTHER: '💬',
+/**
+ * Category glyph for the queue row. Decorative only — the ticket title and
+ * category badge carry the meaning, so the icon is aria-hidden.
+ */
+const CATEGORY_ICONS: Record<string, LucideIcon> = {
+  wrong_item: RefreshCw,
+  late_delivery: Timer,
+  food_quality: UtensilsCrossed,
+  payment_issue: CreditCard,
+  app_bug: Bug,
+  general_inquiry: MessageSquare,
+  LATE_DELIVERY: Timer,
+  MISSING_ITEM: Package,
+  FOOD_QUALITY: UtensilsCrossed,
+  WRONG_ORDER: RefreshCw,
+  PAYMENT_ISSUE: CreditCard,
+  OTHER: MessageSquare,
 };
 
 export function TicketQueueTable({
@@ -137,7 +150,7 @@ export function TicketQueueTable({
             {tickets.map((t) => {
               const shortCode =
                 (t as any).ticketNumber || t.id.slice(-6).toUpperCase();
-              const catIcon = CATEGORY_ICONS[t.category] || '🎫';
+              const CatIcon = CATEGORY_ICONS[t.category] || TicketIcon;
               const orderId = t.orderId || (t as any).orderShortCode;
               const isResolved = t.status === 'resolved' || t.status === 'closed';
 
@@ -152,7 +165,7 @@ export function TicketQueueTable({
                         <span className="font-mono font-black text-white text-xs">
                           #{shortCode}
                         </span>
-                        <span className="text-sm">{catIcon}</span>
+                        <CatIcon className="w-3.5 h-3.5 text-neutral-400" aria-hidden />
                         {/* Evidence hint: lets staff see a ticket carries photos
                             without opening it. Counts only https Storage URLs,
                             the same filter the detail view renders. */}

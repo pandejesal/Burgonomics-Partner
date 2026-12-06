@@ -404,7 +404,7 @@ export const AdminReconciliationPage: React.FC = () => {
           {/* Discrepancies stream */}
           <AdminCard
             title="Gateway vs Database Discrepancy Ledger"
-            subtitle={`Analyzing ${filteredDiscrepancies.length} discrepancy warnings across system threads · Resolutions record server-side; re-checks run automatically on every payment event`}
+            subtitle={`${filteredDiscrepancies.length} discrepancy warning${filteredDiscrepancies.length === 1 ? '' : 's'} across system threads. Resolutions are recorded server-side; re-checks run automatically on every payment event.`}
           >
             {listView !== "list" ? (
               <div className="py-8 text-center text-gray-400 font-mono">

@@ -222,9 +222,9 @@ export function UsersPage() {
           {(
             [
               { key: 'all', label: 'All Team Members' },
-              { key: 'exec_regional', label: '👑 Brand & Regional' },
-              { key: 'store_staff', label: '🏪 Store Managers & Staff' },
-              { key: 'support_dev', label: '💻 Support & Dev Desk' },
+              { key: 'exec_regional', label: 'Brand & Regional' },
+              { key: 'store_staff', label: 'Store Managers & Staff' },
+              { key: 'support_dev', label: 'Support & Dev Desk' },
             ] as const
           ).map(({ key, label }) => (
             <button

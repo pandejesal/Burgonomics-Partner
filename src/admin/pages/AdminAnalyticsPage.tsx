@@ -231,7 +231,7 @@ export const AdminAnalyticsPage: React.FC = () => {
               title="Consolidated Revenue"
               value={!hasSnapshot ? "—" : formatINR(revenuePaise)}
               icon={DollarSign}
-              subtext={`Net of refunds · last ${rangeDays} days`}
+              subtext={`Last ${rangeDays} days, net of refunds`}
             />
             <StatCard
               title="Consolidated Orders"
@@ -268,7 +268,7 @@ export const AdminAnalyticsPage: React.FC = () => {
             {/* Sales trend area chart */}
             <AdminCard
               title="Sales Revenue & Order volume"
-              subtitle={`Consolidated performance curves · last ${rangeDays} days`}
+              subtitle={`Last ${rangeDays} days`}
             >
               <div className="h-80 w-full font-sans text-xs">
                 {isSeriesLoading ? (
@@ -334,7 +334,7 @@ export const AdminAnalyticsPage: React.FC = () => {
             {/* Top products bar chart */}
             <AdminCard
               title="Top-selling products"
-              subtitle={`Units sold · last ${rangeDays} days`}
+              subtitle={`Units sold, last ${rangeDays} days`}
             >
               <div className="h-80 w-full font-sans text-xs">
                 {isSnapshotLoading ? (

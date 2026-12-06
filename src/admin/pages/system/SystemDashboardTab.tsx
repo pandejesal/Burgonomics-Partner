@@ -209,7 +209,7 @@ export const SystemDashboardTab: React.FC = () => {
               SYSTEM HEALTH REGISTRIES
             </h3>
             <p className="text-xs text-gray-400 uppercase tracking-widest mt-1 font-bold">
-              API liveness probe every 30 seconds · per-service probes pending
+              Probes run every 30 seconds. Per-service probes are pending.
             </p>
           </div>
           <div className="flex items-center gap-4">

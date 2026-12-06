@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, CheckCircle2, AlertCircle } from 'lucide-react';
+import { X, CheckCircle2, AlertCircle, CreditCard, UtensilsCrossed, MessageSquare, type LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Ticket } from '@/types';
 
@@ -33,23 +33,23 @@ interface TicketResolutionModalProps {
   onConfirmResolution: (payload: TicketResolutionPayload) => Promise<void> | void;
 }
 
-const ACTION_OPTIONS: { code: ResolutionActionCode; label: string; icon: string; description: string }[] = [
+const ACTION_OPTIONS: { code: ResolutionActionCode; label: string; icon: LucideIcon; description: string }[] = [
   {
     code: 'REFUND_ORDER',
     label: 'Order Refund via Razorpay',
-    icon: '💳',
+    icon: CreditCard,
     description: 'Process full or partial payment refund to customer account',
   },
   {
     code: 'REMAKE_BURGER',
     label: 'Kitchen Remake / Fresh Re-dispatch',
-    icon: '🍔',
+    icon: UtensilsCrossed,
     description: 'Send replacement order ticket to KDS for priority grilling',
   },
   {
     code: 'EXPLAINED_TO_CUSTOMER',
     label: 'Apology & Customer Explanation',
-    icon: '💬',
+    icon: MessageSquare,
     description: 'Clarify delivery delay or store policy directly with customer',
   },
 ];
@@ -147,7 +147,7 @@ export function TicketResolutionModal({
                       : 'bg-neutral-900 border-neutral-800 text-neutral-300 hover:text-white'
                   }`}
                 >
-                  <div className="text-lg mb-1">{opt.icon}</div>
+                  <opt.icon className="w-4 h-4 mb-1 text-neutral-300" aria-hidden />
                   <span className="font-bold text-xs block leading-tight">{opt.label}</span>
                   <span className="text-[10px] text-neutral-400 block mt-0.5 leading-snug">
                     {opt.description}

@@ -553,37 +553,37 @@ export const ChatPage: React.FC = () => {
       case 'brand_owner':
         return (
           <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-black bg-purple-950/80 text-purple-300 border border-purple-700/60 uppercase">
-            👑 Brand Owner
+            Brand Owner
           </span>
         );
       case 'developer':
         return (
           <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-black bg-rose-950/80 text-rose-300 border border-rose-700/60 uppercase">
-            💻 Developer
+            Developer
           </span>
         );
       case 'support':
         return (
           <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-cyan-950/80 text-cyan-300 border border-cyan-700/60 uppercase">
-            🎧 Support
+            Support
           </span>
         );
       case 'regional_manager':
         return (
           <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-950/80 text-blue-300 border border-blue-700/60 uppercase">
-            🏢 Regional
+            Regional
           </span>
         );
       case 'branch_owner':
         return (
           <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-950/80 text-emerald-300 border border-emerald-800/60 uppercase">
-            🏪 Branch Owner
+            Branch Owner
           </span>
         );
       default:
         return (
           <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-accent/20 text-accent-light border border-accent/40 uppercase">
-            👨‍🍳 Kitchen Staff
+            Kitchen Staff
           </span>
         );
     }
@@ -611,7 +611,7 @@ export const ChatPage: React.FC = () => {
               Partner Real-Time Communications Hub
             </h1>
             <p className="text-xs text-zinc-400">
-              Synchronized 1:1 Direct DMs & Branch Operation Rooms · Zero external WebSockets
+              Direct messages and branch rooms. Messages are stored in Firestore.
             </p>
           </div>
         </div>
@@ -823,7 +823,7 @@ export const ChatPage: React.FC = () => {
                       )}
                     </h2>
                     <p className="text-[10px] text-zinc-400 truncate">
-                      Real-time synchronized chat · Firestore persistence
+                      Live chat, saved in Firestore
                     </p>
                   </div>
                 </div>

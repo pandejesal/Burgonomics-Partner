@@ -86,17 +86,17 @@ export function CreateStaffModal({
   const getRoleDescription = (role: UserRole) => {
     switch (role) {
       case 'brand_owner':
-        return '👑 Brand Executive: Full network oversight of all 16+ branches, franchise settlement statements, and staff RBAC.';
+        return 'Brand Executive: Full network oversight of all 16+ branches, franchise settlement statements, and staff RBAC.';
       case 'regional_manager':
-        return '🏢 Regional Manager: Supervise franchise store operations across assigned metro regions.';
+        return 'Regional Manager: Supervise franchise store operations across assigned metro regions.';
       case 'branch_owner':
-        return '🏪 Branch Owner / GM: Manage assigned store orders, rider dispatch, inventory 86 stock, and local tickets.';
+        return 'Branch Owner / GM: Manage assigned store orders, rider dispatch, inventory 86 stock, and local tickets.';
       case 'branch_staff':
-        return '👨‍🍳 Kitchen Staff: Locked to assigned branch; operates live KDS bump screen, cashier POS, and order prep.';
+        return 'Kitchen Staff: Locked to assigned branch; operates live KDS bump screen, cashier POS, and order prep.';
       case 'support':
-        return '🎧 Support Specialist: Resolves customer support tickets and manages Razorpay Route customer refunds.';
+        return 'Support Specialist: Resolves customer support tickets and manages Razorpay Route customer refunds.';
       case 'developer':
-        return '💻 Developer: Lead engineering team; access to P0 error snapshots, simulator, and API logs.';
+        return 'Developer: Lead engineering team; access to P0 error snapshots, simulator, and API logs.';
       default:
         return 'Team Member';
     }
@@ -194,12 +194,12 @@ export function CreateStaffModal({
                 onChange={(e) => setFormData({ ...formData, role: e.target.value as UserRole })}
                 className="w-full px-3.5 py-2.5 text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white focus:outline-none focus:border-[#4ADE80]"
               >
-                <option value="branch_staff">👨‍🍳 Kitchen Staff (KDS Operator)</option>
-                <option value="branch_owner">🏪 Branch Owner / Store GM</option>
-                <option value="regional_manager">🏢 Regional City Manager</option>
-                <option value="support">🎧 Support Specialist</option>
-                <option value="developer">💻 Developer / Lead Engineer</option>
-                <option value="brand_owner">👑 Brand Executive (CEO)</option>
+                <option value="branch_staff">Kitchen Staff (KDS Operator)</option>
+                <option value="branch_owner">Branch Owner / Store GM</option>
+                <option value="regional_manager">Regional City Manager</option>
+                <option value="support">Support Specialist</option>
+                <option value="developer">Developer / Lead Engineer</option>
+                <option value="brand_owner">Brand Executive (CEO)</option>
               </select>
             </div>
 

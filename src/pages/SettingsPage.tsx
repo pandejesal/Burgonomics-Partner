@@ -14,12 +14,12 @@ import {
 } from 'lucide-react';
 
 const roleLabels: Record<string, string> = {
-  brand_owner: '👑 Brand Owner / Global Admin',
-  developer: '💻 Developer Team Admin',
-  support: '🎧 Support Operations Team',
-  regional_manager: '🏢 Regional City Manager',
-  branch_owner: '🏪 Branch Owner / Outlet Manager',
-  branch_staff: '👨‍🍳 Kitchen Staff (KDS Operator)',
+  brand_owner: 'Brand Owner / Global Admin',
+  developer: 'Developer Team Admin',
+  support: 'Support Operations Team',
+  regional_manager: 'Regional City Manager',
+  branch_owner: 'Branch Owner / Outlet Manager',
+  branch_staff: 'Kitchen Staff (KDS Operator)',
 };
 
 export function SettingsPage() {
