@@ -73,9 +73,9 @@ export function BranchComparison({ branches }: BranchComparisonProps) {
                   <div className="flex items-center gap-3">
                     <span>{branch.orders} total orders</span>
                     <span>•</span>
-                    <span>🛵 {branch.deliveryOrders} Delivery</span>
+                    <span>{branch.deliveryOrders} Delivery</span>
                     <span>•</span>
-                    <span>🛍️ {branch.takeawayOrders} Takeaway</span>
+                    <span>{branch.takeawayOrders} Takeaway</span>
                   </div>
 
                   <div>

@@ -18,7 +18,7 @@ export const LaunchBroadcastModal: React.FC<LaunchBroadcastModalProps> = ({
   loading = false,
 }) => {
   const [title, setTitle] = useState(
-    branch ? `🎉 Burgonomics ${branch.city} is Opening Soon!` : '🎉 Grand Opening Alert!'
+    branch ? `Burgonomics ${branch.city} is Opening Soon` : 'Grand Opening Alert'
   );
   const [body, setBody] = useState(
     branch

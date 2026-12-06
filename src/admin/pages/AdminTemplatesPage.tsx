@@ -486,7 +486,7 @@ export const AdminTemplatesPage: React.FC = () => {
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Welcome to BURGONOMICS, {{customer_name}}! 🎂🍔"
+                  placeholder="Welcome to BURGONOMICS, {{customer_name}}"
                   className="w-full rounded-xl border border-gray-200 dark:border-gray-800 bg-transparent px-3 py-2 text-sm focus:outline-none dark:text-white"
                 />
               </div>

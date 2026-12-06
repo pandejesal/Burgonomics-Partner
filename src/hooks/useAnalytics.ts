@@ -680,7 +680,7 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
       const fulfillmentBreakdown: ChannelStat[] = [
         {
           channel: 'delivery',
-          label: '🛵 Delivery',
+          label: 'Delivery',
           orders: chanAgg.delivery.orders,
           revenue: Math.round(chanAgg.delivery.revenue),
           percentage: pct(chanAgg.delivery.orders),
@@ -688,7 +688,7 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
         },
         {
           channel: 'takeaway',
-          label: '🛍️ Takeaway',
+          label: 'Takeaway',
           orders: chanAgg.takeaway.orders,
           revenue: Math.round(chanAgg.takeaway.revenue),
           percentage: pct(chanAgg.takeaway.orders),
@@ -696,7 +696,7 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
         },
         {
           channel: 'dinein',
-          label: '🍽️ Dine-In',
+          label: 'Dine-In',
           orders: chanAgg.dinein.orders,
           revenue: Math.round(chanAgg.dinein.revenue),
           percentage: pct(chanAgg.dinein.orders),

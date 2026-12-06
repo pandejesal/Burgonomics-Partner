@@ -61,13 +61,13 @@ export function FranchiseLeadsPipeline({ onConvertToBranch }: FranchiseLeadsPipe
       case 'site_visit':
         return (
           <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-purple-950/80 text-purple-300 border border-purple-700/60 uppercase">
-            🏢 Site Visit
+            Site Visit
           </span>
         );
       case 'contacted':
         return (
           <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-950/80 text-amber-300 border border-amber-800/60 uppercase">
-            📞 Contacted
+            Contacted
           </span>
         );
       case 'rejected':
@@ -79,7 +79,7 @@ export function FranchiseLeadsPipeline({ onConvertToBranch }: FranchiseLeadsPipe
       default:
         return (
           <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-accent/20 text-accent-light border border-accent/50 uppercase">
-            ★ New Application
+            New Application
           </span>
         );
     }
@@ -148,9 +148,9 @@ export function FranchiseLeadsPipeline({ onConvertToBranch }: FranchiseLeadsPipe
           {(
             [
               { key: 'all', label: 'All Applications' },
-              { key: 'new', label: '★ New' },
-              { key: 'contacted', label: '📞 Contacted' },
-              { key: 'site_visit', label: '🏢 Site Visit' },
+              { key: 'new', label: 'New' },
+              { key: 'contacted', label: 'Contacted' },
+              { key: 'site_visit', label: 'Site Visit' },
               { key: 'approved', label: '✓ Approved' },
               { key: 'rejected', label: 'Archived' },
             ] as const
@@ -295,9 +295,9 @@ export function FranchiseLeadsPipeline({ onConvertToBranch }: FranchiseLeadsPipe
                   }
                   className="px-3 py-2 text-xs bg-bg border border-border rounded-xl text-white focus:outline-none focus:border-accent cursor-pointer"
                 >
-                  <option value="new">★ New</option>
-                  <option value="contacted">📞 Contacted</option>
-                  <option value="site_visit">🏢 Site Visit</option>
+                  <option value="new">New</option>
+                  <option value="contacted">Contacted</option>
+                  <option value="site_visit">Site Visit</option>
                   <option value="approved">✓ Approved</option>
                   <option value="rejected">Archived</option>
                 </select>

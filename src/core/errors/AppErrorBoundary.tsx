@@ -1,4 +1,5 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
+import { AlertTriangle } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import { logger } from '@/core/logging/logger';
 
@@ -44,7 +45,7 @@ export class AppErrorBoundary extends Component<Props, State> {
           className="flex min-h-[60vh] items-center justify-center p-6 text-center"
         >
           <div className="space-y-4 max-w-md">
-            <div className="text-6xl" aria-hidden="true">😔</div>
+            <AlertTriangle className="w-16 h-16 mx-auto text-zinc-400" aria-hidden="true" />
             <h2 className="text-xl font-semibold text-zinc-900 dark:text-zinc-100">
               Something went wrong
             </h2>

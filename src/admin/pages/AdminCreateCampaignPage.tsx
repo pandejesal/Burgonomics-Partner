@@ -474,7 +474,7 @@ export const AdminCreateCampaignPage: React.FC = () => {
                     type="text"
                     value={msgTitle}
                     onChange={(e) => setMsgTitle(e.target.value)}
-                    placeholder="e.g. Free Peri-Peri Fries Today! 🍟"
+                    placeholder="e.g. Free Peri-Peri Fries Today"
                     className="w-full rounded-xl border border-gray-200 dark:border-gray-800 bg-transparent px-4 py-3 text-sm focus:border-primary focus:outline-none dark:text-white"
                   />
                   <p className="text-[10px] text-gray-400">
@@ -643,7 +643,7 @@ export const AdminCreateCampaignPage: React.FC = () => {
                           type="text"
                           value={abSubjectA}
                           onChange={(e) => setAbSubjectA(e.target.value)}
-                          placeholder="e.g. Rainy Day Burger Combo BOGO! 🌧️🍔"
+                          placeholder="e.g. Rainy Day Burger Combo BOGO"
                           className="w-full rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-black px-4 py-3 text-sm focus:outline-none dark:text-white"
                         />
                       </div>
@@ -656,7 +656,7 @@ export const AdminCreateCampaignPage: React.FC = () => {
                           type="text"
                           value={abSubjectB}
                           onChange={(e) => setAbSubjectB(e.target.value)}
-                          placeholder="e.g. Hot Burgers on a Rainy Day? Buy 1 Get 1 FREE! 🔥"
+                          placeholder="e.g. Hot Burgers on a Rainy Day? Buy 1 Get 1 Free"
                           className="w-full rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-black px-4 py-3 text-sm focus:outline-none dark:text-white"
                         />
                       </div>

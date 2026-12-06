@@ -415,7 +415,7 @@ export function TicketDetailPage() {
             <span>Tier 1: Branch</span>
           </div>
 
-          <span className="text-zinc-600">➔</span>
+          <span className="text-zinc-600">/</span>
 
           {/* Tier 2 */}
           <div
@@ -429,7 +429,7 @@ export function TicketDetailPage() {
             <span>Tier 2: Brand Review</span>
           </div>
 
-          <span className="text-zinc-600">➔</span>
+          <span className="text-zinc-600">/</span>
 
           {/* Tier 3 */}
           <div
@@ -605,7 +605,7 @@ export function TicketDetailPage() {
           <div className="bg-bg border border-border rounded-2xl p-5 space-y-4">
             <h3 className="text-xs font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-2">
               <Zap className="w-4 h-4 text-accent-light" />
-              <span>Operator Resolution & Escalation Controls</span>
+              <span>Ticket resolution</span>
             </h3>
 
             {/* Action Tabs */}

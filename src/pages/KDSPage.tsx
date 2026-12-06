@@ -546,7 +546,7 @@ export function KDSPage() {
           className="bg-red-600 text-white px-4 pb-2.5 pt-[calc(env(safe-area-inset-top,0px)_+_0.625rem)] flex items-center justify-center gap-2 font-black text-sm uppercase tracking-wider animate-pulse shadow-md z-50"
         >
           <WifiOff className="w-5 h-5 stroke-[2.5]" aria-hidden="true" />
-          <span>⚠️ KITCHEN OFFLINE - CHECK INTERNET & RECONNECTING WEBSOCKET...</span>
+          <span>KITCHEN OFFLINE - CHECK INTERNET & RECONNECTING WEBSOCKET...</span>
         </div>
       )}
 

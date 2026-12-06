@@ -75,7 +75,7 @@ export function AudioNotificationTester() {
         // Local browser notification only — no push service / server delivery
         // is configured, so the copy never claims a background push was sent.
         new Notification('Burgonomics Kitchen POS', {
-          body: '🔔 Test browser notification delivered. Kitchen alarms sound only while this app is open.',
+          body: 'Test browser notification delivered. Kitchen alarms sound only while this app is open.',
           icon: '/favicon.ico',
         });
         toast.success('Permission granted — test browser notification sent.');

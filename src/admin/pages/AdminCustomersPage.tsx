@@ -427,10 +427,10 @@ export const AdminCustomersPage: React.FC = () => {
                 onChange={(e) => setSelectedSegment(e.target.value)}
                 className="w-full appearance-none bg-gray-50 dark:bg-gray-900 border border-gray-150 dark:border-gray-800 rounded-xl py-2 px-4 text-xs font-bold focus:outline-none dark:text-white"
               >
-                <option value="all">📁 All Core Segments</option>
+                <option value="all">All Core Segments</option>
                 {segments.map((s) => (
                   <option key={s.id} value={s.id}>
-                    ⚡ {s.name}
+                    {s.name}
                   </option>
                 ))}
               </select>
@@ -826,7 +826,7 @@ export const AdminCustomersPage: React.FC = () => {
                     <option value="all">Entire Customer Database (All Profiles)</option>
                     {segments.map((s) => (
                       <option key={s.id} value={s.id}>
-                        ⚡ {s.name} ({s.description})
+                        {s.name} ({s.description})
                       </option>
                     ))}
                   </select>

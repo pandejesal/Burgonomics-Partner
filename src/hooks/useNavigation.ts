@@ -64,7 +64,7 @@ const navBaseItems: NavBaseItem[] = [
     path: '/customers',
   },
   {
-    label: 'Chat Hub',
+    label: 'Messages',
     icon: MessageSquare,
     path: '/chat',
   },

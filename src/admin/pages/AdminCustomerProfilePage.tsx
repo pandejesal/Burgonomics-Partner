@@ -539,7 +539,7 @@ export const AdminCustomerProfilePage: React.FC = () => {
                     </span>
                     {profile.loyalty.pointsExpiring > 0 && (
                       <span className="text-[9px] text-orange-600 block mt-1 font-mono">
-                        ⚠️ {profile.loyalty.pointsExpiring} pts expire on{" "}
+                        {profile.loyalty.pointsExpiring} pts expire on{" "}
                         {profile.loyalty.expiringDate}
                       </span>
                     )}

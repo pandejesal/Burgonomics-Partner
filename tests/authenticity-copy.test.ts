@@ -131,3 +131,133 @@ describe('partner authenticity copy', () => {
     expect(login).not.toContain('RBAC v2.4');
   });
 });
+
+/**
+ * Second pass: the same rule applied app-wide. Every surface below rendered an
+ * emoji as interface — role, status, priority, channel, header or placeholder —
+ * and now must not.
+ */
+
+const EXTENDED_EMOJI = [
+  '🍔',
+  '💳',
+  '🖨',
+  '🛵',
+  '🛍',
+  '🍽',
+  '🔴',
+  '🟠',
+  '🟡',
+  '🟢',
+  '📞',
+  '🏢',
+  '★',
+  '🔥',
+  '⚠',
+  '😔',
+  '🚀',
+  '⏳',
+  '⚖',
+  '📁',
+  '⚡',
+  '🎉',
+  '🔔',
+  '🎂',
+  '🌧',
+  '🍟',
+];
+
+const EXTENDED_SURFACES = [
+  'src/components/tickets/RaiseTicketModal.tsx',
+  'src/components/stores/FranchiseLeadsPipeline.tsx',
+  'src/components/stores/LaunchBroadcastModal.tsx',
+  'src/components/stores/BranchSettingsModal.tsx',
+  'src/components/analytics/BranchComparison.tsx',
+  'src/hooks/useAnalytics.ts',
+  'src/admin/pages/AdminAutomationPage.tsx',
+  'src/admin/pages/AdminCustomersPage.tsx',
+  'src/admin/pages/AdminNotificationsPage.tsx',
+  'src/admin/pages/AdminCreateCampaignPage.tsx',
+  'src/admin/pages/AdminTemplatesPage.tsx',
+  'src/admin/pages/AdminCustomerProfilePage.tsx',
+  'src/features/dashboard/components/ActiveOrdersPulse.tsx',
+  'src/features/branches/components/BranchConfigModal.tsx',
+  'src/features/settings/components/AudioNotificationTester.tsx',
+  'src/pages/KDSPage.tsx',
+  'src/core/errors/AppErrorBoundary.tsx',
+  'src/shared/platform/pushNotifications.ts',
+  'src/pages/ChatPage.tsx',
+  'src/pages/TicketDetailPage.tsx',
+];
+
+describe('partner authenticity copy — app-wide pass', () => {
+  it('keeps emoji out of status, priority, channel, header and placeholder copy', () => {
+    for (const file of EXTENDED_SURFACES) {
+      const source = read(file);
+      for (const glyph of [...RETIRED_INTERFACE_EMOJI, ...EXTENDED_EMOJI]) {
+        expect(source, `${file} still renders ${glyph}`).not.toContain(glyph);
+      }
+    }
+  });
+
+  it('replaced enterprise headings with plain ones', () => {
+    const chat = read('src/pages/ChatPage.tsx');
+    expect(chat).toContain('              Messages');
+    expect(chat).not.toContain('Partner Real-Time Communications Hub');
+
+    const ticket = read('src/pages/TicketDetailPage.tsx');
+    expect(ticket).toContain('<span>Ticket resolution</span>');
+    expect(ticket).not.toContain('Operator Resolution & Escalation Controls');
+    expect(ticket).not.toContain('➔');
+  });
+
+  it('keeps the rewritten status and priority words', () => {
+    const raise = read('src/components/tickets/RaiseTicketModal.tsx');
+    expect(raise).toContain("label: 'Missing Item in Delivery Bag'");
+    expect(raise).toContain('<option value="urgent">Urgent (Operations Blocked)</option>');
+    expect(raise).toContain('<option value="low">Low (Minor Inquiry)</option>');
+
+    const leads = read('src/components/stores/FranchiseLeadsPipeline.tsx');
+    expect(leads).toContain("label: 'Contacted'");
+    expect(leads).toContain("label: 'Site Visit'");
+    expect(leads).toContain('✓ Approved');
+
+    const analytics = read('src/hooks/useAnalytics.ts');
+    expect(analytics).toContain("label: 'Delivery'");
+    expect(analytics).toContain("label: 'Takeaway'");
+    expect(analytics).toContain("label: 'Dine-In'");
+
+    const automation = read('src/admin/pages/AdminAutomationPage.tsx');
+    expect(automation).toContain('"ENTRY TRIGGER"');
+    expect(automation).toContain('"ROUTING DECISION"');
+
+    const kds = read('src/pages/KDSPage.tsx');
+    expect(kds).toContain('KITCHEN OFFLINE - CHECK INTERNET & RECONNECTING WEBSOCKET...');
+
+    const errorBoundary = read('src/core/errors/AppErrorBoundary.tsx');
+    expect(errorBoundary).toContain('AlertTriangle');
+    expect(errorBoundary).toContain('aria-hidden="true"');
+  });
+
+  it('keeps campaign and notification placeholders free of emoji', () => {
+    expect(read('src/admin/pages/AdminCreateCampaignPage.tsx')).toContain(
+      'placeholder="e.g. Rainy Day Burger Combo BOGO"'
+    );
+    expect(read('src/admin/pages/AdminTemplatesPage.tsx')).toContain(
+      'placeholder="Welcome to BURGONOMICS, {{customer_name}}"'
+    );
+    expect(read('src/admin/pages/AdminNotificationsPage.tsx')).toContain(
+      'title: "Buy 1 Get 1 Free is Back"'
+    );
+    expect(read('src/shared/platform/pushNotifications.ts')).toContain(
+      "notification?.title || 'New alert'"
+    );
+  });
+
+  it('keeps the chat nav label in plain language', () => {
+    const nav = read('src/hooks/useNavigation.ts');
+    expect(nav).toContain("label: 'Messages'");
+    expect(nav).not.toContain('Chat Hub');
+  });
+});
+

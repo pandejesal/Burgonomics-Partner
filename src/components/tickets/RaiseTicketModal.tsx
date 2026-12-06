@@ -44,7 +44,7 @@ export const RaiseTicketModal: React.FC<RaiseTicketModalProps> = ({
 
   const presets = [
     {
-      label: '🍔 Missing Item in Delivery Bag',
+      label: 'Missing Item in Delivery Bag',
       title: 'Missing Peri-Peri Fries in Delivery Bag',
       category: 'wrong_item' as TicketCategory,
       priority: 'high' as TicketPriority,
@@ -52,7 +52,7 @@ export const RaiseTicketModal: React.FC<RaiseTicketModalProps> = ({
       message: 'Customer Aarav received burger order #ord_901 but the French Fries pack was missing from the sealed bag. Customer is asking for ₹99 refund or replacement.',
     },
     {
-      label: '💳 UPI Paid but Order Pending (API Timeout)',
+      label: 'UPI Paid but Order Pending (API Timeout)',
       title: 'Razorpay UPI Captured but verifyPayment Gateway Timeout',
       category: 'payment_refund' as TicketCategory,
       priority: 'urgent' as TicketPriority,
@@ -60,7 +60,7 @@ export const RaiseTicketModal: React.FC<RaiseTicketModalProps> = ({
       message: 'Customer paid ₹552 on GPay (pay_Rzp99214). Bank debited funds but Cloud Function verifyPayment returned 504 gateway timeout. POS did not print KOT.',
     },
     {
-      label: '🖨️ Thermal Printer 2 Driver Jammed',
+      label: 'Thermal Printer 2 Driver Jammed',
       title: 'Burger Station Thermal Printer Not Printing KOT',
       category: 'hardware_printer' as TicketCategory,
       priority: 'urgent' as TicketPriority,
@@ -68,7 +68,7 @@ export const RaiseTicketModal: React.FC<RaiseTicketModalProps> = ({
       message: 'Thermal printer 2 in burger station is offline or paper roll jammed. Online orders are accumulating in KDS without paper KOT back-up.',
     },
     {
-      label: '🛵 Delivery SLA Delay > 45 Mins',
+      label: 'Delivery SLA Delay > 45 Mins',
       title: 'Porter Courier Rider Delayed by 40 Minutes',
       category: 'late_delivery' as any,
       priority: 'high' as TicketPriority,
@@ -236,10 +236,10 @@ export const RaiseTicketModal: React.FC<RaiseTicketModalProps> = ({
                 onChange={(e) => setPriority(e.target.value as TicketPriority)}
                 className="w-full px-3 py-2 text-xs bg-bg border border-border rounded-xl text-white focus:outline-none focus:border-accent"
               >
-                <option value="urgent">🔴 Urgent (Operations Blocked)</option>
-                <option value="high">🟠 High (Impacting Customer)</option>
-                <option value="medium">🟡 Medium (General Dispute)</option>
-                <option value="low">🟢 Low (Minor Inquiry)</option>
+                <option value="urgent">Urgent (Operations Blocked)</option>
+                <option value="high">High (Impacting Customer)</option>
+                <option value="medium">Medium (General Dispute)</option>
+                <option value="low">Low (Minor Inquiry)</option>
               </select>
             </div>
           </div>

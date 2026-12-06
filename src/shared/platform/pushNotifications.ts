@@ -323,7 +323,7 @@ async function attachListenersOnce(): Promise<void> {
       // and announcements into /orders/<id>. Unknown types surface a toast
       // with NO navigation instead of a full reload to a wrong page.
       const data = notification?.data || {};
-      const title = notification?.title || '🔔 New Alert';
+      const title = notification?.title || 'New alert';
       const body = notification?.body || '';
       const kind = data.type as string | undefined;
       const orderId = typeof data.orderId === 'string' && data.orderId ? data.orderId : undefined;

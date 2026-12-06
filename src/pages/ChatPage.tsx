@@ -608,7 +608,7 @@ export const ChatPage: React.FC = () => {
           </div>
           <div>
             <h1 className="text-base font-bold text-white tracking-wide">
-              Partner Real-Time Communications Hub
+              Messages
             </h1>
             <p className="text-xs text-zinc-400">
               Direct messages and branch rooms. Messages are stored in Firestore.

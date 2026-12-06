@@ -25,7 +25,7 @@ import { marketingStorage, type PushLog } from "./marketingData";
 const INITIAL_PUSH_LOGS: PushLog[] = [
   {
     id: "push_1",
-    title: "🍔 Buy 1 Get 1 FREE is Back!",
+    title: "Buy 1 Get 1 Free is Back",
     body: "Sink your teeth into our legendary Double Veg Supreme. Today only across all outlets!",
     target: "All Registered Customers",
     sentAt: "2026-07-19 12:00",
@@ -34,7 +34,7 @@ const INITIAL_PUSH_LOGS: PushLog[] = [
   },
   {
     id: "push_2",
-    title: "⚡ Weekend Feast Fries Alert!",
+    title: "Weekend Feast Fries Alert",
     body: "Get a free Peri Peri Fry on checkouts exceeding ₹350. Apply code FREEPERIPERI.",
     target: "Koramangala Bangalore users",
     sentAt: "2026-07-18 17:30",
@@ -194,7 +194,7 @@ export const AdminNotificationsPage: React.FC = () => {
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g., 🍔 BOGO Burger Madness is Live!"
+                placeholder="e.g. BOGO Burger Madness is Live"
                 className="w-full p-3 rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] text-sm text-gray-800 dark:text-gray-100 focus:outline-none"
                 required
               />

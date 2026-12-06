@@ -144,7 +144,7 @@ export function useBranches() {
           acceptingOrdersStatus: 'open',
           prepTimeMinutes: 20,
           deliveryRadiusKm: 7,
-          announcementBanner: '🔥 Weekend Special: Flat 20% off Gourmet Burgers!',
+          announcementBanner: 'Weekend Special: Flat 20% off Gourmet Burgers',
           coordinates: { lat: 21.1959, lng: 72.7933 },
           operatingHours: { open: '11:00 AM', close: '11:30 PM' },
           createdAt: Timestamp.now(),

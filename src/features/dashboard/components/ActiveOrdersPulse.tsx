@@ -41,7 +41,7 @@ export function ActiveOrdersPulse({
           </div>
           <p className="break-words text-xs text-emerald-100/80">
             {hasPending
-              ? `🔥 ${pendingKotCount} new KOT(s) awaiting kitchen bump! ${inPrepCount} currently on grill.`
+              ? `${pendingKotCount} new KOT(s) awaiting kitchen bump. ${inPrepCount} currently on grill.`
               : `All caught up! ${inPrepCount} burger(s) currently grilling.`}
           </p>
         </div>

@@ -299,12 +299,12 @@ export const AdminAutomationPage: React.FC = () => {
                           <div className="space-y-0.5">
                             <span className="block text-[8px] font-black uppercase tracking-widest text-gray-400 font-mono">
                               {node.type.toUpperCase() === "TRIGGER"
-                                ? "🚀 ENTRY TRIGGER"
+                                ? "ENTRY TRIGGER"
                                 : node.type.toUpperCase() === "ACTION"
-                                  ? "💬 DISPATCH ACTION"
+                                  ? "DISPATCH ACTION"
                                   : node.type.toUpperCase() === "WAIT"
-                                    ? "⏳ TIMEOUT DELAY"
-                                    : "⚖️ ROUTING DECISION"}
+                                    ? "TIMEOUT DELAY"
+                                    : "ROUTING DECISION"}
                             </span>
                             <h5 className="font-bold text-sm text-gray-900 dark:text-white">
                               {node.label}

@@ -241,7 +241,7 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
             </label>
             <input
               type="text"
-              placeholder="e.g. 🔥 Weekend Special: Flat 20% off on all Gourmet Burgers!"
+              placeholder="e.g. Weekend Special: Flat 20% off on all Gourmet Burgers"
               value={announcement}
               onChange={(e) => setAnnouncement(e.target.value)}
               className="w-full px-3.5 py-2.5 text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-accent"

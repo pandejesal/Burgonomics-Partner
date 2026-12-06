@@ -197,7 +197,7 @@ export function BranchConfigModal({
                     : 'bg-[#112415] text-zinc-400 border border-[#1E3A24]'
                 }`}
               >
-                🚀 Coming Soon
+                Coming Soon
               </button>
             </div>
           </div>
