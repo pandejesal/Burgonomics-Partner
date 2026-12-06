@@ -34,7 +34,20 @@ const fake = vi.hoisted(() => {
     getDocs: vi.fn(),
     getDoc: vi.fn(),
     updateDoc: vi.fn(),
-    Timestamp: class FakeTimestamp {},
+    // useUsers builds its DEV-only seed roster at module scope (build-time
+    // DEV ternary, round-1 idiom): the mock must provide the Timestamp
+    // surface the module evaluates on import.
+    Timestamp: class FakeTimestamp {
+      static now() {
+        return { seconds: 1 };
+      }
+      static fromMillis(ms: number) {
+        return { seconds: Math.floor(ms / 1000) };
+      }
+      static fromDate(d: Date) {
+        return { seconds: d.getTime() / 1000 };
+      }
+    },
   };
 });
 

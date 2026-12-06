@@ -98,7 +98,11 @@ describe('KDSOrderCard — bump routing and copy (committed behavior)', () => {
     // Status-truthful committed copy of the ready-delivery bump button —
     // describes the status change without promising a courier booking:
     expect(flattenText(bumpBtn.props.children)).toBe('Mark out for delivery');
-    expect(bumpBtn.props.disabled).toBe(false);
+    // Focusable gate: never natively disabled (that would drop it from the
+    // tab order and make the reason unreachable); the lock is aria-disabled.
+    expect(bumpBtn.props.disabled).toBeUndefined();
+    expect(bumpBtn.props['aria-disabled']).toBe(false);
+    expect(bumpBtn.props['aria-describedby']).toBeUndefined();
     bumpBtn.props.onClick();
     expect(onBumpDelivery).toHaveBeenCalledTimes(1);
     expect(onBumpDelivery).toHaveBeenCalledWith('ord_kds_dl', 'out_for_delivery');
@@ -149,8 +153,14 @@ describe('KDSOrderCard — bump routing and copy (committed behavior)', () => {
     });
     const gatedBtn = findButton(unchecked, 'Check All Items');
     expect(gatedBtn).toBeTruthy();
-    expect(gatedBtn.props.disabled).toBe(true);
-    expect(gatedBtn.props.title).toBe('Check every item line before marking ready');
+    // The checklist gate stays focusable: aria-disabled with a guarded no-op
+    // press, and the reason is a described element — not a native disabled
+    // button with a title no keyboard/AT user can reach.
+    expect(gatedBtn.props.disabled).toBeUndefined();
+    expect(gatedBtn.props['aria-disabled']).toBe(true);
+    const describedBy = gatedBtn.props['aria-describedby'];
+    expect(describedBy).toBe('kds-bump-reason-ord_kds_pr');
+    expect(flattenText(unchecked)).toContain('Check every item line before marking ready');
 
     const onBumpCleared = vi.fn();
     const cleared = renderCard({
@@ -161,7 +171,9 @@ describe('KDSOrderCard — bump routing and copy (committed behavior)', () => {
     });
     const readyBtn = findButton(cleared, 'Mark Food Ready');
     expect(readyBtn).toBeTruthy();
-    expect(readyBtn.props.disabled).toBe(false);
+    expect(readyBtn.props.disabled).toBeUndefined();
+    expect(readyBtn.props['aria-disabled']).toBe(false);
+    expect(readyBtn.props['aria-describedby']).toBeUndefined();
     readyBtn.props.onClick();
     expect(onBumpCleared).toHaveBeenCalledTimes(1);
     expect(onBumpCleared).toHaveBeenCalledWith('ord_kds_pr', 'ready');

@@ -33,7 +33,13 @@ vi.mock('firebase/firestore', () => ({
   })),
   setDoc: mocks.setDoc,
   updateDoc: mocks.updateDoc,
-  Timestamp: { now: () => ({ seconds: 1 }) },
+  Timestamp: {
+    now: () => ({ seconds: 1 }),
+    // useUsers builds its DEV-only seed roster at module scope (build-time
+    // DEV ternary, round-1 idiom): the mock must provide the Timestamp
+    // surface the module evaluates on import.
+    fromMillis: (ms: number) => ({ seconds: Math.floor(ms / 1000) }),
+  },
 }));
 vi.mock('@/services/partnerFunctionsApi', () => ({
   partnerFunctionsApi: {

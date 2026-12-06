@@ -36,7 +36,14 @@ vi.mock('firebase/firestore', () => ({
   getDocs: vi.fn(async () => ({ docs: [] })),
   updateDoc: h.updateDoc,
   setDoc: h.setDoc,
-  Timestamp: { now: () => ({ seconds: 1 }), fromDate: (d: Date) => ({ seconds: d.getTime() / 1000 }) },
+  Timestamp: {
+    now: () => ({ seconds: 1 }),
+    fromDate: (d: Date) => ({ seconds: d.getTime() / 1000 }),
+    // useUsers builds its DEV-only seed roster at module scope (build-time
+    // DEV ternary, round-1 idiom): the mock must provide the same Timestamp
+    // surface the module evaluates on import.
+    fromMillis: (ms: number) => ({ seconds: Math.floor(ms / 1000) }),
+  },
 }));
 
 vi.mock('@/stores/authStore', () => ({

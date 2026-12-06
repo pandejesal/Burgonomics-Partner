@@ -177,6 +177,11 @@ describe('useBranches — createBranch writes secrets separately', () => {
       restIDs: ['PP_SURAT_01'],
     });
     expect(state.secretWrites[0].options).toEqual({ merge: true });
+    // Launch-gate birth: the gate moves through the server route, and the
+    // birth document itself never carries an active gate state.
+    expect(branchDoc.active).toBe(false);
+    expect(branchDoc.status).toBe('coming_soon');
+    expect(state.gateCalls).toEqual([{ branchId: 'branch_new_01', status: 'open' }]);
   });
 
   it('writes no secrets document at all when the form carried no POS id', async () => {
@@ -192,6 +197,8 @@ describe('useBranches — createBranch writes secrets separately', () => {
 
     expect(state.addedBranches).toHaveLength(1);
     expect(state.secretWrites).toHaveLength(0);
+    // A non-launch birth never touches the gate route.
+    expect(state.gateCalls).toHaveLength(0);
   });
 });
 

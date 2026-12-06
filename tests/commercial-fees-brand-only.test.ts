@@ -16,9 +16,25 @@ const state = vi.hoisted(() => ({
   branchWrites: [] as Array<{ id: string; data: Record<string, any> }>,
   secretWrites: [] as Array<{ id: string; data: Record<string, any>; options?: any }>,
   addedBranches: [] as Array<Record<string, any>>,
+  gateCalls: [] as Array<Record<string, any>>,
 }));
 
 vi.mock('@/config/firebase', () => ({ db: {} }));
+
+vi.mock('@/services/partnerFunctionsApi', () => ({
+  partnerFunctionsApi: {
+    setStoreOperatingStatus: vi.fn(async (params: Record<string, any>) => {
+      state.gateCalls.push(params);
+      return {
+        success: true,
+        branchId: params.branchId,
+        status: params.status,
+        storeId: 'str_1',
+        storeStatusOverride: false,
+      };
+    }),
+  },
+}));
 
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: () => ({ user: { id: 'uid_test', role: state.role } }),
@@ -80,6 +96,7 @@ beforeEach(() => {
   state.branchWrites.length = 0;
   state.secretWrites.length = 0;
   state.addedBranches.length = 0;
+  state.gateCalls.length = 0;
 });
 
 describe('commercial fees — updateBranchSettings never writes them to branches', () => {
@@ -185,6 +202,14 @@ describe('commercial fees — createBranch never writes them to branches', () =>
 
     expect(state.secretWrites).toHaveLength(1);
     expect(state.secretWrites[0].data).toMatchObject({ monthlyFee: 6000, settlementFee: 49 });
+
+    // Launch-gate birth: an operator-chosen active is born launch-state and
+    // opened through the server route, never a direct gate write.
+    expect(doc.active).toBe(false);
+    expect(doc.status).toBe('coming_soon');
+    expect(state.gateCalls).toEqual([
+      expect.objectContaining({ branchId: 'branch_new_01', status: 'open' }),
+    ]);
   });
 
   it('non-brand role: the fee is dropped, no secrets write is attempted', async () => {
@@ -205,6 +230,10 @@ describe('commercial fees — createBranch never writes them to branches', () =>
       expect(key in state.addedBranches[0]).toBe(false);
     }
     expect(state.secretWrites).toHaveLength(0);
+    expect(state.addedBranches[0]).toMatchObject({ active: false, status: 'coming_soon' });
+    expect(state.gateCalls).toEqual([
+      expect.objectContaining({ branchId: 'branch_new_01', status: 'open' }),
+    ]);
   });
 
   it('a secrets-write failure rejects instead of reporting success', async () => {
