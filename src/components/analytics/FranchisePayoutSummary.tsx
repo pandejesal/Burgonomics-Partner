@@ -32,9 +32,10 @@ interface FranchisePayoutSummaryProps {
  * with the Settlements screen it links to.
  *
  * Provisional model (2026-12-06, pending Aditya Dave): the statement also stores
- * a 2.36% gateway fee charged to the branch and a 5% + 18% GST cash commission.
- * Both are already inside the stored net payable, so the card shows them beside
- * the payable and never subtracts them a second time.
+ * a 2.36% gateway fee charged to the branch on online net after refunds, and a
+ * 5% + 18% GST commission on completed cash and counter-UPI (branch walk-in UPI)
+ * sales. Both are already inside the stored net payable, so the card shows them
+ * beside the payable and never subtracts them a second time.
  *
  * Scope is whatever `useSettlements` already authorises: brand roles see every
  * branch, a branch owner sees its own. A role the hook refuses gets no card at
@@ -75,7 +76,8 @@ export function FranchisePayoutSummary({
             </h2>
             <p className="text-xs text-zinc-400 mt-0.5">
               {monthLabel} month-end statements. Online money is collected centrally; cash and
-              counter money stay with the outlet, with cash commission billed monthly.
+              counter money stay with the outlet, with cash &amp; counter UPI commission billed
+              monthly.
             </p>
           </div>
         </div>
@@ -136,7 +138,9 @@ export function FranchisePayoutSummary({
                 {settlementMoney(totals.gatewayFeePaise)}
               </dd>
               <p className="text-[10px] text-zinc-500 mt-1">
-                {totals.gatewayFeePaise === 0 ? 'Not on these statements' : 'Charged to the branch'}
+                {totals.gatewayFeePaise === 0
+                  ? 'Not on these statements'
+                  : 'Charged to the branch on online net after refunds'}
               </p>
             </div>
             <div className="bg-bg rounded-xl border border-border p-4">
@@ -157,7 +161,7 @@ export function FranchisePayoutSummary({
             </div>
             <div className="bg-bg rounded-xl border border-border p-4">
               <dt className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                Cash commission (5% + GST)
+                Cash &amp; counter UPI commission (5% + GST)
               </dt>
               <dd className="font-mono font-black text-lg text-purple-300 mt-1">
                 {settlementMoney(totals.cashCommissionTotalPaise)}
@@ -166,7 +170,7 @@ export function FranchisePayoutSummary({
                 {totals.cashCommissionBasePaise > 0 || totals.cashCommissionPaise > 0
                   ? `${settlementMoney(totals.cashCommissionPaise)} commission + ${settlementMoney(
                       totals.cashCommissionGstPaise,
-                    )} GST on ${settlementMoney(totals.cashCommissionBasePaise)} cash food`
+                    )} GST on ${settlementMoney(totals.cashCommissionBasePaise)} cash & counter UPI food`
                   : 'Not on these statements'}
               </p>
             </div>
@@ -212,9 +216,10 @@ export function FranchisePayoutSummary({
             by this card.
           </p>
           <p className="text-[11px] text-zinc-500">
-            Provisional (2026-12-06): the 2.36% gateway fee is charged to the branch, and cash
-            commission is billed on completed cash sales at month end (5% of pre-GST cash food
-            plus 18% GST on it). Pending Aditya confirmation.
+            Provisional (2026-12-06): the 2.36% gateway fee is charged to the branch on online
+            net after refunds, and cash &amp; counter UPI commission is billed on completed cash
+            and counter-UPI sales at month end (5% of pre-GST food plus 18% GST on it). Pending
+            Aditya confirmation.
           </p>
         </>
       )}

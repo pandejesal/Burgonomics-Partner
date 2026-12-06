@@ -13,14 +13,15 @@ import { istMonthKey, istMonthLabel, previousIstMonthKey } from '@/utils/analyti
  *                 - customer-paid courier fee (retained by the brand)
  *                 - online commission (5% of pre-GST net food)
  *                 - 18% GST on that online commission
- *                 - gateway fee (2.36% of online collections, charged to the branch)
- *                 - cash commission (5% of pre-GST cash food)
- *                 - 18% GST on that cash commission
+ *                 - gateway fee (2.36% of online net after refunds, charged to the branch)
+ *                 - cash & counter UPI commission (5% of pre-GST cash and counter-UPI food)
+ *                 - 18% GST on that commission
  *
- * Cash sales stay at the outlet, but the provisional owner model (2026-12-06,
- * pending Aditya Dave) charges 5% commission plus 18% GST on completed cash
- * sales, billed in the same month-end statement. The courier fee on a completed
- * cash delivery is recovered separately because the brand paid the courier.
+ * Cash and counter-UPI (branch walk-in UPI) sales stay at the outlet, but the
+ * provisional owner model (2026-12-06, pending Aditya Dave) charges 5% commission
+ * plus 18% GST on completed cash AND counter-UPI sales, billed in the same
+ * month-end statement. The courier fee on a completed cash delivery is recovered
+ * separately because the brand paid the courier.
  * The ₹2,500/month flat fee and Razorpay Route per-order payouts are both
  * RETIRED; this month-end statement is the only settlement path.
  *
@@ -67,15 +68,15 @@ export interface SettlementStatement {
    * A legacy statement carries only this; never add it to the stored split.
    */
   platformFeePaise: number;
-  /** 2.36% Razorpay gateway fee on online collections, charged to the branch. */
+  /** 2.36% Razorpay gateway fee on online net after refunds, charged to the branch. */
   gatewayFeePaise?: number;
-  /** Pre-GST cash food value the cash commission is charged on. */
+  /** Pre-GST cash + counter-UPI food value the cash commission is charged on. */
   cashCommissionBasePaise?: number;
-  /** 5% commission on the pre-GST cash food value (a separate cash-sales line). */
+  /** 5% commission on pre-GST cash and counter-UPI sales (a separate branch-held line). */
   cashCommissionPaise?: number;
-  /** 18% GST on that cash commission. */
+  /** 18% GST on that cash & counter UPI commission. */
   cashCommissionGstPaise?: number;
-  /** Cash commission + its GST as the server stored it (never re-derived here). */
+  /** Cash & counter UPI commission + its GST as the server stored it (never re-derived). */
   cashCommissionTotalPaise?: number;
   /** Courier quote the brand absorbed on free-delivery orders. */
   deliverySubsidyPaise?: number;
@@ -130,12 +131,13 @@ const BRAND_WIDE_ROLES: UserRole[] = ['brand_owner', 'developer'];
 /** Documentation shown beside the fee line, mirroring the server's note. */
 export const SETTLEMENT_FEE_EXPLAINER =
   'Online commission: 5% of the pre-GST online food value plus 18% GST on the commission, ' +
-  'deducted from the online money collected centrally; the 2.36% payment-gateway fee on ' +
-  'online collections is charged to the branch. Customer-paid courier fees stay with the ' +
-  'brand; free-delivery courier costs are the brand’s. Cash food money stays with the ' +
-  'branch, but completed cash sales carry a 5% cash commission plus 18% GST on it, billed ' +
-  'in this month-end statement; the courier fee on a completed cash delivery is recovered ' +
-  'separately. Provisional model, pending owner confirmation.';
+  'deducted from the online money collected centrally; the 2.36% payment-gateway fee is ' +
+  'charged to the branch on online net after refunds. Customer-paid courier fees stay with ' +
+  'the brand; free-delivery courier costs are the brand’s. Cash and counter-UPI (branch ' +
+  'walk-in UPI) money stays with the branch, but completed cash and counter-UPI sales carry ' +
+  'a 5% commission plus 18% GST on it, billed in this month-end statement; the courier fee ' +
+  'on a completed cash delivery is recovered separately. Provisional model, pending owner ' +
+  'confirmation.';
 
 /** True when the role may open the Settlements screen at all. */
 export function canReadSettlements(role: UserRole | undefined): boolean {
@@ -322,13 +324,13 @@ export interface SettlementTotals {
   brandCommissionGstPaise: number;
   /** 2.36% gateway fee charged to the branches, summed as stored (missing = 0). */
   gatewayFeePaise: number;
-  /** Pre-GST cash food the cash commission is charged on, summed as stored. */
+  /** Pre-GST cash + counter-UPI food the cash commission is charged on, summed as stored. */
   cashCommissionBasePaise: number;
-  /** 5% commission on completed cash sales, summed as stored (missing = 0). */
+  /** 5% commission on completed cash and counter-UPI sales, summed as stored (missing = 0). */
   cashCommissionPaise: number;
-  /** 18% GST on that cash commission, summed as stored (missing = 0). */
+  /** 18% GST on that cash & counter UPI commission, summed as stored (missing = 0). */
   cashCommissionGstPaise: number;
-  /** Cash commission + GST as stored: display only, never re-deducted or re-added. */
+  /** Cash & counter UPI commission + GST as stored: display only, never re-deducted or re-added. */
   cashCommissionTotalPaise: number;
   /** Customer-paid courier fees the brand retained, summed as stored. */
   courierFeePaise: number;

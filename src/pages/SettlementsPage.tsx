@@ -61,14 +61,15 @@ function todayIso(): string {
  *   net payable = online collected - online refunds
  *                 - customer-paid courier fees
  *                 - online commission (5% of pre-GST net food + 18% GST)
- *                 - gateway fee (2.36% of online collections)
- *                 - cash commission (5% of pre-GST cash food + 18% GST)
+ *                 - gateway fee (2.36% of online net after refunds)
+ *                 - cash & counter UPI commission (5% of pre-GST food + 18% GST)
  *
- * Cash and counter money is what the branch already holds; its commission is
- * billed in this same statement, so it is shown for information only and never
- * re-deducted here. The courier fee on a completed cash delivery is recovered
- * separately (the brand paid the courier). Every amount on this screen comes
- * from the server's stored statement; the screen never re-derives money.
+ * Cash and counter-UPI (branch walk-in UPI) money is what the branch already
+ * holds; its commission is billed in this same statement, so it is shown for
+ * information only and never re-deducted here. The courier fee on a completed
+ * cash delivery is recovered separately (the brand paid the courier). Every
+ * amount on this screen comes from the server's stored statement; the screen
+ * never re-derives money.
  *
  * "Mark as paid" records a reference and a date. The app moves no money.
  */
@@ -219,7 +220,8 @@ export function SettlementsPage({
           </div>
           <p className="text-xs text-zinc-400 mt-1 max-w-2xl">
             Month-end statement per branch. Online money is collected centrally; cash and
-            counter money stays with the branch, with cash commission billed monthly. {SETTLEMENT_FEE_EXPLAINER}
+            counter money stays with the branch, with cash &amp; counter UPI commission billed
+            monthly. {SETTLEMENT_FEE_EXPLAINER}
           </p>
         </div>
 
@@ -493,9 +495,9 @@ export function SettlementsPage({
                                 )}
                               </ul>
                               <p className="mt-2 text-[11px] text-zinc-500">
-                                Cash food money stays with the branch. Completed cash sales
-                                carry a 5% cash commission plus 18% GST billed in this
-                                statement, so it is never added to the payable here; the
+                                Cash and counter-UPI money stays with the branch. Completed cash
+                                and counter-UPI sales carry a 5% commission plus 18% GST billed
+                                in this statement, so it is never added to the payable here; the
                                 courier fee on a completed cash delivery is recovered
                                 separately.
                               </p>
@@ -534,13 +536,13 @@ export function SettlementsPage({
                                 {hasCashCommissionSplit ? (
                                   <>
                                     <li className="flex justify-between gap-3">
-                                      <span>Cash commission (5%)</span>
+                                      <span>Cash &amp; counter UPI commission (5%)</span>
                                       <span className="font-semibold">
                                         {settlementMoney(statement.cashCommissionPaise)}
                                       </span>
                                     </li>
                                     <li className="flex justify-between gap-3">
-                                      <span>GST on cash commission (18%)</span>
+                                      <span>GST on cash &amp; counter UPI commission (18%)</span>
                                       <span className="font-semibold">
                                         {settlementMoney(statement.cashCommissionGstPaise)}
                                       </span>
@@ -548,7 +550,7 @@ export function SettlementsPage({
                                   </>
                                 ) : hasCashCommissionTotal ? (
                                   <li className="flex justify-between gap-3">
-                                    <span>Cash commission (5% + GST)</span>
+                                    <span>Cash &amp; counter UPI commission (5% + GST)</span>
                                     <span className="font-semibold">
                                       {settlementMoney(statement.cashCommissionTotalPaise)}
                                     </span>
@@ -585,9 +587,9 @@ export function SettlementsPage({
                               {typeof statement.cashCommissionBasePaise === 'number' &&
                                 statement.cashCommissionBasePaise > 0 && (
                                   <p className="mt-2 text-[11px] text-zinc-500">
-                                    Cash commission is billed on{' '}
+                                    Cash &amp; counter UPI commission is billed on{' '}
                                     {settlementMoney(statement.cashCommissionBasePaise)} of pre-GST
-                                    completed cash food.
+                                    completed cash and counter-UPI sales.
                                   </p>
                                 )}
                               {outstanding === null && Number(statement.unresolvedCaptures ?? 0) > 0 && (

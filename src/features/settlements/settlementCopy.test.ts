@@ -5,7 +5,7 @@ import { SETTLEMENT_FEE_EXPLAINER, settlementMoney, settlementNetLabel } from '.
  * The franchise model in one sentence, shown to users on the Settlements screen
  * and reused by the payout card. It must not re-introduce the retired flat fee
  * and must not claim cash is free of commission (provisional model 2026-12-06:
- * completed cash sales carry 5% + 18% GST, billed monthly).
+ * completed cash AND counter-UPI sales carry 5% + 18% GST, billed monthly).
  */
 describe('settlement copy — franchise model', () => {
   it('describes commission + GST + courier, never a flat monthly fee', () => {
@@ -17,13 +17,17 @@ describe('settlement copy — franchise model', () => {
     expect(SETTLEMENT_FEE_EXPLAINER).not.toContain('2,500');
   });
 
-  it('names the gateway fee as charged to the branch', () => {
+  it('names the gateway fee as charged to the branch on online net after refunds', () => {
     expect(SETTLEMENT_FEE_EXPLAINER).toContain('2.36%');
     expect(SETTLEMENT_FEE_EXPLAINER).toContain('charged to the branch');
+    expect(SETTLEMENT_FEE_EXPLAINER).toContain('online net after refunds');
+    // The fee is no longer described as a fee on gross collections.
+    expect(SETTLEMENT_FEE_EXPLAINER).not.toContain('fee on online collections');
   });
 
-  it('says cash carries 5% + GST monthly and its courier is recovered separately', () => {
-    expect(SETTLEMENT_FEE_EXPLAINER).toContain('cash commission plus 18% GST');
+  it('says cash and counter-UPI carry 5% + GST monthly, courier recovered separately', () => {
+    expect(SETTLEMENT_FEE_EXPLAINER).toContain('completed cash and counter-UPI sales');
+    expect(SETTLEMENT_FEE_EXPLAINER).toContain('5% commission plus 18% GST');
     expect(SETTLEMENT_FEE_EXPLAINER).toContain(
       'courier fee on a completed cash delivery is recovered separately',
     );

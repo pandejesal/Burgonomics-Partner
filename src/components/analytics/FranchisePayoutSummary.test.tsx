@@ -154,9 +154,9 @@ describe('FranchisePayoutSummary', () => {
     expect(html).not.toContain('₹708');
   });
 
-  it('shows the stored gateway fee and cash commission without re-deducting the payable', () => {
+  it('shows the stored gateway fee and cash & counter UPI commission without re-deducting', () => {
     // Provisional model (2026-12-06): the server folded the 2.36% gateway fee
-    // and the 5% + 18% cash commission into the stored outstanding already.
+    // and the 5% + 18% cash & counter UPI commission into the stored outstanding.
     const html = render([
       statement({
         gatewayFeePaise: 30272,
@@ -171,9 +171,11 @@ describe('FranchisePayoutSummary', () => {
 
     expect(html).toContain('Gateway fee (2.36%)');
     expect(html).toContain('₹302.72');
-    expect(html).toContain('Cash commission (5% + GST)');
+    // renderToStaticMarkup escapes "&" — the visible label is
+    // "Cash & counter UPI commission (5% + GST)".
+    expect(html).toContain('Cash &amp; counter UPI commission (5% + GST)');
     expect(html).toContain('₹265.50');
-    expect(html).toContain('₹225'); // 5% of ₹4,500 pre-GST cash food
+    expect(html).toContain('₹225'); // 5% of ₹4,500 pre-GST branch-held food
     expect(html).toContain('₹40.50'); // 18% GST on it
     expect(html).toContain('₹4,500');
     expect(html).toContain('₹11,451.50');
@@ -182,11 +184,12 @@ describe('FranchisePayoutSummary', () => {
     expect(html).not.toContain('₹11,178.78');
   });
 
-  it('marks the gateway fee and cash commission as provisional, pending owner confirmation', () => {
+  it('marks the gateway fee and cash & counter UPI commission as provisional', () => {
     const html = render([statement({ gatewayFeePaise: 30272, cashCommissionTotalPaise: 26550 })]);
     expect(html).toContain('Provisional');
     expect(html).toContain('charged to the branch');
-    expect(html).toContain('billed on completed cash sales at month end');
+    expect(html).toContain('online net after refunds');
+    expect(html).toContain('billed on completed cash and counter-UPI sales at month end');
     expect(html).toContain('Pending Aditya confirmation');
   });
 

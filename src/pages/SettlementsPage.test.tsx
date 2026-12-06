@@ -310,7 +310,7 @@ describe('SettlementsPage', () => {
     }
   });
 
-  it('details show the gateway fee and the cash commission split, never re-deducting the payable', async () => {
+  it('details show the gateway fee and the cash & counter UPI commission split, never re-deducting', async () => {
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
@@ -350,11 +350,12 @@ describe('SettlementsPage', () => {
 
       expect(text).toContain('Gateway fee (2.36%)');
       expect(text).toContain('₹302.72');
-      expect(text).toContain('Cash commission (5%)');
+      expect(text).toContain('Cash & counter UPI commission (5%)');
       expect(text).toContain('₹225');
-      expect(text).toContain('GST on cash commission (18%)');
+      expect(text).toContain('GST on cash & counter UPI commission (18%)');
       expect(text).toContain('₹40.50');
       expect(text).toContain('billed on ₹4,500 of pre-GST');
+      expect(text).toContain('completed cash and counter-UPI sales');
 
       // The payable is the stored outstanding: the new lines are not deducted again.
       expect(text).toContain('₹10,800');
@@ -396,9 +397,9 @@ describe('SettlementsPage', () => {
       });
       const text = container.textContent ?? '';
 
-      expect(text).toContain('Cash commission (5% + GST)');
+      expect(text).toContain('Cash & counter UPI commission (5% + GST)');
       expect(text).toContain('₹265.50');
-      expect(text).not.toContain('GST on cash commission');
+      expect(text).not.toContain('GST on cash & counter UPI commission');
       expect(text).toContain('₹10,800');
     } finally {
       await act(async () => root.unmount());
