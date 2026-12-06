@@ -226,7 +226,7 @@ export const SystemApiTab: React.FC = () => {
             AUTOMATIC API SCHEMA EXPLORER
           </h3>
           <p className="text-[10px] text-gray-400 font-mono mt-0.5">
-            Discover rest controllers, inspect schemas, and monitor rate limit quotas
+            List REST controllers, inspect schemas, and monitor rate limits
           </p>
         </div>
 

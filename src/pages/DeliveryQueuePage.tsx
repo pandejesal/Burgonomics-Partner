@@ -164,7 +164,7 @@ export function DeliveryQueuePage() {
                   : 'No dispatch quote has succeeded this session — status not verified.'
               }
             >
-              {dispatcherReachable ? 'Reachable ✓ (this session)' : 'Unknown — not checked'}
+              {dispatcherReachable ? 'Reachable (this session)' : 'Unknown — not checked'}
             </span>
           </div>
         </div>

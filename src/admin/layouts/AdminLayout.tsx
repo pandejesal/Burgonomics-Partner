@@ -428,11 +428,11 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
               <Menu size={18} />
             </button>
             <div className="hidden sm:block">
-              <h1 className="text-base font-black tracking-tight text-gray-900 dark:text-white font-sans uppercase">
-                Operations Core
+              <h1 className="text-base font-black tracking-tight text-gray-900 dark:text-white font-sans">
+                Operations
               </h1>
-              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                Burgonomics Enterprise Control Room
+              <p className="text-[10px] font-bold text-gray-400 tracking-wider">
+                Burgonomics admin
               </p>
             </div>
           </div>
@@ -444,7 +444,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
             {/* Auth Session Shield badge */}
             <div className="flex items-center gap-1.5 rounded-xl bg-primary/5 dark:bg-primary/10 px-3.5 py-2 text-xs font-bold text-primary dark:text-emerald-400 border border-primary/10 dark:border-emerald-900/30 shadow-sm">
               <ShieldCheck size={14} />
-              <span className="hidden xs:inline">SECURE AUTH</span>
+              <span className="hidden xs:inline">Signed in</span>
             </div>
 
             {/* Role indicator */}

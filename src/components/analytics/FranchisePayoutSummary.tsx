@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Wallet } from 'lucide-react';
+import { Wallet } from 'lucide-react';
 import { useSettlements } from '@/hooks/useSettlements';
 import {
   defaultSettlementMonth,
@@ -87,7 +87,6 @@ export function FranchisePayoutSummary({
           className="inline-flex items-center gap-1.5 min-h-11 px-3.5 py-2 rounded-xl bg-bg border border-border text-xs font-bold text-zinc-200 hover:text-white hover:border-accent focus-visible:outline-2 focus-visible:outline-accent"
         >
           Open settlements
-          <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
         </Link>
       </div>
 

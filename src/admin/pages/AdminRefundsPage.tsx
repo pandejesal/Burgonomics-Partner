@@ -270,7 +270,7 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
           title="Refund Clearance Terminal"
           description={
             canRelease
-              ? "Enterprise Refund Control Console. Authorize manager-release payouts, auditing reasons such as duplicate transactions or delivery disputes."
+              ? "Refund requests. Release or reject payouts and record the reason."
               : "Refund Control Console. Review refund requests — your role has read-only access to payout release and rejection."
           }
           breadcrumbs={[{ label: "Refunds Center" }]}

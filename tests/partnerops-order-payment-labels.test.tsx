@@ -49,13 +49,13 @@ function renderList(orders: Order[]): string {
 }
 
 describe('OrderTableList — payment column (states the component handles honestly)', () => {
-  it("renders a completed payment as 'Paid ✓' in emerald", () => {
+  it("renders a completed payment as 'Paid' in emerald", () => {
     const html = renderList([
       order({ id: 'ord_paid_1', paymentMethod: 'upi', paymentStatus: 'completed' }),
     ]);
 
     expect(html).toContain('UPI QR'); // method label for cashless tender
-    expect(html).toContain('Paid ✓');
+    expect(html).toContain('>Paid<');
     expect(html).toContain('text-emerald-400');
   });
 

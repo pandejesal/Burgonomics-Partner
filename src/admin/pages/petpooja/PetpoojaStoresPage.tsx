@@ -364,10 +364,10 @@ export function PetpoojaStoresPage() {
           </div>
         </div>
 
-        {/* RIGHT / BOTTOM Pane: Merchant Control Room & Operations */}
+        {/* RIGHT / BOTTOM Pane: store controls & operations */}
         <div className="lg:col-span-5 space-y-6">
-          <span className="block text-xs font-bold text-gray-400 uppercase tracking-wider">
-            Petpooja Merchant Control Room
+          <span className="block text-xs font-bold text-gray-400 tracking-wider">
+            Petpooja store controls
           </span>
 
           {selectedStore ? (

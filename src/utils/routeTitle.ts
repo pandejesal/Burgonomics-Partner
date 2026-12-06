@@ -23,7 +23,7 @@ const ROUTE_TITLES: ReadonlyArray<readonly [RegExp, string]> = [
   [/^\/analytics(\/|$)/, 'Analytics'],
   [/^\/settlements(\/|$)/, 'Settlements'],
   [/^\/users(\/|$)/, 'Users'],
-  [/^\/admin(\/|$)/, 'Control Room'],
+  [/^\/admin(\/|$)/, 'Admin'],
 ];
 
 /** Full document title for a pathname; unknown paths keep the brand title. */

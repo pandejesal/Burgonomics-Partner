@@ -243,7 +243,7 @@ export function OrderTableList({
                     }`}
                   >
                     {order.paymentStatus === 'completed'
-                      ? 'Paid ✓'
+                      ? 'Paid'
                       : order.paymentStatus === 'failed'
                       ? 'Failed'
                       : 'Pending'}

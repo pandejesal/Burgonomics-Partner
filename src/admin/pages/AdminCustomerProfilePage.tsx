@@ -576,8 +576,7 @@ export const AdminCustomerProfilePage: React.FC = () => {
                       />
                     </div>
                     <span className="block text-[9px] text-gray-400">
-                      Earn more points to unlock higher cashback multipliers and direct KOT VIP
-                      priority!
+                      More points raise your cashback tier and kitchen priority.
                     </span>
                   </div>
                 )}

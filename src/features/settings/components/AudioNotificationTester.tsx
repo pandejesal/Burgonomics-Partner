@@ -117,7 +117,7 @@ export function AudioNotificationTester() {
                 : 'bg-amber-950 border-amber-500/40 text-amber-300'
             }`}
           >
-            Audio: {isAudioUnlocked ? 'UNLOCKED ✓' : 'LOCKED'}
+            Audio: {isAudioUnlocked ? 'Unlocked' : 'LOCKED'}
           </span>
 
           <span

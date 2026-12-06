@@ -10,7 +10,6 @@ import {
   DollarSign,
   Briefcase,
   CheckCircle2,
-  ArrowRight,
   Search,
   Store,
   AlertTriangle,
@@ -310,7 +309,6 @@ export function FranchiseLeadsPipeline({ onConvertToBranch }: FranchiseLeadsPipe
                 >
                   <Store className="w-4 h-4" />
                   <span>Convert to Store</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>

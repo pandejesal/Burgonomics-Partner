@@ -22,7 +22,7 @@ export const LaunchBroadcastModal: React.FC<LaunchBroadcastModalProps> = ({
   );
   const [body, setBody] = useState(
     branch
-      ? `We are officially firing up the smash burger grills at ${branch.name}. Get ready for 100% Pure Veg gourmet burgers!`
+      ? `We're now taking orders at ${branch.name} for 100% Pure Veg burgers.`
       : 'We are officially open for orders!'
   );
   const [sentSuccess, setSentSuccess] = useState(false);

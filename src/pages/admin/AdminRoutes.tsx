@@ -175,7 +175,7 @@ const PetpoojaHealthPage = lazyPage(
 import { DeliveryQueuePage } from "@/pages/DeliveryQueuePage";
 
 /**
- * Roles permitted inside the Control Room (/admin/*).
+ * Roles permitted inside the admin portal (/admin/*).
  *
  * Re-exported from `@/core/auth/adminPortalRoles` (which owns the value) so the
  * entry chunk can import the allowlist without pulling this route tree in.
@@ -250,7 +250,7 @@ export function AdminCustomerRecordUnavailable() {
 }
 
 /**
- * PAR-03b: where the /admin/customers entry can land for a Control Room role.
+ * PAR-03b: where the /admin/customers entry can land for an admin-portal role.
  * Kept as a pure function so the gate is pinned by tests.
  */
 export function customerCrmEntryTarget(
@@ -415,7 +415,7 @@ export function AdminRoutes() {
           element={
             <BrandOnlyRouteGate
               title="Developer audit log is unavailable for this role"
-              description="The administrative audit trail (admin_audit_logs) is a brand-only surface. Your role keeps the order, outlet and Petpooja operations in the Control Room."
+              description="The administrative audit trail (admin_audit_logs) is a brand-only surface. Your role keeps the order, outlet and Petpooja operations in the admin portal."
             />
           }
         >

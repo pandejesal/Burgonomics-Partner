@@ -31,7 +31,7 @@ export function BranchSwitcher({
   const selectedBranch =
     branches.find((b) => b.id === selectedBranchId) || branches[0] || {
       id: 'branch_all',
-      name: 'All Outlets (Enterprise)',
+      name: 'All outlets',
       city: 'Gujarat',
       isAcceptingOrders: true,
     };

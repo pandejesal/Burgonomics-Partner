@@ -19,7 +19,7 @@ describe('titleForPath', () => {
   });
 
   it('titles the control room', () => {
-    expect(titleForPath('/admin/refunds')).toBe('Control Room · Burgonomics Partner');
+    expect(titleForPath('/admin/refunds')).toBe('Admin · Burgonomics Partner');
   });
 
   it('uses the brand title for an unknown path', () => {

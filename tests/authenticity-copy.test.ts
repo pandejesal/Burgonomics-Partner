@@ -272,3 +272,183 @@ describe('partner authenticity copy — app-wide pass', () => {
   });
 });
 
+/**
+ * Third pass: the last checkmarks, the trailing arrows and the
+ * "Enterprise / Control Room" naming came off the partner surfaces. Same
+ * source-guard reasoning as above — the contract is about the copy that ships.
+ */
+
+/** Surfaces whose status, session, payment or dispatch labels carried a tick. */
+const NO_CHECKMARK_SURFACES = [
+  'src/components/stores/LaunchBroadcastModal.tsx',
+  'src/features/kds/components/KDSOrderCard.tsx',
+  'src/pages/SettingsPage.tsx',
+  'src/pages/DeliveryQueuePage.tsx',
+  'src/features/orders/components/OrderTableList.tsx',
+  'src/components/stores/BranchSettingsModal.tsx',
+  'src/hooks/useBranches.ts',
+  'src/pages/LoginPage.tsx',
+  'src/components/analytics/FranchisePayoutSummary.tsx',
+  'src/features/orders/components/OrderStatusStepper.tsx',
+  'src/components/stores/FranchiseLeadsPipeline.tsx',
+  'src/admin/pages/AdminCreateCampaignPage.tsx',
+  'src/admin/pages/AdminReconciliationPage.tsx',
+  'src/features/settings/components/AudioNotificationTester.tsx',
+  'src/features/delivery/components/PorterDispatchCard.tsx',
+];
+
+/** Buttons and links that ended in a decorative ArrowRight. */
+const NO_TRAILING_ARROW_SURFACES = [
+  'src/pages/LoginPage.tsx',
+  'src/components/analytics/FranchisePayoutSummary.tsx',
+  'src/features/orders/components/OrderStatusStepper.tsx',
+  'src/components/stores/FranchiseLeadsPipeline.tsx',
+  'src/admin/pages/AdminCreateCampaignPage.tsx',
+];
+
+/** Surfaces that called the admin portal "Control Room" or "Enterprise". */
+const NO_ADMIN_JARGON_SURFACES = [
+  'src/admin/layouts/AdminLayout.tsx',
+  'src/hooks/useNavigation.ts',
+  'src/utils/routeTitle.ts',
+  'src/components/ui/AdminPortalBootScreen.tsx',
+  'src/pages/admin/AdminRoutes.tsx',
+  'src/admin/pages/AdminRefundsPage.tsx',
+  'src/pages/CustomersPage.tsx',
+  'src/pages/TicketsPage.tsx',
+  'src/admin/pages/AdminStoresPage.tsx',
+  'src/features/dashboard/components/BranchSwitcher.tsx',
+  'src/admin/pages/petpooja/PetpoojaStoresPage.tsx',
+  'src/admin/pages/AdminReconciliationPage.tsx',
+  'src/admin/pages/AdminCustomerProfilePage.tsx',
+  'src/admin/pages/AdminLoyaltyConfigPage.tsx',
+  'src/admin/pages/AdminCreateCampaignPage.tsx',
+  'src/admin/pages/AdminNotificationsPage.tsx',
+  'src/admin/pages/system/SystemApiTab.tsx',
+  'src/components/admin/DevDiagnosticsModal.tsx',
+];
+
+describe('partner authenticity copy — third pass', () => {
+  it('ships no checkmark glyph on status, session, payment or dispatch labels', () => {
+    for (const file of NO_CHECKMARK_SURFACES) {
+      expect(read(file), `${file} still renders a checkmark`).not.toContain('✓');
+    }
+  });
+
+  it('keeps no trailing arrow glyph or icon on the named buttons and links', () => {
+    for (const file of NO_TRAILING_ARROW_SURFACES) {
+      const source = read(file);
+      expect(source, `${file} still imports or renders ArrowRight`).not.toContain('ArrowRight');
+      expect(source, `${file} still renders a right arrow`).not.toContain('→');
+    }
+  });
+
+  it('drops the Enterprise and Control Room naming from the shipped copy', () => {
+    for (const file of NO_ADMIN_JARGON_SURFACES) {
+      const source = read(file);
+      expect(source, `${file} still says Control Room`).not.toContain('Control Room');
+      expect(source, `${file} still says Enterprise`).not.toContain('Enterprise');
+    }
+  });
+
+  it('keeps the rewritten status, session and payment words', () => {
+    expect(read('src/components/stores/LaunchBroadcastModal.tsx')).toContain(
+      "`We're now taking orders at ${branch.name} for 100% Pure Veg burgers.`"
+    );
+    expect(read('src/features/kds/components/KDSOrderCard.tsx')).toContain(
+      "<span>{isDelivery ? 'Mark out for delivery' : 'Hand over to customer'}</span>"
+    );
+    expect(read('src/pages/SettingsPage.tsx')).toContain('text-emerald-400">Signed in</p>');
+    expect(read('src/pages/DeliveryQueuePage.tsx')).toContain("'Reachable (this session)'");
+    expect(read('src/features/orders/components/OrderTableList.tsx')).toContain("? 'Paid'");
+    expect(read('src/admin/pages/AdminReconciliationPage.tsx')).toContain(
+      'Action applied: {dup.status}'
+    );
+    expect(read('src/features/settings/components/AudioNotificationTester.tsx')).toContain(
+      "{isAudioUnlocked ? 'Unlocked' : 'LOCKED'}"
+    );
+    expect(read('src/features/delivery/components/PorterDispatchCard.tsx')).toContain(
+      "{isWinner ? ' Selected' : ''}"
+    );
+  });
+
+  it('keeps the announcement and offer copy in plain language', () => {
+    expect(read('src/components/stores/BranchSettingsModal.tsx')).toContain(
+      'placeholder="e.g. Weekend special: 20% off all burgers"'
+    );
+    expect(read('src/hooks/useBranches.ts')).toContain(
+      "announcementBanner: 'Weekend special: 20% off burgers',"
+    );
+    expect(read('src/admin/pages/AdminCustomerProfilePage.tsx')).toContain(
+      'More points raise your cashback tier and kitchen priority.'
+    );
+    expect(read('src/admin/pages/AdminLoyaltyConfigPage.tsx')).toContain(
+      'name: "Free Cheeseburger",'
+    );
+    expect(read('src/admin/pages/AdminCreateCampaignPage.tsx')).toContain(
+      'hungry? Order your burger'
+    );
+
+    const notifications = read('src/admin/pages/AdminNotificationsPage.tsx');
+    expect(notifications).toContain('body: "Double Veg Supreme is available today at all outlets.",');
+    expect(notifications).toContain(
+      'placeholder="e.g., Double-cheese burgers are back. Use code BOGO at checkout."'
+    );
+  });
+
+  it('keeps the admin page subtitles and placeholders in plain sentences', () => {
+    expect(read('src/admin/pages/AdminRefundsPage.tsx')).toContain(
+      '"Refund requests. Release or reject payouts and record the reason."'
+    );
+    expect(read('src/pages/CustomersPage.tsx')).toContain(
+      "'Customer profiles and spend history across all outlets'"
+    );
+    expect(read('src/pages/TicketsPage.tsx')).toContain(
+      "'Support tickets with 3-tier SLA escalation'"
+    );
+
+    const stores = read('src/admin/pages/AdminStoresPage.tsx');
+    expect(stores).toContain('title="Outlets"');
+    expect(stores).toContain(
+      'description="Store operations, Petpooja mapping, operating shifts, API status, and queue logs."'
+    );
+
+    expect(read('src/features/dashboard/components/BranchSwitcher.tsx')).toContain(
+      "name: 'All outlets',"
+    );
+    expect(read('src/admin/pages/petpooja/PetpoojaStoresPage.tsx')).toContain(
+      'Petpooja store controls'
+    );
+    expect(read('src/admin/pages/system/SystemApiTab.tsx')).toContain(
+      'List REST controllers, inspect schemas, and monitor rate limits'
+    );
+  });
+
+  it('names the admin portal in plain words', () => {
+    const layout = read('src/admin/layouts/AdminLayout.tsx');
+    expect(layout).toMatch(/>\s*Operations\s*</);
+    expect(layout).toContain('Burgonomics admin');
+    expect(layout).toContain('<span className="hidden xs:inline">Signed in</span>');
+    expect(layout).not.toContain('Operations Core');
+    expect(layout).not.toContain('SECURE AUTH');
+    // The decorative labels are no longer forced into capitals.
+    expect(layout).not.toContain('font-sans uppercase');
+    expect(layout).not.toContain('text-[10px] font-bold text-gray-400 uppercase tracking-wider');
+
+    expect(read('src/hooks/useNavigation.ts')).toContain("label: 'Admin',");
+    expect(read('src/utils/routeTitle.ts')).toContain("[/^\\/admin(\\/|$)/, 'Admin'],");
+    expect(read('src/components/ui/AdminPortalBootScreen.tsx')).toContain('Loading admin...');
+    expect(read('src/pages/admin/AdminRoutes.tsx')).toContain('operations in the admin portal.');
+  });
+
+  it('keeps the diagnostics cards named for the services that actually run', () => {
+    const diagnostics = read('src/components/admin/DevDiagnosticsModal.tsx');
+    expect(diagnostics).toContain('>Cloud Functions</span>');
+    expect(diagnostics).toContain('>Franchise Settlement</span>');
+    expect(diagnostics).toContain('>Petpooja POS Bridge</span>');
+    expect(diagnostics).toContain('>Borzo / Shadowfax delivery</span>');
+    expect(diagnostics).not.toContain('Porter Delivery Logistics');
+    expect(diagnostics).not.toContain('text-[10px] uppercase font-bold tracking-wider');
+  });
+});
+

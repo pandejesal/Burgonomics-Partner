@@ -6,7 +6,6 @@ import {
   Bike,
   CheckCircle2,
   XCircle,
-  ArrowRight,
   RotateCcw,
 } from 'lucide-react';
 import type { OrderStatus, OrderType, Order } from '@/types';
@@ -216,7 +215,6 @@ export function OrderStatusStepper({
               className="px-4 py-2 rounded-xl bg-[#0E4825] hover:bg-[#135d30] text-emerald-300 font-black text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-md transition-all cursor-pointer"
             >
               <span>Advance to {steps[effectiveIndex + 1].label}</span>
-              <ArrowRight className="w-3.5 h-3.5" />
             </button>
           )}
 

@@ -10,7 +10,6 @@ import {
   Eye,
   EyeOff,
   AlertCircle,
-  ArrowRight,
   WifiOff,
 } from 'lucide-react';
 
@@ -206,10 +205,7 @@ export function LoginPage() {
               ) : isLocked ? (
                 <span>Locked — retry in {lockedRemainingSec}s</span>
               ) : (
-                <>
-                  <span>Sign in</span>
-                  <ArrowRight className="w-4 h-4" />
-                </>
+                <span>Sign in</span>
               )}
             </button>
           </form>

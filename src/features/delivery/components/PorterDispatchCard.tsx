@@ -480,7 +480,7 @@ export function PorterDispatchCard({
                   : p.outcome === 'not_serviced'
                     ? ' n/a'
                     : ' retry'}
-                {isWinner ? ' ✓' : ''}
+                {isWinner ? ' Selected' : ''}
               </span>
             );
           })}

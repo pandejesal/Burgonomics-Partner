@@ -26,7 +26,7 @@ const INITIAL_PUSH_LOGS: PushLog[] = [
   {
     id: "push_1",
     title: "Buy 1 Get 1 Free is Back",
-    body: "Sink your teeth into our legendary Double Veg Supreme. Today only across all outlets!",
+    body: "Double Veg Supreme is available today at all outlets.",
     target: "All Registered Customers",
     sentAt: "2026-07-19 12:00",
     successCount: 1420,
@@ -207,7 +207,7 @@ export const AdminNotificationsPage: React.FC = () => {
               <textarea
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
-                placeholder="e.g., Sink your teeth into double-cheese burgers. Use code BOGO at checkout!"
+                placeholder="e.g., Double-cheese burgers are back. Use code BOGO at checkout."
                 rows={3}
                 className="w-full p-3 rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] text-sm text-gray-800 dark:text-gray-100 focus:outline-none"
                 required

@@ -96,7 +96,7 @@ export function SettingsPage() {
 
           <div className="p-3 rounded-2xl bg-neutral-950 border border-neutral-850 space-y-1">
             <span className="text-neutral-500 font-bold uppercase text-[10px] block">RBAC Security</span>
-            <p className="font-semibold text-emerald-400">Authenticated Session ✓</p>
+            <p className="font-semibold text-emerald-400">Signed in</p>
           </div>
         </div>
       </div>

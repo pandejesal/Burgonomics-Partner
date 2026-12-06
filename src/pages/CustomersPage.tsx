@@ -82,7 +82,7 @@ export function CustomersPage() {
           <p className="text-xs text-neutral-400">
             {user?.role === 'branch_owner'
               ? 'Customer records & analytics scoped to your branch'
-              : 'Enterprise-wide customer profiles and spend history'}
+              : 'Customer profiles and spend history across all outlets'}
           </p>
         </div>
 

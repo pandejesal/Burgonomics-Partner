@@ -61,7 +61,7 @@ export const DEFAULT_LOYALTY_CONFIG: LoyaltyConfig = {
     { id: "R-1", name: "Free Classic Veg Burger Combo", cost: 350, category: "Burgers" },
     { id: "R-2", name: "Free Mocktail / Ice Cream Shake", cost: 180, category: "Beverages" },
     { id: "R-3", name: "Free Large Peri Peri Fries", cost: 150, category: "Sides" },
-    { id: "R-4", name: "Free Cheeseburger Premium", cost: 240, category: "Burgers" },
+    { id: "R-4", name: "Free Cheeseburger", cost: 240, category: "Burgers" },
   ],
   pointsExpiryMonths: 12,
 };

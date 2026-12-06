@@ -652,8 +652,8 @@ export const AdminReconciliationPage: React.FC = () => {
                           </button>
                         </div>
                       ) : (
-                        <div className="p-2 bg-emerald-50 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-400 rounded-lg font-bold text-center uppercase tracking-wider text-[9px]">
-                          ✓ Action Applied: {dup.status}
+                        <div className="p-2 bg-emerald-50 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-400 rounded-lg font-bold text-center tracking-wider text-[9px]">
+                          Action applied: {dup.status}
                         </div>
                       )}
                     </div>

@@ -173,7 +173,7 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
           <p className="text-xs text-neutral-400">
             {user?.role === 'branch_owner'
               ? 'Customer complaints & store-level ticket SLA management'
-              : 'Enterprise support desk with automated 3-tier SLA auto-escalator'}
+              : 'Support tickets with 3-tier SLA escalation'}
           </p>
         </div>
 

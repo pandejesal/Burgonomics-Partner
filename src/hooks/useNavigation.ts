@@ -102,10 +102,10 @@ const navBaseItems: NavBaseItem[] = [
     path: '/users',
   },
   {
-    // Migrated Control Room (former standalone admin portal, 44 pages).
+    // Migrated admin portal (former standalone 44-page console).
     // Single sign-in — visible only to brand-level roles permitted by
     // AdminPortalLayout + routePolicy (/admin stays denied for branch/support).
-    label: 'Control Room',
+    label: 'Admin',
     icon: ShieldCheck,
     path: '/admin',
   },

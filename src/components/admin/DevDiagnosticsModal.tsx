@@ -194,7 +194,7 @@ export function DevDiagnosticsModal({ isOpen, onClose }: DevDiagnosticsModalProp
               {/* Quick Status Cards */}
               <div className="grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
                 <div className="bg-surface p-4 rounded-xl border border-border space-y-1">
-                  <span className="text-zinc-400 text-[10px] uppercase font-bold tracking-wider">Cloud Functions</span>
+                  <span className="text-zinc-400 text-[10px] font-bold tracking-wider">Cloud Functions</span>
                   <div className="text-lg font-bold text-white flex items-center space-x-2">
                     <span>Health unknown</span>
                   </div>
@@ -202,7 +202,7 @@ export function DevDiagnosticsModal({ isOpen, onClose }: DevDiagnosticsModalProp
                 </div>
 
                 <div className="bg-surface p-4 rounded-xl border border-border space-y-1">
-                  <span className="text-zinc-400 text-[10px] uppercase font-bold tracking-wider">Franchise Settlement</span>
+                  <span className="text-zinc-400 text-[10px] font-bold tracking-wider">Franchise Settlement</span>
                   <div className="text-lg font-bold text-text-secondary flex items-center space-x-2">
                     <span>Health unknown</span>
                   </div>
@@ -210,7 +210,7 @@ export function DevDiagnosticsModal({ isOpen, onClose }: DevDiagnosticsModalProp
                 </div>
 
                 <div className="bg-surface p-4 rounded-xl border border-border space-y-1">
-                  <span className="text-zinc-400 text-[10px] uppercase font-bold tracking-wider">Petpooja POS Bridge</span>
+                  <span className="text-zinc-400 text-[10px] font-bold tracking-wider">Petpooja POS Bridge</span>
                   <div className="text-lg font-bold text-text-secondary flex items-center space-x-2">
                     <span>Health unknown</span>
                   </div>
@@ -218,7 +218,7 @@ export function DevDiagnosticsModal({ isOpen, onClose }: DevDiagnosticsModalProp
                 </div>
 
                 <div className="bg-surface p-4 rounded-xl border border-border space-y-1">
-                  <span className="text-zinc-400 text-[10px] uppercase font-bold tracking-wider">Porter Delivery Logistics</span>
+                  <span className="text-zinc-400 text-[10px] font-bold tracking-wider">Borzo / Shadowfax delivery</span>
                   <div className="text-lg font-bold text-text-secondary flex items-center space-x-2">
                     <span>Health unknown</span>
                   </div>

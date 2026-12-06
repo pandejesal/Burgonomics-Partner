@@ -1221,8 +1221,8 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
   return (
     <div className="space-y-6 font-sans">
       <PageHeader
-        title="Burgonomics Enterprise Outlets"
-        description="Operational command, Petpooja rest mapping parameters, live operating shifts, API link status tracking, and performance queue logs."
+        title="Outlets"
+        description="Store operations, Petpooja mapping, operating shifts, API status, and queue logs."
         breadcrumbs={[{ label: "Stores", to: "/admin/stores" }]}
       />
       {/* A11Y lane 3: referenced by aria-describedby on every blocked sync

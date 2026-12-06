@@ -3,7 +3,6 @@ import { useNavigate } from "react-router-dom";
 import { isSafeDeepLink, isSafeImageUrl } from "@/utils/urlSafety";
 import {
   ArrowLeft,
-  ArrowRight,
   Check,
   Megaphone,
   Users,
@@ -493,7 +492,7 @@ export const AdminCreateCampaignPage: React.FC = () => {
                   <textarea
                     value={msgBody}
                     onChange={(e) => setMsgBody(e.target.value)}
-                    placeholder="Hi {{customer_name}}, craving a premium snack? Order your burger on our app and get Peri-Peri fries + shake FREE! Valid today at {{store_name}}."
+                    placeholder="Hi {{customer_name}}, hungry? Order your burger on our app and get Peri-Peri fries + shake FREE! Valid today at {{store_name}}."
                     className="w-full rounded-xl border border-gray-200 dark:border-gray-800 bg-transparent px-4 py-3 text-sm focus:border-primary focus:outline-none h-28 dark:text-white resize-none"
                   />
                 </div>
@@ -765,7 +764,6 @@ export const AdminCreateCampaignPage: React.FC = () => {
                   disabled={!validateStep()}
                 >
                   <span>Continue</span>
-                  <ArrowRight size={14} />
                 </AdminButton>
               ) : (
                 <AdminButton

@@ -1,5 +1,5 @@
 /**
- * First paint of the Control Room.
+ * First paint of the admin portal.
  *
  * Two waits render this screen: the auth session resolving inside
  * `AdminPortalLayout`, and — since `/admin/*` is route-level code-split — the
@@ -17,7 +17,7 @@ export function AdminPortalBootScreen() {
           B
         </div>
         <span className="mt-4 text-xs font-bold uppercase tracking-widest text-accent dark:text-accent-light animate-pulse">
-          Loading Control Room...
+          Loading admin...
         </span>
       </div>
     </div>

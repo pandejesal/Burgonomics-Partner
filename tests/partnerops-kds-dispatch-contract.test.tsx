@@ -93,11 +93,11 @@ describe('KDSOrderCard — bump routing and copy (committed behavior)', () => {
       onToggleItemCheck: vi.fn(),
       onBumpOrder: onBumpDelivery,
     });
-    const bumpBtn = findButton(deliveryCard, 'Mark Out for Delivery');
+    const bumpBtn = findButton(deliveryCard, 'Mark out for delivery');
     expect(bumpBtn).toBeTruthy();
     // Status-truthful committed copy of the ready-delivery bump button —
     // describes the status change without promising a courier booking:
-    expect(flattenText(bumpBtn.props.children)).toBe('Mark Out for Delivery ✓');
+    expect(flattenText(bumpBtn.props.children)).toBe('Mark out for delivery');
     expect(bumpBtn.props.disabled).toBe(false);
     bumpBtn.props.onClick();
     expect(onBumpDelivery).toHaveBeenCalledTimes(1);
@@ -110,8 +110,8 @@ describe('KDSOrderCard — bump routing and copy (committed behavior)', () => {
       onToggleItemCheck: vi.fn(),
       onBumpOrder: onBumpTakeaway,
     });
-    const takeBtn = findButton(takeawayCard, 'Handover to Customer');
-    expect(flattenText(takeBtn.props.children)).toBe('Handover to Customer ✓');
+    const takeBtn = findButton(takeawayCard, 'Hand over to customer');
+    expect(flattenText(takeBtn.props.children)).toBe('Hand over to customer');
     takeBtn.props.onClick();
     expect(onBumpTakeaway).toHaveBeenCalledTimes(1);
     expect(onBumpTakeaway).toHaveBeenCalledWith('ord_kds_tw', 'delivered');
@@ -130,7 +130,7 @@ describe('KDSOrderCard — bump routing and copy (committed behavior)', () => {
     const fetchSpy = vi.fn();
     globalThis.fetch = fetchSpy as any;
 
-    const bumpBtn = findButton(card, 'Mark Out for Delivery');
+    const bumpBtn = findButton(card, 'Mark out for delivery');
     bumpBtn.props.onClick();
 
     expect(onBump).toHaveBeenCalledTimes(1);
@@ -170,10 +170,10 @@ describe('KDSOrderCard — bump routing and copy (committed behavior)', () => {
 
 describe('KDSOrderCard — copy/effect honesty (copy describes the status change)', () => {
   // FIXED: the ready-delivery bump copy now describes the status update
-  // ('Mark Out for Delivery ✓', KDSOrderCard.tsx:272) and does NOT promise a
+  // ('Mark out for delivery', KDSOrderCard.tsx:315) and does NOT promise a
   // courier booking — no dispatch API exists anywhere in the card flow and
   // the copy no longer implies one.
-  it('never implies a booking: ready-delivery copy says Mark Out for Delivery, no fetch', () => {
+  it('never implies a booking: ready-delivery copy says Mark out for delivery, no fetch', () => {
     const onBump = vi.fn();
     const card = renderCard({
       order: kdsOrder({ id: 'ord_kds_dl', status: 'ready', orderType: 'delivery' }),
@@ -185,9 +185,9 @@ describe('KDSOrderCard — copy/effect honesty (copy describes the status change
     const fetchSpy = vi.fn();
     globalThis.fetch = fetchSpy as any;
     try {
-      const bumpBtn = findButton(card, 'Mark Out for Delivery');
+      const bumpBtn = findButton(card, 'Mark out for delivery');
       // Status-truthful copy — confirmed verbatim:
-      expect(flattenText(bumpBtn.props.children)).toBe('Mark Out for Delivery ✓');
+      expect(flattenText(bumpBtn.props.children)).toBe('Mark out for delivery');
       // Copy must not promise a dispatch or rider:
       expect(flattenText(bumpBtn.props.children)).not.toMatch(/[Dd]ispatch|[Rr]ider/);
       bumpBtn.props.onClick();
