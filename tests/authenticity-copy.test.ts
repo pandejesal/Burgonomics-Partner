@@ -313,6 +313,7 @@ const NO_ADMIN_JARGON_SURFACES = [
   'src/utils/routeTitle.ts',
   'src/components/ui/AdminPortalBootScreen.tsx',
   'src/pages/admin/AdminRoutes.tsx',
+  'src/admin/components/BrandMoneyAccess.tsx',
   'src/admin/pages/AdminRefundsPage.tsx',
   'src/pages/CustomersPage.tsx',
   'src/pages/TicketsPage.tsx',
@@ -365,7 +366,7 @@ describe('partner authenticity copy — third pass', () => {
       'Action applied: {dup.status}'
     );
     expect(read('src/features/settings/components/AudioNotificationTester.tsx')).toContain(
-      "{isAudioUnlocked ? 'Unlocked' : 'LOCKED'}"
+      "{isAudioUnlocked ? 'Unlocked' : 'Locked'}"
     );
     expect(read('src/features/delivery/components/PorterDispatchCard.tsx')).toContain(
       "{isWinner ? ' Selected' : ''}"
@@ -397,9 +398,14 @@ describe('partner authenticity copy — third pass', () => {
   });
 
   it('keeps the admin page subtitles and placeholders in plain sentences', () => {
-    expect(read('src/admin/pages/AdminRefundsPage.tsx')).toContain(
+    const refunds = read('src/admin/pages/AdminRefundsPage.tsx');
+    expect(refunds).toContain(
       '"Refund requests. Release or reject payouts and record the reason."'
     );
+    expect(refunds).toContain(
+      '"Refund requests. Your role has read-only access to payout release and rejection."'
+    );
+    expect(refunds).not.toContain('Refund Control Console');
     expect(read('src/pages/CustomersPage.tsx')).toContain(
       "'Customer profiles and spend history across all outlets'"
     );
@@ -439,6 +445,9 @@ describe('partner authenticity copy — third pass', () => {
     expect(read('src/utils/routeTitle.ts')).toContain("[/^\\/admin(\\/|$)/, 'Admin'],");
     expect(read('src/components/ui/AdminPortalBootScreen.tsx')).toContain('Loading admin...');
     expect(read('src/pages/admin/AdminRoutes.tsx')).toContain('operations in the admin portal.');
+    expect(read('src/admin/components/BrandMoneyAccess.tsx')).toContain(
+      'operations in the admin portal.'
+    );
   });
 
   it('keeps the diagnostics cards named for the services that actually run', () => {
@@ -447,7 +456,11 @@ describe('partner authenticity copy — third pass', () => {
     expect(diagnostics).toContain('>Franchise Settlement</span>');
     expect(diagnostics).toContain('>Petpooja POS Bridge</span>');
     expect(diagnostics).toContain('>Borzo / Shadowfax delivery</span>');
-    expect(diagnostics).not.toContain('Porter Delivery Logistics');
+    expect(diagnostics).toContain('4. Borzo / Shadowfax live fare & partner dispatch');
+    expect(diagnostics).toContain('Exact Borzo / Shadowfax delivery fares');
+    expect(diagnostics).toContain('>Borzo / Shadowfax logistics API</h4>');
+    // Porter is retired: no card, heading or pipeline step names it any more.
+    expect(diagnostics).not.toContain('Porter');
     expect(diagnostics).not.toContain('text-[10px] uppercase font-bold tracking-wider');
   });
 });

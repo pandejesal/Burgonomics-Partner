@@ -252,9 +252,9 @@ export function DevDiagnosticsModal({ isOpen, onClose }: DevDiagnosticsModalProp
                     </p>
                   </div>
                   <div className="p-3 bg-bg rounded-lg border border-border space-y-1">
-                    <span className="font-bold text-white block">4. Porter Live Fare & Partner Dispatch</span>
+                    <span className="font-bold text-white block">4. Borzo / Shadowfax live fare & partner dispatch</span>
                     <p className="text-[11px] text-zinc-400">
-                      Exact Porter 2-Wheeler delivery fares calculated at checkout. Branch Manager manually dispatches riders from the Partner POS when food is ready.
+                      Exact Borzo / Shadowfax delivery fares calculated at checkout. Branch Manager manually dispatches riders from the Partner POS when food is ready.
                     </p>
                   </div>
                 </div>
@@ -327,7 +327,7 @@ export function DevDiagnosticsModal({ isOpen, onClose }: DevDiagnosticsModalProp
                   <div className="flex items-center space-x-3">
                     <span className="w-3 h-3 rounded-full bg-border" />
                     <div>
-                      <h4 className="font-bold text-sm text-white">Porter Logistics API</h4>
+                      <h4 className="font-bold text-sm text-white">Borzo / Shadowfax logistics API</h4>
                       <p className="text-[11px] text-zinc-400">Runtime configuration not measured</p>
                     </div>
                   </div>
@@ -409,7 +409,7 @@ export function DevDiagnosticsModal({ isOpen, onClose }: DevDiagnosticsModalProp
                   <div>
                     <h4 className="font-bold text-sm text-white">End-to-End Sandbox Verification Pipeline</h4>
                     <p className="text-xs text-zinc-400">
-                      Executes full automated smoke test across Cart → Porter Quote → Razorpay Payment → Petpooja KOT → Ticket Resolver → Dev Escalator
+                      Executes full automated smoke test across Cart → Borzo / Shadowfax Quote → Razorpay Payment → Petpooja KOT → Ticket Resolver → Dev Escalator
                     </p>
                   </div>
                   <button

@@ -12,7 +12,7 @@ export { useBrandOnlyAccess as useBrandMoneyAccess } from "./BrandOnlyAccess";
 const MONEY_TITLE = "This money view is unavailable for this role";
 const MONEY_DESCRIPTION =
   "Refunds, reconciliation and payment health are brand-only surfaces. " +
-  "Your role keeps the order and outlet operations in the Control Room.";
+  "Your role keeps the order and outlet operations in the admin portal.";
 
 /** Honest fail-closed state: no data, no money actions, no silent empty board. */
 export function BrandMoneyUnavailable(): React.ReactElement {

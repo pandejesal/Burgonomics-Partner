@@ -271,7 +271,7 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
           description={
             canRelease
               ? "Refund requests. Release or reject payouts and record the reason."
-              : "Refund Control Console. Review refund requests — your role has read-only access to payout release and rejection."
+              : "Refund requests. Your role has read-only access to payout release and rejection."
           }
           breadcrumbs={[{ label: "Refunds Center" }]}
         />
