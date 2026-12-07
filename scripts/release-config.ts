@@ -29,11 +29,12 @@ function isPlaceholderProjectId(value: string): boolean {
 
 export function assertReleaseConfig(mode: string, env: Record<string, string | undefined>): void {
   if (mode === "development") return;
-  // Staging and CI builds are unaffected: staging points at non-production
-  // backends by design, and CI builds without release credentials must stay
-  // green. Only a production-mode build makes backend promises.
+  // Staging points at non-production backends by design and stays
+  // unaffected. Every other non-production mode (test harnesses, ad-hoc
+  // modes) also skips: only a production-mode build makes backend promises.
+  // CI is deliberately NOT exempt — a production-mode CI build without env
+  // SHOULD fail here rather than ship a bundle pointed at a guessed backend.
   if (mode === "staging") return;
-  if (process.env.CI) return;
   if (mode !== "production") return;
 
   const functionsOverride = env.VITE_FUNCTIONS_API_URL?.trim() || "";
