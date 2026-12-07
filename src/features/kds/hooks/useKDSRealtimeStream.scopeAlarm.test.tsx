@@ -258,4 +258,31 @@ describe('useKDSRealtimeStream — scope change must not re-chime pre-existing t
     expect(trueCues()).toHaveLength(cuesBefore);
     expect(h.syncCalls.slice(syncsBefore)).toEqual([4]);
   });
+
+  it('clears the freshness stamp on a scope switch until the new scope delivers', async () => {
+    signInAs({ id: 'owner_1', role: 'branch_owner', branchIds: ['bA', 'bB'] });
+    await act(async () => {
+      useAppStore.setState({ selectedBranchId: 'bA' });
+    });
+    await mount();
+
+    // Old scope's age is real once its snapshot lands.
+    await deliver(0, [orderDoc('o-a1', 'bA')]);
+    expect(latest?.lastRefreshAt).toBeGreaterThan(0);
+    const oldStamp = latest!.lastRefreshAt;
+
+    // The one-shot cache still carries the old scope's read time — exactly the
+    // stale timestamp a regional board would otherwise reuse after the switch.
+    h.ordersValue = { ...h.ordersValue!, dataUpdatedAt: oldStamp - 60_000 };
+    await act(async () => {
+      useAppStore.setState({ selectedBranchId: 'bB' });
+    });
+
+    // No verified delivery for bB yet: the chip must be withheld, not show an
+    // age inherited from bA (or from a one-shot read attributed to another scope).
+    expect(latest?.lastRefreshAt).toBe(0);
+
+    await deliver(1, [orderDoc('o-b1', 'bB')]);
+    expect(latest?.lastRefreshAt).toBeGreaterThanOrEqual(oldStamp);
+  });
 });

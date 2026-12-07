@@ -11,6 +11,8 @@ interface AcousticChimePlayerProps {
   pendingCount?: number;
   /** Optional: parent callback fired after a staff acknowledge, with the live pending count. */
   onAcknowledge?: (pendingCount: number) => void;
+  /** True while the alarm is latched silent for the currently displayed count. */
+  alarmAcknowledged?: boolean;
   className?: string;
 }
 
@@ -21,6 +23,7 @@ export function AcousticChimePlayer({
   onUnlockAudio,
   pendingCount = 0,
   onAcknowledge = acknowledgeKDSAlarm,
+  alarmAcknowledged = false,
   className = '',
 }: AcousticChimePlayerProps) {
   const handleTestChime = () => {
@@ -53,17 +56,30 @@ export function AcousticChimePlayer({
             <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
             <span>Test Chime</span>
           </button>
-          {pendingCount > 0 && (
-            <button
-              type="button"
-              onClick={() => onAcknowledge(pendingCount)}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-600/20 hover:bg-amber-600/30 border border-amber-600/50 text-amber-300 text-xs font-bold transition-colors cursor-pointer"
-              title="Acknowledge alarm — silence until new orders arrive"
-            >
-              <BellOff className="w-3.5 h-3.5" />
-              <span>Acknowledge</span>
-            </button>
-          )}
+          {pendingCount > 0 &&
+            (alarmAcknowledged ? (
+              // Once acknowledged, the prominent action must not invite a
+              // second tap that looks like it did something. Show the state
+              // the latch is actually in instead.
+              <span
+                role="status"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-neutral-900 border border-neutral-700 text-neutral-300 text-xs font-bold whitespace-nowrap"
+                title="The alarm is silenced until a new pending order arrives"
+              >
+                <BellOff className="w-3.5 h-3.5" />
+                <span>Alarm acknowledged — silent until new orders</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onAcknowledge(pendingCount)}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-600/20 hover:bg-amber-600/30 border border-amber-600/50 text-amber-300 text-xs font-bold transition-colors cursor-pointer"
+                title="Acknowledge alarm — silence until new orders arrive"
+              >
+                <BellOff className="w-3.5 h-3.5" />
+                <span>Acknowledge</span>
+              </button>
+            ))}
         </>
       )}
 

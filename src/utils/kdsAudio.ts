@@ -75,6 +75,58 @@ export function isKDSAudioBlocked(): boolean {
   return audioBlocked;
 }
 
+/** Observable state of the acknowledge latch, for the KDS control's label. */
+export interface KDSAlarmAcknowledgeState {
+  /** True while the repeating alarm is silenced until a NEW order arrives. */
+  acknowledged: boolean;
+  /** Pending count that was acknowledged; null when the latch is clear. */
+  pendingCount: number | null;
+}
+
+// `useSyncExternalStore` needs a stable snapshot reference between changes;
+// a fresh object on every read would re-render the control forever.
+let acknowledgeSnapshot: KDSAlarmAcknowledgeState = {
+  acknowledged: false,
+  pendingCount: null,
+};
+const acknowledgeSubscribers = new Set<(state: KDSAlarmAcknowledgeState) => void>();
+
+function setAcknowledgedPendingCount(next: number | null): void {
+  if (acknowledgedPendingCount === next) return;
+  acknowledgedPendingCount = next;
+  acknowledgeSnapshot =
+    next === null
+      ? { acknowledged: false, pendingCount: null }
+      : { acknowledged: true, pendingCount: next };
+  for (const notify of acknowledgeSubscribers) {
+    try {
+      notify(acknowledgeSnapshot);
+    } catch {
+      /* a listener throwing must not break the alarm path */
+    }
+  }
+}
+
+/** Current acknowledge state. Safe to call from a React snapshot function. */
+export function getKDSAlarmAcknowledgeState(): KDSAlarmAcknowledgeState {
+  return acknowledgeSnapshot;
+}
+
+/**
+ * Subscribe to acknowledge-state changes. Returns an unsubscribe function;
+ * the current state is delivered immediately so a freshly mounted control
+ * cannot show the Acknowledge button over an already-silenced alarm.
+ */
+export function subscribeKDSAlarmAcknowledge(
+  listener: (state: KDSAlarmAcknowledgeState) => void,
+): () => void {
+  acknowledgeSubscribers.add(listener);
+  listener(getKDSAlarmAcknowledgeState());
+  return () => {
+    acknowledgeSubscribers.delete(listener);
+  };
+}
+
 /**
  * Initialize or get active AudioContext
  */
@@ -263,7 +315,7 @@ export function syncKDSAlarmState(pendingCount: number): void {
   currentPendingCount = pendingCount;
 
   if (pendingCount <= 0) {
-    acknowledgedPendingCount = null;
+    setAcknowledgedPendingCount(null);
     stopRepeatingKDSAlarm();
     return;
   }
@@ -281,7 +333,7 @@ export function syncKDSAlarmState(pendingCount: number): void {
       return;
     }
     // New orders arrived — clear the acknowledge and resume alarming.
-    acknowledgedPendingCount = null;
+    setAcknowledgedPendingCount(null);
   }
 
   // If not already looping, play immediately and start interval
@@ -335,7 +387,7 @@ export function playKDSArrivalCue(hasNewOrder: boolean, pendingCount: number): v
     playKDSChime();
   }
   if (silencedByAcknowledge) {
-    acknowledgedPendingCount = null;
+    setAcknowledgedPendingCount(null);
     // Arm silently: the cue above is this ticket's immediate signal, and the
     // follow-up syncKDSAlarmState must not chime again.
     startRepeatingAlarmLoop();
@@ -351,7 +403,7 @@ export function playKDSArrivalCue(hasNewOrder: boolean, pendingCount: number): v
  * rises above the acknowledged value.
  */
 export function acknowledgeKDSAlarm(pendingCount: number): void {
-  acknowledgedPendingCount = pendingCount;
+  setAcknowledgedPendingCount(pendingCount);
   stopRepeatingKDSAlarm();
 }
 
@@ -384,7 +436,7 @@ export function refreshKDSAudioUnlocked(): boolean {
 export function resetKDSAlarmState(): void {
   stopRepeatingKDSAlarm();
   currentPendingCount = 0;
-  acknowledgedPendingCount = null;
+  setAcknowledgedPendingCount(null);
 }
 
 /** Test-only alias kept for existing suites. */

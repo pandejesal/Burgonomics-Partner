@@ -575,6 +575,15 @@ export const INITIAL_RICH_ORDERS: RichOrder[] = import.meta.env.DEV ? [
   },
 ] : [];
 
+/** Money from a server field as integer paise — never a float sum. */
+function toPaise(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.round(value * 100) : 0;
+}
+
+function formatPaise(paise: number): string {
+  return (paise / 100).toFixed(2);
+}
+
 export function getThermalReceiptText(
   order: RichOrder,
   type: "KOT" | "INVOICE" | "TAX_RECEIPT",
@@ -739,66 +748,110 @@ export function getThermalReceiptText(
       const namePart =
         item.name.length > nameWidth ? item.name.substring(0, nameWidth) : item.name.padEnd(nameWidth);
       const qtyPart = item.quantity.toString().padStart(qtyWidth);
-      const itemPx = (item.price ?? item.unitPrice ?? 0) as number;
-      const pricePart = `₹${(itemPx * item.quantity).toFixed(2)}`.padStart(priceWidth);
+      // `price` is a legacy client-supplied line amount. The server-authoritative
+      // base is `unitPrice`; using the legacy field first made a paid line print
+      // a different number from the one the payment was captured against.
+      const unitPricePaise = toPaise(item.unitPrice ?? item.price);
+      const pricePart = `₹${formatPaise(unitPricePaise * item.quantity)}`.padStart(priceWidth);
       emit(`${namePart}${qtyPart}${pricePart}`);
 
-      if (item.customizations && item.customizations.length > 0) {
-        item.customizations.forEach((cust: any) => {
-          const custLabel = cust.name || cust.optionName || "";
-          const custPx = (cust.price || cust.priceDelta || 0) as number;
-          const custName = `+ ${custLabel}`;
-          const custNamePart =
-            custName.length > nameWidth ? custName.substring(0, nameWidth) : custName.padEnd(nameWidth);
-          const custPricePart = `₹${(custPx * item.quantity).toFixed(2)}`.padStart(priceWidth);
+      // `modifiers` is the server line's name-only data: print the choices as
+      // kitchen-facing sublines, never as invented amounts.
+      if (Array.isArray(item.modifiers)) {
+        const seenModifiers = new Set<string>();
+        item.modifiers.forEach((modifier) => {
+          const label =
+            typeof modifier?.name === "string" ? modifier.name.trim() : "";
+          if (!label || seenModifiers.has(label)) return;
+          seenModifiers.add(label);
+          emit(`>> ${label.toUpperCase()}`, "   ");
+        });
+      }
+
+      // `customizations` carries the priced option lines. Their amounts are
+      // printed here (the modifier sublines above stay name-only).
+      if (Array.isArray(item.customizations)) {
+        item.customizations.forEach((cust) => {
+          const raw = cust as unknown as Record<string, unknown>;
+          const label =
+            typeof raw.name === "string" && raw.name.trim()
+              ? raw.name.trim()
+              : typeof raw.optionName === "string"
+                ? raw.optionName.trim()
+                : "";
+          if (!label) return;
+          const deltaPaise = toPaise(raw.price || raw.priceDelta);
+          const modifierName = `+ ${label}`;
+          const modifierNamePart =
+            modifierName.length > nameWidth
+              ? modifierName.substring(0, nameWidth)
+              : modifierName.padEnd(nameWidth);
+          const amount = `${deltaPaise < 0 ? "-₹" : "₹"}${formatPaise(
+            Math.abs(deltaPaise) * item.quantity,
+          )}`.padStart(priceWidth);
           // 4 spaces at 48 columns (as printed before); on a narrow roll the gap
           // shrinks so the price still lands inside the paper.
           const gap = " ".repeat(Math.max(1, Math.min(4, width - nameWidth - priceWidth)));
-          emit(`${custNamePart}${gap}${custPricePart}`);
+          emit(`${modifierNamePart}${gap}${amount}`);
         });
       }
     });
 
     emit(lineSeparator);
-    emit(money("SUBTOTAL", order.totals.subtotal.toFixed(2)));
+    emit(money("SUBTOTAL", formatPaise(toPaise(order.totals.subtotal))));
     // c9: print only the discount fields the server supplied. `discount` is a
     // legacy aggregate and cannot distinguish an item discount from a coupon;
     // using it made the coupon invisible (and could double-count a client-side
     // sum). Customer receipts use the same explicit item/promo fields and label.
-    const itemDiscountVal = order.totals.itemDiscount ?? 0;
-    if (itemDiscountVal > 0) {
-      emit(money("ITEM DISCOUNT", (-itemDiscountVal).toFixed(2)));
+    const itemDiscountPaise = toPaise(order.totals.itemDiscount);
+    if (itemDiscountPaise > 0) {
+      emit(money("ITEM DISCOUNT", `-${formatPaise(itemDiscountPaise)}`));
     }
-    const couponDiscountVal = order.totals.promoDiscount || order.promo?.discount || 0;
-    if (couponDiscountVal > 0) {
+    const couponDiscountPaise = toPaise(
+      order.totals.promoDiscount || order.promo?.discount || 0,
+    );
+    if (couponDiscountPaise > 0) {
       const couponCode =
         typeof order.promo?.code === 'string' ? order.promo.code.trim() : '';
       const couponLabel = `COUPON DISCOUNT${couponCode ? ` (${couponCode})` : ''}`;
       // A coupon code is a short token; on a narrow roll the label goes on its
       // own line with the amount right-aligned below, never clipped.
-      emit(money(couponLabel, (-couponDiscountVal).toFixed(2)));
+      emit(money(couponLabel, `-${formatPaise(couponDiscountPaise)}`));
     }
-    const delVal = order.totals.deliveryCharge ?? order.totals.deliveryFee ?? 0;
-    if (delVal > 0) {
-      emit(money("DELIVERY CHARGE", delVal.toFixed(2)));
+    const deliveryPaise = toPaise(order.totals.deliveryCharge ?? order.totals.deliveryFee);
+    if (deliveryPaise > 0) {
+      emit(money("DELIVERY CHARGE", formatPaise(deliveryPaise)));
     }
-    const packVal = order.totals.packagingCharge ?? order.totals.packingFee ?? 0;
-    if (packVal > 0) {
-      emit(money("PACKAGING CHARGE", packVal.toFixed(2)));
+    const packagingPaise = toPaise(order.totals.packagingCharge ?? order.totals.packingFee);
+    if (packagingPaise > 0) {
+      emit(money("PACKAGING CHARGE", formatPaise(packagingPaise)));
     }
-    const taxVal = order.totals.tax ?? order.totals.taxes ?? 0;
+
+    // Menu prices are GST-inclusive: the tax share is INSIDE the subtotal and
+    // the grand total, so it must never be added to either. Reconcile the
+    // additive components in paise against the server's authoritative total
+    // before printing; a mismatch is disclosed instead of quietly balanced.
+    const componentPaise =
+      toPaise(order.totals.subtotal) -
+      itemDiscountPaise -
+      couponDiscountPaise +
+      deliveryPaise +
+      packagingPaise;
+    const totalPaise = toPaise(order.totals.grandTotal);
+    emit(doubleLineSeparator);
+    if (componentPaise !== totalPaise) {
+      emit("! COMPONENTS DO NOT RECONCILE — SERVER GRAND TOTAL BELOW");
+    }
+    emit(money("GRAND TOTAL", formatPaise(totalPaise)));
+    emit("of which GST included in above total");
+
     // R1: split in paise — CGST rounds the inclusive share, SGST is the
-    // remainder, so the two always add back to the tax line exactly. (Rupee
-    // floats misround: 4.77/2*100 is 238.4999…, printing 2.38 + 2.38 and
-    // disagreeing with the tax line and the server's 2.39 + 2.38.)
-    const taxPaise = Math.round(taxVal * 100);
+    // remainder, so the two always add back to the tax line exactly.
+    const taxPaise = toPaise(order.totals.tax ?? order.totals.taxes);
     const cgstPaise = Math.round(taxPaise / 2);
     const sgstPaise = taxPaise - cgstPaise;
-    emit(money("CGST (2.5%)", (cgstPaise / 100).toFixed(2)));
-    emit(money("SGST (2.5%)", (sgstPaise / 100).toFixed(2)));
-    emit(doubleLineSeparator);
-    emit(doubleLineSeparator);
-    emit(money("GRAND TOTAL", order.totals.grandTotal.toFixed(2)));
+    emit(money("CGST (2.5%, incl.)", formatPaise(cgstPaise)));
+    emit(money("SGST (2.5%, incl.)", formatPaise(sgstPaise)));
     emit(doubleLineSeparator);
     emit(kv("PAYMENT METHOD", order.payment.label.toUpperCase()));
     emit(kv("TXN ID", order.payment.transactionId || "CASH_SETTLED"));

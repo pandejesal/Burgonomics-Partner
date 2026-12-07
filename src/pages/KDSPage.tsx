@@ -20,6 +20,8 @@ import {
   refreshKDSAudioUnlocked,
   acknowledgeKDSAlarm,
   syncKDSAlarmState,
+  getKDSAlarmAcknowledgeState,
+  subscribeKDSAlarmAcknowledge,
 } from '@/utils/kdsAudio';
 import { scopeTruncationNotice } from '@/utils/branchScope';
 import { orderRef } from '@/features/orders/utils/orderRef';
@@ -155,6 +157,21 @@ export function KDSPage() {
   // regional read's bound comes from `useOrders`, so this notice must NOT be
   // gated on `readsCompleteScope` (that flag describes the branch `in` chunks).
   const windowNotice = windowTruncationNotice;
+
+  // The latch lives in kdsAudio; the page mirrors it so the control can show
+  // "acknowledged" instead of inviting another (no-op) Acknowledge tap. When
+  // new orders push the count above the acknowledged level, kdsAudio clears
+  // the latch and this re-renders the actionable button.
+  const acknowledgeState = React.useSyncExternalStore(
+    subscribeKDSAlarmAcknowledge,
+    getKDSAlarmAcknowledgeState,
+    getKDSAlarmAcknowledgeState,
+  );
+  const alarmAcknowledged =
+    acknowledgeState.acknowledged &&
+    acknowledgeState.pendingCount !== null &&
+    audiblePendingCount <= acknowledgeState.pendingCount;
+
   const [nowTick, setNowTick] = useState(0);
   useEffect(() => {
     const t = window.setInterval(() => {
@@ -178,7 +195,11 @@ export function KDSPage() {
   // whenever the live stream is not delivering.
   const liveUnavailable = streamStatus === 'live_unavailable';
   const streamLive = streamStatus === 'live';
-  const freshnessLabel = formatKdsDataAge(Date.now(), lastRefreshAt, streamLive);
+  // A scope switch clears the stamp (see useKDSRealtimeStream). While it is
+  // clear there is NO age to report: showing "0s old" or the prior scope's age
+  // would claim freshness for a makeline that has not delivered yet.
+  const freshnessLabel =
+    lastRefreshAt > 0 ? formatKdsDataAge(Date.now(), lastRefreshAt, streamLive) : null;
 
   /**
    * UX audit 2026-11-26 #6: whether a top strip (offline / degraded) is up.
@@ -685,16 +706,18 @@ export function KDSPage() {
             </h1>
             {/* Data-age chip. 11px/neutral-400 (was 10px/neutral-500 ≈ 4.2:1
                 on the #0A0A0A toolbar, under the 4.5:1 text floor). */}
-            <span
-              className="text-[11px] font-mono text-neutral-400 whitespace-nowrap"
-              title={
-                streamLive
-                  ? 'Age of the last data received from the live order stream'
-                  : 'Age of the last good data — the live stream is unavailable, so this read may be stale'
-              }
-            >
-              {freshnessLabel}
-            </span>
+            {freshnessLabel && (
+              <span
+                className="text-[11px] font-mono text-neutral-400 whitespace-nowrap"
+                title={
+                  streamLive
+                    ? 'Age of the last data received from the live order stream'
+                    : 'Age of the last good data — the live stream is unavailable, so this read may be stale'
+                }
+              >
+                {freshnessLabel}
+              </span>
+            )}
             <button
               type="button"
               onClick={refresh}
@@ -790,6 +813,7 @@ export function KDSPage() {
             onToggleMute={toggleMute}
             onUnlockAudio={handleUnlockAudio}
             pendingCount={audiblePendingCount}
+            alarmAcknowledged={alarmAcknowledged}
             onAcknowledge={acknowledgeKDSAlarm}
           />
 

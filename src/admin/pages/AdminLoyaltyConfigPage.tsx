@@ -190,7 +190,7 @@ export const AdminLoyaltyConfigPage: React.FC = () => {
 
   const handleSaveMultiplierRules = async () => {
     const ok = await persistConfig({ rules, rewards, pointsExpiryMonths });
-    if (ok) toast.success("Cashback rules saved to shared config (POS sync pending).");
+    if (ok) toast.success("Cashback rules saved to shared config only — no POS or wallet distribution is wired.");
   };
 
   return (
@@ -352,14 +352,19 @@ export const AdminLoyaltyConfigPage: React.FC = () => {
             </div>
           </AdminCard>
 
-          {/* Section 3: Points audit Desk logs */}
+          {/* Section 3: browser-local CRM cache — never present it as an audit log. */}
           <AdminCard
-            title="Consolidated Points Modification Ledger (Audited)"
-            subtitle="Consolidated logs of manual point overrides, adjustments, or reward redemptions"
+            title="Local CRM Points History (Browser Cache)"
+            subtitle="Points events cached in THIS browser's localStorage — not the authoritative audit log"
           >
+            <p className="mb-3 border border-amber-900/50 bg-amber-950/20 px-3 py-2 font-mono text-[10px] leading-relaxed text-amber-300">
+              Local browser cache only. Events recorded on other devices or by the server are
+              absent; do not use this list for audit, reconciliation or dispute resolution. The
+              server ledger (coin_transactions / admin audit records) is not read by this page.
+            </p>
             {consolidatedLoyaltyAudit.length === 0 ? (
               <span className="block text-center py-6 text-gray-400 font-mono text-[10px]">
-                No point adjustment audit events.
+                No point adjustment events cached on this device.
               </span>
             ) : (
               <div className="overflow-x-auto rounded-xl border border-gray-50 dark:border-gray-800/60 max-h-[300px]">
@@ -423,18 +428,19 @@ export const AdminLoyaltyConfigPage: React.FC = () => {
         {/* RIGHT COLUMN: Mobile Wallet passes setup (5 cols) */}
         <div className="lg:col-span-5 space-y-6">
           <AdminCard
-            title="Apple & Google Wallet Integration"
-            subtitle="Configure loyalty pass graphics, colors, barcodes distributed to customer phones"
+            title="Apple & Google Wallet Template"
+            subtitle="Shared template fields only — this console does not issue wallet passes"
           >
             <form onSubmit={handleSaveWalletPass} className="space-y-4 font-sans text-xs">
-              <div className="p-3 bg-emerald-50/20 border border-emerald-100 rounded-xl flex items-center gap-3">
-                <Smartphone size={15} className="shrink-0 text-primary" />
-                <div className="space-y-0.5 leading-tight text-primary">
+              <div className="p-3 bg-amber-950/20 border border-amber-900/40 rounded-xl flex items-center gap-3">
+                <Smartphone size={15} className="shrink-0 text-amber-400" />
+                <div className="space-y-0.5 leading-tight text-amber-300">
                   <span className="text-[9px] font-black uppercase font-mono tracking-wider">
-                    Pass Distribution
+                    Pass Distribution — Not Connected
                   </span>
-                  <p className="font-semibold text-emerald-900 dark:text-emerald-100">
-                    Distributed securely via QR link or dynamic push triggers upon registration.
+                  <p className="font-semibold text-amber-200 dark:text-amber-200">
+                    No pass is sent to customer phones. Saving only stores the template in
+                    app_settings/loyalty_config; no QR link, wallet pass or push is distributed.
                   </p>
                 </div>
               </div>

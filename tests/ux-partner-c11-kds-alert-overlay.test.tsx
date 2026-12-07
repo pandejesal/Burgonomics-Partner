@@ -52,20 +52,25 @@ vi.mock('@/stores/authStore', () => ({
 vi.mock('@/stores/appStore', () => ({
   useAppStore: () => ({ selectedBranchId: 'branch_1', setSelectedBranchId: vi.fn() }),
 }));
-vi.mock('@/utils/kdsAudio', () => ({
-  isKDSAudioMuted: () => false,
-  setKDSAudioMuted: vi.fn(),
-  unlockKDSAudio: vi.fn(async () => true),
-  isKDSAudioUnlocked: () => true,
-  // Mirrors the partner-c11 branch: the page re-checks the live context on
-  // visibility/focus. Present so this harness still resolves after the release
-  // merge even though the overlay fix itself does not call it.
-  refreshKDSAudioUnlocked: () => true,
-  isKDSAudioBlocked: () => false,
-  subscribeKDSAudioBlocked: () => () => {},
-  acknowledgeKDSAlarm: vi.fn(),
-  syncKDSAlarmState: vi.fn(),
-}));
+vi.mock('@/utils/kdsAudio', () => {
+  const acknowledgeState = { acknowledged: false, pendingCount: null };
+  return {
+    isKDSAudioMuted: () => false,
+    setKDSAudioMuted: vi.fn(),
+    unlockKDSAudio: vi.fn(async () => true),
+    isKDSAudioUnlocked: () => true,
+    // Mirrors the partner-c11 branch: the page re-checks the live context on
+    // visibility/focus. Present so this harness still resolves after the release
+    // merge even though the overlay fix itself does not call it.
+    refreshKDSAudioUnlocked: () => true,
+    isKDSAudioBlocked: () => false,
+    subscribeKDSAudioBlocked: () => () => {},
+    acknowledgeKDSAlarm: vi.fn(),
+    syncKDSAlarmState: vi.fn(),
+    getKDSAlarmAcknowledgeState: () => acknowledgeState,
+    subscribeKDSAlarmAcknowledge: () => () => {},
+  };
+});
 vi.mock('@/features/kds', async () => {
   const actual = await vi.importActual<any>('@/features/kds/hooks/useKDSRealtimeStream');
   const alert = await vi.importActual<any>('@/features/kds/components/KDSNewOrderAlert');

@@ -80,14 +80,19 @@ vi.mock('@/components/ui/Logo', () => ({
   Logo: () => <span data-testid="logo">Burgonomics</span>,
 }));
 
-vi.mock('@/utils/kdsAudio', () => ({
-  isKDSAudioMuted: () => false,
-  setKDSAudioMuted: vi.fn(),
-  unlockKDSAudio: vi.fn(async () => true),
-  isKDSAudioUnlocked: () => true,
-  acknowledgeKDSAlarm: vi.fn(),
-  syncKDSAlarmState: vi.fn(),
-}));
+vi.mock('@/utils/kdsAudio', () => {
+  const acknowledgeState = { acknowledged: false, pendingCount: null };
+  return {
+    isKDSAudioMuted: () => false,
+    setKDSAudioMuted: vi.fn(),
+    unlockKDSAudio: vi.fn(async () => true),
+    isKDSAudioUnlocked: () => true,
+    acknowledgeKDSAlarm: vi.fn(),
+    syncKDSAlarmState: vi.fn(),
+    getKDSAlarmAcknowledgeState: () => acknowledgeState,
+    subscribeKDSAlarmAcknowledge: () => () => {},
+  };
+});
 
 const mockStream = {
   isOnline: true,

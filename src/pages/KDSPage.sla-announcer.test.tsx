@@ -51,15 +51,21 @@ vi.mock('@/features/kds', async (importOriginal) => {
   };
 });
 
-vi.mock('@/utils/kdsAudio', () => ({
-  isKDSAudioMuted: () => false,
-  setKDSAudioMuted: vi.fn(),
-  unlockKDSAudio: async () => true,
-  isKDSAudioUnlocked: () => true,
-  refreshKDSAudioUnlocked: () => true,
-  acknowledgeKDSAlarm: vi.fn(),
-  syncKDSAlarmState: vi.fn(),
-}));
+vi.mock('@/utils/kdsAudio', () => {
+  // useSyncExternalStore requires a STABLE snapshot reference between changes.
+  const acknowledgeState = { acknowledged: false, pendingCount: null };
+  return {
+    isKDSAudioMuted: () => false,
+    setKDSAudioMuted: vi.fn(),
+    unlockKDSAudio: async () => true,
+    isKDSAudioUnlocked: () => true,
+    refreshKDSAudioUnlocked: () => true,
+    acknowledgeKDSAlarm: vi.fn(),
+    syncKDSAlarmState: vi.fn(),
+    getKDSAlarmAcknowledgeState: () => acknowledgeState,
+    subscribeKDSAlarmAcknowledge: () => () => {},
+  };
+});
 
 vi.mock('@/features/kds/hooks/keepAwake', () => ({
   useKeepAwake: () => {},

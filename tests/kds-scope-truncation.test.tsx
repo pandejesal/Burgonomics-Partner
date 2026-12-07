@@ -21,14 +21,19 @@ vi.mock('@/stores/appStore', () => ({
 vi.mock('react-router-dom', () => ({
   Link: (props: any) => React.createElement('a', { href: props.to }, props.children),
 }));
-vi.mock('@/utils/kdsAudio', () => ({
-  isKDSAudioMuted: () => false,
-  setKDSAudioMuted: vi.fn(),
-  unlockKDSAudio: vi.fn(async () => true),
-  isKDSAudioUnlocked: () => true,
-  acknowledgeKDSAlarm: vi.fn(),
-  syncKDSAlarmState: vi.fn(),
-}));
+vi.mock('@/utils/kdsAudio', () => {
+  const acknowledgeState = { acknowledged: false, pendingCount: null };
+  return {
+    isKDSAudioMuted: () => false,
+    setKDSAudioMuted: vi.fn(),
+    unlockKDSAudio: vi.fn(async () => true),
+    isKDSAudioUnlocked: () => true,
+    acknowledgeKDSAlarm: vi.fn(),
+    syncKDSAlarmState: vi.fn(),
+    getKDSAlarmAcknowledgeState: () => acknowledgeState,
+    subscribeKDSAlarmAcknowledge: () => () => {},
+  };
+});
 vi.mock('@/features/kds', async () => {
   const actual = await vi.importActual<any>('@/features/kds/hooks/useKDSRealtimeStream');
   return {

@@ -1207,6 +1207,12 @@ export function useKDSRealtimeStream() {
       setNewOrderAlert(null);
       setNewOrderAlertScope(null);
       setCappedFeeds({});
+      // The age chip is a claim about THIS scope's feed. A timestamp earned by
+      // the previous identity/outlet would otherwise keep counting up here and
+      // read as fresh data for a scope that has not delivered a snapshot yet.
+      // 0 means "no verified delivery yet" — KDSPage hides the chip until the
+      // new scope's first snapshot (or verified regional read) supplies one.
+      setLastRefreshAt(0);
       // Deliberately leave `liveOrders` AND `liveOrdersScope` alone. The owner
       // stamp still names the OLD scope, so the render fence withholds those
       // rows from the new identity instead of presenting them; new data (or a
@@ -1672,7 +1678,11 @@ export function useKDSRealtimeStream() {
     audiblePendingCount: audiblePendingOrders.length,
     // The scoped feed stamps its last complete snapshot; before one exists the
     // mount time keeps the age label finite (columns still show unverified).
-    lastRefreshAt: regional && dataUpdatedAt > 0 ? dataUpdatedAt : lastRefreshAt,
+    // A regional one-shot timestamp is only usable after its PROVENANCE matches
+    // the live scope — otherwise a stale cache time from the previous outlet
+    // becomes a "fresh" age chip after a scope switch.
+    lastRefreshAt:
+      regional && regionalFeedVerified && dataUpdatedAt > 0 ? dataUpdatedAt : lastRefreshAt,
     /** Branch scope this stream reads (F6: render truncation honestly). */
     scopeBranchIds,
     /** Regional rows come from useOrders, which queries every ≤10-id chunk. */

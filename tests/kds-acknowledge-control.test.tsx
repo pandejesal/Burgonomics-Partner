@@ -19,6 +19,8 @@ const audio = vi.hoisted(() => ({
   unlockKDSAudio: vi.fn(async () => true),
   isKDSAudioUnlocked: vi.fn(() => true),
   syncKDSAlarmState: vi.fn(),
+  getKDSAlarmAcknowledgeState: vi.fn(() => ({ acknowledged: false, pendingCount: null })),
+  subscribeKDSAlarmAcknowledge: vi.fn(() => () => {}),
 }));
 
 const pendingOrder = (id: string) =>
@@ -191,5 +193,29 @@ describe('KDS Acknowledge control', () => {
     );
 
     expect(empty).not.toContain('Acknowledge');
+  });
+
+  it('KDSPage reflects a latched acknowledge instead of offering a second tap', () => {
+    stream.pending = [pendingOrder('ord_a'), pendingOrder('ord_b')];
+    stream.audiblePendingCount = 2;
+    audio.getKDSAlarmAcknowledgeState.mockReturnValue({
+      acknowledged: true,
+      pendingCount: 2,
+    });
+
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <KDSPage />
+      </MemoryRouter>,
+    );
+    expect(html).toContain('Alarm acknowledged — silent until new orders');
+    expect(html).not.toContain('Acknowledge');
+
+    audio.getKDSAlarmAcknowledgeState.mockReturnValue({
+      acknowledged: false,
+      pendingCount: null,
+    });
+    stream.pending = [];
+    stream.audiblePendingCount = 0;
   });
 });
