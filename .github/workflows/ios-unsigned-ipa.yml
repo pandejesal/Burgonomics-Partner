@@ -1,0 +1,89 @@
+name: iOS Unsigned IPA (free sideload test)
+
+# Manual, credential-free device build for AltStore / Sideloadly testing.
+# The IPA is deliberately UNSIGNED: no Apple account, no signing secrets and
+# no distribution gate. This workflow never touches ci.yml or the signed
+# ios-distribution.yml lane; it only produces a CI artifact for sideloading.
+on:
+  workflow_dispatch:
+    inputs:
+      real_staging:
+        description: 'Use real staging Firebase/API config (needs secrets). Default: offline demo config.'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  unsigned-ipa:
+    name: Unsigned device IPA (AltStore / Sideloadly)
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Validate Xcode toolchain (Xcode >= 26, iOS SDK >= 26)
+        run: bash scripts/select-xcode-toolchain.sh
+        env:
+          MIN_XCODE_MAJOR: "26"
+          MIN_IOS_SDK_MAJOR: "26"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --ignore-scripts
+
+      # Default lane: offline demo fixtures. The resulting IPA is labelled demo.
+      - name: Prepare demo/offline simulator configuration
+        if: ${{ inputs.real_staging != true }}
+        run: node scripts/prepare-simulator-config.mjs
+        env:
+          CI_SIMULATOR_ONLY: 'true'
+
+      - name: Prepare real staging simulator configuration
+        if: ${{ inputs.real_staging == true }}
+        run: node scripts/prepare-demo-simulator.mjs
+        env:
+          CI_SIMULATOR_ONLY: 'true'
+          MOBILE_STAGING_ENV: ${{ secrets.MOBILE_STAGING_ENV }}
+          STAGING_GOOGLE_SERVICE_INFO_PLIST_BASE64: ${{ secrets.STAGING_GOOGLE_SERVICE_INFO_PLIST_BASE64 }}
+
+      - run: npm run build:mobile -- --mode staging
+      - run: npx cap sync ios
+      - run: node scripts/configure-ios-firebase.mjs
+
+      - name: Build unsigned device app (arm64, no signing identity)
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -destination "generic/platform=iOS" -sdk iphoneos -derivedDataPath build/DerivedData -skipPackagePluginValidation IPHONEOS_DEPLOYMENT_TARGET=16.0 ONLY_ACTIVE_ARCH=NO ARCHS=arm64 CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=NO GCC_TREAT_WARNINGS_AS_ERRORS=NO COMPILER_INDEX_STORE_ENABLE=NO build
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          mkdir -p build/Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/App.app build/Payload/
+          cd build
+          zip -qry App-unsigned.ipa Payload
+          ls -lh App-unsigned.ipa
+
+      - name: Label demo IPA (default configuration)
+        if: ${{ inputs.real_staging != true }}
+        run: |
+          printf 'Unsigned IPA: DEMO / OFFLINE configuration (real_staging=false)\n' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Label real-staging IPA
+        if: ${{ inputs.real_staging == true }}
+        run: |
+          printf 'Unsigned IPA: REAL STAGING configuration (real_staging=true)\n' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload unsigned device IPA (demo by default)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ios-unsigned-ipa
+          path: build/App-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
