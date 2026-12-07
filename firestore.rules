@@ -112,11 +112,17 @@ service cloud.firestore {
     }
 
     // A1: owner-only money documents are not readable by branch_staff.
+    // Unlike `ownsBranch`, the scope arm is REGISTRY-ONLY: an already-issued
+    // token can carry a stale `branchIds` claim after a demotion/reassignment,
+    // while `admins/{uid}` is the authoritative source. Both the plural list
+    // and the legacy singular branchId on that row are accepted.
     function ownsBranchAsOwner(branchId) {
       return isBrandOwner() || (
-        hasRole(['branch_owner']) && (
-          (exists(/databases/$(database)/documents/admins/$(request.auth.uid)) && getAdminDoc().data.branchId == branchId) ||
-          (request.auth.token != null && branchId in request.auth.token.branchIds)
+        hasRole(['branch_owner']) &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) && (
+          (getAdminDoc().data.get('branchIds', []) is list
+            && branchId in getAdminDoc().data.get('branchIds', [])) ||
+          getAdminDoc().data.get('branchId', '') == branchId
         )
       );
     }
@@ -1793,7 +1799,9 @@ service cloud.firestore {
     // any branch's statement, a branch owner only its own. No catch-all exists
     // in this file, so every other identity is denied by default.
     match /branch_monthly_fees/{docId} {
-      allow read: if isBrandOwner() || ownsBranch(resource.data.branchId);
+      // A1: monthly fees are the owner's money document. `ownsBranch` would
+      // also admit assigned branch_staff; only owners read these rows clientside.
+      allow read: if isBrandOwner() || ownsBranchAsOwner(resource.data.branchId);
       allow write: if false;
     }
 
