@@ -5,6 +5,7 @@ import {
   getDocs,
   doc,
   addDoc,
+  deleteDoc,
   updateDoc,
   Timestamp,
 } from 'firebase/firestore';
@@ -258,8 +259,9 @@ export function useBranches() {
         });
       }
       // Launch request: move the customer gate through the server route. A
-      // refused launch rejects loudly — the branch stays coming_soon and the
-      // operator sees that instead of a live outlet that never opened.
+      // refused launch rejects loudly — and the just-created coming_soon doc
+      // (plus its `branch_secrets/{id}`, best-effort) is removed first, so a
+      // form retry creates exactly one outlet instead of a duplicate.
       if (wantsLaunch) {
         try {
           const { applyStaffStoreStatus } = await import(
@@ -267,10 +269,25 @@ export function useBranches() {
           );
           await applyStaffStoreStatus({ branchId: created.id, status: 'open' });
         } catch (err) {
+          const reason = err instanceof Error ? err.message : String(err);
+          // Best-effort compensation: a delete can itself be refused (rules,
+          // offline), but it must never mask the launch failure.
+          try {
+            if (typeof deleteDoc === 'function') {
+              await deleteDoc(doc(db, 'branches', created.id));
+            }
+          } catch {
+            // Intentionally ignored — reported below via the launch error.
+          }
+          try {
+            if (typeof deleteDoc === 'function') {
+              await deleteDoc(doc(db, 'branch_secrets', created.id));
+            }
+          } catch {
+            // Intentionally ignored — reported below via the launch error.
+          }
           throw new Error(
-            `Branch created as coming soon, but launch was NOT applied: ${
-              err instanceof Error ? err.message : String(err)
-            }`,
+            `Branch created as coming soon, but launch was NOT applied, so the pending branch was removed — retry the form to create it again: ${reason}`,
           );
         }
       }
