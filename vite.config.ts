@@ -2,7 +2,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
-import { releaseConfigGuard } from './scripts/release-config'
+import { releaseConfigGuard } from './scripts/release-config.ts'
 
 export default defineConfig({
   plugins: [releaseConfigGuard(), react(), tailwindcss()],
