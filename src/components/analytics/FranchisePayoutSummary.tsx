@@ -31,7 +31,7 @@ interface FranchisePayoutSummaryProps {
  * `settlementTotals` — no client-side re-derivation, so it can never disagree
  * with the Settlements screen it links to.
  *
- * Provisional model (2026-12-06, pending Aditya Dave): the statement also stores
+ * Confirmed model (confirmed by Aditya Dave on 2026-12-07): the statement also stores
  * a 2.36% gateway fee charged to the branch on online net after refunds, and a
  * 5% + 18% GST commission on completed cash and counter-UPI (branch walk-in UPI)
  * sales. Both are already inside the stored net payable, so the card shows them
@@ -215,10 +215,9 @@ export function FranchisePayoutSummary({
             by this card.
           </p>
           <p className="text-[11px] text-zinc-500">
-            Provisional (2026-12-06): the 2.36% gateway fee is charged to the branch on online
+            Confirmed 2026-12-07: the 2.36% gateway fee is charged to the branch on online
             net after refunds, and cash &amp; counter UPI commission is billed on completed cash
-            and counter-UPI sales at month end (5% of pre-GST food plus 18% GST on it). Pending
-            Aditya confirmation.
+            and counter-UPI sales at month end (5% of pre-GST food plus 18% GST on it).
           </p>
         </>
       )}

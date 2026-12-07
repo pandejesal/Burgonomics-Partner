@@ -7,8 +7,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 /**
- * Settlements screen (owner decision 2026-11-20; commission model revised
- * provisionally 2026-12-06, pending Aditya Dave).
+ * Settlements screen (owner decision 2026-11-20; commission model confirmed
+ * by Aditya Dave on 2026-12-07).
  *
  * Each branch statement shows: online money collected centrally, cash the
  * branch already holds, online commission + GST, the 2.36% gateway fee, cash
@@ -327,7 +327,7 @@ describe('SettlementsPage', () => {
               <SettlementsPage
                 initialStatements={[
                   statement({
-                    // Provisional 2026-12-06 model: the server already folded
+                    // Confirmed 2026-12-07 model: the server already folded
                     // these into the stored outstanding.
                     gatewayFeePaise: 30272,
                     cashCommissionBasePaise: 450000,

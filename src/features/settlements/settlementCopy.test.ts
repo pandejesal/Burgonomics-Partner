@@ -4,7 +4,7 @@ import { SETTLEMENT_FEE_EXPLAINER, settlementMoney, settlementNetLabel } from '.
 /**
  * The franchise model in one sentence, shown to users on the Settlements screen
  * and reused by the payout card. It must not re-introduce the retired flat fee
- * and must not claim cash is free of commission (provisional model 2026-12-06:
+ * and must not claim cash is free of commission (confirmed model 2026-12-07:
  * completed cash AND counter-UPI sales carry 5% + 18% GST, billed monthly).
  */
 describe('settlement copy — franchise model', () => {
@@ -36,8 +36,11 @@ describe('settlement copy — franchise model', () => {
     expect(SETTLEMENT_FEE_EXPLAINER).not.toContain('never deducted');
   });
 
-  it('is marked provisional while the owner model is unconfirmed', () => {
-    expect(SETTLEMENT_FEE_EXPLAINER).toContain('Provisional');
+  it('is marked confirmed by the owner (2026-12-07), never provisional', () => {
+    expect(SETTLEMENT_FEE_EXPLAINER).toContain('Confirmed');
+    expect(SETTLEMENT_FEE_EXPLAINER).toContain('2026-12-07');
+    expect(SETTLEMENT_FEE_EXPLAINER).not.toContain('Provisional');
+    expect(SETTLEMENT_FEE_EXPLAINER).not.toMatch(/pending/i);
   });
 
   it('still formats stored paise exactly (no client re-derivation)', () => {

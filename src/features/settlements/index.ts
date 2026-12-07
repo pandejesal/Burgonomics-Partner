@@ -18,7 +18,7 @@ import { istMonthKey, istMonthLabel, previousIstMonthKey } from '@/utils/analyti
  *                 - 18% GST on that commission
  *
  * Cash and counter-UPI (branch walk-in UPI) sales stay at the outlet, but the
- * provisional owner model (2026-12-06, pending Aditya Dave) charges 5% commission
+ * confirmed owner model (confirmed by Aditya Dave on 2026-12-07) charges 5% commission
  * plus 18% GST on completed cash AND counter-UPI sales, billed in the same
  * month-end statement. The courier fee on a completed cash delivery is recovered
  * separately because the brand paid the courier.
@@ -136,8 +136,8 @@ export const SETTLEMENT_FEE_EXPLAINER =
   'the brand; free-delivery courier costs are the brand’s. Cash and counter-UPI (branch ' +
   'walk-in UPI) money stays with the branch, but completed cash and counter-UPI sales carry ' +
   'a 5% commission plus 18% GST on it, billed in this month-end statement; the courier fee ' +
-  'on a completed cash delivery is recovered separately. Provisional model, pending owner ' +
-  'confirmation.';
+  'on a completed cash delivery is recovered separately. Confirmed model ' +
+  '(confirmed by Aditya Dave on 2026-12-07).';
 
 /** True when the role may open the Settlements screen at all. */
 export function canReadSettlements(role: UserRole | undefined): boolean {
@@ -365,7 +365,7 @@ export function settlementTotals(
       acc.feePaise += Number(statement.platformFeePaise) || 0;
       acc.brandCommissionPaise += storedPaise(statement.brandCommissionPaise);
       acc.brandCommissionGstPaise += storedPaise(statement.brandCommissionGstPaise);
-      // Provisional model (2026-12-06): the server already folded the gateway
+      // Confirmed model (2026-12-07): the server already folded the gateway
       // fee and the cash commission into `netPayablePaise`/`outstandingPaise`.
       // Summing them here is display-only — nothing re-deducts them.
       acc.gatewayFeePaise += storedPaise(statement.gatewayFeePaise);

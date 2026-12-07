@@ -53,8 +53,8 @@ function todayIso(): string {
 }
 
 /**
- * Franchise Settlements (owner decision 2026-11-20; commission model revised
- * provisionally 2026-12-06, pending Aditya Dave).
+ * Franchise Settlements (owner decision 2026-11-20; commission model confirmed
+ * by Aditya Dave on 2026-12-07).
  *
  * One statement per branch per Asia/Kolkata calendar month:
  *
@@ -337,7 +337,7 @@ export function SettlementsPage({
                 const hasCommissionSplit =
                   typeof statement.brandCommissionPaise === 'number' &&
                   typeof statement.brandCommissionGstPaise === 'number';
-                // Provisional model (2026-12-06): gateway fee and cash commission
+                // Confirmed model (2026-12-07): gateway fee and cash commission
                 // are stored fields. Each is rendered only when the server sent
                 // it, so an older statement claims nothing it does not have.
                 const hasGatewayFee = typeof statement.gatewayFeePaise === 'number';
