@@ -863,8 +863,13 @@ test('ci.yml runs the boot guard immediately after the web build, without contin
   assert.equal(web['continue-on-error'], undefined, 'the web job must not be allowed to fail softly');
 
   const steps = Array.isArray(web.steps) ? web.steps : [];
-  const buildIndex = steps.findIndex((step) => /(?:^|\s)npm\s+run\s+build\s*$/.test(String(step.run || '')));
-  assert.ok(buildIndex !== -1, 'the web job must still run `npm run build`');
+  // Staging is the CI compile check (production builds enforce the release
+  // guard and cannot run without release env), so the web build step is
+  // either the staging compile check or a plain production build.
+  const buildIndex = steps.findIndex((step) =>
+    /(?:^|\s)npm\s+run\s+build(\s+--\s+--mode\s+staging)?\s*$/.test(String(step.run || ''))
+  );
+  assert.ok(buildIndex !== -1, 'the web job must still run the build (staging compile check or production)');
 
   const guardIndex = steps.findIndex((step) => /check-boot-budget|check:budget/.test(String(step.run || '')));
   assert.ok(guardIndex !== -1, 'ci.yml lost the boot-budget step — the budget would never be enforced');
