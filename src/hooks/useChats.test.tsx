@@ -24,7 +24,7 @@ interface TestUser {
   id: string;
   name: string;
   email: string;
-  role: 'branch_owner' | 'developer' | 'branch_staff';
+  role: 'branch_owner' | 'developer' | 'branch_staff' | 'support';
   branchIds: string[];
   cityIds: string[];
 }
@@ -1459,6 +1459,102 @@ describe('useChats authorisation-scope send ownership', () => {
     // rejected write must never be reported as one.
     expect(caught).toBeInstanceOf(Error);
     expect(caught instanceof Error ? caught.message : '').toBe('permission-denied');
+  });
+});
+
+describe('useChats sender name from the stored auth profile', () => {
+  /** Load room A and send from the current scope, returning the service params. */
+  async function sendAndCapture(params: Partial<TestUser> = {}): Promise<Record<string, unknown>> {
+    if (Object.keys(params).length > 0) {
+      authState.user = { ...operator, ...params };
+      await rerender();
+    }
+    await mountIfNeeded();
+    await selectFirstThread();
+    await act(async () => {
+      await latest.sendMessage('name identity message');
+    });
+    expect(chatMocks.sendMessage).toHaveBeenCalledTimes(1);
+    return chatMocks.sendMessage.mock.calls[0][0] as Record<string, unknown>;
+  }
+
+  async function mountIfNeeded(): Promise<void> {
+    if (!chatMocks.subscribeToThreads.mock.calls.length) await mount();
+  }
+
+  it('uses the stored profile name, not an email prefix or a free-text label', async () => {
+    const params = await sendAndCapture({ name: 'Ravi Shah', email: 'ravi.shah@example.com' });
+    expect(params.senderName).toBe('Ravi Shah');
+    expect(String(params.senderName)).not.toContain('@');
+  });
+
+  it('trims and caps the stored profile name at 120 characters', async () => {
+    const params = await sendAndCapture({ name: `  ${'A'.repeat(200)}  ` });
+    expect(params.senderName).toBe('A'.repeat(120));
+  });
+
+  it.each([
+    ['branch_owner', 'Staff Member'],
+    ['branch_staff', 'Staff Member'],
+    ['developer', 'Administrator'],
+    ['support', 'Support'],
+  ] as Array<[TestUser['role'], string]>)(
+    'uses the exact %s fallback when the profile has no stored name',
+    async (role, expected) => {
+      const params = await sendAndCapture({ role, name: '' });
+      expect(params.senderName).toBe(expected);
+      expect(params.senderName).not.toContain('@');
+    }
+  );
+
+  it('uses the role label for a whitespace-only stored name', async () => {
+    const params = await sendAndCapture({ role: 'support', name: '   ' });
+    expect(params.senderName).toBe('Support');
+    expect(params.senderName).not.toContain('@');
+  });
+
+  it('passes the same resolved name to branch-channel and DM setup', async () => {
+    authState.user = { ...operator, name: 'Ravi Shah' };
+    await mount();
+    chatMocks.getOrCreateBranchChannel.mockResolvedValue('channel_branch_01');
+    chatMocks.getOrCreateDirectDm.mockResolvedValue('dm_usr_branch_op_usr_other');
+
+    await act(async () => {
+      await latest.createOrOpenBranchChannel('branch_surat_01', 'Surat');
+      await latest.createOrOpenDirectDm({ id: 'usr_other', name: 'Other Person' });
+    });
+
+    expect(chatMocks.getOrCreateBranchChannel.mock.calls[0][2]).toEqual({
+      id: 'usr_branch_op',
+      name: 'Ravi Shah',
+    });
+    expect(chatMocks.getOrCreateDirectDm.mock.calls[0][0]).toEqual({
+      id: 'usr_branch_op',
+      name: 'Ravi Shah',
+    });
+  });
+
+  it('never uses the old free-text labels or a raw uid for channel/DM setup', async () => {
+    authState.user = { ...operator, name: '   ', email: 'op@burgonomics.test' };
+    await mount();
+    chatMocks.getOrCreateBranchChannel.mockResolvedValue('channel_branch_01');
+    chatMocks.getOrCreateDirectDm.mockResolvedValue('dm_usr_branch_op_usr_other');
+
+    await act(async () => {
+      await latest.createOrOpenBranchChannel('branch_surat_01', 'Surat');
+      await latest.createOrOpenDirectDm({ id: 'usr_other', name: 'Other Person' });
+    });
+
+    const channelName = chatMocks.getOrCreateBranchChannel.mock.calls[0][2].name;
+    const dmName = chatMocks.getOrCreateDirectDm.mock.calls[0][0].name;
+    expect(channelName).toBe('Staff Member');
+    expect(dmName).toBe('Staff Member');
+    for (const label of [channelName, dmName]) {
+      expect(label).not.toBe('Branch Operator');
+      expect(label).not.toBe('User');
+      expect(label).not.toBe('usr_branch_op');
+      expect(label).not.toContain('@');
+    }
   });
 });
 

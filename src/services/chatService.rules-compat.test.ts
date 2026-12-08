@@ -157,7 +157,7 @@ describe('sendMessage thread write contract', () => {
         branchId: 'branch_01',
         branchName: 'Surat',
         participantIds: ['branch_01', 'usr_a', 'support_team'],
-        participantNames: { branch_01: 'Surat', usr_a: 'Agent A', support_team: 'Support Team' },
+        participantNames: { branch_01: 'Surat', usr_a: 'Agent A', support_team: 'Support' },
       },
     },
   ];
@@ -331,7 +331,7 @@ describe('sendMessage thread write contract', () => {
         branchId: 'branch_01',
         branchName: 'Surat',
         participantIds: ['branch_01', 'brand_hq', 'dev_team', 'support_team'],
-        participantNames: { branch_01: 'Surat', support_team: 'Support Team' },
+        participantNames: { branch_01: 'Surat', support_team: 'Support' },
       },
     });
 
@@ -347,6 +347,145 @@ describe('sendMessage thread write contract', () => {
       senderRole: 'support',
       text: 'on it',
     });
+  });
+});
+
+/**
+ * Sender identity: the thread's `lastMessageSender` and the message's
+ * `senderName` are written from ONE resolved value. The service never invents
+ * a name from an email address; an empty claim degrades to the role label.
+ */
+describe('chat sender name identity contract', () => {
+  it('writes the same resolved senderName to the message and lastMessageSender', async () => {
+    await chatService.sendMessage({
+      chatId: 'dm_usr_a_usr_b',
+      senderId: 'usr_a',
+      senderName: '  Agent A  ',
+      senderRole: 'branch_owner',
+      text: 'hello',
+    });
+
+    const threadPayload = callPayload(firestore.updateDoc.mock.calls);
+    const messagePayload = callPayload(firestore.addDoc.mock.calls);
+    expect(messagePayload.senderName).toBe('Agent A');
+    expect(threadPayload.lastMessageSender).toBe(messagePayload.senderName);
+  });
+
+  it('caps the shared sender identity at 120 characters', async () => {
+    const longName = 'Z'.repeat(200);
+    await chatService.sendMessage({
+      chatId: 'dm_usr_a_usr_b',
+      senderId: 'usr_a',
+      senderName: longName,
+      senderRole: 'developer',
+      text: 'hello',
+    });
+
+    expect(callPayload(firestore.updateDoc.mock.calls).lastMessageSender).toBe('Z'.repeat(120));
+    expect(callPayload(firestore.addDoc.mock.calls).senderName).toBe('Z'.repeat(120));
+  });
+
+  it.each([
+    ['support', 'Support'],
+    ['brand_owner', 'Administrator'],
+    ['developer', 'Administrator'],
+    ['branch_owner', 'Staff Member'],
+    ['branch_staff', 'Staff Member'],
+    ['regional_manager', 'Staff Member'],
+    ['customer', 'Customer'],
+  ] as Array<[UserRole, string]>)(
+    'uses the exact %s fallback for a blank senderName in both writes',
+    async (senderRole, fallback) => {
+      await chatService.sendMessage({
+        chatId: 'dm_usr_a_usr_b',
+        senderId: 'usr_a',
+        senderName: '   ',
+        senderRole,
+        text: 'hello',
+      });
+
+      const threadPayload = callPayload(firestore.updateDoc.mock.calls);
+      const messagePayload = callPayload(firestore.addDoc.mock.calls);
+      expect(messagePayload.senderName).toBe(fallback);
+      expect(threadPayload.lastMessageSender).toBe(fallback);
+    }
+  );
+
+  it('uses the same resolved identity when a missing thread has to be created', async () => {
+    firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
+
+    await chatService.sendMessage({
+      chatId: 'dm_usr_a_usr_b',
+      senderId: 'usr_a',
+      senderName: '  Agent A  ',
+      senderRole: 'branch_owner',
+      text: 'hello',
+    });
+
+    const created = callPayload(firestore.setDoc.mock.calls);
+    expect(created.lastMessageSender).toBe('Agent A');
+    expect(callPayload(firestore.addDoc.mock.calls).senderName).toBe('Agent A');
+  });
+
+  it('labels an unknown DM peer by role, never by raw uid, when the thread is missing', async () => {
+    firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
+
+    await chatService.sendMessage({
+      chatId: 'dm_usr_a_usr_b',
+      senderId: 'usr_a',
+      senderName: '',
+      senderRole: 'support',
+      text: 'hello',
+    });
+
+    const created = callPayload(firestore.setDoc.mock.calls);
+    expect(created.participantNames).toEqual({ usr_a: 'Support', usr_b: 'Customer' });
+    expect(Object.values(created.participantNames as Record<string, string>)).not.toContain(
+      'usr_b'
+    );
+    expect(created.title).toBe('Support & Customer');
+    // Membership itself is unchanged: only the human-readable labels change.
+    expect(created.participantIds).toEqual(['usr_a', 'usr_b']);
+  });
+
+  it('labels the system participants by role, never free text or raw ids', async () => {
+    firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
+
+    await chatService.sendMessage({
+      chatId: 'channel_branch_01',
+      senderId: 'usr_a',
+      senderName: '',
+      senderRole: 'branch_staff',
+      text: 'hello',
+    });
+
+    const created = callPayload(firestore.setDoc.mock.calls);
+    expect(created.participantNames).toEqual({
+      usr_a: 'Staff Member',
+      branch_01: 'Staff Member',
+      brand_hq: 'Administrator',
+      dev_team: 'Administrator',
+      support_team: 'Support',
+    });
+    expect(Object.values(created.participantNames as Record<string, string>)).not.toContain(
+      'branch_01'
+    );
+  });
+
+  it('applies a renamed profile to new messages only — earlier messages keep their sender name', async () => {
+    const common = {
+      chatId: 'dm_usr_a_usr_b',
+      senderId: 'usr_a',
+      senderRole: 'branch_owner' as UserRole,
+      text: 'hello',
+    };
+    await chatService.sendMessage({ ...common, senderName: 'Old Name' });
+    await chatService.sendMessage({ ...common, senderName: 'New Name' });
+
+    expect(callPayload(firestore.addDoc.mock.calls, 0).senderName).toBe('Old Name');
+    expect(callPayload(firestore.addDoc.mock.calls, 1).senderName).toBe('New Name');
+    expect(callPayload(firestore.updateDoc.mock.calls, 0).lastMessageSender).toBe('Old Name');
+    expect(callPayload(firestore.updateDoc.mock.calls, 1).lastMessageSender).toBe('New Name');
   });
 });
 
@@ -407,9 +546,9 @@ describe('getOrCreate thread write contract', () => {
       participantNames: {
         usr_a: 'Agent A',
         branch_01: 'Surat',
-        brand_hq: 'Brand HQ',
-        dev_team: 'Developer Team',
-        support_team: 'Support Team',
+        brand_hq: 'Administrator',
+        dev_team: 'Administrator',
+        support_team: 'Support',
       },
       lastMessageText: 'Operational channel initialized',
       lastMessageSender: 'System',

@@ -17,6 +17,7 @@ import {
 } from 'firebase/firestore';
 import type { ChatMessage, ChatThread, UserRole } from '@/types';
 import { chunkOrderBranchIds, resolveOrderReadScope } from '@/utils/branchScope';
+import { resolveChatDisplayName } from '@/utils/chatSenderName';
 
 export interface SendMessageParams {
   chatId: string;
@@ -336,8 +337,10 @@ async function refreshThreadOrCreate(
 function fallbackThreadFields(
   chatId: string,
   senderId: string,
-  senderName: string
+  senderName: string,
+  senderRole: UserRole
 ): ThreadIdentity | null {
+  const selfName = resolveChatDisplayName({ role: senderRole, name: senderName });
   if (chatId.startsWith('dm_')) {
     // User ids may themselves contain `_`, so the pair cannot be split on the
     // separator. The known sender is the anchor for locating the other id.
@@ -352,11 +355,17 @@ function fallbackThreadFields(
         : null;
     if (!otherId) return null;
     const participantIds = [...new Set([senderId, otherId])];
-    const participantNames: Record<string, string> = { [senderId]: senderName || senderId };
-    if (!(otherId in participantNames)) participantNames[otherId] = otherId;
+    // The peer is a customer in the partner DM convention. Never print a raw
+    // uid as a person's name, even when the thread has not been delivered yet.
+    const participantNames: Record<string, string> = {
+      [senderId]: selfName,
+      [otherId]: resolveChatDisplayName({ role: 'customer' }),
+    };
     return {
       type: 'direct_dm',
-      title: participantIds.map((id) => participantNames[id] ?? id).join(' & '),
+      title: participantIds
+        .map((id) => participantNames[id] ?? resolveChatDisplayName({ role: senderRole }))
+        .join(' & '),
       participantIds,
       participantNames,
     };
@@ -372,11 +381,11 @@ function fallbackThreadFields(
       branchName: branchId,
       participantIds: [...new Set([branchId, senderId, 'brand_hq', 'dev_team', 'support_team'])],
       participantNames: {
-        [senderId]: senderName || senderId,
-        [branchId]: branchId,
-        brand_hq: 'Brand HQ',
-        dev_team: 'Developer Team',
-        support_team: 'Support Team',
+        [senderId]: selfName,
+        [branchId]: resolveChatDisplayName({ role: 'branch_staff' }),
+        brand_hq: resolveChatDisplayName({ role: 'brand_owner' }),
+        dev_team: resolveChatDisplayName({ role: 'developer' }),
+        support_team: resolveChatDisplayName({ role: 'support' }),
       },
     };
   }
@@ -479,9 +488,13 @@ export const chatService = {
   async sendMessage(params: SendMessageParams): Promise<string> {
     const now = Timestamp.now();
     const chatDocRef = doc(db, 'chats', params.chatId);
+    // One resolved value feeds BOTH the thread reply metadata and the message.
+    // A caller can only supply an already-stored profile name; an empty or
+    // malformed value degrades to the exact role label, never free text.
+    const senderName = resolveChatDisplayName({ role: params.senderRole, name: params.senderName });
     const reply: ThreadReplyMetadata = {
       lastMessageText: params.text,
-      lastMessageSender: params.senderName,
+      lastMessageSender: senderName,
       lastMessageAt: now,
       updatedAt: now,
     };
@@ -502,7 +515,7 @@ export const chatService = {
       // surfaces the original failure.
       const identity: ThreadIdentity | null =
         params.threadInfo ??
-        fallbackThreadFields(params.chatId, params.senderId, params.senderName);
+        fallbackThreadFields(params.chatId, params.senderId, senderName, params.senderRole);
       if (!identity) throw updateError;
       try {
         await setDoc(chatDocRef, threadCreatePayload(params.chatId, identity, reply));
@@ -518,7 +531,7 @@ export const chatService = {
     const newMsg = await addDoc(messagesRef, {
       chatId: params.chatId,
       senderId: params.senderId,
-      senderName: params.senderName,
+      senderName,
       senderRole: params.senderRole,
       text: params.text,
       imageUrl: params.imageUrl || null,
@@ -555,9 +568,9 @@ export const chatService = {
         participantNames: {
           [currentUser.id]: currentUser.name,
           [branchId]: branchName,
-          brand_hq: 'Brand HQ',
-          dev_team: 'Developer Team',
-          support_team: 'Support Team',
+          brand_hq: resolveChatDisplayName({ role: 'brand_owner' }),
+          dev_team: resolveChatDisplayName({ role: 'developer' }),
+          support_team: resolveChatDisplayName({ role: 'support' }),
         },
       },
       {

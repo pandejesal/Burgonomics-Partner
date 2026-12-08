@@ -8,6 +8,7 @@ import {
 import { auth, db } from '@/config/firebase';
 import { doc, getDoc, Timestamp } from 'firebase/firestore';
 import type { User, UserRole } from '@/types';
+import { resolveChatDisplayName } from '@/utils/chatSenderName';
 import { clearAppCaches } from '@/core/session/clearAppCaches';
 
 interface AuthState {
@@ -198,13 +199,15 @@ export async function resolveUserProfile(firebaseUser: FirebaseUser): Promise<Us
 
       return {
         id: firebaseUser.uid,
-        name:
-          data.fullName ||
-          data.name ||
-          (typeof userData?.fullName === 'string' && userData.fullName) ||
-          (typeof userData?.name === 'string' && userData.name) ||
-          firebaseUser.email?.split('@')[0] ||
-          'Administrator',
+        // The displayed name is also the chat identity: admins first for
+        // staff, users only as a display-field fallback, then the exact role
+        // label. Never an email prefix or free text.
+        name: resolveChatDisplayName({
+          role,
+          adminsDoc: data,
+          usersDoc: userData,
+          firebaseUser,
+        }),
         email: firebaseUser.email || data.email || '',
         role,
         branchIds,
@@ -254,7 +257,14 @@ export async function resolveUserProfile(firebaseUser: FirebaseUser): Promise<Us
     if (typeof rawTokenRole === 'string' && VALID_OPERATOR_ROLES.includes(tokenRole) && (rawTokenRole as string) !== 'customer') {
       return {
         id: firebaseUser.uid,
-        name: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Operator',
+        // No admins doc exists here, so the only stored display fields come
+        // from users/{uid}; otherwise the role label is the whole identity.
+        // Token claims and email never become a sender name.
+        name: resolveChatDisplayName({
+          role: tokenRole,
+          usersDoc: suspendedUserData,
+          firebaseUser,
+        }),
         email: firebaseUser.email || '',
         role: tokenRole,
         branchIds: Array.isArray(claimBranchIds)

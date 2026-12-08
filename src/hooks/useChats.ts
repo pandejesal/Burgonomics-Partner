@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import type { Unsubscribe } from 'firebase/firestore';
 import { useAuthStore } from '@/stores/authStore';
 import { chatService } from '@/services/chatService';
+import { resolveChatDisplayName } from '@/utils/chatSenderName';
 import type { ChatThread, ChatMessage, UserRole } from '@/types';
 
 // Stable empty references so derived "wrong scope" values don't churn the
@@ -537,11 +538,16 @@ export function useChats() {
     if (producerThreadId !== scopedThreadIdRef.current) return { status: 'refused' };
 
     const currentThread = threads.find((t) => t.id === scopedThreadId);
+    // The auth profile's `name` is built from stored admins/users display
+    // fields; the resolver applies the trim/cap and the exact role label when
+    // no stored name exists. Neither email prefixes nor free text can reach
+    // the message or the thread reply metadata.
+    const senderName = resolveChatDisplayName({ role: user.role, name: user.name });
 
     const messageId = await chatService.sendMessage({
       chatId: scopedThreadId,
       senderId: user.id,
-      senderName: user.name || 'Staff Member',
+      senderName,
       senderRole: user.role,
       text: text.trim(),
       imageUrl: options?.imageUrl,
@@ -571,7 +577,7 @@ export function useChats() {
       chatService
         .getOrCreateBranchChannel(branchId, branchName, {
           id: user.id,
-          name: user.name || 'Branch Operator',
+          name: resolveChatDisplayName({ role: user.role, name: user.name }),
         })
         .catch((err) => console.warn('Background channel setup:', err));
     }
@@ -584,7 +590,10 @@ export function useChats() {
     const chatId = `dm_${sortedIds[0]}_${sortedIds[1]}`;
     setActiveThreadId(chatId);
     chatService
-      .getOrCreateDirectDm({ id: user.id, name: user.name || 'User' }, targetUser)
+      .getOrCreateDirectDm(
+        { id: user.id, name: resolveChatDisplayName({ role: user.role, name: user.name }) },
+        targetUser
+      )
       .catch((err) => console.warn('Background DM setup:', err));
     return chatId;
   };
