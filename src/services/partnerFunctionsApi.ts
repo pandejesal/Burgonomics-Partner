@@ -289,6 +289,18 @@ export interface WalkInQuote {
 /** Stored settlement statement (`branch_settlements/{branch}_{month}_v00N`). */
 export type SettlementStatementRecord = SettlementStatement;
 
+/** Server verdict for a till counter-UPI return (no gateway money moves). */
+export interface MarkCounterReturnResult {
+  success: true;
+  refundId: string;
+  orderId: string;
+  returnedPaise: number;
+  /** Server-confirmed balance BEFORE this return — the idempotency anchor. */
+  outstandingBeforePaise: number;
+  outstandingPaise: number;
+  fullyReturned: boolean;
+}
+
 export class ApiRequestError extends Error {
   readonly status: number;
   readonly code?: string;
@@ -320,6 +332,38 @@ function generateIdempotencyKey(): string {
     return crypto.randomUUID();
   }
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+const MAX_IDEMPOTENCY_KEY_LENGTH = 128;
+
+/**
+ * Unambiguous, length-safe key for a counter-return attempt.
+ *
+ * The refund id is length-prefixed so an id ending in `_<digits>` cannot be
+ * confused with the balance field; SHA-256 then bounds the key regardless of
+ * how long a valid Firestore document id is. Same tuple -> same key on retry.
+ */
+export async function buildCounterReturnIdempotencyKey(
+  refundId: string,
+  outstandingBeforePaise: number,
+  returnedPaise: number,
+): Promise<string> {
+  const tuple = `counter_return|${refundId.length}|${refundId}|${outstandingBeforePaise}|${returnedPaise}`;
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
+    throw new Error('Secure hashing unavailable — counter return not submitted.');
+  }
+  const digest = await subtle.digest('SHA-256', new TextEncoder().encode(tuple));
+  const hex = Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');
+  const key = `counter_return_${hex}`;
+  if (key.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
+    throw new Error(
+      `Counter return idempotency key would exceed ${MAX_IDEMPOTENCY_KEY_LENGTH} characters — refund not submitted.`,
+    );
+  }
+  return key;
 }
 
 export const getFunctionsBaseUrl = (): string => {
@@ -1258,6 +1302,63 @@ export const partnerFunctionsApi = {
     reason: string;
   }): Promise<{ id: string; status: string }> {
     return await apiRequest('/refunds/dispose', params);
+  },
+
+  /**
+   * Records cash-equivalent UPI money returned at the till for a counter-UPI
+   * refund review (POST /refunds/markCounterReturn, staff-only, branch-scoped).
+   * There is no gateway for a till transfer: the server enforces PENDING,
+   * counter-UPI ownership, the outstanding balance, and per-(refund, amount)
+   * idempotency. The same deterministic key is sent on every retry.
+   */
+  async markCounterReturn(params: {
+    refundId: string;
+    outstandingBeforePaise: number;
+    returnedPaise: number;
+    note?: string;
+  }): Promise<MarkCounterReturnResult> {
+    const refundId = params?.refundId?.trim();
+    if (!refundId) throw new Error('A refund id is required to record a counter return.');
+    if (!Number.isInteger(params.returnedPaise) || params.returnedPaise <= 0) {
+      throw new Error('Returned amount must be a positive whole number of paise.');
+    }
+    // An unknown balance would make the key ambiguous: two equal partial
+    // returns could deduplicate as one. Refuse locally instead of guessing.
+    if (
+      !Number.isInteger(params.outstandingBeforePaise) ||
+      params.outstandingBeforePaise < 0
+    ) {
+      throw new Error(
+        'Outstanding balance is unknown — counter return not submitted. Refresh the live ledger and retry.',
+      );
+    }
+    if (params.note !== undefined && typeof params.note !== 'string') {
+      throw new Error('Counter return note must be text.');
+    }
+    if (typeof params.note === 'string' && params.note.length > 200) {
+      throw new Error('Counter return note must be at most 200 characters.');
+    }
+    const note = params.note?.trim();
+    // Cumulative state, not the amount alone: equal partial returns at two
+    // different balances are distinct attempts, while a network retry of the
+    // SAME attempt reuses the identical key (as releaseRefund does).
+    const idempotencyKey = await buildCounterReturnIdempotencyKey(
+      refundId,
+      params.outstandingBeforePaise,
+      params.returnedPaise,
+    );
+    return await apiRequest(
+      '/refunds/markCounterReturn',
+      {
+        refundId,
+        // Canonical server field name; the API parameter name stays
+        // `outstandingBeforePaise` because it describes the value at the till.
+        expectedOutstandingPaise: params.outstandingBeforePaise,
+        returnedPaise: params.returnedPaise,
+        ...(note ? { note } : {}),
+      },
+      { idempotencyKey },
+    );
   },
 
   /**

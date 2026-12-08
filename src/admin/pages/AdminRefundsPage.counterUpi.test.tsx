@@ -99,7 +99,7 @@ describe("AdminRefundsPage — counter-UPI manual disposition", () => {
     expect(html).toContain("Return at counter (UPI)");
     expect(html).toContain("manual disposition");
     expect(html).toContain("Return the UPI at the counter, then mark this review complete");
-    expect(html).toContain("Manual Disposition Required");
+    expect(html).toContain("Mark returned at counter");
     expect(html).not.toContain("Approve Payout");
     expect(html).not.toContain("Retry Release");
     expect(html).not.toContain("/admin/payments/");

@@ -46,6 +46,8 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
   // Real-time state subscription
   const [refunds, setRefunds] = useState<RefundDetails[]>(initialRefunds || []);
   const [streamError, setStreamError] = useState<string | null>(initialStreamError);
+  // Bumping this re-subscribes the live ledger after a server-confirmed return.
+  const [ledgerRefreshKey, setLedgerRefreshKey] = useState(0);
   useEffect(() => {
     if (initialRefunds) return;
     const unsubscribe = adminPaymentsService.listenLiveRefunds(
@@ -62,7 +64,7 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
       100,
     );
     return () => unsubscribe();
-  }, [initialRefunds]);
+  }, [initialRefunds, ledgerRefreshKey]);
 
   // UI state
   const [searchQuery, setSearchQuery] = useState("");
@@ -81,6 +83,12 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
   // money action (double POST is safe server-side too: idempotent per order).
   const [isReleasing, setIsReleasing] = useState(false);
   const [isSubmittingRejection, setIsSubmittingRejection] = useState(false);
+  // Counter-return drafts are per row: amount in integer paise plus an
+  // optional note. Nothing is written until the server confirms the return.
+  const [counterReturnDrafts, setCounterReturnDrafts] = useState<
+    Record<string, { amountPaise: string; note: string }>
+  >({});
+  const [submittingCounterReturn, setSubmittingCounterReturn] = useState<string | null>(null);
 
   // A11Y-05: the reject-refund dialog is a modal money/decision surface —
   // trap Tab inside it and close on Escape (unless a rejection is in flight).
@@ -234,6 +242,83 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
       await releaseRefundServer(target);
     } finally {
       setIsReleasing(false);
+    }
+  };
+
+  // A till UPI refund is closed by recording the cash-equivalent return at the
+  // counter. The server owns the balance check and idempotency; this handler
+  // only reflects the response, never a guessed local success.
+  const handleMarkCounterReturn = async (
+    refund: RefundDetails,
+    draft: { amountPaise: string; note: string },
+    outstandingBeforePaise: number | null,
+  ) => {
+    if (refund.status !== "PENDING" || !getRefundRowActions(refund).isManualCounterUpi) {
+      toast.error("This refund is not a counter-return review — nothing was recorded.");
+      return;
+    }
+    if (outstandingBeforePaise == null) {
+      toast.error(
+        "Outstanding balance is unknown — nothing was recorded. Refresh the live ledger and retry.",
+      );
+      return;
+    }
+    if (submittingCounterReturn) return;
+    const returnedPaise = Number(draft.amountPaise);
+    if (!Number.isInteger(returnedPaise) || returnedPaise <= 0) {
+      toast.error("Enter a positive whole amount in paise — nothing was recorded.");
+      return;
+    }
+    if (draft.note.length > 200) {
+      toast.error("Counter return note must be at most 200 characters — nothing was recorded.");
+      return;
+    }
+
+    setSubmittingCounterReturn(refund.id);
+    try {
+      const result = await partnerFunctionsApi.markCounterReturn({
+        refundId: refund.id,
+        outstandingBeforePaise,
+        returnedPaise,
+        ...(draft.note.trim() ? { note: draft.note.trim() } : {}),
+      });
+      setRefunds((current) =>
+        current.map((row) =>
+          row.id === result.refundId
+            ? {
+                ...row,
+                counterReturn: {
+                  returnedPaise: result.returnedPaise,
+                  outstandingBeforePaise: result.outstandingBeforePaise,
+                  outstandingPaise: result.outstandingPaise,
+                  fullyReturned: result.fullyReturned,
+                },
+              }
+            : row,
+        ),
+      );
+      toast.success(
+        result.fullyReturned
+          ? `Counter return recorded in full — ₹${(result.outstandingPaise / 100).toFixed(2)} outstanding.`
+          : `Counter return recorded — ₹${(result.outstandingPaise / 100).toFixed(2)} still outstanding.`,
+        {
+          description: `₹${(result.returnedPaise / 100).toFixed(2)} returned at the counter · Order ${result.orderId}`,
+        },
+      );
+      // Drop the stale draft so the next attempt pre-fills from the server's
+      // refreshed balance, not the amount typed for the previous attempt.
+      setCounterReturnDrafts((current) => {
+        const next = { ...current };
+        delete next[result.refundId];
+        return next;
+      });
+      setLedgerRefreshKey((key) => key + 1);
+    } catch (err) {
+      toast.error("Counter return was not recorded — no change was made.", {
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setSubmittingCounterReturn(null);
     }
   };
 
@@ -433,14 +518,21 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
               // PENDING and FAILED both obey the same readiness gate.
               const actions = getRefundRowActions(r);
 
+              const counterReturnComplete = r.counterReturn?.fullyReturned === true;
               let statusStyle: "active" | "pending" | "failed" | "warning" | "neutral" = "pending";
-              if (r.status === "COMPLETED") statusStyle = "active";
+              if (r.status === "COMPLETED" || counterReturnComplete) statusStyle = "active";
               else if (r.status === "FAILED") statusStyle = "failed";
               else if (r.status === "REJECTED" || r.status === "UNKNOWN") statusStyle = "warning";
               else if (r.status === "WITHDRAWN") statusStyle = "neutral";
 
               const isPending = r.status === "PENDING";
               const isFailed = r.status === "FAILED";
+              const counterDraft = counterReturnDrafts[r.id] ?? {
+                // Server-confirmed outstanding balance takes precedence after
+                // a partial till return; never recompute it locally.
+                amountPaise: String(r.counterReturn?.outstandingPaise ?? r.amountPaise ?? ""),
+                note: "",
+              };
 
               return (
                 <div
@@ -461,7 +553,9 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                     <StatusBadge
                       status={statusStyle}
                       label={
-                        actions.isManualCounterUpi
+                        counterReturnComplete
+                          ? "Counter return complete"
+                          : actions.isManualCounterUpi
                           ? "PENDING · Return at counter (UPI)"
                           : r.status === "WITHDRAWN"
                           ? "Withdrawn"
@@ -535,6 +629,26 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                     </div>
                   )}
 
+                  {/* Server-confirmed till return: real balances, no gateway claim. */}
+                  {r.counterReturn && (
+                    <div
+                      role="status"
+                      className="p-3 bg-emerald-50 dark:bg-emerald-950/10 border border-emerald-200 dark:border-emerald-900/30 rounded-xl flex gap-2 text-emerald-700 dark:text-emerald-400"
+                    >
+                      <Info size={14} className="shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold block text-[10px]">
+                          Counter return recorded — {r.counterReturn.fullyReturned ? "fully returned" : "partially returned"}
+                        </span>
+                        <span className="text-[9px] block mt-0.5 leading-normal">
+                          ₹{(r.counterReturn.returnedPaise / 100).toFixed(2)} returned at the counter ·
+                          ₹{(r.counterReturn.outstandingPaise / 100).toFixed(2)} outstanding. No
+                          gateway payout was made.
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Quarantined status — unrecognized raw status, no money action */}
                   {actions.isQuarantined && (
                     <div className="p-3 bg-amber-50 dark:bg-amber-950/10 border border-amber-200 dark:border-amber-900/30 rounded-xl flex gap-2 text-amber-700 dark:text-amber-400">
@@ -600,7 +714,7 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                     )}
 
                     <div className="flex items-center gap-1.5">
-                      {actions.canReject && (
+                      {actions.canReject && !counterReturnComplete && (
                         <button
                           onClick={() => {
                             if (!canReject) {
@@ -618,7 +732,71 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                       )}
 
                       {isPending &&
-                        (actions.canApprove ? (
+                        (actions.isManualCounterUpi && !counterReturnComplete ? (
+                          // No gateway exists for a till UPI transfer: the only
+                          // action is recording the money returned at the counter.
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <label className="sr-only" htmlFor={`counter-return-paise-${r.id}`}>
+                              Amount to return at counter in paise
+                            </label>
+                            <input
+                              id={`counter-return-paise-${r.id}`}
+                              type="number"
+                              min={1}
+                              step={1}
+                              inputMode="numeric"
+                              value={counterDraft.amountPaise}
+                              onChange={(event) =>
+                                setCounterReturnDrafts((current) => ({
+                                  ...current,
+                                  [r.id]: {
+                                    ...(current[r.id] ?? counterDraft),
+                                    amountPaise: event.target.value,
+                                  },
+                                }))
+                              }
+                              className="w-24 px-2 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-[10px] font-mono min-h-[44px]"
+                            />
+                            <label className="sr-only" htmlFor={`counter-return-note-${r.id}`}>
+                              Counter return note (optional)
+                            </label>
+                            <input
+                              id={`counter-return-note-${r.id}`}
+                              type="text"
+                              maxLength={200}
+                              value={counterDraft.note}
+                              onChange={(event) =>
+                                setCounterReturnDrafts((current) => ({
+                                  ...current,
+                                  [r.id]: {
+                                    ...(current[r.id] ?? counterDraft),
+                                    note: event.target.value,
+                                  },
+                                }))
+                              }
+                              placeholder="Optional note"
+                              className="w-32 px-2 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-[10px] min-h-[44px]"
+                            />
+                            <button
+                              type="button"
+                              disabled={submittingCounterReturn === r.id}
+                              onClick={() =>
+                                void handleMarkCounterReturn(
+                                  r,
+                                  counterDraft,
+                                  r.counterReturn?.outstandingPaise ?? r.amountPaise ?? null,
+                                )
+                              }
+                              className="px-3 py-1.5 rounded-lg bg-primary text-white hover:bg-[#0B3A1D] text-[10px] font-extrabold uppercase transition-all cursor-pointer shadow-sm min-h-[44px] disabled:opacity-70 disabled:cursor-not-allowed"
+                            >
+                              {submittingCounterReturn === r.id ? "Recording…" : "Mark returned at counter"}
+                            </button>
+                          </div>
+                        ) : actions.isManualCounterUpi && counterReturnComplete ? (
+                          <span className="text-[10px] font-black uppercase text-emerald-600 dark:text-emerald-400 font-mono">
+                            Counter return complete
+                          </span>
+                        ) : actions.canApprove ? (
                           <button
                             onClick={() => {
                               if (!canRelease) {
@@ -632,17 +810,6 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                             className="px-3 py-1.5 rounded-lg bg-primary text-white hover:bg-[#0B3A1D] text-[10px] font-extrabold uppercase transition-all cursor-pointer shadow-sm min-h-[44px]"
                           >
                             Approve Payout
-                          </button>
-                        ) : actions.isManualCounterUpi ? (
-                          // No gateway id and no gateway for a till UPI transfer:
-                          // never offer a payout action on this row.
-                          <button
-                            disabled
-                            title={actions.manualInstruction}
-                            aria-label={actions.manualInstruction}
-                            className="px-3 py-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-400 dark:text-gray-500 border border-gray-200 dark:border-gray-700 text-[10px] font-extrabold uppercase transition-all cursor-not-allowed opacity-80 min-h-[44px]"
-                          >
-                            Manual Disposition Required
                           </button>
                         ) : (
                           <button

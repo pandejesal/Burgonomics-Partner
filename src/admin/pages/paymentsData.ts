@@ -94,6 +94,14 @@ export interface RefundDetails {
   source?: string | null;
   /** Presentation-only channel marker from `refunds/{id}` (e.g. `counter_upi`). */
   channel?: string | null;
+  /** Server-confirmed till return; never a claim that a gateway paid out. */
+  counterReturn?: {
+    returnedPaise: number;
+    /** Server-confirmed balance before this return — cumulative key anchor. */
+    outstandingBeforePaise: number;
+    outstandingPaise: number;
+    fullyReturned: boolean;
+  } | null;
   gatewayStatus: string;
   createdAt: string;
   completedAt: string | null;
