@@ -2,7 +2,9 @@
  * Owner decision 1 Nov 2026: cash and Razorpay are separate earnings streams,
  * and only the server-stamped top-level `paymentChannel === "razorpay"` proves
  * a gateway payment. `paymentMethod`, `paymentStatus` and `payment.*` are
- * client/staff-written and prove nothing.
+ * client/staff-written and prove nothing. Counter UPI is the one exception,
+ * and only when all three predicates hold (walk-in sentinel, method upi and a
+ * completed payment status): it gets its own bucket, never the cash one.
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -34,15 +36,16 @@ describe('orderPaymentChannel — only the server marker proves Razorpay', () =>
     expect(orderNetEarnings(order)).toBe(0);
   });
 
-  it('a walk-in order is cash & counter, whatever tender staff selected', () => {
-    for (const paymentMethod of ['cod', 'upi', 'razorpay']) {
-      const walkIn = online({
-        customerId: 'cust_walkin',
-        paymentMethod,
-        paymentStatus: 'completed',
-      });
-      expect(orderPaymentChannel(walkIn)).toBe('cash');
-    }
+  it('a completed UPI walk-in is counterUpi; cod and legacy tenders stay cash', () => {
+    const walkIn = (paymentMethod: string) => online({
+      customerId: 'cust_walkin',
+      paymentMethod,
+      paymentStatus: 'completed',
+    });
+    expect(orderPaymentChannel(walkIn('upi'))).toBe('counterUpi');
+    expect(orderPaymentChannel(walkIn('cod'))).toBe('cash');
+    // No recorded tender before this change: historical walk-ins were cash.
+    expect(orderPaymentChannel(walkIn('razorpay'))).toBe('cash');
   });
 
   it('a COD delivery order is cash & counter', () => {

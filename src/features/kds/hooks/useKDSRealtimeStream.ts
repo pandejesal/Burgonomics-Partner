@@ -31,6 +31,7 @@ import {
 } from '@/features/kds/newOrderAlert';
 import { isStaleOrderConflict } from '@/utils/orderConflict';
 import { orderPaymentChannel } from '@/utils/analyticsMath';
+import { WALK_IN_CUSTOMER_ID } from '@/features/orders/utils/walkInOrder';
 import type { Order, OrderStatus } from '@/types';
 
 export interface RecalledOrderHistory {
@@ -864,7 +865,11 @@ export function useKDSRealtimeStream() {
   const activeOrders = useMemo(
     () =>
       displayedOrders.filter((o) => {
-        if (orderPaymentChannel(o) === 'unpaid') return false;
+        // Keep every counter ticket visible, including a UPI walk-in whose
+        // payment has not settled: this is unchanged from cash-pending
+        // visibility. The backend refuses ORDER_NOT_PAID at bump/dispatch when
+        // that UPI tender is still pending.
+        if (orderPaymentChannel(o) === 'unpaid' && o.customerId !== WALK_IN_CUSTOMER_ID) return false;
         if (selectedBranchId && o.branchId !== selectedBranchId) {
           return false;
         }

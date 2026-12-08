@@ -66,6 +66,9 @@ export interface BranchStats {
   cashOrders: number;
   /** In-progress counter orders: a receivable, never earned yet. */
   cashPendingOrders: number;
+  /** Completed counter-UPI sales, separate from cash. */
+  counterUpiRevenue: number;
+  counterUpiOrders: number;
   unpaidOrders: number;
   averageOrderValue: number;
   linkedAccountId: string;
@@ -111,6 +114,9 @@ export interface AnalyticsResult {
   cashRevenue: number;
   cashOrders: number;
   cashPendingOrders: number;
+  /** Counter-UPI earnings are not cash; optional for older fixtures. */
+  counterUpiRevenue?: number;
+  counterUpiOrders?: number;
   unpaidOrders: number;
   dailyRevenue: DailyRevenue[];
   topItems: TopItem[];
@@ -172,6 +178,8 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
           cashRevenue: 0,
           cashOrders: 0,
           cashPendingOrders: 0,
+          counterUpiRevenue: 0,
+          counterUpiOrders: 0,
           unpaidOrders: 0,
           dailyRevenue: [],
           topItems: [],
@@ -450,6 +458,8 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
       const cashRevenue = summary?.cashRevenue ?? 0;
       const cashOrders = summary?.cashOrders ?? 0;
       const cashPendingOrders = summary?.cashPendingOrders ?? 0;
+      const counterUpiRevenue = summary?.counterUpiRevenue ?? 0;
+      const counterUpiOrders = summary?.counterUpiOrders ?? 0;
 
       // Loop 51/120: everything below aggregates the REAL fetched orders.
       // The old code scaled fixed percentages (58/56 splits, 60/25/15
@@ -544,6 +554,8 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
           cashRevenue: number;
           cashOrders: number;
           cashPendingOrders: number;
+          counterUpiRevenue: number;
+          counterUpiOrders: number;
           unpaidOrders: number;
           delivery: number;
           takeaway: number;
@@ -562,6 +574,8 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
           cashRevenue: 0,
           cashOrders: 0,
           cashPendingOrders: 0,
+          counterUpiRevenue: 0,
+          counterUpiOrders: 0,
           unpaidOrders: 0,
           delivery: 0,
           takeaway: 0,
@@ -590,7 +604,13 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
           } else {
             cur.cashPendingOrders += 1;
           }
-        } else {
+        } else if (stream === 'counterUpi') {
+          // Collected at the till, but NOT cash: its own branch channel column.
+          if (isCompletedOrder(o)) {
+            cur.counterUpiRevenue += earnings;
+            cur.counterUpiOrders += 1;
+          }
+        } else if (stream === 'unpaid') {
           cur.unpaidOrders += 1;
         }
         branchAgg.set(bid, cur);
@@ -601,7 +621,7 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
       // food photos for items never ordered.
       const topItems: TopItem[] = realTopItems;
 
-      // Multi-Branch Stats — real per-branch grouping, split into the two
+      // Multi-Branch Stats — real per-branch grouping, split into the three
       // earnings streams. Franchise settlement terms live on the server
       // statement (features/settlements), not in this report.
       const branchStats: BranchStats[] = [...branchAgg.entries()].map(([bid, b]) => {
@@ -616,6 +636,8 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
           cashRevenue: Math.round(b.cashRevenue),
           cashOrders: b.cashOrders,
           cashPendingOrders: b.cashPendingOrders,
+          counterUpiRevenue: Math.round(b.counterUpiRevenue),
+          counterUpiOrders: b.counterUpiOrders,
           unpaidOrders: b.unpaidOrders,
           averageOrderValue: b.orders > 0 ? Math.round(b.revenue / b.orders) : 0,
           // SEC-11: the Route linked account is retired; a row is never
@@ -737,6 +759,8 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
         cashRevenue,
         cashOrders,
         cashPendingOrders,
+        counterUpiRevenue,
+        counterUpiOrders,
         unpaidOrders,
         // Loop 51/120: real daily buckets; DEV-empty keeps the seeded demo
         // series (prod-empty is honest zeros).

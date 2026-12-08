@@ -4,9 +4,10 @@
  * Partner money reports must read that marker directly, not infer cash from a
  * tender field the client or the till can type.
  *
- * A walk-in still counts as cash by its sentinel customer id, and a legacy
- * client-typed `paymentMethod: "cod"` stays cash so no historical COD order
- * disappears from the cash stream when this ships.
+ * A walk-in with no recorded tender still counts as cash (legacy), as does a
+ * client-typed `paymentMethod: "cod"`, so no historical COD order disappears
+ * from the cash stream. A completed UPI walk-in has its own counterUpi bucket
+ * (see analyticsMath.counterUpi.test.ts).
  */
 import { describe, expect, it } from 'vitest';
 import { orderPaymentChannel, summarizeOrderRevenue } from './analyticsMath';

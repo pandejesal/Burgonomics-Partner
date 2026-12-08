@@ -257,8 +257,13 @@ export interface WalkInReceipt {
   branchName?: string;
 }
 
+/** The tender actually collected at the till. Cash is the default. */
+export type WalkInTender = 'cash' | 'upi';
+
 export interface CreateWalkInRequest {
   requestId: string; branchId: string; orderType: 'takeaway' | 'dinein';
+  /** Server hashes this into the order's idempotency identity. */
+  tender?: WalkInTender;
   items: Array<{ productId: string; quantity: number }>;
   expectedTotalPaise: number;
   tableNumber?: string; notes?: string; customerName?: string; customerPhone?: string;
@@ -639,9 +644,14 @@ export const partnerFunctionsApi = {
   },
 
   async createWalkInOrder(request: CreateWalkInRequest): Promise<WalkInReceipt> {
-    const { requestId, branchId, orderType, items, expectedTotalPaise, tableNumber, notes, customerName, customerPhone } = request;
+    const { requestId, branchId, orderType, tender = 'cash', items, expectedTotalPaise, tableNumber, notes, customerName, customerPhone } = request;
+    // TS types do not bind a JavaScript caller. Fail before any fetch: the
+    // server would otherwise hash an arbitrary tender into order identity.
+    if (tender !== 'cash' && tender !== 'upi') {
+      throw new TypeError(`Invalid walk-in tender: expected 'cash' or 'upi', received '${String(tender)}'`);
+    }
     return apiRequest('/orders/createWalkIn', {
-      requestId, branchId, orderType, tender: 'cash', items, expectedTotalPaise,
+      requestId, branchId, orderType, tender, items, expectedTotalPaise,
       ...(tableNumber !== undefined ? { tableNumber } : {}),
       ...(notes !== undefined ? { notes } : {}),
       ...(customerName !== undefined ? { customerName } : {}),

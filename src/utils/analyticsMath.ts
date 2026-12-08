@@ -45,13 +45,15 @@ export interface OrderRevenueShape {
   customerId?: string | null;
   /** Client/staff-written tender; never proof of a gateway receipt. */
   paymentMethod?: string | null;
+  /** Counter UPI is only collected once the till marks it completed. */
+  paymentStatus?: string | null;
   refundStatus?: string | null;
   refundAmount?: number | null;
   refundedTotalPaise?: number | null;
 }
 
-/** The two real earnings streams, plus orders that earned nothing. */
-export type PaymentStream = 'razorpay' | 'cash' | 'unpaid';
+/** Gateway, till-cash and till-UPI earnings, plus orders that earned nothing. */
+export type PaymentStream = 'razorpay' | 'cash' | 'counterUpi' | 'unpaid';
 
 /**
  * Staff-created counter orders keep the `cust_walkin` sentinel customerId
@@ -270,12 +272,14 @@ export function billableOrders<T extends OrderRevenueShape>(orders: readonly T[]
 }
 
 /**
- * Owner decision 1 Nov 2026. Only the server-stamped top-level
- * `paymentChannel === "razorpay"` proves a gateway capture. `paymentMethod`,
- * `paymentStatus` and `payment.*` are client/staff-written and prove nothing:
- * a walk-in (even with a "razorpay"/UPI tender picked by staff) and a COD order
- * are cash & counter. Any other order without the marker is unpaid and earns
- * nothing.
+ * Owner decision 1 Nov 2026, refined 8 Dec 2026 for paid counter UPI.
+ *
+ * Only the server-stamped top-level `paymentChannel === "razorpay"` proves a
+ * gateway capture. Cash is a `cod`/`cash` tender (or the server cash marker).
+ * Counter UPI needs ALL of: the walk-in sentinel, method `upi`, and a
+ * `completed` payment status — a pending UPI walk-in has not collected money
+ * and is never cash. The sentinel alone never classifies a paid UPI order.
+ * Legacy walk-ins without a recorded tender keep their historic cash bucket.
  */
 export function orderPaymentChannel(order: OrderRevenueShape): PaymentStream {
   if (order?.paymentChannel === 'razorpay') return 'razorpay';
@@ -283,8 +287,16 @@ export function orderPaymentChannel(order: OrderRevenueShape): PaymentStream {
   // 2026-11-20). Read BEFORE the tender fallbacks so a server cash order can
   // never be misread as online or unpaid.
   if (order?.paymentChannel === 'cash') return 'cash';
-  if (order?.customerId === WALK_IN_CUSTOMER_ID) return 'cash';
-  if (order?.paymentMethod === 'cod') return 'cash';
+
+  const method = String(order?.paymentMethod ?? '').trim().toLowerCase();
+  const status = String(order?.paymentStatus ?? '').trim().toLowerCase();
+  const isWalkIn = order?.customerId === WALK_IN_CUSTOMER_ID;
+
+  if (isWalkIn && method === 'upi' && status === 'completed') return 'counterUpi';
+  if (method === 'cod' || method === 'cash') return 'cash';
+  // Before tender was recorded, every walk-in was cash. Keep those historical
+  // numbers; the check above has already excluded both UPI tenders.
+  if (isWalkIn && method !== 'upi') return 'cash';
   return 'unpaid';
 }
 
@@ -316,9 +328,9 @@ export function isCompletedOrder(order: OrderRevenueShape): boolean {
 export function orderNetEarnings(order: OrderRevenueShape): number {
   const stream = orderPaymentChannel(order);
   if (stream === 'unpaid') return 0;
-  // Cash is earnings only once the customer has taken the order; otherwise it
-  // is a receivable and must never be shown as earned.
-  if (stream === 'cash' && !isCompletedOrder(order)) return 0;
+  // Counter money is earnings only once the customer has taken the order;
+  // otherwise it is a receivable and must never be shown as earned.
+  if ((stream === 'cash' || stream === 'counterUpi') && !isCompletedOrder(order)) return 0;
   if (isVoidOrder(order)) return 0;
   const total = totalRupeesOf(order);
   const courierFee = deliveryFeeRupeesOf(order);
@@ -337,6 +349,9 @@ export interface OrderRevenueSummary {
   cashOrders: number;
   /** Non-completed counter/cash orders — a receivable, never earnings. */
   cashPendingOrders: number;
+  /** Counter UPI is a separate bucket; optional so existing consumers compile. */
+  counterUpiRevenue?: number;
+  counterUpiOrders?: number;
 }
 
 /** Sales figures for one slice (a day, a branch, a period) under the shared rule. */
@@ -371,7 +386,7 @@ export function isCountedSaleOrder(order: OrderRevenueShape): boolean {
   if (isVoidOrder(order)) return false;
   const stream = orderPaymentChannel(order);
   if (stream === 'razorpay') return true;
-  return stream === 'cash' && isCompletedOrder(order);
+  return (stream === 'cash' || stream === 'counterUpi') && isCompletedOrder(order);
 }
 
 /** Same rule, scoped to one Asia/Kolkata calendar day (the dashboard's "today"). */
@@ -412,12 +427,12 @@ export function summarizeCountedSales(
 }
 
 /**
- * Revenue split into the two real streams for a set of orders. Cancelled and
- * fully refunded orders contribute nothing; partially refunded orders
- * contribute their net amount; unpaid orders count as order volume but earn 0.
- * Cash counts only once the order is completed — in-progress counter money is
- * a receivable. Commission and courier terms are settled on the server
- * statement, not in this revenue split.
+ * Revenue split into gateway, cash and counter-UPI streams for a set of
+ * orders. Cancelled and fully refunded orders contribute nothing; partially
+ * refunded orders contribute their net amount; unpaid orders count as order
+ * volume but earn 0. Counter money counts only once the order is completed —
+ * in-progress counter money is a receivable. Commission and courier terms are
+ * settled on the server statement, not in this revenue split.
  */
 export function summarizeOrderRevenue(
   orders: readonly OrderRevenueShape[]
@@ -428,6 +443,8 @@ export function summarizeOrderRevenue(
   let cashRevenue = 0;
   let cashOrders = 0;
   let cashPendingOrders = 0;
+  let counterUpiRevenue = 0;
+  let counterUpiOrders = 0;
 
   for (const order of billable) {
     const stream = orderPaymentChannel(order);
@@ -441,16 +458,22 @@ export function summarizeOrderRevenue(
       } else {
         cashPendingOrders += 1;
       }
+    } else if (stream === 'counterUpi' && isCompletedOrder(order)) {
+      // Separate from cash: the till collected UPI, not notes/coins.
+      counterUpiRevenue += orderNetEarnings(order);
+      counterUpiOrders += 1;
     }
   }
 
   return {
-    totalRevenue: Math.round(razorpayRevenue + cashRevenue),
+    totalRevenue: Math.round(razorpayRevenue + cashRevenue + counterUpiRevenue),
     totalOrders: billable.length,
     razorpayRevenue: Math.round(razorpayRevenue),
     razorpayOrders,
     cashRevenue: Math.round(cashRevenue),
     cashOrders,
     cashPendingOrders,
+    counterUpiRevenue: Math.round(counterUpiRevenue),
+    counterUpiOrders,
   };
 }

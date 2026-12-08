@@ -1,11 +1,11 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useAuthStore } from '@/stores/authStore';
 import { useAppStore } from '@/stores/appStore';
 import { useBranches } from '@/hooks/useBranches';
 import { useStrictWalkInMenu, type WalkInIneligibilityReason } from '@/hooks/useMenu';
 import { resolveWalkInBranchName } from '@/utils/walkInBranch';
 import { useWalkInQuote } from '@/features/orders/hooks/useWalkInQuote';
-import { ApiRequestError, partnerFunctionsApi, type WalkInReceipt } from '@/services/partnerFunctionsApi';
+import { ApiRequestError, partnerFunctionsApi, type WalkInReceipt, type WalkInTender } from '@/services/partnerFunctionsApi';
 
 interface ManualOrderCreateModalProps {
   isOpen: boolean;
@@ -37,6 +37,10 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
   // pre-submit confirmation for the cashier.
   const branchName = resolveWalkInBranchName(branches, branchId);
   const [orderType, setOrderType] = useState<'takeaway' | 'dinein'>('takeaway');
+  const [tender, setTender] = useState<WalkInTender>('cash');
+  // A till ticket is one sale: a UPI tender left over from a previous ticket
+  // would file the next cash sale as UPI-paid. Reset on every open/close.
+  useEffect(() => { setTender('cash'); }, [isOpen]);
   const [tableNumber, setTableNumber] = useState('');
   const [customerName, setCustomerName] = useState('Walk-in Customer');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -68,20 +72,29 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
   const selected = cart.map(line => ({ ...line, item: menu.eligibleItems.find(item => item.id === line.productId) }));
   const validCart = selected.length > 0 && selected.every(line => line.item && line.quantity <= 99);
   const payload = {
-    branchId: branchId ?? '', orderType, items: cart,
+    branchId: branchId ?? '', orderType, tender, items: cart,
     ...(orderType === 'dinein' && tableNumber.trim() ? { tableNumber: tableNumber.trim() } : {}),
     ...(notes.trim() ? { notes: notes.trim() } : {}),
     ...(customerName.trim() ? { customerName: customerName.trim() } : {}),
     ...(customerPhone.trim() ? { customerPhone: customerPhone.trim() } : {}),
   };
-  // The fingerprint is the CART, not the price. Request identity across retries
-  // is the basket and its details; the confirmed total is a price check, not a
-  // second identity (F5). Including it here rotated the request id on every
-  // PRICE_CHANGED retry, so a lost response could book the same cart twice.
+  // The fingerprint is the CART + its tender, not the price. The server hashes
+  // the tender into order identity, so re-submitting the same basket under a
+  // different tender is an IDEMPOTENCY_CONFLICT, not a replay. A new tender
+  // therefore needs a new request id; the confirmed total stays a price check
+  // only (F5) and never rotates the id on a PRICE_CHANGED retry.
   const fingerprint = JSON.stringify(payload);
   const confirmedPrice = priceChange?.fingerprint === fingerprint ? priceChange : null;
   const expectedTotalPaise = confirmedPrice?.paise ?? totals?.split.totalAmountPaise ?? null;
   const payable = expectedTotalPaise === null ? null : expectedTotalPaise / 100;
+  const amountLabel = payable === null ? '—' : `₹${payable}`;
+  const submitLabel = submitting
+    ? 'Creating order…'
+    : confirmedPrice
+      ? `Confirm ${amountLabel} and ${tender === 'upi' ? 'ring order (UPI collected)' : 'create order'}`
+      : tender === 'upi'
+        ? `Create order — UPI collected at till (${amountLabel})`
+        : `Create order — payment pending (${amountLabel})`;
 
   function add(productId: string) {
     setPriceChange(null);
@@ -132,7 +145,11 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
   >
     <div className="bg-neutral-950 text-white border border-neutral-700 rounded-2xl w-full max-w-2xl max-h-full overflow-y-auto p-5">
       <div className="flex justify-between items-center"><h2 className="text-lg font-bold">New walk-in order</h2><button type="button" onClick={onClose} aria-label="Close">Close</button></div>
-      <p className="text-sm text-neutral-300">Cash tender · Payment pending</p>
+      <p className="text-sm text-neutral-300" data-testid="walk-in-tender-hint">
+        {tender === 'upi'
+          ? 'Payment collected at the till — confirm the UPI transfer before ringing the order'
+          : 'Cash tender · Payment pending'}
+      </p>
       <p className="text-sm text-neutral-400" data-testid="walk-in-branch">
         Booking to: <strong>{branchName ?? branchId ?? 'no branch selected'}</strong>
       </p>
@@ -140,6 +157,10 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
         <fieldset><legend>Fulfillment mode</legend><div className="flex gap-2">
           <button type="button" aria-pressed={orderType === 'takeaway'} onClick={() => setOrderType('takeaway')}>Takeaway</button>
           <button type="button" aria-pressed={orderType === 'dinein'} onClick={() => setOrderType('dinein')}>Dine-In</button>
+        </div></fieldset>
+        <fieldset><legend>Tender</legend><div className="flex gap-2">
+          <label htmlFor="tender-cash"><input id="tender-cash" type="radio" name="tender" value="cash" checked={tender === 'cash'} onChange={() => setTender('cash')} /> Cash</label>
+          <label htmlFor="tender-upi"><input id="tender-upi" type="radio" name="tender" value="upi" checked={tender === 'upi'} onChange={() => setTender('upi')} /> Counter UPI</label>
         </div></fieldset>
         <label className="block">Customer name <input className="block bg-neutral-800 p-2" value={customerName} onChange={e => setCustomerName(e.target.value)} maxLength={200} /></label>
         <label className="block">Phone number (optional) <input className="block bg-neutral-800 p-2" value={customerPhone} onChange={e => setCustomerPhone(e.target.value)} maxLength={32} /></label>
@@ -152,7 +173,7 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
             {menu.ineligibleItems.map(item => <button className="bg-neutral-800 rounded p-2 opacity-60" type="button" key={item.id} disabled>{item.name} — {reasons[item.reason]}</button>)}</div>
         </section>
         <section><h3 className="font-bold">Cart items ({cart.length})</h3>{selected.map(line => <div key={line.productId} className="flex gap-3 items-center"><span>{line.item?.name ?? 'Item unavailable'} × {line.quantity}</span><button type="button" onClick={() => remove(line.productId)} aria-label={`Remove one ${line.item?.name ?? 'item'}`}>−</button><button type="button" onClick={() => add(line.productId)} aria-label={`Add one ${line.item?.name ?? 'item'}`}>+</button></div>)}{!validCart && cart.length > 0 && <p role="alert">A cart item is unavailable; remove it before creating the order.</p>}</section>
-        <section><h3>Cash tender</h3><label>Change calculator (not recorded) <input type="number" min="0" className="bg-neutral-800 p-2" value={cash} onChange={e => setCash(e.target.value)} /></label><p>Change: ₹{payable === null ? '—' : Math.max(0, (Number(cash) || 0) - payable).toFixed(2)}</p></section>
+        {tender === 'cash' && <section data-testid="walk-in-cash-calculator"><h3>Cash tender</h3><label>Change calculator (not recorded) <input type="number" min="0" className="bg-neutral-800 p-2" value={cash} onChange={e => setCash(e.target.value)} /></label><p>Change: ₹{payable === null ? '—' : Math.max(0, (Number(cash) || 0) - payable).toFixed(2)}</p></section>}
         <section>
           {cart.length === 0 ? <p>Add items to see the server's bill.</p> : quoteState.isLoading ? <p role="status">Bill: pricing on the server…</p> : quoteState.error ? <div role="alert"><p>{quoteState.error}</p><button type="button" onClick={quoteState.retry}>Retry bill</button></div> : totals ? (
             <>
@@ -166,7 +187,7 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
         {error && <p role="alert">{error}</p>}
         {confirmedPrice && <p role="alert">Server total is ₹{confirmedPrice.total}. Review and submit again to confirm this price.</p>}
         {!branchId && <p role="alert">Select a branch before creating an order.</p>}
-        <button type="submit" className="bg-emerald-800 rounded p-3 disabled:opacity-50" disabled={!branchId || !validCart || submitting || quotePending || quoteState.isLoading || expectedTotalPaise === null}>{submitting ? 'Creating order…' : confirmedPrice ? `Confirm ₹${payable} and create order` : `Create order — payment pending (${payable === null ? '—' : `₹${payable}`})`}</button>
+        <button type="submit" className="bg-emerald-800 rounded p-3 disabled:opacity-50" disabled={!branchId || !validCart || submitting || quotePending || quoteState.isLoading || expectedTotalPaise === null}>{submitLabel}</button>
       </form>
     </div>
   </div>;
