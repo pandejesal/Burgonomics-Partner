@@ -64,16 +64,21 @@ async function runLiveSmokeTest() {
     console.log(`  Branches query note: ${err.message}`);
   }
 
-  // 3. Read app settings / pricing
-  console.log("\n[3/5] Querying app_settings / pricing...");
+  // 3. app_settings is staff-only under the canonical rules: reading config now
+  // requires a staff credential, which this anonymous probe deliberately lacks.
+  // A collection-list read needs EVERY doc to pass the per-doc allowlist, so it
+  // proves the denial; a successful anonymous read means deployed rules are stale.
+  console.log("\n[3/5] Probing app_settings denial (staff-only config)...");
   try {
     const settingsSnap = await getDocs(collection(db, "app_settings"));
-    console.log(`✓ Fetched ${settingsSnap.docs.length} app_settings docs.`);
-    settingsSnap.docs.forEach((d) => {
-      console.log(`  - Setting [${d.id}]`);
-    });
+    console.log("UNEXPECTED: app_settings is still anonymously readable — deployed rules are stale");
+    console.log(`  Anonymous caller saw ${settingsSnap.docs.length} app_settings docs.`);
   } catch (err: any) {
-    console.log(`  App settings query note: ${err.message}`);
+    if (err?.code === "permission-denied") {
+      console.log("expected: app_settings is staff-only after the canonical rules sync");
+    } else {
+      console.log(`  App settings probe note: ${err.message}`);
+    }
   }
 
   // 4. Live onSnapshot Order Lifecycle (Customer creates order -> Partner updates to out_for_delivery via onSnapshot)
