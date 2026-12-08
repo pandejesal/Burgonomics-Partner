@@ -27,7 +27,7 @@ jobs:
     env:
       CI_SIMULATOR_ONLY: 'true'
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Validate Xcode toolchain (Xcode >= 26, iOS SDK >= 26)
@@ -37,7 +37,7 @@ jobs:
         env:
           MIN_XCODE_MAJOR: "26"
           MIN_IOS_SDK_MAJOR: "26"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 22
           cache: npm
@@ -99,7 +99,7 @@ jobs:
           fi
       - name: Upload launch evidence
         if: always() && github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ios-sim-smoke
           path: smoke

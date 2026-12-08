@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -210,4 +210,92 @@ test('repo sanity: tracked mirror equals the monorepo canonical when a sibling c
     readFileSync(canonical).equals(readFileSync(MIRROR)),
     `${MIRROR} drifted from ${canonical} — re-sync the mirror from the canonical file`
   );
+});
+
+// ---------------------------------------------------------------------------
+// (d) Workflow contract — every action is its reviewed full SHA for the
+// commented major, never a mutable tag. Shape alone is not enough: a plausible
+// 40-hex string from an unreviewed action or major must fail.
+// ---------------------------------------------------------------------------
+
+// Resolved against the live tags. Two majors coexist for checkout/setup-node/
+// upload-artifact: the CI lanes use v4, the iOS lanes use newer majors.
+const APPROVED_PINNED_ACTIONS = {
+  'actions/checkout': {
+    v4: '11d5960a326750d5838078e36cf38b85af677262',
+    v7: '3d3c42e5aac5ba805825da76410c181273ba90b1',
+  },
+  'actions/setup-node': {
+    v4: '49933ea5288caeca8642d1e84afbd3f7d6820020',
+    v7: '949feb2413d6458794dcd2491c4babbbce0c15c1',
+  },
+  'actions/setup-java': {
+    v4: 'cf277c60eb25467037889841efdb72551f06f6c3',
+  },
+  'actions/upload-artifact': {
+    v4: 'ea165f8d65b6e75b540449e92b4886f43607fa02',
+    v7: 'cf430e030ddbb5b0abf93d22962f4752f3646cd9',
+  },
+  'actions/download-artifact': {
+    v8: '9000827ccba6bdab643e8b6fd33ac0654aef8333',
+  },
+  'gitleaks/gitleaks-action': {
+    v2: 'dcedce43c6f43de0b836d1fe38946645c9c638dc',
+  },
+};
+
+const WORKFLOWS_DIR = join(REPO_ROOT, '.github', 'workflows');
+const KNOWN_WORKFLOWS = [
+  'ci.yml', 'ios-build.yml', 'ios-distribution.yml', 'ios-unsigned-ipa.yml',
+];
+
+/** Parsed `uses:` lines from one workflow, with file/line for actionable failures. */
+function workflowUses(file) {
+  const lines = readFileSync(join(WORKFLOWS_DIR, file), 'utf8').split(/\r?\n/);
+  return lines.flatMap((text, index) => {
+    const match = text.match(/^\s*(?:-\s+)?uses:\s*(\S+)/);
+    return match ? [{ file, line: index + 1, ref: match[1], text }] : [];
+  });
+}
+
+test('workflows: every uses: is the reviewed SHA for its commented major, no mutable tag', () => {
+  const files = readdirSync(WORKFLOWS_DIR).filter((name) => /\.ya?ml$/.test(name)).sort();
+  for (const name of KNOWN_WORKFLOWS) {
+    assert.ok(files.includes(name), `${name} missing — the contract must cover every workflow`);
+  }
+
+  const entries = files.flatMap(workflowUses);
+  assert.ok(entries.length > 0, 'no uses: entries found — the contract must not pass vacuously');
+  // Each known workflow must contribute an entry; an unread file must not slip through.
+  for (const name of KNOWN_WORKFLOWS) {
+    assert.ok(
+      entries.some((entry) => entry.file === name),
+      `${name} contributed no uses: entry — the scan is not covering it`
+    );
+  }
+
+  for (const { file, line, ref, text } of entries) {
+    const where = `${file}:${line}`;
+    assert.doesNotMatch(ref, /@v\d/i, `${where}: mutable version tag remains (${ref})`);
+    const parsed = ref.match(/^([^\s@]+)@([0-9a-f]{40})$/);
+    assert.ok(parsed, `${where}: uses must be owner/repo@<40-hex SHA>, got ${ref}`);
+    const [, action, sha] = parsed;
+
+    assert.ok(
+      Object.hasOwn(APPROVED_PINNED_ACTIONS, action),
+      `${where}: ${action} is not an approved action`
+    );
+    const comment = text.match(/#\s*(v\d+)\s*$/);
+    assert.ok(comment, `${where}: a pinned use needs a trailing "# vN" comment: ${text.trim()}`);
+    const major = comment[1];
+    const versions = APPROVED_PINNED_ACTIONS[action];
+    assert.ok(
+      Object.hasOwn(versions, major),
+      `${where}: ${major} is not an approved major for ${action}`
+    );
+    assert.equal(
+      versions[major], sha,
+      `${where}: ${action} must be pinned to ${versions[major]} for ${major}, got ${sha}`
+    );
+  }
 });
