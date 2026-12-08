@@ -340,7 +340,10 @@ function fallbackThreadFields(
   senderName: string,
   senderRole: UserRole
 ): ThreadIdentity | null {
-  const selfName = resolveChatDisplayName({ role: senderRole, name: senderName });
+  // The refresh/fallback path can be the FIRST write for a thread, so a
+  // caller-supplied email/uid must be rejected here too, not only in the
+  // getOrCreate entry points.
+  const selfName = resolveBoundaryName(senderName, senderRole);
   if (chatId.startsWith('dm_')) {
     // User ids may themselves contain `_`, so the pair cannot be split on the
     // separator. The known sender is the anchor for locating the other id.
@@ -394,6 +397,24 @@ function fallbackThreadFields(
 }
 
 /**
+ * True only for real id shapes, never for a long single-word human name such
+ * as `Venkatanarasimharaju`. `-` and `_` are normalised away so hyphenated
+ * uuids and prefixed ids are caught too.
+ */
+function looksLikeUid(value: string): boolean {
+  if (/^(?:usr|uid|user|dm|channel|branch|admin|staff|cust)[_-]/i.test(value)) return true;
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
+    return true;
+  }
+  const normalized = value.replace(/[-_]/g, '');
+  // Firebase UIDs are 28 chars; Firestore ids mix case and digits at 20+.
+  return (
+    /^[A-Za-z0-9]{28}$/.test(normalized) ||
+    /^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])[A-Za-z0-9]{20,}$/.test(normalized)
+  );
+}
+
+/**
  * Service boundary for caller-supplied display fields. A direct caller can
  * hand us an email prefix, a raw uid or whitespace instead of a stored name;
  * none of those are identities, so they resolve to the exact role label
@@ -402,11 +423,7 @@ function fallbackThreadFields(
 function resolveBoundaryName(value: unknown, role: UserRole): string {
   if (typeof value === 'string') {
     const trimmed = value.trim();
-    const looksLikeEmail = trimmed.includes('@');
-    const looksLikeUid =
-      /^(?:usr|uid|user|dm|channel|branch|admin|staff|cust)[_-]/i.test(trimmed) ||
-      /^[A-Za-z0-9]{20,}$/.test(trimmed);
-    if (trimmed.length > 0 && !looksLikeEmail && !looksLikeUid) {
+    if (trimmed.length > 0 && !trimmed.includes('@') && !looksLikeUid(trimmed)) {
       return resolveChatDisplayName({ role, name: trimmed });
     }
   }

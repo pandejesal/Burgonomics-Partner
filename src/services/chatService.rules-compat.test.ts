@@ -448,6 +448,28 @@ describe('chat sender name identity contract', () => {
     expect(created.participantIds).toEqual(['usr_a', 'usr_b']);
   });
 
+  it.each([
+    ['a@x.y', 'a@x.y'],
+    ['550e8400-e29b-41d4-a716-446655440000', '550e8400-e29b-41d4-a716-446655440000'],
+  ])('rejects an email/uid senderName (%s) in the forced fallback path', async (senderName, raw) => {
+    firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
+
+    await chatService.sendMessage({
+      chatId: 'dm_usr_a_usr_b',
+      senderId: 'usr_a',
+      senderName,
+      senderRole: 'support',
+      text: 'hello',
+    });
+
+    const created = callPayload(firestore.setDoc.mock.calls);
+    expect(created.participantNames).toEqual({ usr_a: 'Support', usr_b: 'Customer' });
+    expect(created.title).toBe('Support & Customer');
+    const labels = Object.values(created.participantNames as Record<string, string>);
+    expect(labels).not.toContain(raw);
+    for (const label of labels) expect(label).not.toContain('@');
+  });
+
   it('labels the system participants by role, never free text or raw ids', async () => {
     firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
 
@@ -679,6 +701,38 @@ describe('getOrCreate resolves caller-supplied names at the service boundary', (
 
     const payload = callPayload(firestore.setDoc.mock.calls);
     expect(payload.participantNames).toEqual({ usr_a: 'Administrator', usr_b: 'Support' });
+  });
+
+  it('treats a hyphenated UUID as an id, not a display name', async () => {
+    firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
+
+    await chatService.getOrCreateDirectDm(
+      { id: 'usr_a', name: '550e8400-e29b-41d4-a716-446655440000' },
+      { id: 'usr_b', name: 'Other Person' }
+    );
+
+    const payload = callPayload(firestore.setDoc.mock.calls);
+    expect(payload.participantNames).toEqual({
+      usr_a: 'Staff Member',
+      usr_b: 'Other Person',
+    });
+    expect(payload.title).toBe('Staff Member & Other Person');
+  });
+
+  it('preserves a long single-word human name', async () => {
+    firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
+
+    await chatService.getOrCreateDirectDm(
+      { id: 'usr_a', name: 'Venkatanarasimharaju' },
+      { id: 'usr_b', name: 'Other Person' }
+    );
+
+    const payload = callPayload(firestore.setDoc.mock.calls);
+    expect(payload.participantNames).toEqual({
+      usr_a: 'Venkatanarasimharaju',
+      usr_b: 'Other Person',
+    });
+    expect(payload.title).toBe('Venkatanarasimharaju & Other Person');
   });
 });
 
