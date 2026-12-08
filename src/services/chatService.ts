@@ -393,6 +393,26 @@ function fallbackThreadFields(
   return null;
 }
 
+/**
+ * Service boundary for caller-supplied display fields. A direct caller can
+ * hand us an email prefix, a raw uid or whitespace instead of a stored name;
+ * none of those are identities, so they resolve to the exact role label
+ * before any thread field is written.
+ */
+function resolveBoundaryName(value: unknown, role: UserRole): string {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    const looksLikeEmail = trimmed.includes('@');
+    const looksLikeUid =
+      /^(?:usr|uid|user|dm|channel|branch|admin|staff|cust)[_-]/i.test(trimmed) ||
+      /^[A-Za-z0-9]{20,}$/.test(trimmed);
+    if (trimmed.length > 0 && !looksLikeEmail && !looksLikeUid) {
+      return resolveChatDisplayName({ role, name: trimmed });
+    }
+  }
+  return resolveChatDisplayName({ role });
+}
+
 export const chatService = {
   /**
    * Subscribe to chat threads for a user (either by participation or branch scoping)
@@ -550,11 +570,15 @@ export const chatService = {
   async getOrCreateBranchChannel(
     branchId: string,
     branchName: string,
-    currentUser: { id: string; name: string }
+    currentUser: { id: string; name: string; role?: UserRole }
   ): Promise<string> {
     const chatId = `channel_${branchId}`;
     const chatDocRef = doc(db, 'chats', chatId);
     const now = Timestamp.now();
+    const currentUserName = resolveBoundaryName(
+      currentUser.name,
+      currentUser.role ?? 'branch_staff'
+    );
 
     await refreshThreadOrCreate(
       chatDocRef,
@@ -566,7 +590,7 @@ export const chatService = {
         branchName,
         participantIds: [branchId, currentUser.id, 'brand_hq', 'dev_team', 'support_team'],
         participantNames: {
-          [currentUser.id]: currentUser.name,
+          [currentUser.id]: currentUserName,
           [branchId]: branchName,
           brand_hq: resolveChatDisplayName({ role: 'brand_owner' }),
           dev_team: resolveChatDisplayName({ role: 'developer' }),
@@ -588,24 +612,29 @@ export const chatService = {
    * Create or fetch a 1:1 Direct DM channel between two users
    */
   async getOrCreateDirectDm(
-    userA: { id: string; name: string },
-    userB: { id: string; name: string }
+    userA: { id: string; name: string; role?: UserRole },
+    userB: { id: string; name: string; role?: UserRole }
   ): Promise<string> {
     const sortedIds = [userA.id, userB.id].sort();
     const chatId = `dm_${sortedIds[0]}_${sortedIds[1]}`;
     const chatDocRef = doc(db, 'chats', chatId);
     const now = Timestamp.now();
+    // The initiator is a staff operator by default; the peer is a customer
+    // unless the caller supplies a role. Neither default is ever written when
+    // a valid stored name is supplied.
+    const nameA = resolveBoundaryName(userA.name, userA.role ?? 'branch_staff');
+    const nameB = resolveBoundaryName(userB.name, userB.role ?? 'customer');
 
     await refreshThreadOrCreate(
       chatDocRef,
       chatId,
       {
         type: 'direct_dm',
-        title: `${userA.name} & ${userB.name}`,
+        title: `${nameA} & ${nameB}`,
         participantIds: [userA.id, userB.id],
         participantNames: {
-          [userA.id]: userA.name,
-          [userB.id]: userB.name,
+          [userA.id]: nameA,
+          [userB.id]: nameB,
         },
       },
       {

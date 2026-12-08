@@ -610,6 +610,78 @@ describe('getOrCreate thread write contract', () => {
   });
 });
 
+describe('getOrCreate resolves caller-supplied names at the service boundary', () => {
+  it('never persists an email, a uid or whitespace from a direct channel caller', async () => {
+    firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
+
+    await chatService.getOrCreateBranchChannel('branch_01', 'Surat', {
+      id: 'usr_a',
+      name: '  a@x.y  ',
+    });
+
+    const payload = callPayload(firestore.setDoc.mock.calls);
+    expect(payload.participantNames).toMatchObject({ usr_a: 'Staff Member' });
+    expect(payload.title).toBe('Surat Operations Hub');
+    expect(Object.values(payload.participantNames as Record<string, string>)).not.toContain(
+      'a@x.y'
+    );
+    for (const value of Object.values(payload.participantNames as Record<string, string>)) {
+      expect(value).not.toContain('@');
+    }
+  });
+
+  it('never persists an email, a uid or whitespace from a direct DM caller', async () => {
+    firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
+
+    await chatService.getOrCreateDirectDm(
+      { id: 'usr_a', name: 'uid_raw_value' },
+      { id: 'usr_b', name: '   ' }
+    );
+
+    const payload = callPayload(firestore.setDoc.mock.calls);
+    expect(payload.participantNames).toEqual({
+      usr_a: 'Staff Member',
+      usr_b: 'Customer',
+    });
+    expect(payload.title).toBe('Staff Member & Customer');
+    expect(payload.participantIds).toEqual(['usr_a', 'usr_b']);
+    for (const value of Object.values(payload.participantNames as Record<string, string>)) {
+      expect(value).not.toContain('@');
+      expect(value).not.toBe('uid_raw_value');
+      expect(value).not.toBe('usr_a');
+      expect(value).not.toBe('usr_b');
+    }
+  });
+
+  it('honours explicitly supplied roles for caller-supplied names', async () => {
+    firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
+
+    await chatService.getOrCreateDirectDm(
+      { id: 'usr_a', name: 'Stored Admin Name', role: 'brand_owner' },
+      { id: 'usr_b', name: 'Stored Support Name', role: 'support' }
+    );
+
+    const payload = callPayload(firestore.setDoc.mock.calls);
+    expect(payload.participantNames).toEqual({
+      usr_a: 'Stored Admin Name',
+      usr_b: 'Stored Support Name',
+    });
+    expect(payload.title).toBe('Stored Admin Name & Stored Support Name');
+  });
+
+  it('falls back to the supplied roles when caller names are blank', async () => {
+    firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
+
+    await chatService.getOrCreateDirectDm(
+      { id: 'usr_a', name: '  ', role: 'developer' },
+      { id: 'usr_b', name: '', role: 'support' }
+    );
+
+    const payload = callPayload(firestore.setDoc.mock.calls);
+    expect(payload.participantNames).toEqual({ usr_a: 'Administrator', usr_b: 'Support' });
+  });
+});
+
 /**
  * Only a rejection that can mean "the document does not exist" may arm the
  * create. Everything else is a transport or unknown failure: attempting a
