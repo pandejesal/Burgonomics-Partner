@@ -703,6 +703,38 @@ describe('getOrCreate resolves caller-supplied names at the service boundary', (
     expect(payload.participantNames).toMatchObject({ branch_01: 'branch_01' });
   });
 
+  it.each([
+    ['550e8400-e29b-41d4-a716-446655440000', 'branch_01'],
+    ['uid_raw_value', 'branch_01'],
+  ])('falls back to the branch id for an id-shaped branchName (%s)', async (branchName, expected) => {
+    firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
+
+    await chatService.getOrCreateBranchChannel('branch_01', branchName, {
+      id: 'usr_a',
+      name: 'Agent A',
+    });
+
+    const payload = callPayload(firestore.setDoc.mock.calls);
+    expect(payload.branchName).toBe(expected);
+    expect(payload.title).toBe(`${expected} Operations Hub`);
+    expect(JSON.stringify(payload)).not.toContain('@');
+    expect(JSON.stringify(payload)).not.toContain(branchName);
+  });
+
+  it('caps an over-long human branchName at 120 characters', async () => {
+    firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
+
+    await chatService.getOrCreateBranchChannel('branch_01', 'Z'.repeat(200), {
+      id: 'usr_a',
+      name: 'Agent A',
+    });
+
+    const payload = callPayload(firestore.setDoc.mock.calls);
+    expect(payload.branchName).toBe('Z'.repeat(120));
+    expect(payload.title).toBe(`${'Z'.repeat(120)} Operations Hub`);
+    expect(JSON.stringify(payload)).not.toContain('@');
+  });
+
   it('never persists an email, a uid or whitespace from a direct DM caller', async () => {
     firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
 
@@ -754,11 +786,16 @@ describe('getOrCreate resolves caller-supplied names at the service boundary', (
     expect(payload.participantNames).toEqual({ usr_a: 'Administrator', usr_b: 'Support' });
   });
 
-  it('treats a hyphenated UUID as an id, not a display name', async () => {
+  it.each([
+    '550e8400-e29b-41d4-a716-446655440000', // v4
+    '1e8e8400-e29b-61d4-a716-446655440000', // v6
+    '018f8400-e29b-71d4-a716-446655440000', // v7
+    '00000000-0000-0000-0000-000000000000', // nil
+  ])('treats a hyphenated UUID (%s) as an id, not a display name', async (name) => {
     firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
 
     await chatService.getOrCreateDirectDm(
-      { id: 'usr_a', name: '550e8400-e29b-41d4-a716-446655440000' },
+      { id: 'usr_a', name },
       { id: 'usr_b', name: 'Other Person' }
     );
 
@@ -768,22 +805,23 @@ describe('getOrCreate resolves caller-supplied names at the service boundary', (
       usr_b: 'Other Person',
     });
     expect(payload.title).toBe('Staff Member & Other Person');
+    expect(JSON.stringify(payload.participantNames)).not.toContain(name);
   });
 
-  it('preserves a long single-word human name', async () => {
+  it.each([
+    ['Venkatanarasimharaju', 'Venkatanarasimharaju'],
+    ['Abcdefghij1234567890', 'Staff Member'],
+  ])('applies the long-name shape rule to %s', async (name, expected) => {
     firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
 
     await chatService.getOrCreateDirectDm(
-      { id: 'usr_a', name: 'Venkatanarasimharaju' },
+      { id: 'usr_a', name },
       { id: 'usr_b', name: 'Other Person' }
     );
 
     const payload = callPayload(firestore.setDoc.mock.calls);
-    expect(payload.participantNames).toEqual({
-      usr_a: 'Venkatanarasimharaju',
-      usr_b: 'Other Person',
-    });
-    expect(payload.title).toBe('Venkatanarasimharaju & Other Person');
+    expect(payload.participantNames).toEqual({ usr_a: expected, usr_b: 'Other Person' });
+    expect(payload.title).toBe(`${expected} & Other Person`);
   });
 });
 
