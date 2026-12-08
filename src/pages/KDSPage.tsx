@@ -479,7 +479,11 @@ export function KDSPage() {
   ) => {
     if (state === 'loading') {
       return (
-        <div className="h-48 rounded-xl border border-neutral-800 flex flex-col items-center justify-center text-center p-4 text-neutral-400" aria-busy="true" aria-label={loadingLabel}>
+        <div className="h-48 rounded-xl border border-neutral-800 flex flex-col items-center justify-center text-center p-4 text-neutral-400" aria-busy="true">
+          {/* aria-label is prohibited on an unlabelled generic div; announce the
+              column's load state through a real live region instead. No aria-busy
+              here: a busy status region can suppress its own announcement. */}
+          <p role="status" aria-live="polite" aria-atomic="true" className="sr-only">{loadingLabel}</p>
           <RefreshCw className="w-8 h-8 stroke-1 text-neutral-500 mb-1 animate-spin" aria-hidden="true" />
           <p className="text-xs font-bold">Loading…</p>
         </div>
