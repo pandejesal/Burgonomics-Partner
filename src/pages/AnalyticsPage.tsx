@@ -17,6 +17,7 @@ import {
   Download,
   Building,
   Store,
+  Smartphone,
 } from 'lucide-react';
 
 export function AnalyticsPage() {
@@ -52,6 +53,8 @@ export function AnalyticsPage() {
       razorpayOrders: b.razorpayOrders,
       cashCounterRevenue: b.cashRevenue,
       cashCounterOrders: b.cashOrders,
+      counterUpiRevenue: b.counterUpiRevenue,
+      counterUpiOrders: b.counterUpiOrders,
       unpaidOrders: b.unpaidOrders,
       totalOrders: b.orders,
       averageOrderValue: b.averageOrderValue,
@@ -73,6 +76,8 @@ export function AnalyticsPage() {
         { header: 'Razorpay Orders', accessor: (r: any) => r.razorpayOrders },
         { header: 'Cash & Counter (INR)', accessor: (r: any) => r.cashCounterRevenue },
         { header: 'Cash & Counter Orders', accessor: (r: any) => r.cashCounterOrders },
+        { header: 'Counter UPI (INR)', accessor: (r: any) => r.counterUpiRevenue },
+        { header: 'Counter UPI Orders', accessor: (r: any) => r.counterUpiOrders },
         { header: 'Unpaid Online Orders', accessor: (r: any) => r.unpaidOrders },
         { header: 'Total Orders', accessor: (r: any) => r.totalOrders },
         { header: 'AOV (INR)', accessor: (r: any) => r.averageOrderValue },
@@ -100,7 +105,7 @@ export function AnalyticsPage() {
             </span>
           </div>
           <p className="text-xs text-zinc-400 mt-0.5">
-            Net branch earnings (courier fee and refunds already deducted), separate Razorpay and Cash &amp; counter streams, peak rush heatmaps, and courier logistics audit
+            Net branch earnings (courier fee and refunds already deducted), separate Razorpay, Cash &amp; counter and Counter UPI streams, peak rush heatmaps, and courier logistics audit
           </p>
         </div>
 
@@ -133,8 +138,8 @@ export function AnalyticsPage() {
         </div>
       </div>
 
-      {/* Executive KPI Cards (5 Cards) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+      {/* Executive KPI Cards (6 Cards) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3.5">
         <StatsCard
           title="Total Net Revenue"
           value={`₹${analytics.totalRevenue.toLocaleString()}`}
@@ -179,6 +184,18 @@ export function AnalyticsPage() {
               ? ` · ${analytics.cashPendingOrders} in progress (not earned)`
               : ''}
             {analytics.unpaidOrders > 0 ? ` · ${analytics.unpaidOrders} unpaid (₹0)` : ''}
+          </div>
+        </div>
+        <div className="bg-surface p-5 rounded-2xl border border-border flex flex-col justify-between shadow-xl">
+          <div className="flex items-center justify-between text-zinc-400 text-xs font-bold">
+            <span>Counter UPI</span>
+            <Smartphone className="w-4 h-4 text-amber-400" />
+          </div>
+          <div className="font-mono font-black text-xl text-amber-400 mt-2">
+            ₹{(analytics.counterUpiRevenue ?? 0).toLocaleString()}
+          </div>
+          <div className="text-[10px] text-zinc-400 mt-1">
+            {analytics.counterUpiOrders ?? 0} completed till UPI order{(analytics.counterUpiOrders ?? 0) === 1 ? '' : 's'}
           </div>
         </div>
       </div>

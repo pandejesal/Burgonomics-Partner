@@ -334,6 +334,21 @@ export function normalizeOrderPaymentDoc(docSnap: {
 }
 
 /**
+ * Presentation-only channel marker carried alongside the normalized row.
+ * This does NOT alter status, amount, id, or release readiness — those stay in
+ * the safety contract. It only lets the console name a manual counter return.
+ */
+export function readRefundChannelMarker(raw: unknown): string | null {
+  if (!raw || typeof raw !== "object") return null;
+  const source = raw as { channel?: unknown; payment?: { channel?: unknown } | null };
+  const candidates = [source.channel, source.payment?.channel];
+  for (const value of candidates) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return null;
+}
+
+/**
  * Normalizes one refund snapshot document without letting a single corrupt
  * record abort the batch. Returns `null` when the document itself cannot be
  * read/normalized; the caller keeps every other refund.
@@ -343,7 +358,11 @@ export function normalizeRefundSnapshotDoc(docSnap: {
   data: () => unknown;
 }): RefundDetails | null {
   try {
-    return safeNormalizeRefundDoc(docSnap.id, (docSnap.data() ?? {}) as any);
+    const raw = (docSnap.data() ?? {}) as any;
+    const normalized = safeNormalizeRefundDoc(docSnap.id, raw);
+    if (!normalized) return null;
+    const channel = readRefundChannelMarker(raw);
+    return channel ? { ...normalized, channel } : normalized;
   } catch (err) {
     console.error(`[adminPaymentsService] Undisposable refund document ${docSnap.id}:`, err);
     return null;

@@ -92,6 +92,8 @@ export interface RefundDetails {
   processedBy: string;
   /** Where the request came from (e.g. POS auto-cancel), distinct from who acted. */
   source?: string | null;
+  /** Presentation-only channel marker from `refunds/{id}` (e.g. `counter_upi`). */
+  channel?: string | null;
   gatewayStatus: string;
   createdAt: string;
   completedAt: string | null;

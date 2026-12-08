@@ -458,7 +458,16 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                       </span>
                     </div>
 
-                    <StatusBadge status={statusStyle} label={r.status === "WITHDRAWN" ? "Withdrawn" : r.status} />
+                    <StatusBadge
+                      status={statusStyle}
+                      label={
+                        actions.isManualCounterUpi
+                          ? "PENDING · Return at counter (UPI)"
+                          : r.status === "WITHDRAWN"
+                          ? "Withdrawn"
+                          : r.status
+                      }
+                    />
                   </div>
 
                   {/* Customer, store, amount block */}
@@ -510,6 +519,21 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                       </span>
                     )}
                   </div>
+
+                  {/* Counter-UPI till return — manual disposition, no gateway payout. */}
+                  {actions.isManualCounterUpi && (
+                    <div className="p-3 bg-amber-50 dark:bg-amber-950/10 border border-amber-200 dark:border-amber-900/30 rounded-xl flex gap-2 text-amber-700 dark:text-amber-400">
+                      <Info size={14} className="shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold block text-[10px]">
+                          Return at counter (UPI) — manual disposition
+                        </span>
+                        <span className="text-[9px] block mt-0.5 leading-normal">
+                          {actions.manualInstruction}
+                        </span>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Quarantined status — unrecognized raw status, no money action */}
                   {actions.isQuarantined && (
@@ -608,6 +632,17 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                             className="px-3 py-1.5 rounded-lg bg-primary text-white hover:bg-[#0B3A1D] text-[10px] font-extrabold uppercase transition-all cursor-pointer shadow-sm min-h-[44px]"
                           >
                             Approve Payout
+                          </button>
+                        ) : actions.isManualCounterUpi ? (
+                          // No gateway id and no gateway for a till UPI transfer:
+                          // never offer a payout action on this row.
+                          <button
+                            disabled
+                            title={actions.manualInstruction}
+                            aria-label={actions.manualInstruction}
+                            className="px-3 py-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-400 dark:text-gray-500 border border-gray-200 dark:border-gray-700 text-[10px] font-extrabold uppercase transition-all cursor-not-allowed opacity-80 min-h-[44px]"
+                          >
+                            Manual Disposition Required
                           </button>
                         ) : (
                           <button

@@ -41,6 +41,14 @@ export function BranchComparison({ branches }: BranchComparisonProps) {
               100,
               Math.max(4, Math.round((branch.revenue / maxRevenue) * 100))
             );
+            // The three collected streams are already separate in BranchStats;
+            // this only makes their sum visible beside the branch net figure.
+            const channels = [
+              { key: 'razorpay', label: 'Razorpay', revenue: branch.razorpayRevenue, orders: branch.razorpayOrders, fill: 'bg-purple-400' },
+              { key: 'cash', label: 'Cash', revenue: branch.cashRevenue, orders: branch.cashOrders, fill: 'bg-emerald-400' },
+              { key: 'counterUpi', label: 'Counter UPI', revenue: branch.counterUpiRevenue, orders: branch.counterUpiOrders, fill: 'bg-amber-400' },
+            ];
+            const channelTotal = channels.reduce((sum, channel) => sum + channel.revenue, 0);
 
             return (
               <div
@@ -67,6 +75,27 @@ export function BranchComparison({ branches }: BranchComparisonProps) {
                     className="h-full bg-gradient-to-r from-accent to-emerald-500 rounded-full transition-all duration-500"
                     style={{ width: `${percentage}%` }}
                   />
+                </div>
+
+                {/* Channel split: Razorpay + Cash + Counter UPI = collected total. */}
+                <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-[#112415]" aria-hidden="true">
+                  {channels.map((channel) => (
+                    <div
+                      key={channel.key}
+                      className={channel.fill}
+                      style={{ width: `${channelTotal > 0 ? (channel.revenue / channelTotal) * 100 : 0}%` }}
+                    />
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10px] font-mono text-zinc-400">
+                  {channels.map((channel) => (
+                    <span key={channel.key}>
+                      {channel.label}: ₹{channel.revenue.toLocaleString()} · {channel.orders} orders
+                    </span>
+                  ))}
+                  <span className="ml-auto font-bold text-white">
+                    Channels ₹{channelTotal.toLocaleString()} / Net ₹{branch.revenue.toLocaleString()}
+                  </span>
                 </div>
 
                 <div className="flex flex-wrap justify-between items-center text-[11px] text-zinc-400 pt-1">

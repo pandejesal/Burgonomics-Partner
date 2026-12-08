@@ -32,11 +32,35 @@ export function filterRefunds(
   });
 }
 
+/** Counter-UPI returns have no gateway to release money through. */
+export const COUNTER_UPI_MANUAL_INSTRUCTION =
+  "Return the UPI at the counter, then mark this review complete. No Razorpay payout is available for this order.";
+
+const COUNTER_UPI_MARKER = /counter[\s_-]*upi|upi[\s_-]*counter/i;
+
+/**
+ * Presentation-only classification. A refund with no gateway id can never be
+ * released; when its own record names the counter-UPI channel we show the
+ * manual till-return instruction instead of a gateway payout control.
+ */
+export function isManualCounterUpiRefund(refund: RefundDetails): boolean {
+  // Channel is authoritative: a till-UPI return has no gateway even when a
+  // malformed document carries a stray payment id. Only an explicit PENDING
+  // review gets a disposition control; UNKNOWN stays in the quarantine state.
+  if (refund.status !== "PENDING") return false;
+  return [refund.channel, refund.source, refund.reason, refund.detail, refund.gatewayStatus].some(
+    (value) => typeof value === "string" && COUNTER_UPI_MARKER.test(value),
+  );
+}
+
 export interface RefundRowActions {
   /** Quarantined: raw status was missing/unrecognized, so no money action exists. */
   isQuarantined: boolean;
   /** Inactive review: machine-owned review closed as withdrawn, no money action exists. */
   isWithdrawn: boolean;
+  /** Manual till return: no gateway id, so no gateway release control is offered. */
+  isManualCounterUpi: boolean;
+  manualInstruction?: string;
   canApprove: boolean;
   canReject: boolean;
   canRetry: boolean;
@@ -59,15 +83,20 @@ export function getRefundRowActions(refund: RefundDetails): RefundRowActions {
   const isFailed = refund.status === "FAILED";
   const isQuarantined = refund.status === "UNKNOWN";
   const isWithdrawn = refund.status === "WITHDRAWN";
+  const isManualCounterUpi = isManualCounterUpiRefund(refund);
 
   const disabledLabel = !refund.paymentId ? "No Gateway ID" : "Amount Unspecified";
 
   return {
     isQuarantined,
     isWithdrawn,
-    canApprove: isPending && readiness.canRelease,
+    isManualCounterUpi,
+    manualInstruction: isManualCounterUpi ? COUNTER_UPI_MANUAL_INSTRUCTION : undefined,
+    // Hard suppression: even if a malformed row passes readiness, a
+    // counter-UPI return must never reach the gateway release path.
+    canApprove: isPending && readiness.canRelease && !isManualCounterUpi,
     canReject: isPending,
-    canRetry: isFailed && readiness.canRelease,
+    canRetry: isFailed && readiness.canRelease && !isManualCounterUpi,
     releaseDisabledReason: readiness.canRelease ? undefined : readiness.disabledReason,
     // Only meaningful while a release/retry control is rendered at all.
     releaseDisabledLabel: (isPending || isFailed) && !readiness.canRelease ? disabledLabel : undefined,

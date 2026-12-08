@@ -18,6 +18,8 @@ const analytics: AnalyticsResult = {
   cashRevenue: 200,
   cashOrders: 1,
   cashPendingOrders: 0,
+  counterUpiRevenue: 150,
+  counterUpiOrders: 1,
   unpaidOrders: 0,
   dailyRevenue: [],
   topItems: [],
@@ -85,6 +87,16 @@ describe('AnalyticsPage — franchise payout section', () => {
     expect(html).not.toContain('Monthly Branch Statement');
     expect(html).not.toContain('Fixed monthly fee');
     expect(html).not.toContain('Monthly Fee');
+  });
+
+  it('shows counter-UPI as its own channel without changing the gateway or cash figures', () => {
+    const html = render();
+
+    expect(html).toContain('Counter UPI');
+    expect(html).toContain('₹150');
+    expect(html).toContain('1 completed till UPI order');
+    expect(html).toContain('₹800');
+    expect(html).toContain('₹200');
   });
 
   it('shows the stored statement totals when the month has been settled', () => {
