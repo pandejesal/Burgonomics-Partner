@@ -403,14 +403,16 @@ function fallbackThreadFields(
  */
 function looksLikeUid(value: string): boolean {
   if (/^(?:usr|uid|user|dm|channel|branch|admin|staff|cust)[_-]/i.test(value)) return true;
-  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
+  // Any 8-4-4-4-12 hex uuid: v1-v5, v6/v7, nil and custom versions.
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) {
     return true;
   }
   const normalized = value.replace(/[-_]/g, '');
-  // Firebase UIDs are 28 chars; Firestore ids mix case and digits at 20+.
+  // Firebase UIDs are 28 chars; longer id shapes carry at least one digit.
+  // A long single-word name such as `Venkatanarasimharaju` has no digit.
   return (
     /^[A-Za-z0-9]{28}$/.test(normalized) ||
-    /^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])[A-Za-z0-9]{20,}$/.test(normalized)
+    /^(?=.*[0-9])[A-Za-z0-9]{20,}$/.test(normalized)
   );
 }
 
@@ -428,6 +430,15 @@ function resolveBoundaryName(value: unknown, role: UserRole): string {
     }
   }
   return resolveChatDisplayName({ role });
+}
+
+/** A branch label is not an identity, but must still never carry an email/uid. */
+function safeBranchName(branchName: string, branchId: string): string {
+  const trimmed = branchName.trim();
+  if (trimmed.length > 0 && !trimmed.includes('@') && !looksLikeUid(trimmed)) {
+    return trimmed.slice(0, 120);
+  }
+  return branchId;
 }
 
 export const chatService = {
@@ -525,10 +536,10 @@ export const chatService = {
   async sendMessage(params: SendMessageParams): Promise<string> {
     const now = Timestamp.now();
     const chatDocRef = doc(db, 'chats', params.chatId);
-    // One resolved value feeds BOTH the thread reply metadata and the message.
-    // A caller can only supply an already-stored profile name; an empty or
-    // malformed value degrades to the exact role label, never free text.
-    const senderName = resolveChatDisplayName({ role: params.senderRole, name: params.senderName });
+    // One boundary-resolved value feeds BOTH the thread reply metadata and
+    // the message. Empty, email/uid-shaped or malformed values degrade to the
+    // exact role label, never free text.
+    const senderName = resolveBoundaryName(params.senderName, params.senderRole);
     const reply: ThreadReplyMetadata = {
       lastMessageText: params.text,
       lastMessageSender: senderName,
@@ -596,19 +607,20 @@ export const chatService = {
       currentUser.name,
       currentUser.role ?? 'branch_staff'
     );
+    const branchLabel = safeBranchName(branchName, branchId);
 
     await refreshThreadOrCreate(
       chatDocRef,
       chatId,
       {
         type: 'branch_channel',
-        title: `${branchName} Operations Hub`,
+        title: `${branchLabel} Operations Hub`,
         branchId,
-        branchName,
+        branchName: branchLabel,
         participantIds: [branchId, currentUser.id, 'brand_hq', 'dev_team', 'support_team'],
         participantNames: {
           [currentUser.id]: currentUserName,
-          [branchId]: branchName,
+          [branchId]: branchLabel,
           brand_hq: resolveChatDisplayName({ role: 'brand_owner' }),
           dev_team: resolveChatDisplayName({ role: 'developer' }),
           support_team: resolveChatDisplayName({ role: 'support' }),

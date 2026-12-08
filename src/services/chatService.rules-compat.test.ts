@@ -371,6 +371,31 @@ describe('chat sender name identity contract', () => {
     expect(threadPayload.lastMessageSender).toBe(messagePayload.senderName);
   });
 
+  it.each([
+    ['a@x.y', 'Support'],
+    ['usr_a', 'Support'],
+    ['550e8400-e29b-41d4-a716-446655440000', 'Support'],
+    ['uid_raw_value', 'Support'],
+    ['   ', 'Support'],
+  ])('rejects %s in both the message and the thread reply', async (senderName, fallback) => {
+    await chatService.sendMessage({
+      chatId: 'dm_usr_a_usr_b',
+      senderId: 'usr_a',
+      senderName,
+      senderRole: 'support',
+      text: 'hello',
+    });
+
+    const threadPayload = callPayload(firestore.updateDoc.mock.calls);
+    const messagePayload = callPayload(firestore.addDoc.mock.calls);
+    expect(messagePayload.senderName).toBe(fallback);
+    expect(threadPayload.lastMessageSender).toBe(fallback);
+    expect(JSON.stringify(messagePayload.senderName)).not.toContain('@');
+    expect(JSON.stringify(threadPayload.lastMessageSender)).not.toContain('@');
+    expect(messagePayload.senderName).not.toBe(senderName.trim());
+    expect(threadPayload.lastMessageSender).not.toBe(senderName.trim());
+  });
+
   it('caps the shared sender identity at 120 characters', async () => {
     const longName = 'Z'.repeat(200);
     await chatService.sendMessage({
@@ -451,6 +476,8 @@ describe('chat sender name identity contract', () => {
   it.each([
     ['a@x.y', 'a@x.y'],
     ['550e8400-e29b-41d4-a716-446655440000', '550e8400-e29b-41d4-a716-446655440000'],
+    ['   ', '   '],
+    ['uid_raw_value', 'uid_raw_value'],
   ])('rejects an email/uid senderName (%s) in the forced fallback path', async (senderName, raw) => {
     firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
 
@@ -468,6 +495,15 @@ describe('chat sender name identity contract', () => {
     const labels = Object.values(created.participantNames as Record<string, string>);
     expect(labels).not.toContain(raw);
     for (const label of labels) expect(label).not.toContain('@');
+
+    // The rejected update and the message doc carry the same resolved identity.
+    const attemptedUpdate = callPayload(firestore.updateDoc.mock.calls);
+    const message = callPayload(firestore.addDoc.mock.calls);
+    expect(attemptedUpdate.lastMessageSender).toBe('Support');
+    expect(message.senderName).toBe('Support');
+    expect(attemptedUpdate.lastMessageSender).not.toContain('@');
+    expect(message.senderName).not.toContain('@');
+    expect(message.senderName).not.toBe(raw);
   });
 
   it('labels the system participants by role, never free text or raw ids', async () => {
@@ -650,6 +686,21 @@ describe('getOrCreate resolves caller-supplied names at the service boundary', (
     for (const value of Object.values(payload.participantNames as Record<string, string>)) {
       expect(value).not.toContain('@');
     }
+  });
+
+  it('sanitises an email-shaped branchName in branchName and title', async () => {
+    firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
+
+    await chatService.getOrCreateBranchChannel('branch_01', '  outlet@x.y  ', {
+      id: 'usr_a',
+      name: 'Agent A',
+    });
+
+    const payload = callPayload(firestore.setDoc.mock.calls);
+    expect(payload.branchName).toBe('branch_01');
+    expect(payload.title).toBe('branch_01 Operations Hub');
+    expect(JSON.stringify(payload)).not.toContain('@');
+    expect(payload.participantNames).toMatchObject({ branch_01: 'branch_01' });
   });
 
   it('never persists an email, a uid or whitespace from a direct DM caller', async () => {
