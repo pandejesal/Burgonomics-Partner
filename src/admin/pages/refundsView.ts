@@ -48,9 +48,14 @@ export function isManualCounterUpiRefund(refund: RefundDetails): boolean {
   // malformed document carries a stray payment id. Only an explicit PENDING
   // review gets a disposition control; UNKNOWN stays in the quarantine state.
   if (refund.status !== "PENDING") return false;
-  return [refund.channel, refund.source, refund.reason, refund.detail, refund.gatewayStatus].some(
-    (value) => typeof value === "string" && COUNTER_UPI_MARKER.test(value),
-  );
+  return [
+    refund.channel,
+    refund.settlementMethod,
+    refund.source,
+    refund.reason,
+    refund.detail,
+    refund.gatewayStatus,
+  ].some((value) => typeof value === "string" && COUNTER_UPI_MARKER.test(value));
 }
 
 export interface RefundRowActions {

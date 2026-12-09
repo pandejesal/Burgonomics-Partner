@@ -289,7 +289,10 @@ export interface WalkInQuote {
 /** Stored settlement statement (`branch_settlements/{branch}_{month}_v00N`). */
 export type SettlementStatementRecord = SettlementStatement;
 
-/** Server verdict for a till counter-UPI return (no gateway money moves). */
+/** How the money actually reached the customer at the till. */
+export type CounterReturnMethod = 'upi' | 'cash';
+
+/** Server verdict for a till counter return (no gateway money moves). */
 export interface MarkCounterReturnResult {
   success: true;
   refundId: string;
@@ -299,6 +302,60 @@ export interface MarkCounterReturnResult {
   outstandingBeforePaise: number;
   outstandingPaise: number;
   fullyReturned: boolean;
+  /** Server's own record of the chosen tender — never inferred by the UI. */
+  returnMethod: CounterReturnMethod;
+}
+
+/** True for the server's "same state, different method" refusal. */
+export function isCounterReturnMethodConflict(err: unknown): boolean {
+  return (
+    err instanceof ApiRequestError &&
+    err.status === 409 &&
+    err.code === 'COUNTER_RETURN_METHOD_CONFLICT'
+  );
+}
+
+/** Statuses the list endpoint accepts as a filter (its schema enum). */
+export type RefundListStatus = 'PENDING' | 'COMPLETED' | 'FAILED' | 'REJECTED' | 'WITHDRAWN';
+
+/**
+ * One row of POST /refunds/list. Deliberately has NO gateway/payment id: the
+ * server projects the branch-scoped ledger without provider credentials, and a
+ * manual till return has no gateway transaction to link to.
+ */
+export interface ListedRefundRow {
+  id: string;
+  orderId: string;
+  branchId: string | null;
+  /** Server display status; an unrecognized stored value becomes UNKNOWN. */
+  status: string;
+  amountPaise: number | null;
+  channel: string | null;
+  settlementMethod: string | null;
+  gatewayStatus: string;
+  reason: string;
+  /** ISO string, or "Unknown" when the stored timestamp was unreadable. */
+  createdAt: string;
+  /** Server-confirmed till receipt — never a claim that a gateway paid out. */
+  counterReturn?: {
+    outstandingBeforePaise: number;
+    returnedPaise: number;
+    outstandingPaise: number;
+    fullyReturned: boolean;
+    /** Present once the server recorded how the customer was paid. */
+    returnMethod?: CounterReturnMethod | null;
+  };
+}
+
+export interface ListRefundsRequest {
+  /** Optional filter only — the server re-proves branch scope on every row. */
+  branchId?: string;
+  status?: RefundListStatus;
+  limit?: number;
+}
+
+export interface ListRefundsResult {
+  refunds: ListedRefundRow[];
 }
 
 export class ApiRequestError extends Error {
@@ -341,14 +398,17 @@ const MAX_IDEMPOTENCY_KEY_LENGTH = 128;
  *
  * The refund id is length-prefixed so an id ending in `_<digits>` cannot be
  * confused with the balance field; SHA-256 then bounds the key regardless of
- * how long a valid Firestore document id is. Same tuple -> same key on retry.
+ * how long a valid Firestore document id is. The tender is part of the tuple:
+ * a UPI handover and a cash handover at the same balance are distinct attempts,
+ * never a replay of one another. Same tuple -> same key on retry.
  */
 export async function buildCounterReturnIdempotencyKey(
   refundId: string,
   outstandingBeforePaise: number,
   returnedPaise: number,
+  method: CounterReturnMethod,
 ): Promise<string> {
-  const tuple = `counter_return|${refundId.length}|${refundId}|${outstandingBeforePaise}|${returnedPaise}`;
+  const tuple = `counter_return|${refundId.length}|${refundId}|${outstandingBeforePaise}|${returnedPaise}|${method}`;
   const subtle = globalThis.crypto?.subtle;
   if (!subtle) {
     throw new Error('Secure hashing unavailable — counter return not submitted.');
@@ -1304,6 +1364,32 @@ export const partnerFunctionsApi = {
   },
 
   /**
+   * Branch-scoped refund ledger (POST /refunds/list). This is the ONLY read
+   * path for the refunds console: `refunds` is brand-only in Firestore rules,
+   * so a till operator cannot read their own counter-return row directly.
+   * The server re-proves access against each row's linked order; any client
+   * `branchId` here is a filter, never a grant.
+   */
+  async listRefunds(params: ListRefundsRequest = {}): Promise<ListRefundsResult> {
+    if (params.branchId !== undefined && typeof params.branchId !== 'string') {
+      throw new TypeError('Branch filter must be text.');
+    }
+    if (
+      params.status !== undefined &&
+      !(['PENDING', 'COMPLETED', 'FAILED', 'REJECTED', 'WITHDRAWN'] as const).includes(params.status)
+    ) {
+      throw new TypeError('Unsupported refund status filter.');
+    }
+    if (
+      params.limit !== undefined &&
+      (!Number.isSafeInteger(params.limit) || params.limit < 1 || params.limit > 200)
+    ) {
+      throw new TypeError('Refund list limit must be a whole number between 1 and 200.');
+    }
+    return apiRequest<ListRefundsResult>('/refunds/list', params, { retries: 0 });
+  },
+
+  /**
    * Records a refund-request rejection server-side (POST /refunds/dispose,
    * staff-only). Loop 7/120: closes the Loop 5 carryover — the reject dialog
    * MUST use this, never a local-only mutation.
@@ -1316,20 +1402,25 @@ export const partnerFunctionsApi = {
   },
 
   /**
-   * Records cash-equivalent UPI money returned at the till for a counter-UPI
-   * refund review (POST /refunds/markCounterReturn, staff-only, branch-scoped).
-   * There is no gateway for a till transfer: the server enforces PENDING,
-   * counter-UPI ownership, the outstanding balance, and per-(refund, amount)
-   * idempotency. The same deterministic key is sent on every retry.
+   * Records money returned at the till for a counter refund review
+   * (POST /refunds/markCounterReturn, staff-only, branch-scoped). There is no
+   * gateway: the server enforces PENDING, counter-UPI ownership, the
+   * outstanding balance, and per-(refund, balance, amount, method) idempotency.
+   * The same deterministic key is sent on every retry of one choice; a
+   * different tender at the same balance is a distinct attempt, not a replay.
    */
   async markCounterReturn(params: {
     refundId: string;
     outstandingBeforePaise: number;
     returnedPaise: number;
+    method: CounterReturnMethod;
     note?: string;
   }): Promise<MarkCounterReturnResult> {
     const refundId = params?.refundId?.trim();
     if (!refundId) throw new Error('A refund id is required to record a counter return.');
+    if (params?.method !== 'upi' && params?.method !== 'cash') {
+      throw new Error('Choose how the money was returned before submitting.');
+    }
     if (!Number.isInteger(params.returnedPaise) || params.returnedPaise <= 0) {
       throw new Error('Returned amount must be a positive whole number of paise.');
     }
@@ -1350,13 +1441,14 @@ export const partnerFunctionsApi = {
       throw new Error('Counter return note must be at most 200 characters.');
     }
     const note = params.note?.trim();
-    // Cumulative state, not the amount alone: equal partial returns at two
-    // different balances are distinct attempts, while a network retry of the
-    // SAME attempt reuses the identical key (as releaseRefund does).
+    // Cumulative state + tender, not the amount alone: equal partial returns
+    // at two balances (or by two different methods) are distinct attempts,
+    // while a network retry of the SAME choice reuses the identical key.
     const idempotencyKey = await buildCounterReturnIdempotencyKey(
       refundId,
       params.outstandingBeforePaise,
       params.returnedPaise,
+      params.method,
     );
     return await apiRequest(
       '/refunds/markCounterReturn',
@@ -1366,6 +1458,7 @@ export const partnerFunctionsApi = {
         // `outstandingBeforePaise` because it describes the value at the till.
         expectedOutstandingPaise: params.outstandingBeforePaise,
         returnedPaise: params.returnedPaise,
+        method: params.method,
         ...(note ? { note } : {}),
       },
       { idempotencyKey },

@@ -5,6 +5,19 @@ import type { UserRole } from '@/types';
  * Used by ProtectedRoute (enforced) and useRBAC.canAccessRoute (queries).
  * Default is DENY — every role lists what it may touch, nothing is open.
  */
+/**
+ * The refunds console is a till task, not a Control Room page: branch roles
+ * need it to close a counter-UPI return through the server-scoped ledger.
+ * This path is the ONLY /admin path they may open — the rest of the portal
+ * stays brand/regional-only.
+ */
+export const REFUND_CONSOLE_ROLES: readonly UserRole[] = [
+  'brand_owner',
+  'developer',
+  'branch_owner',
+  'branch_staff',
+];
+
 export function canAccessRoute(role: UserRole | undefined, pathname: string): boolean {
   if (!role) return false;
 
@@ -15,6 +28,9 @@ export function canAccessRoute(role: UserRole | undefined, pathname: string): bo
   // rejects them at sign-in). Deny explicitly so the full-access fallthrough
   // below can never read as a customer grant.
   if (role === 'customer') return false;
+
+  // Narrow exception to the /admin deny below: one path, no portal access.
+  if (path === '/admin/refunds') return REFUND_CONSOLE_ROLES.includes(role);
 
   // Kitchen staff: KDS and base order views only
   if (role === 'branch_staff') {

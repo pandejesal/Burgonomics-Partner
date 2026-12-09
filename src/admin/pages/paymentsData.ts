@@ -94,6 +94,8 @@ export interface RefundDetails {
   source?: string | null;
   /** Presentation-only channel marker from `refunds/{id}` (e.g. `counter_upi`). */
   channel?: string | null;
+  /** Server-only list projection field; absent on direct Firestore rows. */
+  settlementMethod?: string | null;
   /** Server-confirmed till return; never a claim that a gateway paid out. */
   counterReturn?: {
     returnedPaise: number;
@@ -101,6 +103,8 @@ export interface RefundDetails {
     outstandingBeforePaise: number;
     outstandingPaise: number;
     fullyReturned: boolean;
+    /** Server-recorded tender; absent until the server reports it. */
+    returnMethod?: "upi" | "cash" | null;
   } | null;
   gatewayStatus: string;
   createdAt: string;

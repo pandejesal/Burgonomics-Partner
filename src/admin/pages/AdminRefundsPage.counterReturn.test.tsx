@@ -37,7 +37,7 @@ vi.mock("../hooks/useAdmin", () => ({
 
 import { AdminRefundsPage } from "./AdminRefundsPage";
 import { normalizeRefundDoc } from "../services/adminRefundContract";
-import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
+import { ApiRequestError, partnerFunctionsApi } from "@/services/partnerFunctionsApi";
 import type { RefundDetails } from "./paymentsData";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -94,6 +94,14 @@ async function click(element: Element) {
   await flush();
 }
 
+async function chooseMethod(method: "upi" | "cash") {
+  const radio = container.querySelector<HTMLInputElement>(
+    `input[type="radio"][value="${method}"]`,
+  );
+  if (!radio) throw new Error(`Tender choice not found: ${method}`);
+  await click(radio);
+}
+
 function actionButton(text: string): HTMLButtonElement {
   const button = Array.from(container.querySelectorAll("button")).find((candidate) =>
     candidate.textContent?.includes(text),
@@ -131,6 +139,7 @@ describe("AdminRefundsPage — closing a counter-UPI review", () => {
       outstandingBeforePaise: 35000,
       outstandingPaise: 22500,
       fullyReturned: false,
+      returnMethod: "upi",
     });
 
     await render([counterRow()]);
@@ -138,18 +147,24 @@ describe("AdminRefundsPage — closing a counter-UPI review", () => {
     const note = container.querySelector('input[id^="counter-return-note-"]') as HTMLInputElement;
     expect(amount).toBeTruthy();
     expect(amount.value).toBe("35000");
+    expect(
+      container.querySelector<HTMLInputElement>('input[type="radio"]:checked'),
+    ).toBeNull();
 
     await typeInto(amount, "12500");
-    await typeInto(note, "cash handed at till");
+    await typeInto(note, "UPI handed at till");
+    await chooseMethod("upi");
     await click(actionButton("Mark returned at counter"));
 
     expect(mark).toHaveBeenCalledWith({
       refundId: "refund_cancel_BUR_UPI_9001",
       outstandingBeforePaise: 35000,
       returnedPaise: 12500,
-      note: "cash handed at till",
+      method: "upi",
+      note: "UPI handed at till",
     });
     expect(container.textContent).toContain("Counter return recorded — partially returned");
+    expect(container.textContent).toContain("Returned by UPI");
     expect(container.textContent).toContain("₹225.00 outstanding");
     expect(container.textContent).not.toContain("Counter return complete");
     expect(container.textContent).not.toContain("Approve Payout");
@@ -166,6 +181,7 @@ describe("AdminRefundsPage — closing a counter-UPI review", () => {
         outstandingBeforePaise: 35000,
         outstandingPaise: 22500,
         fullyReturned: false,
+        returnMethod: "upi",
       })
       .mockResolvedValueOnce({
         success: true,
@@ -175,20 +191,24 @@ describe("AdminRefundsPage — closing a counter-UPI review", () => {
         outstandingBeforePaise: 22500,
         outstandingPaise: 10000,
         fullyReturned: false,
+        returnMethod: "cash",
       });
 
     await render([counterRow()]);
+    await chooseMethod("upi");
     await click(actionButton("Mark returned at counter"));
 
     const amount = container.querySelector('input[type="number"]') as HTMLInputElement;
     expect(amount.value).toBe("22500");
     await typeInto(amount, "12500");
+    await chooseMethod("cash");
     await click(actionButton("Mark returned at counter"));
 
     expect(mark).toHaveBeenNthCalledWith(2, {
       refundId: "refund_cancel_BUR_UPI_9001",
       outstandingBeforePaise: 22500,
       returnedPaise: 12500,
+      method: "cash",
     });
     expect(container.textContent).toContain("₹100.00 outstanding");
   });
@@ -216,6 +236,7 @@ describe("AdminRefundsPage — closing a counter-UPI review", () => {
         outstandingBeforePaise: 35000,
         outstandingPaise: 0,
         fullyReturned: true,
+        returnMethod: "cash",
       },
     };
 
@@ -225,6 +246,7 @@ describe("AdminRefundsPage — closing a counter-UPI review", () => {
     expect(container.textContent).not.toContain("Mark returned at counter");
     expect(container.textContent).not.toContain("Reject");
     expect(container.textContent).toContain("Counter return complete");
+    expect(container.textContent).toContain("Returned as cash");
   });
 
   it("surfaces a server refusal and never marks the row as returned", async () => {
@@ -234,6 +256,7 @@ describe("AdminRefundsPage — closing a counter-UPI review", () => {
     );
 
     await render([counterRow()]);
+    await chooseMethod("upi");
     await click(actionButton("Mark returned at counter"));
 
     expect(container.textContent).not.toContain("Counter return recorded");
@@ -245,5 +268,56 @@ describe("AdminRefundsPage — closing a counter-UPI review", () => {
       }),
     );
     expect(actionButton("Mark returned at counter")).toBeTruthy();
+  });
+
+  it("blocks submission until staff choose the customer's return method", async () => {
+    const errorSpy = vi.spyOn(toast, "error");
+    const mark = vi.spyOn(partnerFunctionsApi, "markCounterReturn").mockResolvedValue({
+      success: true,
+      refundId: "refund_cancel_BUR_UPI_9001",
+      orderId: "BUR_UPI_9001",
+      returnedPaise: 35000,
+      outstandingBeforePaise: 35000,
+      outstandingPaise: 0,
+      fullyReturned: true,
+      returnMethod: "upi",
+    });
+
+    await render([counterRow()]);
+    await click(actionButton("Mark returned at counter"));
+
+    expect(mark).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledWith(
+      "Choose how the money was returned — nothing was recorded.",
+    );
+    expect(container.textContent).not.toContain("Counter return recorded");
+  });
+
+  it("surfaces a 409 method conflict honestly without completing the row", async () => {
+    const errorSpy = vi.spyOn(toast, "error");
+    vi.spyOn(partnerFunctionsApi, "markCounterReturn").mockRejectedValue(
+      new ApiRequestError(
+        409,
+        {
+          error: "Return already recorded with another method",
+          code: "COUNTER_RETURN_METHOD_CONFLICT",
+        },
+        "Server error 409",
+      ),
+    );
+
+    await render([counterRow()]);
+    await chooseMethod("cash");
+    await click(actionButton("Mark returned at counter"));
+
+    expect(errorSpy).toHaveBeenCalledWith(
+      "This refund was already recorded with a different payment method.",
+      expect.objectContaining({
+        description: "The row changed on the server. Review the refreshed record before retrying.",
+      }),
+    );
+    expect(container.textContent).not.toContain("Counter return recorded");
+    expect(container.textContent).not.toContain("Counter return complete");
+    expect(container.textContent).not.toContain("Returned as cash");
   });
 });

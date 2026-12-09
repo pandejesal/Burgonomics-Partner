@@ -13,6 +13,7 @@ import {
   Building2,
   BarChart3,
   Receipt,
+  CreditCard,
   UserCheck,
   Settings,
   ShieldCheck,
@@ -95,6 +96,14 @@ const navBaseItems: NavBaseItem[] = [
     label: 'Settlements',
     icon: Receipt,
     path: '/settlements',
+  },
+  {
+    // Till task: the server ledger lets branch staff close their own counter
+    // UPI returns without entering the brand-only admin portal. Visibility is
+    // derived from routePolicy, so the sidebar cannot offer a denied route.
+    label: 'Refund Returns',
+    icon: CreditCard,
+    path: '/admin/refunds',
   },
   {
     label: 'Team & Staff',

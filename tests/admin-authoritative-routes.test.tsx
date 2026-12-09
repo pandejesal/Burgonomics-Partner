@@ -249,7 +249,7 @@ describe('Role boundaries unchanged — no RBAC widening (R22)', () => {
 });
 
 describe('Other admin routes preserved (R22)', () => {
-  it('keeps core ops, payments, refunds, petpooja, system and the wildcard bounce', () => {
+  it('keeps core ops, payments, reconciliation, petpooja, system and the wildcard bounce', () => {
     expect(adminRoutesSrc).toContain('<Route index element={<AdminDashboardPlaceholder />} />');
     for (const pin of [
       '<Route path="orders" element={<AdminOrdersPage />} />',
@@ -258,7 +258,6 @@ describe('Other admin routes preserved (R22)', () => {
       '<Route path="stores" element={<AdminStoresPage />} />',
       '<Route path="payments" element={<AdminPaymentsPage />} />',
       '<Route path="payments/:id" element={<AdminPaymentDetailsPage />} />',
-      '<Route path="refunds" element={<AdminRefundsPage />} />',
       '<Route path="reconciliation" element={<AdminReconciliationPage />} />',
       '<Route path="petpooja" element={<PetpoojaOperationsLayout />}>',
       '<Route path="system" element={<SystemOperationsLayout />}>',
@@ -267,6 +266,12 @@ describe('Other admin routes preserved (R22)', () => {
     ]) {
       expect(adminRoutesSrc).toContain(pin);
     }
+  });
+
+  it('mounts refunds as an exact-path till route outside the brand-only portal', () => {
+    expect(appSrc).toContain('path="/admin/refunds"');
+    expect(appSrc).toContain('allowedRoles={[...REFUND_CONSOLE_ROLES]}');
+    expect(adminRoutesSrc).not.toContain('path="refunds"');
   });
 
   it('keeps the customers sub-routes (static paths rank above the :id fallback)', () => {

@@ -6,10 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 
 /**
- * The refunds / reconciliation / payment-health nav items are hidden for
- * regional managers, but the URLs were still routed and their pages mounted.
- * These tests visit the URLs directly: a non-brand role must see the fail-closed
+ * The reconciliation / payment-health nav items are hidden for regional
+ * managers, but the URLs were still routed and their pages mounted. These
+ * tests visit the URLs directly: a non-brand role must see the fail-closed
  * access state instead of the money surface; brand roles keep their pages.
+ *
+ * Refunds is not in this table: it moved to a narrow exact-path till route in
+ * App.tsx so branch staff can close their own counter returns without opening
+ * /admin. Its gate is pinned in admin-authoritative-routes and routePolicy.
  */
 const state = vi.hoisted(() => ({ role: 'regional_manager' }));
 
@@ -58,7 +62,6 @@ vi.mock('@/admin/pages/AdminPaymentHealthPage', () => ({
 import { AdminRoutes } from '../src/pages/admin/AdminRoutes';
 
 const routes: Array<[string, string]> = [
-  ['/admin/refunds', 'Refunds board'],
   ['/admin/reconciliation', 'Reconciliation board'],
   ['/admin/payment-health', 'Payment health board'],
 ];

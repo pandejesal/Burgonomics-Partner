@@ -113,10 +113,9 @@ const AdminPaymentDetailsPage = lazyPage(
   () => import("@/admin/pages/AdminPaymentDetailsPage"),
   "AdminPaymentDetailsPage"
 );
-const AdminRefundsPage = lazyPage(
-  () => import("@/admin/pages/AdminRefundsPage"),
-  "AdminRefundsPage"
-);
+// Refunds is intentionally absent here: App.tsx mounts /admin/refunds as an
+// exact-path route outside this brand-only portal so branch staff can close
+// their own till returns without entering the admin portal.
 const AdminReconciliationPage = lazyPage(
   () => import("@/admin/pages/AdminReconciliationPage"),
   "AdminReconciliationPage"
@@ -387,7 +386,9 @@ export function AdminRoutes() {
           }
         />}
         {/* Brand-only money surfaces: the nav hides these links for non-brand
-            roles, so direct URLs must fail closed through the same gate. */}
+            roles, so direct URLs must fail closed through the same gate.
+            Refunds is excluded: it is a till task served by its own exact-path
+            route in App.tsx, not a brand-only admin surface. */}
         <Route element={<BrandMoneyRouteGate />}>
           <Route
             path="payment-health"
@@ -397,7 +398,6 @@ export function AdminRoutes() {
               </Suspense>
             }
           />
-          <Route path="refunds" element={<AdminRefundsPage />} />
           <Route path="reconciliation" element={<AdminReconciliationPage />} />
         </Route>
 

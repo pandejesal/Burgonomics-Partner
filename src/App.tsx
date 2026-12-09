@@ -12,6 +12,8 @@ import { KDSPage } from '@/pages/KDSPage';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { ProtectedRoute } from '@/core/auth/ProtectedRoute';
 import { ADMIN_PORTAL_ROLES } from '@/core/auth/adminPortalRoles';
+import { REFUND_CONSOLE_ROLES } from '@/core/auth/routePolicy';
+import { ThemeProvider } from '@/admin/theme/ThemeContext';
 import { AdminPortalBootScreen } from '@/components/ui/AdminPortalBootScreen';
 import { RouteChunkFallback } from '@/components/ui/RouteChunkFallback';
 import { titleForPath } from '@/utils/routeTitle';
@@ -46,6 +48,14 @@ const Router = Capacitor.isNativePlatform() ? HashRouter : BrowserRouter;
 const AdminRoutes = lazy(() =>
   import('@/pages/admin/AdminRoutes').then((m) => ({ default: m.AdminRoutes }))
 );
+
+/**
+ * The refunds page is a till task: branch roles must close their own counter
+ * UPI returns, but they never enter the brand-only Control Room. This exact
+ * path is mounted outside the /admin/* portal with its own narrow role gate;
+ * every other /admin path still goes through the portal gate above.
+ */
+const AdminRefundsPage = lazy(() => import('@/admin/pages/AdminRefundsPage'));
 
 /**
  * `/analytics` is the only consumer of recharts (~430 kB minified, ~121 kB
@@ -171,6 +181,21 @@ function App() {
           {/* Protected partner routes — one Firebase session for everything,
               including the migrated Control Room (/admin/*). */}
           <Route element={<ProtectedRoute />}>
+            {/* Exact-path static route outranks the /admin/* portal below.
+                No AppLayout/AdminLayout shell: branch staff get the refund
+                console only, never the brand portal navigation. */}
+            <Route
+              path="/admin/refunds"
+              element={
+                <ProtectedRoute allowedRoles={[...REFUND_CONSOLE_ROLES]}>
+                  <ThemeProvider>
+                    <Suspense fallback={<AdminPortalBootScreen />}>
+                      <AdminRefundsPage />
+                    </Suspense>
+                  </ThemeProvider>
+                </ProtectedRoute>
+              }
+            />
             {/* Control Room (migrated admin portal, 44 pages).
                 Role gate lives in AdminPortalLayout; this wrapper only
                 guarantees authentication. */}

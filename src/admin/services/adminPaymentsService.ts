@@ -514,31 +514,10 @@ export const adminPaymentsService = {
     return describePaymentLedgerCoverage(limitCount);
   },
 
-  /**
-   * Listen for live refunds.
-   */
-  listenLiveRefunds(
-    onUpdate: (refunds: RefundDetails[]) => void,
-    onError: (err: Error) => void,
-    limitCount = 100,
-  ) {
-    const q = query(collection(db, "refunds"), orderBy("createdAt", "desc"), limit(limitCount));
-
-    return onSnapshot(
-      q,
-      (snapshot) => {
-        const liveRefunds: RefundDetails[] = [];
-        snapshot.forEach((docSnap) => {
-          // Per-document isolation: one malformed refund (bad timestamp shape,
-          // unreadable doc) must never blank the whole live ledger.
-          const normalized = normalizeRefundSnapshotDoc(docSnap as any);
-          if (normalized) liveRefunds.push(normalized);
-        });
-        onUpdate(liveRefunds);
-      },
-      (error) => onError(error),
-    );
-  },
+  // No refund listener here by design: `refunds` admits brand roles only in
+  // Firestore rules, so the console reads POST /refunds/list instead. Keeping
+  // a direct subscription would reintroduce the permission-denied path for
+  // the branch staff who must close their own counter-UPI returns.
 
   /**
    * Listen for live discrepancies.

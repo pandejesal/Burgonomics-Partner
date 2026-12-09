@@ -16,8 +16,12 @@ import { AdminButton } from "../components/Buttons";
 import { StatusBadge } from "../components/Badges";
 import { ConfirmDialog } from "../components/Utilities";
 import { RefundDetails } from "./paymentsData";
-import { adminPaymentsService } from "../services/adminPaymentsService";
-import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
+import { loadRefundsFromServer } from "./refundsData";
+import {
+  isCounterReturnMethodConflict,
+  partnerFunctionsApi,
+  type CounterReturnMethod,
+} from "@/services/partnerFunctionsApi";
 import { releaseRefundThroughApi } from "../services/refundRelease";
 import {
   filterRefunds,
@@ -43,27 +47,33 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
 }) => {
   const { role } = useAdmin();
 
-  // Real-time state subscription
+  // Server-ledger state. EVERY role — brand included — reads the same
+  // branch-scoped POST /refunds/list projection; there is no Firestore
+  // subscription for refunds any more (rules deny it to branch staff).
   const [refunds, setRefunds] = useState<RefundDetails[]>(initialRefunds || []);
   const [streamError, setStreamError] = useState<string | null>(initialStreamError);
-  // Bumping this re-subscribes the live ledger after a server-confirmed return.
+  // Bumping this re-reads the ledger after a server-confirmed return.
   const [ledgerRefreshKey, setLedgerRefreshKey] = useState(0);
   useEffect(() => {
     if (initialRefunds) return;
-    const unsubscribe = adminPaymentsService.listenLiveRefunds(
-      (data) => {
-        setRefunds(data);
+    let cancelled = false;
+    void (async () => {
+      try {
+        const rows = await loadRefundsFromServer({ limit: 200 });
+        if (cancelled) return;
+        setRefunds(rows);
         setStreamError(null);
-      },
-      (err) => {
-        console.error("Live refund listener error:", err);
-        const msg = err instanceof Error ? err.message : "Failed to connect to live refund stream.";
+      } catch (err) {
+        if (cancelled) return;
+        console.error("Refund ledger request failed:", err);
+        const msg = err instanceof Error ? err.message : "Failed to load the refund ledger.";
         setStreamError(msg);
-        toast.error("Failed to connect to live refund stream.");
-      },
-      100,
-    );
-    return () => unsubscribe();
+        toast.error("Failed to load the refund ledger.");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [initialRefunds, ledgerRefreshKey]);
 
   // UI state
@@ -83,10 +93,11 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
   // money action (double POST is safe server-side too: idempotent per order).
   const [isReleasing, setIsReleasing] = useState(false);
   const [isSubmittingRejection, setIsSubmittingRejection] = useState(false);
-  // Counter-return drafts are per row: amount in integer paise plus an
-  // optional note. Nothing is written until the server confirms the return.
+  // Counter-return drafts are per row: amount in integer paise, the tender
+  // actually handed over, and an optional note. `method` starts empty: the
+  // operator must consciously choose UPI or cash before anything is written.
   const [counterReturnDrafts, setCounterReturnDrafts] = useState<
-    Record<string, { amountPaise: string; note: string }>
+    Record<string, { amountPaise: string; note: string; method: "" | "upi" | "cash" }>
   >({});
   const [submittingCounterReturn, setSubmittingCounterReturn] = useState<string | null>(null);
 
@@ -245,12 +256,12 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
     }
   };
 
-  // A till UPI refund is closed by recording the cash-equivalent return at the
+  // A till refund is closed by recording the money actually returned at the
   // counter. The server owns the balance check and idempotency; this handler
-  // only reflects the response, never a guessed local success.
+  // only reflects its response, never a guessed local success.
   const handleMarkCounterReturn = async (
     refund: RefundDetails,
-    draft: { amountPaise: string; note: string },
+    draft: { amountPaise: string; note: string; method: "" | CounterReturnMethod },
     outstandingBeforePaise: number | null,
   ) => {
     if (refund.status !== "PENDING" || !getRefundRowActions(refund).isManualCounterUpi) {
@@ -264,6 +275,11 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
       return;
     }
     if (submittingCounterReturn) return;
+    // The customer's chosen tender is a required decision, not a default.
+    if (draft.method !== "upi" && draft.method !== "cash") {
+      toast.error("Choose how the money was returned — nothing was recorded.");
+      return;
+    }
     const returnedPaise = Number(draft.amountPaise);
     if (!Number.isInteger(returnedPaise) || returnedPaise <= 0) {
       toast.error("Enter a positive whole amount in paise — nothing was recorded.");
@@ -280,6 +296,7 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
         refundId: refund.id,
         outstandingBeforePaise,
         returnedPaise,
+        method: draft.method,
         ...(draft.note.trim() ? { note: draft.note.trim() } : {}),
       });
       setRefunds((current) =>
@@ -292,6 +309,7 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                   outstandingBeforePaise: result.outstandingBeforePaise,
                   outstandingPaise: result.outstandingPaise,
                   fullyReturned: result.fullyReturned,
+                  returnMethod: result.returnMethod,
                 },
               }
             : row,
@@ -314,9 +332,18 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
       });
       setLedgerRefreshKey((key) => key + 1);
     } catch (err) {
-      toast.error("Counter return was not recorded — no change was made.", {
-        description: err instanceof Error ? err.message : String(err),
-      });
+      if (isCounterReturnMethodConflict(err)) {
+        // Cumulative state is unchanged but the tender is contested. The row
+        // must come from the server again — never mark it complete locally.
+        toast.error("This refund was already recorded with a different payment method.", {
+          description: "The row changed on the server. Review the refreshed record before retrying.",
+        });
+        setLedgerRefreshKey((key) => key + 1);
+      } else {
+        toast.error("Counter return was not recorded — no change was made.", {
+          description: err instanceof Error ? err.message : String(err),
+        });
+      }
     } finally {
       setSubmittingCounterReturn(null);
     }
@@ -532,6 +559,8 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                 // a partial till return; never recompute it locally.
                 amountPaise: String(r.counterReturn?.outstandingPaise ?? r.amountPaise ?? ""),
                 note: "",
+                // No tender is assumed: staff choose UPI or cash every time.
+                method: "" as const,
               };
 
               return (
@@ -645,6 +674,13 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                           ₹{(r.counterReturn.outstandingPaise / 100).toFixed(2)} outstanding. No
                           gateway payout was made.
                         </span>
+                        {r.counterReturn.returnMethod && (
+                          <span className="text-[9px] block mt-0.5 font-bold">
+                            {r.counterReturn.returnMethod === "upi"
+                              ? "Returned by UPI"
+                              : "Returned as cash"}
+                          </span>
+                        )}
                       </div>
                     </div>
                   )}
@@ -757,6 +793,40 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                               }
                               className="w-24 px-2 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-[10px] font-mono min-h-[44px]"
                             />
+                            {/* The customer's tender choice is required. A
+                                native radio group gives it one accessible name
+                                and keyboard behaviour; nothing is preselected. */}
+                            <fieldset className="flex items-center gap-2">
+                              <legend className="sr-only">
+                                How was the money returned to the customer?
+                              </legend>
+                              {(["upi", "cash"] as const).map((method) => (
+                                <label
+                                  key={method}
+                                  htmlFor={`counter-return-method-${r.id}-${method}`}
+                                  className="flex items-center gap-1 text-[10px] font-bold min-h-[44px] cursor-pointer"
+                                >
+                                  <input
+                                    id={`counter-return-method-${r.id}-${method}`}
+                                    type="radio"
+                                    name={`counter-return-method-${r.id}`}
+                                    value={method}
+                                    checked={counterDraft.method === method}
+                                    onChange={() =>
+                                      setCounterReturnDrafts((current) => ({
+                                        ...current,
+                                        [r.id]: {
+                                          ...(current[r.id] ?? counterDraft),
+                                          method,
+                                        },
+                                      }))
+                                    }
+                                    className="h-4 w-4 accent-[#0E4825]"
+                                  />
+                                  {method === "upi" ? "Returned by UPI" : "Cash at counter"}
+                                </label>
+                              ))}
+                            </fieldset>
                             <label className="sr-only" htmlFor={`counter-return-note-${r.id}`}>
                               Counter return note (optional)
                             </label>

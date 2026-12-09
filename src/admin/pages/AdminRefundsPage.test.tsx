@@ -43,7 +43,7 @@ import {
 } from "../services/adminRefundContract";
 import { releaseRefundThroughApi } from "../services/refundRelease";
 import { filterRefunds, getRefundRowActions } from "./refundsView";
-import { adminPaymentsService } from "../services/adminPaymentsService";
+import { mapListedRefund } from "./refundsData";
 import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
 import { buildAdminRefundKey } from "@/utils/refundRequestIdentity";
 import type { RefundDetails } from "./paymentsData";
@@ -380,46 +380,24 @@ describe("AdminRefundsPage - ledger search and live stream resilience", () => {
     expect(filterRefunds(all, { activeTab: "REJECTED", searchQuery: "" })).toHaveLength(0);
   });
 
-  it("keeps valid refunds when one document throws during normalization", () => {
-    let snapshotCallback: ((snap: any) => void) | undefined;
-    firestoreMocks.onSnapshot.mockImplementation((_query: unknown, next: (snap: any) => void) => {
-      snapshotCallback = next;
-      return () => {};
+  it("quarantines an unrecognized server status without losing the row", () => {
+    const mapped = mapListedRefund({
+      id: "refund_unknown_status",
+      orderId: "BUR-8201",
+      branchId: "str_001",
+      status: "PROCESSING",
+      amountPaise: 42000,
+      channel: null,
+      settlementMethod: null,
+      gatewayStatus: "",
+      reason: "POS_CANCELLED",
+      createdAt: "2026-07-19T14:12:05.000Z",
     });
 
-    const received: RefundDetails[][] = [];
-    adminPaymentsService.listenLiveRefunds(
-      (refunds) => received.push(refunds),
-      () => {},
-      100,
-    );
-
-    expect(snapshotCallback).toBeTypeOf("function");
-
-    const corruptDoc = {
-      id: "refund_explosive",
-      data: () => {
-        throw new Error("corrupt document payload");
-      },
-    };
-    const validDoc = {
-      id: "refund_pos_cancel_BUR-8201",
-      data: () => rawPetpoojaPosCancel,
-    };
-
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    snapshotCallback!({
-      forEach: (iterate: (doc: any) => void) => {
-        iterate(corruptDoc);
-        iterate(validDoc);
-      },
-    });
-    errorSpy.mockRestore();
-
-    expect(received).toHaveLength(1);
-    expect(received[0]).toHaveLength(1);
-    expect(received[0][0].id).toBe("refund_pos_cancel_BUR-8201");
-    expect(received[0][0].amountPaise).toBe(42000);
+    expect(mapped.status).toBe("UNKNOWN");
+    expect(mapped.id).toBe("refund_unknown_status");
+    expect(mapped.amountPaise).toBe(42000);
+    expect(mapped.paymentId).toBe("");
   });
 });
 
