@@ -452,7 +452,38 @@ service cloud.firestore {
         'petpoojaCancelSkippedReason', 'lastPetpoojaCancelError', 'kotCancelFailed',
         // The POS binding is the identity the cancel queue fences against.
         'petpoojaOrderId',
+        // 2026-12-09 allowlist audit: money/authority leaves that were missing
+        // from the old DENYLIST. `payment.*` needs LITERAL dotted names because
+        // diff().affectedKeys() reports leaf paths; naming the `payment` map
+        // alone does not cover them. A planted `payment.refundStatus:
+        // REFUNDING` suppresses the cancel-refund queue (cancelRefundObligation
+        // reads it), a planted `payment.status: completed` blocks COD OTP
+        // minting (deliveryOtp reads it), and the cash stamps below are the
+        // first-completion / settlement entry-month source of truth.
+        'payment.refundStatus', 'payment.status', 'payment.method',
+        'payment.razorpayOrderId', 'payment.cashCollectedPaise',
+        'cashCompletedAtMs', 'cashCollectedAt',
+        'refundObligation', 'cancelledFromStatus',
+        // Counter-UPI return total is not stored today; named so a future
+        // server write cannot silently become client-writable.
+        'counterUpiReturnedTotalPaise',
       ];
+    }
+
+    // 2026-12-09: the client `orders` update arms are now an ALLOWLIST.
+    // Enumeration source - both app repos were grepped for direct
+    // `updateDoc`/`setDoc`/merge writes to `orders`:
+    //   * Customer app `ordersService.setWhatsappOptIn` merge-writes exactly
+    //     `{whatsappOptIn, updatedAt}` - it keeps its own dedicated arm below.
+    //   * Partner app writes NO order fields directly; status, dispatch,
+    //     refunds, cash hand-over and OTP all go through callable server
+    //     endpoints (Admin SDK, which bypasses these rules by design).
+    //   * `notes` is the sole remaining operational edit that staff/brand
+    //     clients perform on an order directly (pinned by the rules suites).
+    // Any field not listed here - including fields added in future schema
+    // changes - is DENIED instead of defaulting to client-writable.
+    function orderClientWritableKeys() {
+      return ['notes'];
     }
 
     // M8 r4 â€” receipt evidence must stay UNCHANGED on client writes. Staff may
@@ -699,6 +730,8 @@ service cloud.firestore {
         // POST /orders/bumpStatus (scope check + audit record).
         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status']) &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny(orderServerOwnedKeys()) &&
+        // ALLOWLIST: only explicitly enumerated operational keys are writable.
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(orderClientWritableKeys()) &&
         orderReceiptEvidenceServerOwned()
       ) || (
         isBranchOwner() &&
@@ -710,6 +743,8 @@ service cloud.firestore {
         // status directly; letting the rule allow it bypassed that audit.
         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status']) &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny(orderServerOwnedKeys()) &&
+        // ALLOWLIST: only explicitly enumerated operational keys are writable.
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(orderClientWritableKeys()) &&
         orderReceiptEvidenceServerOwned()
       ) || (
         // F24: customers may NOT write order status at all. A direct
@@ -740,9 +775,10 @@ service cloud.firestore {
     // SEC-11 (A3 finding 1, owner-approved split): a branch document is now
     // DISCOVERY DATA ONLY â€” name, city, address, phone, coordinates, hours and
     // the customer gate. The POS/payment identifiers that used to sit here
-    // (`petpooja`, `petpoojaStoreId`, `restIDs`, and the retired
-    // `razorpayAccountId`) moved to `branch_secrets/{branchId}`, which is
-    // brand-only. Firestore rules cannot mask a field, so the only way a
+    // (`petpooja`, `petpoojaStoreId`, `restIDs`, the retired
+    // `razorpayAccountId` and the franchise bank fields) moved to
+    // `branch_secrets/{branchId}`, which is brand-only. Firestore rules cannot
+    // mask a field, so the only way a
     // `branch_staff` could learn another outlet's payment routing or POS
     // binding was to keep those keys on a document every operator role can
     // read â€” that is what this split removes.
@@ -755,13 +791,29 @@ service cloud.firestore {
     // The keys themselves are refused on client writes below and stripped by
     // the `branches` onWrite mirror trigger if a legacy caller still sends one.
     match /branches/{branchId} {
+      // Brand-only secret keys, refused on BOTH arms of this collection. The
+      // bank fields join the POS identifiers: an account number on a branch
+      // would be readable by every `isStaff()` role. `petpoojaRestId` is the
+      // legacy POS outlet id migrated into branch_secrets; leaving it out
+      // would let a client re-plant that secret on a staff-readable branch.
+      // Creation is checked too, so a client cannot plant any of them at birth.
+      // The canonical home is `branch_secrets/{branchId}`, server-written only.
+      function branchSecretKeys() {
+        return [
+          'razorpayAccountId', 'petpooja', 'petpoojaStoreId', 'petpoojaRestId', 'restIDs',
+          'beneficiaryName', 'accountNumber', 'ifsc', 'fundAccountId',
+          'bankUpdatedAt', 'bankUpdatedByUid'
+        ];
+      }
+
       allow read: if isStaff();
       // Review-5 finding 5: creation cannot pre-open the gate. A branch is born
       // in a launch lifecycle and activated through POST
       // /stores/setOperatingStatus (see branchGateFieldsAbsentOnCreate).
       allow create: if isBrandOwner()
         && storeStatusMarkerAbsentOnCreate()
-        && branchGateFieldsAbsentOnCreate();
+        && branchGateFieldsAbsentOnCreate()
+        && !request.resource.data.keys().hasAny(branchSecretKeys());
       // C11 round C: an active staff close may only be resolved by the server
       // route, never by a client "open"/"busy" save or a full replace that drops
       // the marker. G4: nor by clearing the marker itself.
@@ -780,11 +832,7 @@ service cloud.firestore {
       // may not move them (see the scoped arm below).
       allow update: if storeStatusMarkerUnchanged() && !branchReopenOnUpdate()
         && branchGateFieldsUnchanged()
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-          // SEC-11: these never belong on a branch document any more. The
-          // retired Route account id is refused too, so it cannot be re-planted.
-          'razorpayAccountId', 'petpooja', 'petpoojaStoreId', 'restIDs'
-        ])
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(branchSecretKeys())
         && (
           isBrandOwner() || (
             ownsBranch(branchId) &&
@@ -800,9 +848,10 @@ service cloud.firestore {
     }
 
     // SEC-11: the brand-only half of an outlet â€” the Petpooja outlet binding,
-    // the vendor credential map and the legacy restID list. Nothing outside the
-    // brand roles may read OR write it; the customer app has no path to it and
-    // branch operators only ever needed the display fields above. Server code
+    // the vendor credential map, the legacy restID list and the franchise bank
+    // details. Nothing outside the brand roles may read OR write it; the
+    // customer app has no path to it and branch operators only ever needed the
+    // display fields above. Server code
     // reads it through the Admin SDK (`modules/branches/branchSecrets.ts`,
     // which keeps a legacy read of `branches/*` until the migration lands).
     match /branch_secrets/{branchId} {
