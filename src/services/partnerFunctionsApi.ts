@@ -1124,8 +1124,19 @@ export const partnerFunctionsApi = {
     delta: number;
     reason: string;
     notes?: string;
+    requestId?: string;
   }): Promise<{ success: boolean; customerId: string; applied: number; balanceAfter: number }> {
-    return await apiRequest('/customers/adjustCoins', params);
+    const requestId =
+      (typeof params.requestId === 'string' && params.requestId.trim()) ||
+      generateIdempotencyKey();
+    return await apiRequest(
+      '/customers/adjustCoins',
+      {
+        ...params,
+        requestId,
+      },
+      { idempotencyKey: requestId },
+    );
   },
 
   /**

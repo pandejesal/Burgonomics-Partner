@@ -84,12 +84,137 @@ describe('partnerFunctionsApi gateway (real client, mocked transport)', () => {
 
     expect(seen.url).toBe('https://example.invalid/api/customers/adjustCoins');
     expect(seen.init?.method).toBe('POST');
-    expect(JSON.parse(String(seen.init?.body))).toMatchObject({
+    const body = JSON.parse(String(seen.init?.body));
+    expect(body).toMatchObject({
       customerId: 'cust_1',
       delta: 50,
       reason: 'Order compensation',
+      notes: 'late delivery',
     });
+    expect(typeof body.requestId).toBe('string');
+    expect(body.requestId.length).toBeGreaterThan(0);
+    expect(new Headers(seen.init?.headers).get('X-Idempotency-Key')).toBe(body.requestId);
     expect(res.balanceAfter).toBe(150);
+  });
+
+  it('reuses the same explicit requestId across retries of the same coin adjustment', async () => {
+    const calls: Array<{ headers: Headers; body: Record<string, unknown> }> = [];
+    globalThis.fetch = (async (_url: any, init: any) => {
+      calls.push({
+        headers: new Headers(init?.headers),
+        body: JSON.parse(String(init?.body)),
+      });
+      return new Response(JSON.stringify({ success: true, balanceAfter: 150 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as any;
+
+    await partnerFunctionsApi.adjustCustomerCoins({
+      customerId: 'cust_1',
+      delta: 50,
+      reason: 'Order compensation',
+      requestId: 'coin-adj-retry-1',
+    });
+    await partnerFunctionsApi.adjustCustomerCoins({
+      customerId: 'cust_1',
+      delta: 50,
+      reason: 'Order compensation',
+      requestId: 'coin-adj-retry-1',
+    });
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0].body.requestId).toBe('coin-adj-retry-1');
+    expect(calls[0].headers.get('X-Idempotency-Key')).toBe('coin-adj-retry-1');
+    expect(calls[1].body.requestId).toBe('coin-adj-retry-1');
+    expect(calls[1].headers.get('X-Idempotency-Key')).toBe('coin-adj-retry-1');
+  });
+
+  it('generates two distinct requestIds and idempotency headers for separate coin adjustments without an explicit id', async () => {
+    const calls: Array<{ headers: Headers; body: Record<string, unknown> }> = [];
+    globalThis.fetch = (async (_url: any, init: any) => {
+      calls.push({
+        headers: new Headers(init?.headers),
+        body: JSON.parse(String(init?.body)),
+      });
+      return new Response(JSON.stringify({ success: true, balanceAfter: 150 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as any;
+
+    await partnerFunctionsApi.adjustCustomerCoins({
+      customerId: 'cust_1',
+      delta: 25,
+      reason: 'Goodwill',
+    });
+    await partnerFunctionsApi.adjustCustomerCoins({
+      customerId: 'cust_1',
+      delta: 25,
+      reason: 'Goodwill',
+    });
+
+    expect(calls).toHaveLength(2);
+    const id1 = String(calls[0].body.requestId);
+    const id2 = String(calls[1].body.requestId);
+    expect(id1.length).toBeGreaterThan(0);
+    expect(id2.length).toBeGreaterThan(0);
+    expect(calls[0].headers.get('X-Idempotency-Key')).toBe(id1);
+    expect(calls[1].headers.get('X-Idempotency-Key')).toBe(id2);
+    expect(id1).not.toBe(id2);
+  });
+
+  it('keeps the generated coin-adjustment key stable across transient retries and falls back when randomUUID is absent', async () => {
+    const originalRandomUUID = globalThis.crypto?.randomUUID;
+    if (globalThis.crypto) {
+      Object.defineProperty(globalThis.crypto, 'randomUUID', {
+        value: undefined,
+        configurable: true,
+      });
+    }
+
+    const calls: Array<{ headers: Headers; body: Record<string, unknown> }> = [];
+    try {
+      let attempt = 0;
+      globalThis.fetch = (async (_url: any, init: any) => {
+        attempt++;
+        calls.push({
+          headers: new Headers(init?.headers),
+          body: JSON.parse(String(init?.body)),
+        });
+        if (attempt === 1) {
+          return new Response(JSON.stringify({ error: 'try again' }), {
+            status: 503,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ success: true, balanceAfter: 120 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }) as any;
+
+      const res = await partnerFunctionsApi.adjustCustomerCoins({
+        customerId: 'cust_1',
+        delta: 20,
+        reason: 'Fallback key retry',
+      });
+
+      expect(res.balanceAfter).toBe(120);
+      expect(calls).toHaveLength(2);
+      const id = String(calls[0].body.requestId);
+      expect(id.length).toBeGreaterThan(0);
+      expect(calls[1].body.requestId).toBe(id);
+      expect(calls[0].headers.get('X-Idempotency-Key')).toBe(id);
+      expect(calls[1].headers.get('X-Idempotency-Key')).toBe(id);
+    } finally {
+      if (globalThis.crypto && originalRandomUUID !== undefined) {
+        Object.defineProperty(globalThis.crypto, 'randomUUID', {
+          value: originalRandomUUID,
+          configurable: true,
+        });
+      }
+    }
   });
 
   it('surfaces the server reason instead of a generic error (no fake success)', async () => {
