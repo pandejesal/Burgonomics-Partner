@@ -63,7 +63,9 @@ export function BranchSwitcher() {
         {activeBranch ? (
           <>
             <Store className="w-3.5 h-3.5 shrink-0 text-accent-light" />
-            <span className="font-semibold truncate max-w-[110px] sm:max-w-[140px]">{activeBranch.name}</span>
+            <span className="font-semibold truncate max-w-[150px] sm:max-w-[180px]" title={activeBranch.name}>
+              {activeBranch.name.replace(/^Burgonomics\s+/i, '')}
+            </span>
           </>
         ) : selectedCity !== 'all' ? (
           <>
