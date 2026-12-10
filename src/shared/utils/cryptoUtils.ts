@@ -7,12 +7,9 @@
  * Generates a cryptographically secure random alphanumeric string of the specified length.
  */
 export function generateSecureId(length = 12): string {
-  const charset =
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  const charset = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
   const cryptoObj =
-    typeof globalThis !== "undefined" && globalThis.crypto
-      ? globalThis.crypto
-      : undefined;
+    typeof globalThis !== "undefined" && globalThis.crypto ? globalThis.crypto : undefined;
 
   if (cryptoObj && typeof cryptoObj.getRandomValues === "function") {
     const randomArray = new Uint32Array(length);
@@ -25,7 +22,5 @@ export function generateSecureId(length = 12): string {
   }
 
   // No secure source: a predictable id is worse than no id. Fail loudly.
-  throw new Error(
-    "Secure randomness is unavailable — refusing to generate a guessable id.",
-  );
+  throw new Error("Secure randomness is unavailable — refusing to generate a guessable id.");
 }

@@ -7,10 +7,7 @@ import {
   orderBy,
   query,
 } from "firebase/firestore";
-import {
-  mapOrderToPetpoojaSaveOrder,
-  type PetpoojaSaveOrderPayload,
-} from "./mapper";
+import { mapOrderToPetpoojaSaveOrder, type PetpoojaSaveOrderPayload } from "./mapper";
 import type {
   GatewayAlert,
   GatewayHealth,
@@ -84,7 +81,7 @@ export class PetpoojaOutboxFullError extends Error {
   constructor(capacity: number = OUTBOX_CAPACITY) {
     super(
       `Petpooja outbox full — oldest KOT would be dropped (capacity ${capacity}). ` +
-        "Replay or clear the outbox before enqueuing more orders.",
+        "Replay or clear the outbox before enqueuing more orders."
     );
     this.name = "PetpoojaOutboxFullError";
     this.capacity = capacity;
@@ -105,7 +102,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([
     promise,
     new Promise<T>((_, reject) =>
-      setTimeout(() => reject(new Error("log write timeout")), ms),
+      setTimeout(() => reject(new Error("log write timeout")), ms)
     ),
   ]);
 }
@@ -119,8 +116,7 @@ function createKeyValueStore() {
   // propagate: a KOT that was not persisted must not look queued.
   const localStore: Storage | null = (() => {
     try {
-      if (typeof localStorage === "undefined" || !localStorage.setItem)
-        return null;
+      if (typeof localStorage === "undefined" || !localStorage.setItem) return null;
       const probeKey = "__burgonomics_petpooja_probe__";
       localStorage.setItem(probeKey, "1");
       localStorage.removeItem(probeKey);
@@ -128,7 +124,7 @@ function createKeyValueStore() {
     } catch (err) {
       console.warn(
         "HttpPetpoojaGateway: localStorage unusable — outbox is memory-only this session:",
-        err,
+        err
       );
       return null;
     }
@@ -156,13 +152,10 @@ function createKeyValueStore() {
 
 function defaultFunctionsBase(): string {
   const env = import.meta.env as Record<string, string | undefined>;
-  if (env.VITE_PETPOOJA_PROXY_URL)
-    return env.VITE_PETPOOJA_PROXY_URL.replace(/\/$/, "");
-  if (env.VITE_FUNCTIONS_API_URL)
-    return env.VITE_FUNCTIONS_API_URL.replace(/\/$/, "");
+  if (env.VITE_PETPOOJA_PROXY_URL) return env.VITE_PETPOOJA_PROXY_URL.replace(/\/$/, "");
+  if (env.VITE_FUNCTIONS_API_URL) return env.VITE_FUNCTIONS_API_URL.replace(/\/$/, "");
   const projectId = env.VITE_FIREBASE_PROJECT_ID;
-  if (projectId)
-    return `https://asia-south1-${projectId}.cloudfunctions.net/api`;
+  if (projectId) return `https://asia-south1-${projectId}.cloudfunctions.net/api`;
   // A production build with no project id used to guess staging. That is a
   // silent cross-environment write, not a convenience: fail closed instead.
   if (import.meta.env.DEV) {
@@ -180,10 +173,7 @@ function defaultFunctionsBase(): string {
  * `petpoojaRestId` (or `restId`) from private storage. A store with no link
  * carries an empty string (the page renders "N/A"), never a fabricated id.
  */
-export function toGatewayStore(
-  id: string,
-  data: Record<string, any>,
-): GatewayStore {
+export function toGatewayStore(id: string, data: Record<string, any>): GatewayStore {
   const num = (value: unknown): number => {
     const n = typeof value === "string" ? Number(value) : value;
     return typeof n === "number" && Number.isFinite(n) ? n : 0;
@@ -199,9 +189,7 @@ export function toGatewayStore(
     area: typeof data.area === "string" ? data.area : "",
     lat: num(data.lat ?? data.latitude),
     lng: num(data.lng ?? data.longitude),
-    ...(typeof data.phone === "string" && data.phone
-      ? { phone: data.phone }
-      : {}),
+    ...(typeof data.phone === "string" && data.phone ? { phone: data.phone } : {}),
     ...(typeof data.imageUrl === "string" || data.imageUrl === null
       ? { imageUrl: data.imageUrl ?? null }
       : {}),
@@ -214,6 +202,7 @@ export function toGatewayStore(
   };
 }
 
+
 export class HttpPetpoojaGateway implements PetpoojaGateway {
   readonly implementation = "live" as const;
 
@@ -222,10 +211,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
   private readonly outboxKey: string;
   private readonly breakerThreshold: number;
 
-  private breakers = new Map<
-    string,
-    { state: "closed" | "open" | "half-open"; failures: number }
-  >();
+  private breakers = new Map<string, { state: "closed" | "open" | "half-open"; failures: number }>();
   private readonly store = createKeyValueStore();
   private cache = new Map<string, { at: number; data: any }>();
   private calls = 0;
@@ -235,10 +221,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
   private readonly lastSyncAt = new Map<string, string>();
 
   constructor(opts: HttpGatewayOptions = {}) {
-    this.base = (opts.functionsBaseUrl || defaultFunctionsBase()).replace(
-      /\/$/,
-      "",
-    );
+    this.base = (opts.functionsBaseUrl || defaultFunctionsBase()).replace(/\/$/, "");
     this.fetchImpl = opts.fetchImpl || fetch.bind(globalThis);
     this.outboxKey = opts.outboxKey || DEFAULT_OUTBOX_KEY;
     this.breakerThreshold = opts.breakerThreshold ?? 5;
@@ -247,10 +230,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
   // -- transport ---------------------------------------------------------
 
   private async authHeaders(): Promise<Record<string, string>> {
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    };
+    const headers: Record<string, string> = { "Content-Type": "application/json", Accept: "application/json" };
     try {
       const token = await auth.currentUser?.getIdToken();
       if (token) headers["Authorization"] = `Bearer ${token}`;
@@ -295,10 +275,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         headers: await this.authHeaders(),
       });
     } catch (err) {
-      this.recordFailure(
-        breakerKey,
-        err instanceof Error ? err.message : "Network error",
-      );
+      this.recordFailure(breakerKey, err instanceof Error ? err.message : "Network error");
       throw err;
     }
     if (!res.ok) {
@@ -314,7 +291,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
     route: string,
     body: Record<string, any>,
     breakerKey = "global",
-    idempotencyKey?: string,
+    idempotencyKey?: string
   ): Promise<T> {
     const breaker = this.breakerFor(breakerKey);
     if (breaker.state === "open") {
@@ -333,10 +310,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         body: JSON.stringify(body),
       });
     } catch (err) {
-      this.recordFailure(
-        breakerKey,
-        err instanceof Error ? err.message : "Network error",
-      );
+      this.recordFailure(breakerKey, err instanceof Error ? err.message : "Network error");
       throw err;
     }
     if (!res.ok) {
@@ -356,8 +330,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
 
   private cached<T>(key: string, loader: () => Promise<T>): Promise<T> {
     const hit = this.cache.get(key);
-    if (hit && Date.now() - hit.at < CACHE_TTL_MS)
-      return Promise.resolve(hit.data as T);
+    if (hit && Date.now() - hit.at < CACHE_TTL_MS) return Promise.resolve(hit.data as T);
     return loader().then((data) => {
       this.cache.set(key, { at: Date.now(), data });
       return data;
@@ -390,11 +363,9 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
       // the caller cannot mistake this for a queued order.
       const detail = err instanceof Error ? err.message : String(err);
       console.error(
-        `HttpPetpoojaGateway: outbox write failed (${detail}) — KOT not persisted`,
+        `HttpPetpoojaGateway: outbox write failed (${detail}) — KOT not persisted`
       );
-      throw err instanceof Error
-        ? err
-        : new Error(`Petpooja outbox write failed: ${detail}`);
+      throw err instanceof Error ? err : new Error(`Petpooja outbox write failed: ${detail}`);
     }
   }
 
@@ -403,7 +374,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
     if (entries.length >= OUTBOX_CAPACITY) {
       // The 51st ticket would need the oldest one dropped. Refuse instead.
       console.error(
-        `HttpPetpoojaGateway: outbox full (${entries.length}/${OUTBOX_CAPACITY}) — KOT for ${orderId} not queued`,
+        `HttpPetpoojaGateway: outbox full (${entries.length}/${OUTBOX_CAPACITY}) — KOT for ${orderId} not queued`
       );
       throw new PetpoojaOutboxFullError(OUTBOX_CAPACITY);
     }
@@ -419,14 +390,10 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
 
   // -- POS-critical paths --------------------------------------------------
 
-  async pushOrder(
-    orderId: string,
-    customOrder?: any,
-    store?: any,
-  ): Promise<PetpoojaOrderPushResult> {
+  async pushOrder(orderId: string, customOrder?: any, store?: any): Promise<PetpoojaOrderPushResult> {
     if (!customOrder || !store) {
       throw new Error(
-        "pushOrder requires the full order and store; an order id alone cannot build a Petpooja payload.",
+        "pushOrder requires the full order and store; an order id alone cannot build a Petpooja payload."
       );
     }
     const payload = mapOrderToPetpoojaSaveOrder(customOrder, store);
@@ -438,9 +405,9 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
       // (functions/src/index.ts:715-729). It has no KOT number or Petpooja
       // order id to return, so the client must not read — or invent — one.
       const res = await this.post<{ success?: boolean } | null>(
-        "/petpooja/pushOrder",
+        '/petpooja/pushOrder',
         { orderId, order: payload },
-        "push:" + payload.restID,
+        'push:' + payload.restID,
         idempotencyKey,
       );
       // Positive proof only. An HTTP 200 does not mean the POS accepted the
@@ -448,8 +415,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
       // success — so {} acknowledged an order nothing had accepted and never
       // queued it. Anything other than an explicit true is treated exactly
       // like a network failure: the payload goes to the outbox for replay.
-      acknowledged =
-        (res as { success?: boolean } | null | undefined)?.success === true;
+      acknowledged = (res as { success?: boolean } | null | undefined)?.success === true;
     } catch (err) {
       pushFailure = err;
     }
@@ -464,12 +430,10 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
       this.enqueueOutbox(orderId, payload);
     } catch (queueErr) {
       const pushDetail =
-        pushFailure instanceof Error
-          ? `; push failed: ${pushFailure.message}`
-          : "";
+        pushFailure instanceof Error ? `; push failed: ${pushFailure.message}` : '';
       console.error(
         `HttpPetpoojaGateway: KOT for ${orderId} could not be queued for replay${pushDetail}`,
-        queueErr,
+        queueErr
       );
       throw queueErr;
     }
@@ -478,12 +442,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
 
   async pushMenu(storeId: string): Promise<PetpoojaMenuSyncResult> {
     try {
-      const res = await this.post<{
-        itemCount?: number;
-        categoriesCount?: number;
-        syncedItems?: number;
-        syncedCategories?: number;
-      }>(
+      const res = await this.post<{ itemCount?: number; categoriesCount?: number; syncedItems?: number; syncedCategories?: number }>(
         "/petpooja/syncMenu",
         { branchId: storeId, mode: "full" },
         `menu:${storeId}`,
@@ -496,19 +455,11 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
       // false`); the server already records this push.
       return { itemsSynced, syncedAt, categoriesCount, addonGroupsCount: 0 };
     } catch (err) {
-      return {
-        itemsSynced: 0,
-        syncedAt: new Date().toISOString(),
-        categoriesCount: 0,
-        addonGroupsCount: 0,
-      };
+      return { itemsSynced: 0, syncedAt: new Date().toISOString(), categoriesCount: 0, addonGroupsCount: 0 };
     }
   }
 
-  async runSync(
-    storeId: string,
-    mode: "full" | "incremental" | "stock" | "status",
-  ): Promise<SyncReport> {
+  async runSync(storeId: string, mode: "full" | "incremental" | "stock" | "status"): Promise<SyncReport> {
     const started = Date.now();
     if (mode === "full" || mode === "incremental") {
       const res = await this.pushMenu(storeId);
@@ -608,22 +559,20 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
     try {
       // Server exposes GET /health on the API root; per-store Petpooja
       // terminal state is not queryable, so terminal fields stay standby.
-      const res = await this.cached(`status:${storeId}`, () =>
-        this.get<any>("/health", `menu:${storeId}`),
-      );
+      const res = await this.cached(`status:${storeId}`, () => this.get<any>("/health", `menu:${storeId}`));
       const online = res?.status === "healthy";
       // /health proves the bridge answers, not that credentials are linked or
       // that a catalog sync ran.
       return {
         storeId,
-        menuVersion: "Unknown",
-        lastSuccessfulVersion: "Unknown",
-        lastSyncTime: this.lastSyncAt.get(storeId) ?? "Never",
+        menuVersion: 'Unknown',
+        lastSuccessfulVersion: 'Unknown',
+        lastSyncTime: this.lastSyncAt.get(storeId) ?? 'Never',
         webhookStatus: "standby",
         circuitBreaker: breaker.state,
         queueState: this.readOutbox().length > 0 ? "waiting" : "idle",
         retryCount: 0,
-        apiCredentialsLinked: "unknown",
+        apiCredentialsLinked: 'unknown',
         webhookSecretLinked: false,
         posTerminalOnline: online,
       };
@@ -637,7 +586,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         circuitBreaker: breaker.state,
         queueState: this.readOutbox().length > 0 ? "waiting" : "idle",
         retryCount: 0,
-        apiCredentialsLinked: "unknown",
+        apiCredentialsLinked: 'unknown',
         webhookSecretLinked: false,
         posTerminalOnline: false,
       };
@@ -662,9 +611,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
     } catch (err) {
       message = err instanceof Error ? err.message : message;
     }
-    const openBreakers = [...this.breakers.values()].filter(
-      (b) => b.state === "open",
-    ).length;
+    const openBreakers = [...this.breakers.values()].filter((b) => b.state === "open").length;
     return {
       status: connected ? "healthy" : "degraded",
       connected,
@@ -704,11 +651,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
   async getSyncLogs(): Promise<SyncLogRecord[]> {
     try {
       const snap = await getDocs(
-        query(
-          collection(db, "petpooja_sync_logs"),
-          orderBy("createdAt", "desc"),
-          limit(50),
-        ),
+        query(collection(db, "petpooja_sync_logs"), orderBy("createdAt", "desc"), limit(50))
       );
       return snap.docs.map((d) => {
         const data = d.data();
@@ -744,11 +687,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
   async getWebhookLogs(): Promise<WebhookRecord[]> {
     try {
       const snap = await getDocs(
-        query(
-          collection(db, "petpooja_webhook_logs"),
-          orderBy("createdAt", "desc"),
-          limit(50),
-        ),
+        query(collection(db, "petpooja_webhook_logs"), orderBy("createdAt", "desc"), limit(50))
       );
       return snap.docs.map((d) => {
         const data = d.data();
@@ -775,15 +714,11 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
 
   subscribeWebhookLogs(
     onLogs: (logs: WebhookRecord[]) => void,
-    onError?: (err: Error) => void,
+    onError?: (err: Error) => void
   ): () => void {
     try {
       return onSnapshot(
-        query(
-          collection(db, "petpooja_webhook_logs"),
-          orderBy("createdAt", "desc"),
-          limit(50),
-        ),
+        query(collection(db, "petpooja_webhook_logs"), orderBy("createdAt", "desc"), limit(50)),
         (snap) => {
           onLogs(
             snap.docs.map((d) => {
@@ -798,10 +733,10 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
                 executionTimeMs: data.executionTimeMs ?? 0,
                 payload: data.payload || {},
               };
-            }),
+            })
           );
         },
-        (err) => onError?.(err as Error),
+        (err) => onError?.(err as Error)
       );
     } catch (err) {
       onError?.(err as Error);
@@ -823,14 +758,12 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
           `push:${entry.payload.restID}`,
           // Same key the original push used: a replay after a lost response
           // is the same ticket, not a new one.
-          kotIdempotencyKey(entry.orderId),
+          kotIdempotencyKey(entry.orderId)
         );
         // Same positive-proof rule as pushOrder: only an explicit
         // success: true may clear an outbox entry. An HTTP 200 with an empty
         // or undefined body proves nothing and must STAY queued for replay.
-        if (
-          (res as { success?: boolean } | null | undefined)?.success !== true
-        ) {
+        if ((res as { success?: boolean } | null | undefined)?.success !== true) {
           remaining.push({ ...entry, attempts: entry.attempts + 1 });
         }
       } catch {
@@ -858,22 +791,16 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
   async flushCache(): Promise<{ flushed: boolean; message: string }> {
     const keys = this.cache.size;
     this.cache.clear();
-    return {
-      flushed: true,
-      message: `Live gateway cache flushed (${keys} keys).`,
-    };
+    return { flushed: true, message: `Live gateway cache flushed (${keys} keys).` };
   }
 
   async getMetrics(): Promise<GatewayMetrics> {
     const outboxDepth = this.readOutbox().length;
-    const openBreakersCount = [...this.breakers.values()].filter(
-      (b) => b.state === "open",
-    ).length;
+    const openBreakersCount = [...this.breakers.values()].filter((b) => b.state === "open").length;
     return {
       connectedStoresCount: 0,
       totalStoresCount: 0,
-      syncSuccessRate:
-        this.calls > 0 ? (this.calls - this.failures) / this.calls : 0,
+      syncSuccessRate: this.calls > 0 ? (this.calls - this.failures) / this.calls : 0,
       openBreakersCount,
       queueStatusLabel: outboxDepth > 0 ? "WAITING" : "IDLE",
       timeSeries: [],
@@ -904,8 +831,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         id: "outbox-depth",
         type: "warning",
         title: `${outboxDepth} order push(es) queued`,
-        message:
-          "Orders are safe in the outbox — use Replay to retry the Petpooja push.",
+        message: "Orders are safe in the outbox — use Replay to retry the Petpooja push.",
         timestamp: new Date().toISOString(),
       });
     }
@@ -920,11 +846,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         });
       }
     }
-    if (
-      this.lastError &&
-      outboxDepth === 0 &&
-      openBreakersCount(this.breakers) === 0
-    ) {
+    if (this.lastError && outboxDepth === 0 && openBreakersCount(this.breakers) === 0) {
       alerts.push({
         id: "last-error",
         type: "info",
@@ -962,6 +884,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
   }
 
   // -- private ---------------------------------------------------------------
+
 }
 
 function openBreakersCount(breakers: Map<string, { state: string }>): number {

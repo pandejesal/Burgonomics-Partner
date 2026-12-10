@@ -41,8 +41,7 @@ function isNativePlatform(): boolean {
 async function nativePrefGet(fullKey: string): Promise<string | null> {
   if (!isNativePlatform()) return null;
   try {
-    const { SecureStorage } =
-      await import("@aparajita/capacitor-secure-storage");
+    const { SecureStorage } = await import("@aparajita/capacitor-secure-storage");
     const val = await SecureStorage.get(fullKey);
     return typeof val === "string" ? val : val ? String(val) : null;
   } catch {
@@ -53,8 +52,7 @@ async function nativePrefGet(fullKey: string): Promise<string | null> {
 async function nativePrefSet(fullKey: string, value: string): Promise<boolean> {
   if (!isNativePlatform()) return false;
   try {
-    const { SecureStorage } =
-      await import("@aparajita/capacitor-secure-storage");
+    const { SecureStorage } = await import("@aparajita/capacitor-secure-storage");
     await SecureStorage.set(fullKey, value);
     return true;
   } catch {
@@ -65,8 +63,7 @@ async function nativePrefSet(fullKey: string, value: string): Promise<boolean> {
 async function nativePrefRemove(fullKey: string): Promise<boolean> {
   if (!isNativePlatform()) return false;
   try {
-    const { SecureStorage } =
-      await import("@aparajita/capacitor-secure-storage");
+    const { SecureStorage } = await import("@aparajita/capacitor-secure-storage");
     await SecureStorage.remove(fullKey);
     return true;
   } catch {
@@ -128,15 +125,14 @@ export const secureStorage = {
         localRemove(fullKey);
         return;
       }
-      // Native write failed. A credential must never be silently downgraded to
-      // plaintext localStorage — fail closed instead.
+      // A credential must never be silently downgraded to plaintext
+      // localStorage. Non-credential state may degrade rather than drop.
       if (isCredentialKey(key)) {
         memoryFallback.delete(fullKey);
         throw new Error(
           `Secure storage is unavailable for ${key}; refusing to persist a credential in plaintext.`,
         );
       }
-      // Non-credential state (session ids, UI flags) may degrade rather than drop.
     }
     localSet(fullKey, value);
   },
@@ -151,11 +147,7 @@ export const secureStorage = {
     localRemove(fullKey);
   },
   /** Store a value that expires after `ttlMs`. Expired values read as null. */
-  async setWithExpiry(
-    key: string,
-    value: string,
-    ttlMs: number,
-  ): Promise<void> {
+  async setWithExpiry(key: string, value: string, ttlMs: number): Promise<void> {
     const payload: ExpiringValue = { value, expiresAt: Date.now() + ttlMs };
     await this.set(key, JSON.stringify(payload));
   },
@@ -165,10 +157,7 @@ export const secureStorage = {
     if (!raw) return null;
     try {
       const parsed = JSON.parse(raw) as ExpiringValue;
-      if (
-        typeof parsed.expiresAt !== "number" ||
-        Date.now() > parsed.expiresAt
-      ) {
+      if (typeof parsed.expiresAt !== "number" || Date.now() > parsed.expiresAt) {
         await this.remove(key);
         return null;
       }
