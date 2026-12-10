@@ -520,6 +520,45 @@ export function usePorterLogistics() {
     [staffName, applyDispatchResult],
   );
 
+  // 8-minute no-acceptance: cancel the overdue booking, then rebook with the
+  // staff-chosen provider (Porter) or the normal cheapest-wins walk. A provider
+  // that only releases locally (staffActionRequired) stops here — booking a
+  // second courier while the first may still be live is the failure this path
+  // must never cause.
+  const rebookOverdue = useCallback(
+    async (order: Order, preferredProvider?: 'porter') => {
+      setRebookingOrderIds((prev) => ({ ...prev, [order.id]: true }));
+      try {
+        const cancel = await partnerFunctionsApi.dispatchCancel({
+          orderId: order.id,
+          staffName,
+        });
+        if (cancel.staffActionRequired) {
+          toast.warning('Cancel the booking in the courier dashboard first', {
+            description: cancel.staffActionRequired,
+          });
+          return;
+        }
+        const res = await partnerFunctionsApi.dispatchRebook({
+          orderId: order.id,
+          staffName,
+          ...(preferredProvider ? { preferredProvider } : {}),
+        });
+        await applyDispatchResult(order.id, res);
+      } catch (err) {
+        const refusal = dispatchRefusalCopy(err);
+        toast.error(refusal.title, { description: refusal.description });
+      } finally {
+        setRebookingOrderIds((prev) => {
+          const next = { ...prev };
+          delete next[order.id];
+          return next;
+        });
+      }
+    },
+    [staffName, applyDispatchResult],
+  );
+
   return {
     deliveryOrders: activeDeliveryOrders,
     isLoading,
@@ -540,6 +579,7 @@ export function usePorterLogistics() {
     assignInHouseRider,
     cancelPorter,
     rebookPorter,
+    rebookOverdue,
     confirmDashboardCancel,
   };
 }

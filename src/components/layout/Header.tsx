@@ -88,7 +88,7 @@ export function Header() {
         <button
           type="button"
           onClick={signOut}
-          className="p-2 hover:bg-rose-950/40 text-zinc-400 hover:text-rose-400 rounded-xl transition-colors cursor-pointer"
+          className="grid h-11 w-11 place-items-center hover:bg-rose-950/40 text-zinc-400 hover:text-rose-400 rounded-xl transition-colors cursor-pointer"
           title="Sign Out"
           aria-label="Sign out"
         >

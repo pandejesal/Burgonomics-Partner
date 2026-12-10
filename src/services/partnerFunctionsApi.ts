@@ -987,6 +987,8 @@ export const partnerFunctionsApi = {
       staffName?: string;
       quotedFare?: number;
       confirmFare?: boolean;
+      /** Prefer this provider first when it quoted (e.g. Porter after a timeout). */
+      preferredProvider?: 'borzo' | 'shadowfax' | 'porter';
     },
     options?: ApiOptions,
   ): Promise<DispatchBookResult> {

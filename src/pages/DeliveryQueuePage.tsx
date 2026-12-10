@@ -41,6 +41,7 @@ export function DeliveryQueuePage() {
     assignInHouseRider,
     cancelPorter,
     rebookPorter,
+  rebookOverdue,
     confirmDashboardCancel,
   } = usePorterLogistics();
 
@@ -121,7 +122,7 @@ export function DeliveryQueuePage() {
 
         <Link
           to="/orders"
-          className="flex items-center gap-1.5 px-4 py-2.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-neutral-300 hover:text-white rounded-xl font-bold text-xs transition-colors"
+          className="flex min-h-11 items-center gap-1.5 px-4 py-2.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-neutral-300 hover:text-white rounded-xl font-bold text-xs transition-colors"
         >
           <span>All Orders Stream</span>
           <ChevronRight className="w-4 h-4" />
@@ -181,16 +182,16 @@ export function DeliveryQueuePage() {
             onChange={(e) => setSearchQuery(e.target.value)}
             aria-label="Search deliveries by order number, customer, or rider"
             placeholder="Search by Order #, Customer, or Rider..."
-            className="w-full pl-10 pr-4 py-2 rounded-xl bg-neutral-950 border border-neutral-700 text-white placeholder-neutral-500 text-xs font-medium focus:outline-none focus:border-[#FF6600]"
+            className="min-h-11 w-full pl-10 pr-4 py-2 rounded-xl bg-neutral-950 border border-neutral-700 text-white placeholder-neutral-500 text-xs font-medium focus:outline-none focus:border-[#FF6600]"
           />
         </div>
 
         {/* Tabs */}
-        <div className="flex items-center gap-1 p-1 rounded-2xl bg-neutral-950 border border-neutral-800 overflow-x-auto">
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-neutral-950 border border-neutral-800 lg:flex-nowrap lg:overflow-x-auto">
           <button
             type="button"
             onClick={() => setFilterTab('all')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 ${
+            className={`min-h-11 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 ${
               filterTab === 'all'
                 ? 'bg-[#0E4825] text-emerald-300 shadow-xs'
                 : 'text-neutral-400 hover:text-white'
@@ -202,7 +203,7 @@ export function DeliveryQueuePage() {
           <button
             type="button"
             onClick={() => setFilterTab('ready')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 ${
+            className={`min-h-11 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 ${
               filterTab === 'ready'
                 ? 'bg-amber-600 text-white shadow-xs'
                 : 'text-neutral-400 hover:text-white'
@@ -214,7 +215,7 @@ export function DeliveryQueuePage() {
           <button
             type="button"
             onClick={() => setFilterTab('in_transit')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 ${
+            className={`min-h-11 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 ${
               filterTab === 'in_transit'
                 ? 'bg-cyan-700 text-white shadow-xs'
                 : 'text-neutral-400 hover:text-white'
@@ -226,7 +227,7 @@ export function DeliveryQueuePage() {
           <button
             type="button"
             onClick={() => setFilterTab('unassigned')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 ${
+            className={`min-h-11 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 ${
               filterTab === 'unassigned'
                 ? 'bg-rose-700 text-white shadow-xs'
                 : 'text-neutral-400 hover:text-white'
@@ -290,6 +291,7 @@ export function DeliveryQueuePage() {
                   allowInHouse={INHOUSE_RIDERS_ENABLED}
                   onCancelPorter={cancelPorter}
                   onRebookPorter={rebookPorter}
+                onRebookOverdue={rebookOverdue}
                   onConfirmFare={confirmFareDispatch}
                   onDismissFareConfirm={(o) => dismissFareConfirm(o.id)}
                   onPastePorter={(o, porterOrderId, trackingUrl) =>

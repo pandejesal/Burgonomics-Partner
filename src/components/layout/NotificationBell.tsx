@@ -17,7 +17,7 @@ export function NotificationBell() {
   return (
     <Link
       to="/notifications"
-      className="relative p-2 hover:bg-primary/5 rounded-xl transition-colors cursor-pointer inline-flex items-center justify-center"
+      className="relative grid h-11 w-11 place-items-center hover:bg-primary/5 rounded-xl transition-colors cursor-pointer"
       title="Notifications"
     >
       <Bell className="w-5 h-5 text-text-secondary" />

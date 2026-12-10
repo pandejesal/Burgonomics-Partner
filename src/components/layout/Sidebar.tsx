@@ -162,7 +162,7 @@ export function Sidebar() {
             type="button"
             onClick={() => setSidebarOpen(false)}
             aria-label="Close navigation menu"
-            className="lg:hidden flex w-9 h-9 shrink-0 items-center justify-center rounded-xl text-zinc-400 hover:bg-surface hover:text-white cursor-pointer"
+            className="lg:hidden flex w-11 h-11 shrink-0 items-center justify-center rounded-xl text-zinc-400 hover:bg-surface hover:text-white cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -201,7 +201,7 @@ export function Sidebar() {
                 to={item.path}
                 onClick={() => setSidebarOpen(false)}
                 className={clsx(
-                  'flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-colors',
+                  'flex min-h-11 items-center justify-between rounded-xl px-3.5 py-2.5 text-xs font-semibold transition-colors',
                   isActive
                     ? 'bg-accent text-white shadow-sm'
                     : 'text-zinc-400 hover:bg-surface hover:text-white'

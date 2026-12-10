@@ -53,6 +53,8 @@ interface PorterDispatchCardProps {
   allowInHouse?: boolean;
   onCancelPorter: (orderId: string) => void;
   onRebookPorter?: (order: Order) => void;
+  /** 8-minute no-acceptance: cancel the overdue booking and rebook via a chosen provider. */
+  onRebookOverdue?: (order: Order, preferredProvider?: 'porter') => void;
   /** DR7: book at the NEW fare the staff just confirmed. */
   onConfirmFare?: (order: Order) => void;
   onDismissFareConfirm?: (order: Order) => void;
@@ -260,6 +262,7 @@ export function PorterDispatchCard({
   allowInHouse = false,
   onCancelPorter,
   onRebookPorter,
+  onRebookOverdue,
   onConfirmFare,
   onDismissFareConfirm,
   onPastePorter,
@@ -311,6 +314,14 @@ export function PorterDispatchCard({
     (order as any).needsRebook === true ||
     deliveryStatus === 'rider_cancelled' ||
     deliveryStatus === 'no_riders_available';
+
+  // 8-minute no-acceptance marker written by the server sweep. Only live while
+  // the booking is still merely `dispatched` (an accepted rider moves the
+  // status to driver_allocated/in_transit and the offer disappears).
+  const acceptOverdue =
+    (order as any).dispatchAcceptOverdue === true &&
+    deliveryStatus === 'dispatched' &&
+    !needsRebook;
 
   // F6 containment mirrors the pill: customer-cancelled / returned parcels
   // need a staff decision, not an automatic carrier rebook.
@@ -618,6 +629,46 @@ export function PorterDispatchCard({
         </div>
       )}
 
+      {/* 8-minute no-acceptance: the carrier booking exists but no rider has
+          accepted. Staff decide — cancel and rebook (Porter or best available)
+          rather than the system silently booking a second courier. */}
+      {acceptOverdue && !cancelBlocked && (
+        <div className="p-4 rounded-2xl bg-amber-950/30 border border-amber-700/60 space-y-3">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
+            <div className="min-w-0">
+              <p className="text-sm font-black text-amber-300 uppercase tracking-wide">
+                No rider accepted in 8 minutes
+              </p>
+              <p className="text-xs text-amber-200/80 mt-0.5 leading-relaxed">
+                The {providerDashboardName((order as any).dispatchProvider)} booking has not
+                produced an accepted rider. Cancel it and rebook, or keep waiting if you have
+                already spoken to the rider.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={isRebooking}
+              onClick={() => onRebookOverdue?.(order, 'porter')}
+              className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50"
+            >
+              <RotateCcw className={`w-3.5 h-3.5 ${isRebooking ? 'animate-spin' : ''}`} />
+              <span>{isRebooking ? 'Rebooking...' : 'Rebook via Porter'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={isRebooking}
+              onClick={() => onRebookOverdue?.(order)}
+              className="min-h-[44px] py-2.5 px-3.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-amber-700/60 text-amber-200 font-bold text-xs transition-colors cursor-pointer disabled:opacity-50"
+            >
+              Rebook best available
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* §4 No-Driver Alert Card: urgent — the allocated driver cancelled or
           none was found (any provider). */}
       {needsRebook && !cancelBlocked && (
@@ -757,7 +808,7 @@ export function PorterDispatchCard({
             href={`https://www.google.com/maps/dir/?api=1${mapsOriginParam}&destination=${order.deliveryAddress.lat},${order.deliveryAddress.lng}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-[11px] font-bold text-[#FF6600] hover:underline pt-0.5"
+            className="inline-flex min-h-11 items-center gap-1 text-[11px] font-bold text-[#FF6600] hover:underline pt-0.5"
           >
             <span>Open Navigation Map</span>
             <ExternalLink className="w-3 h-3" />
@@ -785,7 +836,7 @@ export function PorterDispatchCard({
               {isSafeTelNumber(order.riderPhone) ? (
                 <a
                   href={`tel:${order.riderPhone}`}
-                  className="text-emerald-400 font-bold text-[11px] flex items-center gap-1 hover:underline"
+                  className="min-h-11 text-emerald-400 font-bold text-[11px] flex items-center gap-1 hover:underline"
                 >
                   <Phone className="w-3 h-3" />
                   <span>Call Courier ({order.riderPhone})</span>

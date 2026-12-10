@@ -41,7 +41,20 @@ export function calculateKOTElaTier(elapsedSeconds: number): {
 } {
   const minutes = Math.floor(elapsedSeconds / 60);
   const seconds = elapsedSeconds % 60;
-  const formatted = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  // Stale tickets (demo/leftover) used to render a five-digit minute counter
+  // like `20594:50`. Keep mm:ss for a normal shift, then switch to hours/days.
+  let formatted: string;
+  if (minutes >= 24 * 60) {
+    const days = Math.floor(minutes / (24 * 60));
+    const hours = Math.floor((minutes % (24 * 60)) / 60);
+    formatted = `${days}d ${hours}h`;
+  } else if (minutes >= 60) {
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    formatted = `${hours}h ${String(rest).padStart(2, '0')}m`;
+  } else {
+    formatted = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  }
 
   let tier: SlaTier = 'green';
   if (elapsedSeconds >= 600) {

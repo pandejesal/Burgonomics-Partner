@@ -58,7 +58,7 @@ export function BranchSwitcher() {
     <div className="relative min-w-0" ref={dropdownRef}>
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="w-full flex min-w-0 max-w-[42vw] sm:max-w-none items-center space-x-2 px-3 py-1.5 bg-surface hover:bg-[#1A351F] border border-border rounded-xl text-xs text-white transition-colors cursor-pointer overflow-hidden"
+        className="w-full flex min-h-11 min-w-0 max-w-[42vw] sm:max-w-none items-center space-x-2 px-3 py-1.5 bg-surface hover:bg-[#1A351F] border border-border rounded-xl text-xs text-white transition-colors cursor-pointer overflow-hidden"
       >
         {activeBranch ? (
           <>

@@ -142,7 +142,7 @@ export function OrdersPage() {
         <div className="flex items-center gap-2.5 flex-wrap">
           <Link
             to="/kds"
-            className="flex items-center gap-2 px-4 py-2.5 bg-[#0E4825] hover:bg-[#135d30] text-emerald-300 border border-emerald-500/40 rounded-xl font-bold text-xs transition-colors shadow-sm cursor-pointer"
+            className="flex min-h-11 items-center gap-2 px-4 py-2.5 bg-[#0E4825] hover:bg-[#135d30] text-emerald-300 border border-emerald-500/40 rounded-xl font-bold text-xs transition-colors shadow-sm cursor-pointer"
           >
             <ChefHat className="w-4 h-4 text-emerald-300" />
             <span>Open Kitchen KDS</span>
@@ -151,7 +151,7 @@ export function OrdersPage() {
           <button
             type="button"
             onClick={handleExportCsv}
-            className="flex items-center gap-2 px-4 py-2.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-neutral-300 hover:text-white rounded-xl font-semibold text-xs transition-colors shadow-xs cursor-pointer"
+            className="flex min-h-11 items-center gap-2 px-4 py-2.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-neutral-300 hover:text-white rounded-xl font-semibold text-xs transition-colors shadow-xs cursor-pointer"
           >
             <Download className="w-4 h-4" />
             <span>Export CSV</span>

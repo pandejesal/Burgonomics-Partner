@@ -275,7 +275,7 @@ export function MenuPage() {
           {canEdit && (
             <button
               onClick={() => setShowComboDrawer(true)}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#112415] hover:bg-[#16301B] text-zinc-200 hover:text-white border border-[#1E3A24] font-bold text-xs transition-colors cursor-pointer"
+              className="flex min-h-11 items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#112415] hover:bg-[#16301B] text-zinc-200 hover:text-white border border-[#1E3A24] font-bold text-xs transition-colors cursor-pointer"
             >
               <Layers className="w-3.5 h-3.5 text-[#4ADE80]" />
               <span>Combo Builder</span>
@@ -286,7 +286,7 @@ export function MenuPage() {
             <button
               onClick={handleManualSync}
               disabled={syncPetpooja.isPending}
-              className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold text-xs transition-all border cursor-pointer ${
+              className={`flex min-h-11 items-center gap-2 px-4 py-2 rounded-xl font-bold text-xs transition-all border cursor-pointer ${
                 syncSuccess
                   ? 'bg-[#0E4825] text-[#4ADE80] border-[#4ADE80]'
                   : 'bg-[#0E4825] hover:bg-[#155e32] text-white border-[#4ADE80]/30 disabled:opacity-50'
@@ -417,7 +417,7 @@ export function MenuPage() {
             placeholder="Search items, ingredients, code..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-3 py-1.5 bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80]"
+            className="min-h-11 w-full pl-9 pr-3 py-1.5 bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80]"
           />
         </div>
 
@@ -425,7 +425,7 @@ export function MenuPage() {
           <button
             onClick={() => setOnlyJainFilter(!onlyJainFilter)}
             aria-pressed={onlyJainFilter}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer border ${
+            className={`min-h-11 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer border ${
               onlyJainFilter
                 ? 'bg-amber-950 text-amber-300 border-amber-800'
                 : 'bg-[#0A0A0A] text-zinc-400 border-[#1E3A24] hover:text-white'
@@ -437,11 +437,11 @@ export function MenuPage() {
       </div>
 
       {/* Category Tabs */}
-      <div className="flex items-center space-x-2 border-b border-[#1E3A24] pb-3 overflow-x-auto">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#1E3A24] pb-3 lg:flex-nowrap lg:overflow-x-auto">
         <button
           onClick={() => setSelectedCategory('all')}
           aria-pressed={selectedCategory === 'all'}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+          className={`min-h-11 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
             selectedCategory === 'all'
               ? 'bg-[#0E4825] text-white shadow-sm border border-[#4ADE80]/30'
               : 'bg-[#112415] text-zinc-400 hover:text-white border border-[#1E3A24]'
@@ -455,7 +455,7 @@ export function MenuPage() {
             key={cat.id}
             onClick={() => setSelectedCategory(cat.id)}
             aria-pressed={selectedCategory === cat.id}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+            className={`min-h-11 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
               selectedCategory === cat.id
                 ? 'bg-[#0E4825] text-white shadow-sm border border-[#4ADE80]/30'
                 : 'bg-[#112415] text-zinc-400 hover:text-white border border-[#1E3A24]'
@@ -486,8 +486,11 @@ export function MenuPage() {
         ) : filteredItems.length === 0 ? (
           <div className="text-center py-16 bg-[#112415] rounded-2xl border border-[#1E3A24] p-8 space-y-2">
             <UtensilsCrossed className="w-10 h-10 mx-auto text-zinc-600" />
-            <h3 className="font-bold text-white text-sm">No items matching filter</h3>
-            <p className="text-xs text-zinc-400">Try adjusting your search query or category filter</p>
+            <h3 className="font-bold text-white text-sm">No items to show</h3>
+            <p className="text-xs text-zinc-400">
+              The catalog is managed per outlet. If the header says “All Outlets”, choose a
+              single outlet first; otherwise adjust your search or category filter.
+            </p>
             <button
               type="button"
               onClick={() => {

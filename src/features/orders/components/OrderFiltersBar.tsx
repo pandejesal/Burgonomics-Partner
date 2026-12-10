@@ -85,14 +85,14 @@ export function OrderFiltersBar({
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Search by Order #, Customer Name, or Phone..."
-            className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-neutral-950 border border-neutral-700 text-white placeholder-neutral-500 text-xs sm:text-sm font-medium focus:outline-none focus:border-[#FF6600] transition-colors"
+            className="min-h-11 w-full pl-10 pr-12 py-2.5 rounded-xl bg-neutral-950 border border-neutral-700 text-white placeholder-neutral-500 text-xs sm:text-sm font-medium focus:outline-none focus:border-[#FF6600] transition-colors"
           />
           {searchQuery && (
             <button
               aria-label="Clear search"
               type="button"
               onClick={() => onSearchChange('')}
-              className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-neutral-400 hover:text-white"
+              className="absolute right-1 top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center text-neutral-400 hover:text-white"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -106,7 +106,7 @@ export function OrderFiltersBar({
             <select
               value={dateRange}
               onChange={(e) => onDateRangeChange(e.target.value as any)}
-              className="bg-transparent text-white text-xs font-bold focus:outline-none cursor-pointer"
+              className="min-h-11 bg-transparent text-white text-xs font-bold focus:outline-none cursor-pointer"
             >
               <option value="today" className="bg-neutral-900 text-white">Today</option>
               <option value="week" className="bg-neutral-900 text-white">This Week</option>
@@ -138,7 +138,7 @@ export function OrderFiltersBar({
             contains its own drag so a sideways swipe on the chips does not
             pull the page. */}
         <div
-          className="flex items-center gap-1 p-1 rounded-xl bg-neutral-950 border border-neutral-800 overflow-x-auto overscroll-x-contain max-w-full"
+          className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-neutral-950 border border-neutral-800 max-w-full lg:flex-nowrap lg:overflow-x-auto lg:overscroll-x-contain"
           onFocusCapture={revealFocusedFilter}
         >
           <button
@@ -195,7 +195,7 @@ export function OrderFiltersBar({
 
         {/* Payment stream chips: Razorpay / Cash & counter / Unpaid */}
         <div
-          className="flex items-center gap-1.5 overflow-x-auto overscroll-x-contain max-w-full pb-1 lg:pb-0"
+          className="flex flex-wrap items-center gap-1.5 max-w-full pb-1 lg:flex-nowrap lg:overflow-x-auto lg:overscroll-x-contain lg:pb-0"
           onFocusCapture={revealFocusedFilter}
           role="group"
           aria-label="Filter by payment stream"
@@ -229,7 +229,7 @@ export function OrderFiltersBar({
 
         {/* Status Chips */}
         <div
-          className="flex items-center gap-1.5 overflow-x-auto overscroll-x-contain max-w-full pb-1 lg:pb-0"
+          className="flex flex-wrap items-center gap-1.5 max-w-full pb-1 lg:flex-nowrap lg:overflow-x-auto lg:overscroll-x-contain lg:pb-0"
           onFocusCapture={revealFocusedFilter}
           role="group"
           aria-label="Filter by order status"

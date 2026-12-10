@@ -77,3 +77,34 @@ describe('rider call action with no known number', () => {
     expect(html).not.toContain('No customer number yet');
   });
 });
+
+describe('8-minute rider-acceptance fallback', () => {
+  it('offers Porter and best-available rebook when the marker is set', () => {
+    const order = {
+      ...rawOrder('', '+919876543210'),
+      dispatchProvider: 'borzo',
+      dispatchOrderId: 'BZ-ACCEPT-1',
+      dispatchStatus: 'dispatched',
+      deliveryStatus: 'dispatched',
+      dispatchAcceptOverdue: true,
+    } as any;
+
+    const html = card(order);
+
+    expect(html).toContain('No rider accepted in 8 minutes');
+    expect(html).toContain('Rebook via Porter');
+    expect(html).toContain('Rebook best available');
+  });
+
+  it('does not offer the fallback for a normal booking', () => {
+    const order = {
+      ...rawOrder('', '+919876543210'),
+      dispatchProvider: 'borzo',
+      dispatchOrderId: 'BZ-ACCEPT-2',
+      dispatchStatus: 'dispatched',
+      deliveryStatus: 'dispatched',
+    } as any;
+
+    expect(card(order)).not.toContain('No rider accepted in 8 minutes');
+  });
+});
