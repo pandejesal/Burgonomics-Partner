@@ -359,7 +359,11 @@ export function SettlementsPage({
           )}
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-2xl border border-neutral-800">
+        <>
+          <p className="lg:hidden text-[11px] text-zinc-500">
+            Swipe the table sideways for all columns. Actions stay pinned on the right.
+          </p>
+          <div className="overflow-x-auto rounded-2xl border border-neutral-800">
           <table className="w-full min-w-[900px] text-left text-xs">
             <caption className="sr-only">
               Settlement statements for the selected month, one row per branch
@@ -372,7 +376,7 @@ export function SettlementsPage({
                 <th scope="col" className="px-4 py-3 text-right">Online commission</th>
                 <th scope="col" className="px-4 py-3 text-right">Net payable</th>
                 <th scope="col" className="px-4 py-3">Paid</th>
-                <th scope="col" className="px-4 py-3 text-right">Actions</th>
+                <th scope="col" className="sticky right-0 z-10 bg-neutral-950 px-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-800">
@@ -459,7 +463,7 @@ export function SettlementsPage({
                           </div>
                         ) : null}
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="sticky right-0 z-10 bg-neutral-950 px-4 py-3">
                         <div className="flex flex-wrap justify-end gap-2">
                           <button
                             type="button"
@@ -718,6 +722,7 @@ export function SettlementsPage({
             )}
           </table>
         </div>
+        </>
       )}
 
       {/* Mark as paid — evidence only */}
