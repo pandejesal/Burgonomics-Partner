@@ -1,7 +1,9 @@
 export type AppEnvironment = "development" | "staging" | "production";
 
 const readEnv = (key: string, fallback = ""): string => {
-  const meta = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+  const meta = (
+    import.meta as unknown as { env?: Record<string, string | undefined> }
+  ).env;
   return meta?.[key] ?? fallback;
 };
 
@@ -37,7 +39,8 @@ export const requireConfiguredEnv = (
   return devFallback;
 };
 
-const ENV_NAME = (readEnv("VITE_APP_ENV", "development") as AppEnvironment) || "development";
+const ENV_NAME =
+  (readEnv("VITE_APP_ENV", "development") as AppEnvironment) || "development";
 
 /** Local-development only: keeps `npm run dev` usable without a `.env` file. */
 const DEV_API_BASE_FALLBACK = "https://burgonomics.netlify.app";
@@ -114,5 +117,10 @@ export const appConfig: AppConfig = {
   },
 };
 
-export const isDev = (): boolean => appConfig.env === "development" || import.meta.env.DEV;
-export const isProd = (): boolean => appConfig.env === "production" && !import.meta.env.DEV;
+// A release bundle must never report itself as dev just because VITE_APP_ENV
+// was missing (the default label is "development"). Dev-only branches key on
+// this, so require the compiler's own DEV flag too.
+export const isDev = (): boolean =>
+  import.meta.env.DEV && appConfig.env !== "production";
+export const isProd = (): boolean =>
+  appConfig.env === "production" && !import.meta.env.DEV;

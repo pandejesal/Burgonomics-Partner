@@ -1,5 +1,5 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { db } from '@/config/firebase';
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { db } from "@/config/firebase";
 import {
   collection,
   getDocs,
@@ -8,15 +8,22 @@ import {
   deleteDoc,
   updateDoc,
   Timestamp,
-} from 'firebase/firestore';
-import type { Branch } from '@/types';
-import { useAuthStore } from '@/stores/authStore';
-import { isBrandRole } from '@/core/auth/routePolicy';
-import { BRANCH_SECRET_KEYS, restIDsForStoreId, writeBranchSecrets } from '@/utils/branchSecrets';
-import { COMMERCIAL_FEE_KEYS, extractCommercialFees } from '@/utils/commercialFees';
+} from "firebase/firestore";
+import type { Branch } from "@/types";
+import { useAuthStore } from "@/stores/authStore";
+import { isBrandRole } from "@/core/auth/routePolicy";
+import {
+  BRANCH_SECRET_KEYS,
+  restIDsForStoreId,
+  writeBranchSecrets,
+} from "@/utils/branchSecrets";
+import {
+  COMMERCIAL_FEE_KEYS,
+  extractCommercialFees,
+} from "@/utils/commercialFees";
 // Type-only: erased at build time, so the hook never drags the HTTP client (or
 // its env) into a module graph that does not open/close an outlet.
-import type { StoreOperatingStatusResult } from '@/features/stores/services/storeOperatingStatus';
+import type { StoreOperatingStatusResult } from "@/features/stores/services/storeOperatingStatus";
 
 /**
  * SEC-11: `petpoojaStoreId`, `petpooja` and `restIDs` live in the brand-only
@@ -27,13 +34,13 @@ import type { StoreOperatingStatusResult } from '@/features/stores/services/stor
  * no reader exists in functions/src): it is never migrated, read or written.
  */
 const BRANCH_DENIED_UPDATE_KEYS = [
-  'monthlyFee',
-  'settlementFee',
-  'packaging',
-  'packagingFee',
-  'royaltyPercentage',
-  'brandRoyaltyPercent',
-  'servicedRadiusKm',
+  "monthlyFee",
+  "settlementFee",
+  "packaging",
+  "packagingFee",
+  "royaltyPercentage",
+  "brandRoyaltyPercent",
+  "servicedRadiusKm",
 ] as const;
 
 /**
@@ -57,7 +64,7 @@ function takeBranchSecrets(
   // A POS store id alone implies its restID list — the backend mirror writes
   // exactly that, and a missing list would make the outlet invisible to the
   // customer app's menu read.
-  if ('petpoojaStoreId' in patch && !('restIDs' in patch)) {
+  if ("petpoojaStoreId" in patch && !("restIDs" in patch)) {
     patch.restIDs = restIDsForStoreId(patch.petpoojaStoreId);
   }
   if (!touched) return null;
@@ -81,11 +88,11 @@ function takeBranchSecrets(
  */
 export function requestedOperatingGate(
   settings: Record<string, unknown>,
-): { status: 'open' | 'closed' } | null {
+): { status: "open" | "closed" } | null {
   const flagged = settings?.acceptingOrdersStatus;
-  if (flagged === 'closed') return { status: 'closed' };
-  if (flagged === 'open') return { status: 'open' };
-  if (settings?.active === false) return { status: 'closed' };
+  if (flagged === "closed") return { status: "closed" };
+  if (flagged === "open") return { status: "open" };
+  if (settings?.active === false) return { status: "closed" };
   return null;
 }
 
@@ -94,7 +101,7 @@ export interface CreateBranchInput {
   city: string;
   address: string;
   phone: string;
-  status: 'active' | 'coming_soon' | 'paused';
+  status: "active" | "coming_soon" | "paused";
   expectedLaunchDate?: string;
   bannerImage?: string;
   /** Written to `branch_secrets`, never to `branches` (SEC-11). */
@@ -112,11 +119,16 @@ export function useBranches() {
   const queryClient = useQueryClient();
   const { user } = useAuthStore();
 
-  const { data: branches = [], isLoading } = useQuery<Branch[]>({
-    queryKey: ['branches'],
+  const {
+    data: branches = [],
+    isLoading,
+    isError,
+    error,
+  } = useQuery<Branch[]>({
+    queryKey: ["branches"],
     queryFn: async () => {
       try {
-        const branchesSnap = await getDocs(collection(db, 'branches'));
+        const branchesSnap = await getDocs(collection(db, "branches"));
         const list = branchesSnap.docs.map((d) => ({
           id: d.id,
           ...d.data(),
@@ -126,7 +138,11 @@ export function useBranches() {
         // Empty backend in production ⇒ no outlets (never seed fakes).
         if (!import.meta.env.DEV) return [];
       } catch (err) {
-        console.warn('Error fetching branches from Firestore:', err);
+        // A denied/unreachable read must surface as an error. Swallowing it
+        // rendered "no outlets" and let staff act on an empty directory while
+        // the backend was simply unavailable.
+        if (!import.meta.env.DEV) throw err;
+        console.warn("Error fetching branches from Firestore:", err);
       }
 
       // Dev-only seed branches (Runbook §8) — production shows no outlets
@@ -135,47 +151,47 @@ export function useBranches() {
 
       return [
         {
-          id: 'branch_surat_01',
-          name: 'Burgonomics Surat Adajan Outlet',
-          city: 'Surat',
-          address: 'Shop 4, Prime Arcade, Anand Mahal Rd, Adajan',
-          phone: '+91 98765 43210',
+          id: "branch_surat_01",
+          name: "Burgonomics Surat Adajan Outlet",
+          city: "Surat",
+          address: "Shop 4, Prime Arcade, Anand Mahal Rd, Adajan",
+          phone: "+91 98765 43210",
           active: true,
-          status: 'active',
-          acceptingOrdersStatus: 'open',
+          status: "active",
+          acceptingOrdersStatus: "open",
           prepTimeMinutes: 20,
           deliveryRadiusKm: 7,
-          announcementBanner: 'Weekend special: 20% off burgers',
+          announcementBanner: "Weekend special: 20% off burgers",
           coordinates: { lat: 21.1959, lng: 72.7933 },
-          operatingHours: { open: '11:00 AM', close: '11:30 PM' },
+          operatingHours: { open: "11:00 AM", close: "11:30 PM" },
           createdAt: Timestamp.now(),
         },
         {
-          id: 'branch_ahmedabad_01',
-          name: 'Burgonomics Ahmedabad SG Highway Flagship',
-          city: 'Ahmedabad',
-          address: 'Ground Floor, Titanium Square, Thaltej',
-          phone: '+91 98765 43211',
+          id: "branch_ahmedabad_01",
+          name: "Burgonomics Ahmedabad SG Highway Flagship",
+          city: "Ahmedabad",
+          address: "Ground Floor, Titanium Square, Thaltej",
+          phone: "+91 98765 43211",
           active: true,
-          status: 'active',
-          acceptingOrdersStatus: 'open',
+          status: "active",
+          acceptingOrdersStatus: "open",
           prepTimeMinutes: 25,
           deliveryRadiusKm: 8,
           coordinates: { lat: 23.0525, lng: 72.512 },
-          operatingHours: { open: '11:00 AM', close: '11:30 PM' },
+          operatingHours: { open: "11:00 AM", close: "11:30 PM" },
           createdAt: Timestamp.now(),
         },
         {
-          id: 'branch_vadodara_future',
-          name: 'Burgonomics Vadodara Alkapuri',
-          city: 'Vadodara',
-          address: 'RC Dutt Road, Alkapuri',
-          phone: '+91 98765 43212',
+          id: "branch_vadodara_future",
+          name: "Burgonomics Vadodara Alkapuri",
+          city: "Vadodara",
+          address: "RC Dutt Road, Alkapuri",
+          phone: "+91 98765 43212",
           active: false,
-          status: 'coming_soon',
-          expectedLaunchDate: 'October 2026',
+          status: "coming_soon",
+          expectedLaunchDate: "October 2026",
           bannerImage:
-            'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?w=800&auto=format&fit=crop&q=80',
+            "https://images.unsplash.com/photo-1555396273-367ea4eb4db5?w=800&auto=format&fit=crop&q=80",
           allowComingSoonSubscribers: true,
           subscribersCount: 142,
           coordinates: { lat: 22.3106, lng: 73.1695 },
@@ -191,7 +207,7 @@ export function useBranches() {
       // be written to a default/fabricated location.
       if (!branchInput.coordinates) {
         throw new Error(
-          'createBranch requires caller-supplied coordinates — no default location exists.',
+          "createBranch requires caller-supplied coordinates — no default location exists.",
         );
       }
       // sec/rules-branch-customer-gate: the customer gate is server-owned. A
@@ -201,15 +217,15 @@ export function useBranches() {
       // request, not a document state: the doc is born coming_soon and the
       // gate moves through POST /stores/setOperatingStatus after creation,
       // the same route `activateStore` uses. Never a client write of the gate.
-      const wantsLaunch = branchInput.status === 'active';
-      const branchRef = collection(db, 'branches');
+      const wantsLaunch = branchInput.status === "active";
+      const branchRef = collection(db, "branches");
       const created = await addDoc(branchRef, {
         name: branchInput.name,
         city: branchInput.city,
         address: branchInput.address,
         phone: branchInput.phone,
         active: false,
-        status: wantsLaunch ? 'coming_soon' : branchInput.status,
+        status: wantsLaunch ? "coming_soon" : branchInput.status,
         expectedLaunchDate: branchInput.expectedLaunchDate || null,
         bannerImage: branchInput.bannerImage || null,
         // SEC-11: the POS identifiers now live in the brand-only
@@ -222,8 +238,12 @@ export function useBranches() {
         // terms are never written on a new branch.)
         deliveryRadiusKm: branchInput.deliveryRadiusKm || 7,
         prepTimeMinutes: branchInput.prepTimeMinutes || 20,
-        operatingHours: branchInput.operatingHours || { open: '11:00 AM', close: '11:30 PM' },
-        allowComingSoonSubscribers: branchInput.allowComingSoonSubscribers ?? true,
+        operatingHours: branchInput.operatingHours || {
+          open: "11:00 AM",
+          close: "11:30 PM",
+        },
+        allowComingSoonSubscribers:
+          branchInput.allowComingSoonSubscribers ?? true,
         subscribersCount: 0,
         coordinates: branchInput.coordinates,
         createdAt: Timestamp.now(),
@@ -264,24 +284,23 @@ export function useBranches() {
       // form retry creates exactly one outlet instead of a duplicate.
       if (wantsLaunch) {
         try {
-          const { applyStaffStoreStatus } = await import(
-            '@/features/stores/services/storeOperatingStatus'
-          );
-          await applyStaffStoreStatus({ branchId: created.id, status: 'open' });
+          const { applyStaffStoreStatus } =
+            await import("@/features/stores/services/storeOperatingStatus");
+          await applyStaffStoreStatus({ branchId: created.id, status: "open" });
         } catch (err) {
           const reason = err instanceof Error ? err.message : String(err);
           // Best-effort compensation: a delete can itself be refused (rules,
           // offline), but it must never mask the launch failure.
           try {
-            if (typeof deleteDoc === 'function') {
-              await deleteDoc(doc(db, 'branches', created.id));
+            if (typeof deleteDoc === "function") {
+              await deleteDoc(doc(db, "branches", created.id));
             }
           } catch {
             // Intentionally ignored — reported below via the launch error.
           }
           try {
-            if (typeof deleteDoc === 'function') {
-              await deleteDoc(doc(db, 'branch_secrets', created.id));
+            if (typeof deleteDoc === "function") {
+              await deleteDoc(doc(db, "branch_secrets", created.id));
             }
           } catch {
             // Intentionally ignored — reported below via the launch error.
@@ -294,7 +313,7 @@ export function useBranches() {
       return created;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['branches'] });
+      queryClient.invalidateQueries({ queryKey: ["branches"] });
     },
   });
 
@@ -318,7 +337,8 @@ export function useBranches() {
       // a refusal writes nothing and rejects, and `LaunchBroadcastModal` turns
       // that rejection into its inline `role="alert"` ("NOT notified") instead
       // of a success screen.
-      const { partnerFunctionsApi } = await import('@/services/partnerFunctionsApi');
+      const { partnerFunctionsApi } =
+        await import("@/services/partnerFunctionsApi");
       const result = await partnerFunctionsApi.broadcastToTopic({
         topic: targetTopic,
         title,
@@ -326,23 +346,23 @@ export function useBranches() {
       });
       if (!result?.success) {
         throw new Error(
-          'Broadcast NOT sent — the push server refused the fan-out, so no subscribers were notified and nothing was recorded.'
+          "Broadcast NOT sent — the push server refused the fan-out, so no subscribers were notified and nothing was recorded.",
         );
       }
       // Only a fan-out the server accepted earns the audit record, and the
       // record states that fact rather than implying it.
-      await addDoc(collection(db, 'branch_announcements'), {
+      await addDoc(collection(db, "branch_announcements"), {
         branchId,
         branchName,
         title,
         body,
         targetTopic,
-        fanoutStatus: 'sent',
+        fanoutStatus: "sent",
         createdAt: Timestamp.now(),
       });
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['branches'] });
+      queryClient.invalidateQueries({ queryKey: ["branches"] });
     },
   });
 
@@ -377,10 +397,9 @@ export function useBranches() {
       // Server-first: the gate moves on the route, and only the route may
       // write the `active` / gate-`status` mirrors (client writes are refused
       // by the hardened rules). A refusal throws, and nothing else is written.
-      const { applyStaffStoreStatus } = await import(
-        '@/features/stores/services/storeOperatingStatus'
-      );
-      const result = await applyStaffStoreStatus({ branchId, status: 'open' });
+      const { applyStaffStoreStatus } =
+        await import("@/features/stores/services/storeOperatingStatus");
+      const result = await applyStaffStoreStatus({ branchId, status: "open" });
       // SEC-11: the POS id is a secret, not a directory field. `razorpayAccountId`
       // is RETIRED and is not accepted at all (a caller still passing it is
       // deliberately ignored rather than silently persisted).
@@ -394,7 +413,7 @@ export function useBranches() {
       return result;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['branches'] });
+      queryClient.invalidateQueries({ queryKey: ["branches"] });
     },
   });
 
@@ -406,7 +425,7 @@ export function useBranches() {
       branchId: string;
       settings: Partial<Branch>;
     }) => {
-      const branchRef = doc(db, 'branches', branchId);
+      const branchRef = doc(db, "branches", branchId);
       const writable: Record<string, any> = { ...settings };
       // SEC-11: the POS identifiers belong to `branch_secrets` (brand-only).
       // Pulled out of the branches payload for EVERY role — writing them there is
@@ -453,40 +472,41 @@ export function useBranches() {
       // "busy" save would set active:true over an enforced staff close.
       const surgeWrite =
         !gate &&
-        (writable.acceptingOrdersStatus === 'busy' ||
-          (writable.active === true && 'acceptingOrdersStatus' in writable));
+        (writable.acceptingOrdersStatus === "busy" ||
+          (writable.active === true && "acceptingOrdersStatus" in writable));
       delete writable.active;
       // `status: 'active' | 'inactive'` is the lifecycle mirror of the gate and
       // is written by the route; a launch lifecycle such as 'coming_soon' stays
       // an ordinary branch field.
-      if (writable.status === 'active' || writable.status === 'inactive') {
+      if (writable.status === "active" || writable.status === "inactive") {
         delete writable.status;
       }
       if (gate) {
         delete writable.acceptingOrdersStatus;
         // Server-first: a refused close must write NOTHING, so the branch patch
         // lands only after the route has moved the gate.
-        const { applyStaffStoreStatus } = await import(
-          '@/features/stores/services/storeOperatingStatus'
-        );
+        const { applyStaffStoreStatus } =
+          await import("@/features/stores/services/storeOperatingStatus");
         await applyStaffStoreStatus({ branchId, status: gate.status });
       }
       if (surgeWrite) {
-        const firestore = await import('firebase/firestore');
-        if (typeof firestore.runTransaction === 'function') {
+        const firestore = await import("firebase/firestore");
+        if (typeof firestore.runTransaction === "function") {
           const rejected = await firestore.runTransaction(db, async (tx) => {
             const snap = await tx.get(branchRef);
             const fresh = (snap.data?.() ?? {}) as Record<string, unknown>;
             const closed =
               fresh.storeStatusOverride === true ||
-              fresh.acceptingOrdersStatus === 'closed' ||
+              fresh.acceptingOrdersStatus === "closed" ||
               fresh.active === false;
             if (closed) return true;
             tx.update(branchRef, { ...writable, updatedAt: Timestamp.now() });
             return false;
           });
           if (rejected) {
-            throw new Error('This outlet is closed — reopen it before setting the kitchen to busy.');
+            throw new Error(
+              "This outlet is closed — reopen it before setting the kitchen to busy.",
+            );
           }
           // D-1: the transaction path must still persist the secrets patch;
           // returning here without it silently dropped a POS id the operator
@@ -509,7 +529,7 @@ export function useBranches() {
       await persistSecrets();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['branches'] });
+      queryClient.invalidateQueries({ queryKey: ["branches"] });
     },
   });
 
@@ -536,21 +556,25 @@ export function useBranches() {
       branchId: string;
       active: boolean;
     }): Promise<StoreOperatingStatusResult> => {
-      const { applyStaffStoreStatus } = await import(
-        '@/features/stores/services/storeOperatingStatus'
-      );
+      const { applyStaffStoreStatus } =
+        await import("@/features/stores/services/storeOperatingStatus");
       // `active: false` is a staff close (it outranks the POS); `true` is a
       // reopen, which clears the override so Petpooja owns open/closed again.
-      return await applyStaffStoreStatus({ branchId, status: active ? 'open' : 'closed' });
+      return await applyStaffStoreStatus({
+        branchId,
+        status: active ? "open" : "closed",
+      });
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['branches'] });
+      queryClient.invalidateQueries({ queryKey: ["branches"] });
     },
   });
 
   return {
     branches,
     isLoading,
+    isError,
+    error,
     createBranch,
     broadcastLaunchAlert,
     activateStore,
