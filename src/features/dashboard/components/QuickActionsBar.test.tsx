@@ -10,7 +10,8 @@ const session = vi.hoisted(() => ({
 }));
 
 vi.mock('@/stores/authStore', () => ({
-  useAuthStore: () => session,
+  useAuthStore: (selector?: (state: typeof session) => unknown) =>
+    selector ? selector(session) : session,
 }));
 
 import { QuickActionsBar } from './QuickActionsBar';
