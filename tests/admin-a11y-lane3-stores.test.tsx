@@ -48,6 +48,20 @@ const harness = vi.hoisted(() => {
 const apiSpy = vi.hoisted(() => ({
   syncPetpoojaMenu: vi.fn(async () => ({ itemCount: 0, categoriesCount: 0 })),
   setStoreOperatingStatus: vi.fn(),
+  listAdminStores: vi.fn(async () => {
+    if (harness.state.loadGate) await harness.state.loadGate;
+    return {
+      stores: harness.state.publicRows.map((row) => ({ id: row.id, ...row.data })),
+      limit: 100,
+      nextCursor: null,
+    };
+  }),
+  getStoreLink: vi.fn(async (storeId: string) => {
+    const row = harness.state.publicRows.find((r) => r.id === storeId);
+    const branchId = row?.data?.partnerBranchId ?? row?.data?.branchId ?? null;
+    if (!branchId) return null;
+    return { storeId, branchId, restId: null };
+  }),
 }));
 
 // Console analytics are a separate, lazily loaded chart; the radar contract
@@ -105,6 +119,7 @@ vi.mock("@/admin/hooks/useAdmin", () => ({
 }));
 
 import { AdminStoresPage } from "../src/admin/pages/AdminStoresPage";
+import { clearStoreLinkCache } from "@/utils/branchScope";
 
 const SEARCH_NAME = "Search by name, area, city, petpoojaRestId...";
 const SYNC_REASON = /not available for your role/i;
@@ -177,6 +192,7 @@ function describedText(rootNode: ParentNode, element: Element): string {
 }
 
 beforeEach(() => {
+  clearStoreLinkCache();
   harness.state.publicRows = [
     publicRow("str_open", "Burgonomics Adajan", "Surat", 21.195, 72.793, true, false),
     publicRow("str_busy", "Burgonomics Satellite", "Ahmedabad", 21.15, 72.8, true, true),

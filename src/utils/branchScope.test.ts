@@ -1,4 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/config/firebase', () => ({
+  auth: { currentUser: null },
+  getAppCheckToken: async () => null,
+}));
+
 import {
   FIRESTORE_IN_LIMIT,
   isScopeTruncated,
@@ -6,6 +12,9 @@ import {
   scopeTruncationNotice,
   resolveOrderReadScope,
   chunkOrderBranchIds,
+  resolveStoreBranchId,
+  resolveStoreRestId,
+  clearStoreLinkCache,
 } from './branchScope';
 
 describe('scopeTruncationNotice (F6)', () => {
@@ -67,5 +76,90 @@ describe('resolveBoardStoreFilter (F8)', () => {
   it('keeps the UI selection for global roles', () => {
     expect(resolveBoardStoreFilter('brand_owner', ['branch_a'], 'branch_z')).toBe('branch_z');
     expect(resolveBoardStoreFilter('brand_owner', ['branch_a'], 'all')).toBeNull();
+  });
+});
+
+describe('resolveStoreBranchId (server link + legacy branchId fallback)', () => {
+  const realFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    clearStoreLinkCache();
+    vi.stubEnv('VITE_FUNCTIONS_API_URL', 'https://example.invalid/api');
+  });
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    vi.unstubAllEnvs();
+  });
+
+  it('resolves via GET /stores/:storeId/link and caches repeated lookups', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({ storeId: 'str_1', branchId: 'br_server', restId: 'rest_1' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await expect(resolveStoreBranchId('str_1')).resolves.toBe('br_server');
+    await expect(resolveStoreBranchId({ id: 'str_1', branchId: 'br_legacy' })).resolves.toBe(
+      'br_server',
+    );
+    await expect(resolveStoreRestId('str_1')).resolves.toBe('rest_1');
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String((fetchMock.mock.calls[0] as unknown as [string])[0])).toBe(
+      'https://example.invalid/api/stores/str_1/link',
+    );
+  });
+
+  it('falls back to legacy branchId on 404 and never reads raw partnerBranchId', async () => {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: 'Not found' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      })) as unknown as typeof fetch;
+
+    await expect(
+      resolveStoreBranchId('str_legacy', { partnerBranchId: 'raw_ignored', branchId: 'br_legacy' }),
+    ).resolves.toBe('br_legacy');
+
+    await expect(
+      resolveStoreBranchId({ id: 'str_raw_only', partnerBranchId: 'raw_ignored' }),
+    ).resolves.toBeNull();
+  });
+
+  it('never invents a branch when unlinked or empty', async () => {
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({ storeId: 'str_empty', branchId: null, restId: null }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )) as unknown as typeof fetch;
+
+    await expect(resolveStoreBranchId('str_empty', { branchId: '   ' })).resolves.toBeNull();
+    await expect(resolveStoreBranchId('')).resolves.toBeNull();
+    await expect(resolveStoreBranchId(null)).resolves.toBeNull();
+  });
+
+  it('evicts non-404 failures from cache so subsequent calls can retry', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: 'unavailable' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ storeId: 'str_retry', branchId: 'br_ok', restId: null }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await expect(resolveStoreBranchId('str_retry')).rejects.toThrow(/500|unavailable/);
+    await expect(resolveStoreBranchId('str_retry')).resolves.toBe('br_ok');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

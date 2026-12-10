@@ -145,6 +145,28 @@ vi.mock("@/config/firebase", () => ({
   auth: { currentUser: null },
   db: {},
 }));
+vi.mock("@/services/partnerFunctionsApi", () => ({
+  partnerFunctionsApi: {
+    listAdminStores: async () => {
+      if (sdk.state.publicReadError) throw sdk.state.publicReadError;
+      return {
+        stores: sdk.state.publicRows.map((row) => ({ id: row.id, ...row.data })),
+        limit: 100,
+        nextCursor: null,
+      };
+    },
+    getStoreLink: async (storeId: string) => {
+      const data = sdk.state.docs.get(`admin_stores/${storeId}`);
+      if (!data?.partnerBranchId && !data?.branchId) return null;
+      return {
+        storeId,
+        branchId: data.partnerBranchId ?? data.branchId ?? null,
+        restId: data.petpoojaRestId ?? null,
+      };
+    },
+    resolveAdminStoreWrite: vi.fn(async () => ({ ok: true })),
+  },
+}));
 
 import {
   adminStoresService,
@@ -271,13 +293,13 @@ describe("F17 projections: anonymous document carries discovery only", () => {
       phone: "+919820011223",
       isOpen: true,
       isBusy: false,
-      petpoojaRestId: "rest_adajan",
-      partnerBranchId: "branch_01",
       deliveryRadiusKm: 5,
       etaMinutes: 30,
       pickupEtaMinutes: 15,
       deliveryFee: 29,
     });
+    expect("petpoojaRestId" in pub).toBe(false);
+    expect("partnerBranchId" in pub).toBe(false);
     expect(pub.supports).toEqual({ delivery: true, takeaway: true, dineIn: true });
     expect(pub.hours).toEqual({ open: "10:00", close: "23:00" });
     // Neither guest reader touches richHours or the admin media gallery, so

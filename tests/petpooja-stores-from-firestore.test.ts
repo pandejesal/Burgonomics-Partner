@@ -44,47 +44,72 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-describe('petpooja store list reads Firestore, never the missing route', () => {
-  it('maps real stores docs into GatewayStore rows', async () => {
-    getDocs.mockResolvedValue(
-      snapOf([
-        {
-          id: 'store_surat_01',
-          data: {
-            name: 'Burgonomics Surat Adajan',
-            address: 'Shop 4, Prime Arcade',
-            addressLine1: 'Shop 4, Prime Arcade',
-            city: 'Surat',
-            area: 'Adajan',
-            lat: 21.1959,
-            lng: 72.7933,
-            phone: '+91 98765 43210',
-            isOpen: true,
-            petpoojaRestId: 'PP-SURAT-01',
-            partnerBranchId: 'branch_surat_01',
-          },
-        },
-        {
-          id: 'store_ahd_01',
-          data: {
-            name: 'Burgonomics Ahmedabad',
-            city: 'Ahmedabad',
-            lat: 23.0525,
-            lng: 72.512,
-          },
-        },
-      ])
-    );
+describe('petpooja store list reads GET /admin/stores (paged), never raw Firestore stores', () => {
+  it('maps paged GET /admin/stores rows into GatewayStore rows without touching Firestore', async () => {
+    const requestedUrls: string[] = [];
+    const fetchImpl = (async (url: RequestInfo | URL) => {
+      const target = String(url);
+      requestedUrls.push(target);
+      if (target === 'https://proxy.test/api/admin/stores') {
+        return new Response(
+          JSON.stringify({
+            stores: [
+              {
+                id: 'store_surat_01',
+                name: 'Burgonomics Surat Adajan',
+                address: 'Shop 4, Prime Arcade',
+                addressLine1: 'Shop 4, Prime Arcade',
+                city: 'Surat',
+                area: 'Adajan',
+                lat: 21.1959,
+                lng: 72.7933,
+                phone: '+91 98765 43210',
+                isOpen: true,
+                petpoojaRestId: 'PP-SURAT-01',
+                partnerBranchId: 'branch_surat_01',
+              },
+            ],
+            limit: 1,
+            nextCursor: 'cursor_2',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (target === 'https://proxy.test/api/admin/stores?cursor=cursor_2') {
+        return new Response(
+          JSON.stringify({
+            stores: [
+              {
+                id: 'store_ahd_01',
+                name: 'Burgonomics Ahmedabad',
+                city: 'Ahmedabad',
+                lat: 23.0525,
+                lng: 72.512,
+                petpoojaRestId: null,
+              },
+            ],
+            limit: 1,
+            nextCursor: null,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      throw new Error(`Unexpected URL: ${target}`);
+    }) as unknown as typeof fetch;
 
     const gw = new HttpPetpoojaGateway({
       functionsBaseUrl: 'https://proxy.test/api',
-      fetchImpl: (async () => {
-        throw new Error('no HTTP call expected');
-      }) as unknown as typeof fetch,
+      fetchImpl,
     });
 
     const stores = await gw.getStores();
 
+    expect(requestedUrls).toEqual([
+      'https://proxy.test/api/admin/stores',
+      'https://proxy.test/api/admin/stores?cursor=cursor_2',
+    ]);
+    expect(collectionRef).not.toHaveBeenCalled();
+    expect(getDocs).not.toHaveBeenCalled();
     expect(stores).toHaveLength(2);
     expect(stores[0]).toMatchObject({
       id: 'store_surat_01',
@@ -94,22 +119,20 @@ describe('petpooja store list reads Firestore, never the missing route', () => {
       lng: 72.7933,
       petpoojaRestId: 'PP-SURAT-01',
     });
-    // Second doc has no petpoojaRestId: honest empty string, never invented.
+    // Second row has no petpoojaRestId: honest empty string, never invented.
     expect(stores[1].petpoojaRestId).toBe('');
-    // The Firestore collection is the source of truth.
-    expect(collectionRef).toHaveBeenCalledWith({}, 'stores');
   });
 
   it('rejects on a failed read so the page can show an error instead of an empty table', async () => {
-    getDocs.mockRejectedValue(Object.assign(new Error('denied'), { code: 'permission-denied' }));
-
     const gw = new HttpPetpoojaGateway({
       functionsBaseUrl: 'https://proxy.test/api',
-      fetchImpl: (async () => {
-        throw new Error('no HTTP call expected');
-      }) as unknown as typeof fetch,
+      fetchImpl: (async () =>
+        new Response(JSON.stringify({ error: 'denied' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' },
+        })) as unknown as typeof fetch,
     });
 
-    await expect(gw.getStores()).rejects.toThrow(/denied/);
+    await expect(gw.getStores()).rejects.toThrow(/Server error 403/);
   });
 });

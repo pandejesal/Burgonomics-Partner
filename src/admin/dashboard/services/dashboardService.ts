@@ -12,7 +12,7 @@ import {
 } from "firebase/firestore";
 import { useAuthStore } from "@/stores/authStore";
 import { isBrandRole } from "@/core/auth/routePolicy";
-import { isGlobalRole, chunkOrderBranchIds, resolveStoreBranchId } from "@/utils/branchScope";
+import { isGlobalRole, chunkOrderBranchIds, getStoreLink, resolveStoreBranchId } from "@/utils/branchScope";
 import { readOrderReadScope } from "@/utils/liveRegistryScope";
 import {
   isCountedSaleOrder,
@@ -265,11 +265,14 @@ export class DashboardService {
   protected storeBranchLink(storeId: string): Promise<string | null> {
     const cached = this.storeBranchLinks.get(storeId);
     if (cached) return cached;
-    // `stores` is the public outlet directory (firestore.rules:861, read: true);
-    // it carries the Delivery-store -> Partner-branch link.
-    const pending = getDoc(doc(db, "stores", storeId)).then((snap) =>
-      snap.exists() ? resolveStoreBranchId(snap.data()) : null,
-    );
+    // Resolve via staff-auth GET /stores/:storeId/link (cached), falling back
+    // to the legacy `branchId` on `stores/{storeId}` while it exists.
+    const pending = (async (): Promise<string | null> => {
+      const link = await getStoreLink(storeId);
+      if (link?.branchId) return link.branchId;
+      const snap = await getDoc(doc(db, "stores", storeId));
+      return snap.exists() ? await resolveStoreBranchId(storeId, snap.data()) : null;
+    })();
     this.storeBranchLinks.set(storeId, pending);
     pending.catch(() => {
       if (this.storeBranchLinks.get(storeId) === pending) this.storeBranchLinks.delete(storeId);

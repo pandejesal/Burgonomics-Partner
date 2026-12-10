@@ -373,7 +373,7 @@ export function PetpoojaStoresPage() {
           {selectedStore ? (
           <AdminCard
             title={selectedStore.name}
-            subtitle={`Integrated with POS node terminal ${selectedStore.petpoojaRestId}`}
+            subtitle={`Integrated with POS node terminal ${selectedStore.petpoojaRestId || "N/A"}`}
             extra={
               <span
                 className={`px-3 py-1 rounded-full text-[10px] font-black uppercase font-mono ${

@@ -21,6 +21,7 @@ type WireWrite = {
 
 const state = vi.hoisted(() => ({
   docs: new Map<string, Record<string, any>>(),
+  links: new Map<string, { branchId: string | null; restId: string | null }>(),
   reads: [] as string[],
   writes: [] as WireWrite[],
   transactions: 0,
@@ -29,6 +30,15 @@ const state = vi.hoisted(() => ({
 
 const api = vi.hoisted(() => ({
   resolveAdminStoreWrite: vi.fn(),
+  getStoreLink: vi.fn(async (storeId: string) => {
+    const explicit = state.links.get(storeId);
+    if (explicit) return { storeId, ...explicit };
+    const docData = state.docs.get(`admin_stores/${storeId}`);
+    if (docData?.partnerBranchId) {
+      return { storeId, branchId: docData.partnerBranchId, restId: null };
+    }
+    return null;
+  }),
 }));
 
 vi.mock("@/core/config/firebase", () => ({
@@ -93,6 +103,7 @@ vi.mock("firebase/firestore", () => ({
 }));
 
 import { adminStoresService } from "../src/admin/services/adminStoresService";
+import { clearStoreLinkCache } from "@/utils/branchScope";
 
 const openPublic = () => ({
   name: "Burgonomics Adajan",
@@ -142,12 +153,15 @@ function expectFailed(result: { success: boolean }): void {
 }
 
 beforeEach(() => {
+  clearStoreLinkCache();
   state.docs.clear();
+  state.links.clear();
   state.reads.length = 0;
   state.writes.length = 0;
   state.transactions = 0;
   state.preflightError = null;
   api.resolveAdminStoreWrite.mockReset();
+  api.getStoreLink.mockClear();
 });
 
 describe("adminStoresService.updateStore closed-outlet routing", () => {
@@ -329,10 +343,10 @@ describe("adminStoresService.updateStore closed-outlet routing", () => {
   // and the full closure predicate includes legacy branch evidence. Both sides
   // must resolve the same branch for the chosen path to agree with the server.
 
-  it("resolves partnerBranchId first when the links diverge and that branch is closed", async () => {
+  it("resolves server link first when it diverges from legacy branchId and that branch is closed", async () => {
+    state.links.set("str_divergent", { branchId: "br_closed", restId: "rest_1" });
     state.docs.set("admin_stores/str_divergent", {
       ...openPublic(),
-      partnerBranchId: "br_closed",
       branchId: "br_open",
     });
     state.docs.set("branches/br_closed", {
@@ -352,18 +366,18 @@ describe("adminStoresService.updateStore closed-outlet routing", () => {
     expect(state.reads).not.toContain("branches/br_open");
     expect(api.resolveAdminStoreWrite).toHaveBeenCalledTimes(1);
     const body = api.resolveAdminStoreWrite.mock.calls[0][0];
-    // Both links stay pinned to their pre-write values so the server resolves
-    // the SAME branch this preflight did.
-    expect(body.publicDoc.partnerBranchId).toBe("br_closed");
+    // Server owns partnerBranchId and petpoojaRestId — client never sends them.
+    expect("partnerBranchId" in body.publicDoc).toBe(false);
+    expect("petpoojaRestId" in body.publicDoc).toBe(false);
     expect(body.publicDoc.branchId).toBe("br_open");
     expect(state.transactions).toBe(0);
     expect(state.writes).toHaveLength(0);
   });
 
-  it("resolves partnerBranchId first when it is open even if the legacy branchId is closed", async () => {
+  it("resolves server link first when it is open even if the legacy branchId is closed", async () => {
+    state.links.set("str_divergent", { branchId: "br_open", restId: null });
     state.docs.set("admin_stores/str_divergent", {
       ...openPublic(),
-      partnerBranchId: "br_open",
       branchId: "br_closed",
     });
     state.docs.set("admin_stores_private/str_divergent", { email: "m@x.test" });

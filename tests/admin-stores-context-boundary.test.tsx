@@ -121,7 +121,21 @@ const apiSpy = vi.hoisted(() => {
       };
     },
   );
-  return { syncPetpoojaMenu, setStoreOperatingStatus, state };
+  const listAdminStores = vi.fn(async () => {
+    sdk.state.publicQueryAttempts += 1;
+    return {
+      stores: sdk.state.publicRows.map((row) => ({ id: row.id, ...row.data })),
+      limit: 100,
+      nextCursor: null,
+    };
+  });
+  const getStoreLink = vi.fn(async (storeId: string) => {
+    const row = sdk.state.publicRows.find((r) => r.id === storeId);
+    const branchId = row?.data?.partnerBranchId ?? row?.data?.branchId ?? null;
+    if (!branchId) return null;
+    return { storeId, branchId, restId: null };
+  });
+  return { syncPetpoojaMenu, setStoreOperatingStatus, listAdminStores, getStoreLink, state };
 });
 
 vi.mock("sonner", () => ({ toast: toastSpy }));
@@ -200,6 +214,7 @@ vi.mock("@/admin/hooks/useAdmin", () => ({
 }));
 
 import { AdminStoresPage } from "../src/admin/pages/AdminStoresPage";
+import { clearStoreLinkCache } from "@/utils/branchScope";
 
 /** Private values a brand session legitimately sees and a public one must not. */
 const BRAND_PRIVATE_MARKERS = ["48,210", "Ravi Kumar", "manager.personal@example.test"];
@@ -364,6 +379,7 @@ async function switchContext(role: string, uid: string) {
 }
 
 beforeEach(() => {
+  clearStoreLinkCache();
   sdk.state.publicRows.length = 0;
   sdk.state.privateRows.length = 0;
   sdk.state.publicRows.push(publicRow);

@@ -31,6 +31,16 @@ vi.mock("@/core/config/firebase", () => ({
 vi.mock("@/stores/authStore", () => ({
   useAuthStore: () => ({ user: { id: "usr_1", role: "brand_owner" } }),
 }));
+vi.mock("@/services/partnerFunctionsApi", () => ({
+  partnerFunctionsApi: {
+    listAdminStores: vi.fn(async () => ({
+      stores: storeFixtures.rows.map((row, i) => ({ id: `str_${i}`, ...row })),
+      limit: 100,
+      nextCursor: null,
+    })),
+    getStoreLink: vi.fn(async () => null),
+  },
+}));
 vi.mock("@/admin/hooks/useAdmin", () => ({
   useAdmin: () => ({
     role: "brand_owner",

@@ -82,26 +82,99 @@ export function resolveOrderReadScope(
   return { global: false, branchIds: selected ? ids.filter((id) => id === selected) : ids };
 }
 
+export interface StoreLink {
+  readonly storeId: string;
+  readonly branchId: string | null;
+  readonly restId: string | null;
+}
+
+const storeLinkCache = new Map<string, Promise<StoreLink | null>>();
+
+/** Clears the cached GET /stores/:storeId/link responses (primarily for tests). */
+export function clearStoreLinkCache(): void {
+  storeLinkCache.clear();
+}
+
 /**
- * The branch an outlet's orders are booked against, read from its store
- * record.
- *
- * Canonical precedence, mirrored from the server's resolveWrite route and the
- * admin stores console: `partnerBranchId` — the link checkout stamps on every
- * order — wins; the legacy `branchId` written by older importers is only a
- * fallback. Anything that is not a non-empty string is not a link, so callers
- * never query a branch named "".
+ * Fetches and caches the server-owned branch & Petpooja link for a store
+ * (`GET /stores/:storeId/link`, staff-auth). A 404 is cached as `null`;
+ * transient/auth failures evict the entry so subsequent callers can retry.
  */
-export function resolveStoreBranchId(store: unknown): string | null {
+export function getStoreLink(storeId: string): Promise<StoreLink | null> {
+  const id = typeof storeId === 'string' ? storeId.trim() : '';
+  if (!id) return Promise.resolve(null);
+
+  const cached = storeLinkCache.get(id);
+  if (cached) return cached;
+
+  const pending = (async (): Promise<StoreLink | null> => {
+    const { partnerFunctionsApi } = await import('@/services/partnerFunctionsApi');
+    if (typeof partnerFunctionsApi?.getStoreLink !== 'function') {
+      return null;
+    }
+    const res = await partnerFunctionsApi.getStoreLink(id);
+    if (!res) return null;
+    return {
+      storeId: typeof res.storeId === 'string' && res.storeId.trim() ? res.storeId.trim() : id,
+      branchId: typeof res.branchId === 'string' && res.branchId.trim() ? res.branchId.trim() : null,
+      restId: typeof res.restId === 'string' && res.restId.trim() ? res.restId.trim() : null,
+    };
+  })();
+
+  storeLinkCache.set(id, pending);
+  pending.catch(() => {
+    if (storeLinkCache.get(id) === pending) {
+      storeLinkCache.delete(id);
+    }
+  });
+  return pending;
+}
+
+function fallbackRecordBranchId(store: unknown): string | null {
   if (!store || typeof store !== 'object') return null;
-  const record = store as Record<string, unknown>;
-  if (typeof record.partnerBranchId === 'string' && record.partnerBranchId) {
-    return record.partnerBranchId;
+  const candidate = (store as Record<string, unknown>).branchId;
+  return typeof candidate === 'string' && candidate.trim() ? candidate.trim() : null;
+}
+
+/**
+ * The branch an outlet's orders are booked against.
+ *
+ * Resolves through the server-owned `GET /stores/:storeId/link` endpoint
+ * (cached per storeId), falling back only to the legacy `branchId` on the
+ * store record while it exists. Never reads `partnerBranchId` from a raw store
+ * document and never invents a branch.
+ */
+export async function resolveStoreBranchId(
+  storeOrId: unknown,
+  fallbackStore?: unknown,
+): Promise<string | null> {
+  const storeId =
+    typeof storeOrId === 'string'
+      ? storeOrId.trim()
+      : storeOrId && typeof storeOrId === 'object'
+        ? (() => {
+            const record = storeOrId as Record<string, unknown>;
+            const raw = record.id ?? record.storeId;
+            return typeof raw === 'string' ? raw.trim() : '';
+          })()
+        : '';
+
+  const fallback =
+    fallbackRecordBranchId(fallbackStore) ??
+    (typeof storeOrId === 'object' ? fallbackRecordBranchId(storeOrId) : null);
+
+  if (storeId) {
+    const link = await getStoreLink(storeId);
+    if (link?.branchId) return link.branchId;
   }
-  if (typeof record.branchId === 'string' && record.branchId) {
-    return record.branchId;
-  }
-  return null;
+
+  return fallback;
+}
+
+/** Resolves a store's Petpooja restaurant id via the cached server link. */
+export async function resolveStoreRestId(storeId: string): Promise<string | null> {
+  const link = await getStoreLink(storeId);
+  return link?.restId ?? null;
 }
 
 export function chunkOrderBranchIds(branchIds: readonly string[]): string[][] {

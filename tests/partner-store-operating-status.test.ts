@@ -26,6 +26,7 @@ import {
   applyStaffStoreStatus,
   storeBranchIdFor,
 } from '../src/features/stores/services/storeOperatingStatus';
+import { clearStoreLinkCache } from '../src/utils/branchScope';
 
 describe('POST /stores/setOperatingStatus — the staff open/close gate', () => {
   const realFetch = globalThis.fetch;
@@ -150,18 +151,54 @@ describe('applyStaffStoreStatus — one path for every Partner open/close contro
 });
 
 describe('storeBranchIdFor — the outlet a directory row belongs to', () => {
-  it('prefers the explicit partner branch link', () => {
-    expect(storeBranchIdFor({ partnerBranchId: 'branch_1', branchId: 'legacy_2' })).toBe(
-      'branch_1',
+  const realFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    clearStoreLinkCache();
+    vi.stubEnv('VITE_FUNCTIONS_API_URL', 'https://example.invalid/api');
+  });
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    vi.unstubAllEnvs();
+  });
+
+  it('resolves the branch from GET /stores/:storeId/link (ignoring raw partnerBranchId)', async () => {
+    globalThis.fetch = (async (url: any) => {
+      expect(String(url)).toBe('https://example.invalid/api/stores/str_1/link');
+      return new Response(
+        JSON.stringify({ storeId: 'str_1', branchId: 'branch_server', restId: 'rest_1' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as any;
+
+    await expect(
+      storeBranchIdFor({ id: 'str_1', partnerBranchId: 'stale_raw', branchId: 'legacy_2' }),
+    ).resolves.toBe('branch_server');
+  });
+
+  it('falls back to the legacy branchId key when the server link is 404', async () => {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: 'Not found' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      })) as any;
+
+    await expect(storeBranchIdFor({ id: 'str_2', branchId: 'branch_2' })).resolves.toBe(
+      'branch_2',
     );
   });
 
-  it('falls back to the legacy branchId key', () => {
-    expect(storeBranchIdFor({ branchId: 'branch_2' })).toBe('branch_2');
-  });
+  it('returns null when the row carries no branch link at all (and never reads raw partnerBranchId)', async () => {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: 'Not found' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      })) as any;
 
-  it('returns null when the row carries no branch link at all', () => {
-    expect(storeBranchIdFor({ name: 'Adajan' })).toBeNull();
-    expect(storeBranchIdFor(null)).toBeNull();
+    await expect(
+      storeBranchIdFor({ id: 'str_3', name: 'Adajan', partnerBranchId: 'raw_ignored' }),
+    ).resolves.toBeNull();
+    await expect(storeBranchIdFor(null)).resolves.toBeNull();
   });
 });

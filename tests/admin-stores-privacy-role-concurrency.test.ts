@@ -185,6 +185,28 @@ vi.mock("@/config/firebase", () => ({
   auth: { currentUser: null },
   db: {},
 }));
+vi.mock("@/services/partnerFunctionsApi", () => ({
+  partnerFunctionsApi: {
+    listAdminStores: async () => {
+      if (sdk.state.publicReadError) throw sdk.state.publicReadError;
+      return {
+        stores: sdk.state.publicRows.map((row) => ({ id: row.id, ...row.data })),
+        limit: 100,
+        nextCursor: null,
+      };
+    },
+    getStoreLink: async (storeId: string) => {
+      const data = sdk.state.docs.get(`admin_stores/${storeId}`);
+      if (!data?.partnerBranchId && !data?.branchId) return null;
+      return {
+        storeId,
+        branchId: data.partnerBranchId ?? data.branchId ?? null,
+        restId: data.petpoojaRestId ?? null,
+      };
+    },
+    resolveAdminStoreWrite: vi.fn(async () => ({ ok: true })),
+  },
+}));
 
 import {
   adminStoresService,
@@ -371,7 +393,7 @@ describe("H1 public-only directory: one public query, no private attempt", () =>
     sdk.state.publicRows.push(legacyPublicRow());
     const res = await adminStoresService.listStores({ mode: "public-only" });
     expect(res.success).toBe(true);
-    expect(sdk.state.readCollections).toEqual(["admin_stores"]);
+    expect(sdk.state.readCollections).toEqual([]);
   });
 
   it("strips legacy private PII from a pre-split public document", async () => {
@@ -398,7 +420,7 @@ describe("H1 public-only directory: one public query, no private attempt", () =>
     sdk.state.privateReadError = new Error("Missing or insufficient permissions.");
     const res = await adminStoresService.listStores({ mode: "public-only" });
     expect(res.success).toBe(true);
-    expect(sdk.state.readCollections).toEqual(["admin_stores"]);
+    expect(sdk.state.readCollections).toEqual([]);
   });
 
   it("still reports a genuine public read failure (never an empty directory)", async () => {
@@ -416,12 +438,12 @@ describe("H1 public-only directory: one public query, no private attempt", () =>
 describe("H1 brand directory keeps the authoritative private join", () => {
   beforeEach(resetState);
 
-  it("queries both collections by default", async () => {
+  it("queries the private collection in brand mode", async () => {
     sdk.state.publicRows.push(legacyPublicRow());
     sdk.state.privateRows.push({ id: "str_alpha", data: { staff: [] } });
     const res = await adminStoresService.listStores();
     expect(res.success).toBe(true);
-    expect(sdk.state.readCollections).toEqual(["admin_stores", "admin_stores_private"]);
+    expect(sdk.state.readCollections).toEqual(["admin_stores_private"]);
   });
 
   it("still fails the whole list when the private read is denied", async () => {

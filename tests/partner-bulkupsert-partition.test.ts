@@ -16,6 +16,7 @@ type WireWrite = {
 
 const state = vi.hoisted(() => ({
   docs: new Map<string, Record<string, any>>(),
+  links: new Map<string, { branchId: string | null; restId: string | null }>(),
   reads: [] as string[],
   writes: [] as WireWrite[],
   batches: 0,
@@ -24,6 +25,15 @@ const state = vi.hoisted(() => ({
 
 const api = vi.hoisted(() => ({
   resolveAdminStoreWrite: vi.fn(),
+  getStoreLink: vi.fn(async (storeId: string) => {
+    const explicit = state.links.get(storeId);
+    if (explicit) return { storeId, ...explicit };
+    const docData = state.docs.get(`admin_stores/${storeId}`);
+    if (docData?.partnerBranchId) {
+      return { storeId, branchId: docData.partnerBranchId, restId: null };
+    }
+    return null;
+  }),
 }));
 
 vi.mock("@/core/config/firebase", () => ({
@@ -78,6 +88,7 @@ vi.mock("firebase/firestore", () => ({
 }));
 
 import { adminStoresService } from "../src/admin/services/adminStoresService";
+import { clearStoreLinkCache } from "@/utils/branchScope";
 
 const store = (id: string, overrides: Record<string, any> = {}): any => ({
   id,
@@ -120,12 +131,15 @@ function expectScrubbed(publicDoc: Record<string, any>): void {
 }
 
 beforeEach(() => {
+  clearStoreLinkCache();
   state.docs.clear();
+  state.links.clear();
   state.reads.length = 0;
   state.writes.length = 0;
   state.batches = 0;
   state.commits = 0;
   api.resolveAdminStoreWrite.mockReset();
+  api.getStoreLink.mockClear();
 });
 
 describe("adminStoresService.bulkUpsert closed-outlet partition", () => {
@@ -159,7 +173,8 @@ describe("adminStoresService.bulkUpsert closed-outlet partition", () => {
     expect(Object.keys(body).sort()).toEqual(["publicDoc", "storeId"]);
     expect(body.storeId).toBe("str_closed");
     expect(body.publicDoc.name).toBe("Renamed closed");
-    expect(body.publicDoc.partnerBranchId).toBe("br_closed");
+    expect("partnerBranchId" in body.publicDoc).toBe(false);
+    expect("petpoojaRestId" in body.publicDoc).toBe(false);
     expect(body.publicDoc.branchId).toBe("br_legacy");
     expect(body.publicDoc.isOpen).toBe(false);
     expect(body.publicDoc.status).toBe("CLOSED");
@@ -174,6 +189,8 @@ describe("adminStoresService.bulkUpsert closed-outlet partition", () => {
     ]);
     expect(state.writes[0].id).toBe("str_open");
     expect(state.writes[0].data.name).toBe("Renamed open");
+    expect("partnerBranchId" in state.writes[0].data).toBe(false);
+    expect("petpoojaRestId" in state.writes[0].data).toBe(false);
     expectScrubbed(state.writes[0].data);
     expect(state.writes[1].data.email).toBe("manager@example.test");
   });

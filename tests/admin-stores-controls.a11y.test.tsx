@@ -56,6 +56,17 @@ const toastSpy = vi.hoisted(() => ({
 const apiSpy = vi.hoisted(() => ({
   syncPetpoojaMenu: vi.fn(async () => ({ itemCount: 0, categoriesCount: 0 })),
   setStoreOperatingStatus: vi.fn(),
+  listAdminStores: vi.fn(async () => ({
+    stores: sdk.state.publicRows.map((row) => ({ id: row.id, ...row.data })),
+    limit: 100,
+    nextCursor: null,
+  })),
+  getStoreLink: vi.fn(async (storeId: string) => {
+    const row = sdk.state.publicRows.find((r) => r.id === storeId);
+    const branchId = row?.data?.partnerBranchId ?? row?.data?.branchId ?? null;
+    if (!branchId) return null;
+    return { storeId, branchId, restId: null };
+  }),
 }));
 
 vi.mock("sonner", () => ({ toast: toastSpy }));
@@ -99,6 +110,7 @@ vi.mock("@/admin/hooks/useAdmin", () => ({
 }));
 
 import { AdminStoresPage } from "../src/admin/pages/AdminStoresPage";
+import { clearStoreLinkCache } from "@/utils/branchScope";
 
 const storeName = "Burgonomics Adajan";
 
@@ -172,6 +184,7 @@ async function pressEnter(control: Element) {
 }
 
 beforeEach(() => {
+  clearStoreLinkCache();
   sdk.state.publicRows = [publicRow];
   sdk.state.privateRows = [];
   apiSpy.setStoreOperatingStatus.mockReset();

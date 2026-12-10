@@ -43,6 +43,26 @@ const sdk = vi.hoisted(() => {
 
 const roleState = vi.hoisted(() => ({ role: "regional_manager", uid: "reg_1" }));
 
+const apiSpy = vi.hoisted(() => {
+  const listAdminStores = vi.fn(async () => {
+    sdk.state.publicQueryAttempts += 1;
+    return {
+      stores: sdk.state.publicRows.map((row) => ({ id: row.id, ...row.data })),
+      limit: 100,
+      nextCursor: null,
+    };
+  });
+  const getStoreLink = vi.fn(async (storeId: string) => {
+    const row = sdk.state.publicRows.find((r) => r.id === storeId);
+    const branchId = row?.data?.partnerBranchId ?? row?.data?.branchId ?? null;
+    if (!branchId) return null;
+    return { storeId, branchId, restId: null };
+  });
+  return { listAdminStores, getStoreLink };
+});
+
+vi.mock("@/services/partnerFunctionsApi", () => ({ partnerFunctionsApi: apiSpy }));
+
 vi.mock("firebase/firestore", () => ({
   collection: (_db: unknown, name: string) => ({ kind: "collection", collection: name }),
   doc: (_db: unknown, collection: string, id: string) => ({ kind: "doc", collection, id }),
@@ -104,6 +124,7 @@ vi.mock("@/admin/hooks/useAdmin", () => ({
 }));
 
 import { AdminStoresPage } from "../src/admin/pages/AdminStoresPage";
+import { clearStoreLinkCache } from "@/utils/branchScope";
 
 const legacyPublicRow = {
   id: "str_legacy",
@@ -138,6 +159,7 @@ let container: HTMLDivElement | null = null;
 let root: Root | null = null;
 
 beforeEach(() => {
+  clearStoreLinkCache();
   sdk.state.publicRows.length = 0;
   sdk.state.publicRows.push(legacyPublicRow);
   sdk.state.privateQueryAttempts = 0;

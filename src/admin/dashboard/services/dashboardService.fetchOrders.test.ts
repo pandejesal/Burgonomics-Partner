@@ -36,7 +36,13 @@ const fake = vi.hoisted(() => {
   };
 });
 
+const api = vi.hoisted(() => ({
+  getStoreLink: vi.fn(),
+}));
+
 vi.mock('@/core/config/firebase', () => ({ db: fake.db }));
+vi.mock('@/config/firebase', () => ({ db: fake.db, auth: { currentUser: null }, getAppCheckToken: async () => null }));
+vi.mock('@/services/partnerFunctionsApi', () => ({ partnerFunctionsApi: api }));
 vi.mock('firebase/firestore', () => ({
   collection: fake.collection,
   collectionGroup: fake.collectionGroup,
@@ -57,6 +63,7 @@ vi.mock('@/stores/authStore', () => ({
 }));
 
 import { DashboardService } from './dashboardService';
+import { clearStoreLinkCache } from '@/utils/branchScope';
 
 type FakeDoc = { id: string; data: Record<string, unknown> };
 type FakeConstraint = {
@@ -118,6 +125,11 @@ function serveDocuments(documents: FakeDoc[]): void {
  * document, which is the "outlet has no branch link" case.
  */
 function serveStores(stores: Record<string, Record<string, unknown>>): void {
+  api.getStoreLink.mockImplementation(async (storeId: string) => {
+    const data = stores[storeId];
+    if (!data || typeof data.partnerBranchId !== 'string' || !data.partnerBranchId) return null;
+    return { storeId, branchId: data.partnerBranchId, restId: null };
+  });
   fake.getDoc.mockImplementation((requested: unknown) => {
     const reference = requested as { kind?: string; collection?: string; id?: string };
     if (reference.kind !== 'doc' || reference.collection !== 'stores') {
@@ -137,6 +149,7 @@ function whereFields(): unknown[] {
 
 describe('DashboardService.fetchOrders', () => {
   beforeEach(() => {
+    clearStoreLinkCache();
     vi.clearAllMocks();
     serveDocuments([]);
     serveStores({});
@@ -207,8 +220,8 @@ describe('DashboardService.fetchOrders', () => {
 
     const orders = await service.readOrders('str_surat');
 
-    expect(fake.doc).toHaveBeenCalledWith(fake.db, 'stores', 'str_surat');
-    expect(fake.getDoc).toHaveBeenCalledTimes(1);
+    expect(api.getStoreLink).toHaveBeenCalledWith('str_surat');
+    expect(fake.getDoc).not.toHaveBeenCalled();
     expect(fake.where).toHaveBeenCalledTimes(2);
     expect(fake.where).toHaveBeenCalledWith('branchId', '==', 'branch_surat_01');
     expect(fake.where).toHaveBeenCalledWith('store.id', '==', 'str_surat');
@@ -219,7 +232,7 @@ describe('DashboardService.fetchOrders', () => {
     ]);
   });
 
-  it('prefers partnerBranchId over a conflicting legacy branchId', async () => {
+  it('prefers server link over a conflicting legacy branchId', async () => {
     serveStores({
       str_split_era: { partnerBranchId: 'branch_new', branchId: 'branch_legacy' },
     });
@@ -272,7 +285,7 @@ describe('DashboardService.fetchOrders', () => {
     await service.readOrders('str_surat');
     await service.readOrders('str_surat');
 
-    expect(fake.getDoc).toHaveBeenCalledTimes(1);
+    expect(api.getStoreLink).toHaveBeenCalledTimes(1);
     expect(fake.getDocs).toHaveBeenCalledTimes(4);
     expect(fake.where).toHaveBeenCalledTimes(4);
     expect(fake.where.mock.calls.map((call) => call[0])).toEqual([
@@ -297,7 +310,7 @@ describe('DashboardService.fetchOrders', () => {
   });
 
   it('rejects when the store link read fails instead of showing an empty dashboard', async () => {
-    fake.getDoc.mockRejectedValue(new Error('stores/permission-denied'));
+    api.getStoreLink.mockRejectedValue(new Error('stores/permission-denied'));
 
     await expect(service.readOrders('str_surat')).rejects.toThrow('stores/permission-denied');
     // The orders read never ran: a failed scope is not "no orders".

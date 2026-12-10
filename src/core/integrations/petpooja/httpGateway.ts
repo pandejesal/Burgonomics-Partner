@@ -32,7 +32,7 @@ import type {
  *   POST {functionsBase}/petpooja/pushOrder  { orderId, order? }
  *   POST {functionsBase}/petpooja/syncMenu   { branchId, mode? }
  *   POST {functionsBase}/petpooja/health     { restId? }        (optional)
- *   POST {functionsBase}/petpooja/stores     {}                 (optional)
+ *   GET  {functionsBase}/admin/stores        ?cursor=...        (paged)
  *
  * Secrets (PETPOOJA_APP_KEY/SECRET/ACCESS_TOKEN) live ONLY in Functions env —
  * the browser never sees them; requests carry the Firebase ID token instead.
@@ -159,13 +159,11 @@ function defaultFunctionsBase(): string {
 }
 
 /**
- * Maps one `stores/{id}` document into the gateway's row shape.
+ * Maps one `GET /admin/stores` server row into the gateway's row shape.
  *
- * Only fields the document actually carries are used: a store with no
- * petpoojaRestId is NOT linked to a POS outlet and says so with an empty
- * string (the page renders "N/A"), never with a fabricated id. Coords are
- * optional in the directory, so they fall back to 0 — the page shows the
- * value the doc has and never invents a location for search/sort.
+ * Never reads a raw Firestore `stores/{id}` document: the server projects
+ * `petpoojaRestId` (or `restId`) from private storage. A store with no link
+ * carries an empty string (the page renders "N/A"), never a fabricated id.
  */
 export function toGatewayStore(id: string, data: Record<string, any>): GatewayStore {
   const num = (value: unknown): number => {
@@ -190,8 +188,8 @@ export function toGatewayStore(id: string, data: Record<string, any>): GatewaySt
     isOpen: data.isOpen === true,
     isBusy: data.isBusy === true,
     petpoojaRestId:
+      (typeof data.restId === "string" && data.restId) ||
       (typeof data.petpoojaRestId === "string" && data.petpoojaRestId) ||
-      (typeof data.petpoojaStoreId === "string" && data.petpoojaStoreId) ||
       "",
   };
 }
@@ -520,13 +518,32 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
   // -- reads ---------------------------------------------------------------
 
   async getStores(): Promise<GatewayStore[]> {
-    // The outlet directory lives in Firestore `stores` (public read;
-    // firestore.rules:550-553) — POST /petpooja/stores was never a server
-    // route, so the old call 404'd into an always-blank table.
-    // A read failure REJECTS: a permission/network error is not "no outlets",
-    // and the page must render an error instead of an empty fleet.
-    const snap = await getDocs(query(collection(db, "stores"), limit(200)));
-    return snap.docs.map((d) => toGatewayStore(d.id, d.data() as Record<string, any>));
+    // Load the staff-authenticated, branch-scoped directory from GET /admin/stores
+    // (never raw Firestore `stores`), following `nextCursor` to the end.
+    // A read failure REJECTS so the page renders an error instead of an empty fleet.
+    const rows: GatewayStore[] = [];
+    let cursor: string | undefined;
+    const seenCursors = new Set<string>();
+    do {
+      const qs = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+      const page = await this.get<{
+        stores?: Array<Record<string, any>>;
+        nextCursor?: string | null;
+      }>(`/admin/stores${qs}`);
+      const items = Array.isArray(page?.stores) ? page.stores : [];
+      for (const item of items) {
+        if (!item || typeof item.id !== "string" || !item.id) continue;
+        rows.push(toGatewayStore(item.id, item));
+      }
+      const next =
+        typeof page?.nextCursor === "string" && page.nextCursor.trim()
+          ? page.nextCursor.trim()
+          : undefined;
+      if (!next || seenCursors.has(next)) break;
+      seenCursors.add(next);
+      cursor = next;
+    } while (cursor);
+    return rows;
   }
 
   async getStoreStatus(storeId: string): Promise<StoreOperationalState> {

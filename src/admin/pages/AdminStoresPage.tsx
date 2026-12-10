@@ -190,7 +190,7 @@ export function buildNewStore(
     etaMinutes: 30,
     pickupEtaMinutes: 15,
     deliveryFee: 29,
-    petpoojaRestId: input.petpoojaRestId?.trim() || null,
+    petpoojaRestId: null,
     richHours: {
       monday: { open: "10:00", close: "23:00" },
       tuesday: { open: "10:00", close: "23:00" },
@@ -528,9 +528,6 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
   const [activeStoreId, setActiveStoreId] = useState<string | null>(defaultStoreId || null);
   const [isCreating, setIsCreating] = useState(!!initialIsCreate);
 
-  // Edit store settings form state
-  const [editingPetpoojaId, setEditingPetpoojaId] = useState<string>("");
-
   // Active sync states
   const [isSyncingAll, setIsSyncingAll] = useState(false);
   const [syncingStoreId, setSyncingStoreId] = useState<string | null>(null);
@@ -563,7 +560,6 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
   const [newStoreArea, setNewStoreArea] = useState("");
   const [newStoreAddress, setNewStoreAddress] = useState("");
   const [newStorePhone, setNewStorePhone] = useState("");
-  const [newStorePetpoojaId, setNewStorePetpoojaId] = useState("");
   const [newStoreLat, setNewStoreLat] = useState("23.034362");
   const [newStoreLng, setNewStoreLng] = useState("72.5548094");
 
@@ -577,14 +573,6 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
   useEffect(() => {
     if (defaultStoreId) setActiveStoreId(defaultStoreId);
   }, [defaultStoreId]);
-
-  // Sync editing ID with active store
-  useEffect(() => {
-    if (activeStoreId) {
-      const store = stores.find((s) => s.id === activeStoreId);
-      if (store) setEditingPetpoojaId(store.petpoojaRestId || "");
-    }
-  }, [activeStoreId, stores]);
 
   // Handle RBAC View Filtering — derived from the real session role; an
   // empty/unrecognized role fails closed (read-only, no sync).
@@ -744,19 +732,6 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
     // disables its buttons, this guards races).
     if (isTogglingStore) return;
     const { id, name, isOpen } = confirmToggleStore;
-    const branchId = storeBranchIdFor(confirmToggleStore);
-    if (!branchId) {
-      // No branch link: this row cannot gate ordering at all. Flipping a
-      // directory flag here would be the exact fake success this wave removes.
-      toast.error(
-        `"${name}" is not linked to an outlet — customers cannot be stopped or reopened from here.`,
-        {
-          description: "A brand admin must set the outlet's branch link first.",
-        },
-      );
-      return;
-    }
-
     const nextStatus = !isOpen;
     // Bind this write to the instance that started it (same discipline as
     // `saveStores`): a session/role remount while the request is in flight must
@@ -764,6 +739,20 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
     const generation = instanceGenerationRef.current;
     setIsTogglingStore(true);
     try {
+      const branchId = await storeBranchIdFor(confirmToggleStore);
+      if (isStale(generation)) return;
+      if (!branchId) {
+        // No branch link: this row cannot gate ordering at all. Flipping a
+        // directory flag here would be the exact fake success this wave removes.
+        toast.error(
+          `"${name}" is not linked to an outlet — customers cannot be stopped or reopened from here.`,
+          {
+            description: "A brand admin must set the outlet's branch link first.",
+          },
+        );
+        return;
+      }
+
       await applyStaffStoreStatus({
         branchId,
         status: nextStatus ? "open" : "closed",
@@ -998,7 +987,6 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
         area: newStoreArea,
         address: newStoreAddress,
         phone: validPhone,
-        petpoojaRestId: newStorePetpoojaId,
         lat: newStoreLat,
         lng: newStoreLng,
       },
@@ -1017,7 +1005,6 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
     setNewStoreArea("");
     setNewStoreAddress("");
     setNewStorePhone("");
-    setNewStorePetpoojaId("");
   };
 
   // Staff management
@@ -2093,13 +2080,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                   <label className="block text-xs font-black text-gray-400 uppercase mb-1.5">
                     Petpooja Restaurant ID
                   </label>
-                  <input
-                    type="text"
-                    value={newStorePetpoojaId}
-                    onChange={(e) => setNewStorePetpoojaId(e.target.value)}
-                    placeholder="e.g. rest_satellite_pos"
-                    className="w-full rounded-xl border border-gray-200 py-2.5 px-4 text-sm font-semibold outline-none focus:border-primary dark:border-gray-700 dark:bg-gray-800"
-                  />
+                  <div className="w-full rounded-xl border border-dashed border-gray-200 py-2.5 px-4 text-xs font-semibold text-gray-400 dark:border-gray-700 dark:bg-gray-800/40">
+                    Linked server-side after creation
+                  </div>
                 </div>
                 <div>
                   <label className="block text-xs font-black text-gray-400 uppercase mb-1.5">
@@ -2501,28 +2484,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                       <div className="space-y-2 rounded-xl bg-gray-50 p-3 dark:bg-gray-900/30">
                         <div className="flex flex-col justify-between">
                           <span className="text-gray-400 mb-1">POS Rest ID:</span>
-                          <input
-                            type="text"
-                            value={editingPetpoojaId}
-                            onChange={(e) => setEditingPetpoojaId(e.target.value)}
-                            onBlur={async () => {
-                              if (editingPetpoojaId !== activeStore.petpoojaRestId) {
-                                const updated = stores.map((s) => {
-                                  if (s.id === activeStore.id)
-                                    return { ...s, petpoojaRestId: editingPetpoojaId };
-                                  return s;
-                                });
-                                // #29 family: only claim the update once the
-                                // directory actually persisted.
-                                if (await saveStores(updated)) {
-                                  toast.success("Petpooja Rest ID updated!");
-                                }
-                              }
-                            }}
-                            disabled={isReadOnly}
-                            placeholder="Not Linked"
-                            className="w-full bg-transparent font-mono font-black border-b border-dashed border-gray-300 dark:border-gray-700 focus:border-primary outline-none px-0 py-0.5 text-gray-900 dark:text-white focus:ring-0"
-                          />
+                          <span className="font-mono font-black text-gray-900 dark:text-white py-0.5">
+                            {activeStore.petpoojaRestId || "Not Linked"}
+                          </span>
                         </div>
                         <div className="flex justify-between">
                           <span className="text-gray-400">Circuit Breaker:</span>

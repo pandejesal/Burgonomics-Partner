@@ -704,7 +704,57 @@ export interface StaffInviteResult {
   passwordResetLink?: string;
 }
 
+export interface AdminStoreServerRecord {
+  id: string;
+  partnerBranchId?: string | null;
+  petpoojaRestId?: string | null;
+  [key: string]: unknown;
+}
+
+export interface ListAdminStoresResponse {
+  stores: AdminStoreServerRecord[];
+  limit?: number;
+  nextCursor?: string | null;
+}
+
+export interface StoreLinkResponse {
+  storeId: string;
+  branchId: string | null;
+  restId: string | null;
+}
+
 export const partnerFunctionsApi = {
+  /**
+   * Branch-scoped, paged store directory served by the backend (staff-auth).
+   */
+  async listAdminStores(params?: {
+    cursor?: string;
+    limit?: number;
+  }): Promise<ListAdminStoresResponse> {
+    const search = new URLSearchParams();
+    if (params?.cursor) search.set('cursor', params.cursor);
+    if (typeof params?.limit === 'number' && Number.isFinite(params.limit)) {
+      search.set('limit', String(params.limit));
+    }
+    const qs = search.toString();
+    return apiGet<ListAdminStoresResponse>(`/admin/stores${qs ? `?${qs}` : ''}`);
+  },
+
+  /**
+   * Resolves a store's server-owned branch and Petpooja link.
+   * Returns null when the server answers 404 (store or link absent).
+   */
+  async getStoreLink(storeId: string): Promise<StoreLinkResponse | null> {
+    try {
+      return await apiGet<StoreLinkResponse>(`/stores/${encodeURIComponent(storeId)}/link`);
+    } catch (err: unknown) {
+      if (err && typeof err === 'object' && (err as { status?: unknown }).status === 404) {
+        return null;
+      }
+      throw err;
+    }
+  },
+
   /**
    * Closed-outlet directory saves are resolved by the server, never by a
    * paired client write: the staff-close gate is server authority. The caller

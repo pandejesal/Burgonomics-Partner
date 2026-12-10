@@ -28,6 +28,7 @@
  * A refusal is thrown, never swallowed: callers must not toast success.
  */
 import { partnerFunctionsApi } from '@/services/partnerFunctionsApi';
+import { resolveStoreBranchId } from '@/utils/branchScope';
 import { isStoreClosedByStaff } from './operatingGate';
 
 export type StoreOperatingStatus = 'open' | 'closed';
@@ -180,15 +181,14 @@ export function splitOperatingStatusChange(input: {
 }
 
 /**
- * The branch a directory row belongs to. `partnerBranchId` is the split-era
- * link written by the console; `branchId` is the legacy key older importers
- * wrote. No link at all means the row cannot gate ordering, and the callers
- * must say so instead of pretending the flip worked.
+ * The branch a directory row belongs to, resolved via the server link endpoint
+ * (`GET /stores/:storeId/link`, cached) with fallback to legacy `branchId`
+ * while it exists. No link at all means the row cannot gate ordering, and the
+ * callers must say so instead of pretending the flip worked.
  */
-export function storeBranchIdFor(
+export async function storeBranchIdFor(
   store: Record<string, any> | null | undefined,
-): string | null {
+): Promise<string | null> {
   if (!store || typeof store !== 'object') return null;
-  const link = store.partnerBranchId ?? store.branchId;
-  return typeof link === 'string' && link.trim() ? link : null;
+  return await resolveStoreBranchId(store);
 }

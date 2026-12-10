@@ -13,6 +13,7 @@ import type { RichStore } from "../pages/storesData";
 import { fail, ok, type ApiResult } from "@/core/network/http";
 import { logger } from "@/core/logging/logger";
 import { resolveStoreBranchId } from "@/utils/branchScope";
+import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
 
 const STORES_COLLECTION = "admin_stores";
 // F17: the brand-only half of a store record. `admin_stores` is served
@@ -98,8 +99,6 @@ export const PUBLIC_STORE_KEYS = [
   "minPrepMinutes",
   "deliveryFee",
   "pricing",
-  "petpoojaRestId",
-  "partnerBranchId",
   "deliveryRadiusKm",
   "turnOnAt",
   "distanceKm",
@@ -382,7 +381,7 @@ export function toPublicStoreDoc(input: RichStore | Record<string, any>): Record
   const source = (isObject(input) ? input : {}) as Record<string, any>;
   const out: Record<string, any> = {};
 
-  for (const key of ["title", "branchId", "name", "address", "city", "area", "state", "pincode", "country", "phone", "status", "petpoojaRestId", "partnerBranchId", "imageUrl", "turnOnAt", "createdAt", "updatedAt"] as const) {
+  for (const key of ["title", "branchId", "name", "address", "city", "area", "state", "pincode", "country", "phone", "status", "imageUrl", "turnOnAt", "createdAt", "updatedAt"] as const) {
     const value = text(source[key]);
     if (value !== undefined) out[key] = value;
   }
@@ -552,6 +551,14 @@ export function joinAdminStoreDocs(
   for (const key of Object.keys(publicData)) {
     if (PUBLIC_KEY_SET.has(key)) merged[key] = publicData[key];
   }
+  // Server-projected link fields from GET /admin/stores (owned by the server;
+  // never written back to admin_stores by toPublicStoreDoc).
+  if (typeof publicData.petpoojaRestId === "string" || publicData.petpoojaRestId === null) {
+    merged.petpoojaRestId = publicData.petpoojaRestId;
+  }
+  if (typeof publicData.partnerBranchId === "string" || publicData.partnerBranchId === null) {
+    merged.partnerBranchId = publicData.partnerBranchId;
+  }
   if (isObject(privateRaw)) {
     for (const key of PRIVATE_KEY_SET) {
       if (key in privateRaw) merged[key] = privateRaw[key];
@@ -589,7 +596,14 @@ export function publicOnlyStoreView(
   id: string,
   publicRaw: Record<string, any> | undefined,
 ): RichStore {
-  const sanitized = toPublicStoreDoc(publicRaw ?? {});
+  const publicData = isObject(publicRaw) ? publicRaw : {};
+  const sanitized = toPublicStoreDoc(publicData);
+  if (typeof publicData.petpoojaRestId === "string" || publicData.petpoojaRestId === null) {
+    sanitized.petpoojaRestId = publicData.petpoojaRestId;
+  }
+  if (typeof publicData.partnerBranchId === "string" || publicData.partnerBranchId === null) {
+    sanitized.partnerBranchId = publicData.partnerBranchId;
+  }
   const store = normalizeAdminStoreDoc(id, sanitized);
   return {
     ...store,
@@ -641,16 +655,15 @@ export interface ListStoresOptions {
 }
 
 /**
- * Canonical branch resolution, mirrored from the server's resolveWrite route:
- * `partnerBranchId` (the link orders are booked against) wins; the legacy
- * `branchId` is only a fallback. Both sides must pick the SAME branch or the
- * client preflight and the server gate can disagree about closure.
- *
- * The rule itself lives in `@/utils/branchScope` so the dashboard's orders
- * read cannot drift from it.
+ * Canonical branch resolution via the server link endpoint (`GET /stores/:storeId/link`,
+ * cached) with fallback to legacy `branchId` while it exists. Both sides must pick
+ * the SAME branch or the client preflight and the server gate can disagree about closure.
  */
-function canonicalBranchId(existing: Record<string, any>): string | null {
-  return resolveStoreBranchId(existing);
+async function canonicalBranchId(
+  storeId: string,
+  existing: Record<string, any>,
+): Promise<string | null> {
+  return await resolveStoreBranchId(storeId, existing);
 }
 
 /**
@@ -696,20 +709,35 @@ export const adminStoresService = {
   async listStores(options: ListStoresOptions = {}): Promise<ApiResult<RichStore[]>> {
     const mode = options.mode === "public-only" ? "public-only" : "brand";
 
-    let publicSnap: Awaited<ReturnType<typeof getDocs>>;
+    const serverStores: Array<Record<string, any> & { id: string }> = [];
     try {
-      publicSnap = await getDocs(query(collection(db, STORES_COLLECTION)));
+      let cursor: string | undefined;
+      const seenCursors = new Set<string>();
+      do {
+        const page = await partnerFunctionsApi.listAdminStores(
+          cursor ? { cursor } : undefined,
+        );
+        const items = Array.isArray(page?.stores) ? page.stores : [];
+        for (const entry of items) {
+          if (entry && typeof entry.id === "string" && entry.id) {
+            serverStores.push(entry);
+          }
+        }
+        const next =
+          typeof page?.nextCursor === "string" && page.nextCursor.trim()
+            ? page.nextCursor.trim()
+            : undefined;
+        if (!next || seenCursors.has(next)) break;
+        seenCursors.add(next);
+        cursor = next;
+      } while (cursor);
     } catch (err: any) {
       logger.error("adminStoresService.listStores_failed", err);
       return fail("FETCH_FAILED", "Failed to load stores");
     }
 
     if (mode === "public-only") {
-      const stores: RichStore[] = [];
-      publicSnap.forEach((entry) => {
-        stores.push(publicOnlyStoreView(entry.id, entry.data() as Record<string, any>));
-      });
-      return ok(stores);
+      return ok(serverStores.map((entry) => publicOnlyStoreView(entry.id, entry)));
     }
 
     let privateSnap: Awaited<ReturnType<typeof getDocs>>;
@@ -725,17 +753,9 @@ export const adminStoresService = {
       privateById.set(entry.id, entry.data() as Record<string, any>);
     });
 
-    const stores: RichStore[] = [];
-    publicSnap.forEach((entry) => {
-      // Never a raw cast: one non-buildNewStore document took down the route.
-      stores.push(
-        joinAdminStoreDocs(
-          entry.id,
-          entry.data() as Record<string, any>,
-          privateById.get(entry.id),
-        ),
-      );
-    });
+    const stores = serverStores.map((entry) =>
+      joinAdminStoreDocs(entry.id, entry, privateById.get(entry.id)),
+    );
     return ok(stores);
   },
 
@@ -773,7 +793,7 @@ export const adminStoresService = {
           const existing = cachedSnap.exists()
             ? (cachedSnap.data() ?? {}) as Record<string, any>
             : {};
-          const branchId = canonicalBranchId(existing);
+          const branchId = await canonicalBranchId(store.id, existing);
           let branch: Record<string, any> | null = null;
           if (branchId) {
             const branchSnap = await getDoc(doc(db, "branches", branchId));
@@ -872,21 +892,24 @@ export const adminStoresService = {
   async updateStore(storeId: string, updates: Partial<RichStore>): Promise<ApiResult<void>> {
     const patch = (isObject(updates) ? updates : {}) as Record<string, any>;
 
-    // Rule C: a staff close is SERVER state. Mirror the CANONICAL resolver
-    // contract exactly — resolve the linked branch partnerBranchId-first, then
-    // branchId, and read closure from the full predicate (override on either
-    // document or legacy branch evidence). The server alone decides what is
-    // persisted; this preflight only chooses resolver vs. paired client write.
+    // Rule C: a staff close is SERVER state. The link branch comes from
+    // GET /stores/:storeId/link (cached), falling back only to the legacy
+    // `branchId` while it exists — never from a raw store's `partnerBranchId`,
+    // which the server owns and will remove. Read closure from the full
+    // predicate (override on either document or legacy branch evidence). The
+    // server alone decides what is persisted; this preflight only chooses
+    // resolver vs. paired client write.
     let existing: Record<string, any> = {};
+    let resolvedBranchId: string | null = null;
     let branch: Record<string, any> | null = null;
     try {
       const cachedSnap = await getDoc(doc(db, STORES_COLLECTION, storeId));
       if (cachedSnap.exists()) {
         existing = (cachedSnap.data() ?? {}) as Record<string, any>;
       }
-      const branchId = canonicalBranchId(existing);
-      if (branchId) {
-        const branchSnap = await getDoc(doc(db, "branches", branchId));
+      resolvedBranchId = await canonicalBranchId(storeId, existing);
+      if (resolvedBranchId) {
+        const branchSnap = await getDoc(doc(db, "branches", resolvedBranchId));
         if (branchSnap.exists()) {
           branch = (branchSnap.data() ?? {}) as Record<string, any>;
         }
@@ -902,25 +925,27 @@ export const adminStoresService = {
       // A branch link is server-owned on this path. The caller may NOT relink
       // or clear it: that would re-point a staff-closed store at a different
       // branch after the server authorised the write. Refuse with zero writes
-      // before any transport call, and pin the links to their pre-write values
-      // so the server resolves the SAME branch this preflight just did.
-      for (const key of ["partnerBranchId", "branchId"] as const) {
-        if (!(key in patch)) continue;
-        if (!sameBranchLink(existing[key], patch[key])) {
-          logger.error("adminStoresService.updateStore_relink_refused", { key });
-          return fail(
-            "UPDATE_FAILED",
-            "A store's branch link cannot be changed here; nothing was saved.",
-            false,
-          );
-        }
+      // before any transport call.
+      if ("partnerBranchId" in patch && !sameBranchLink(resolvedBranchId, patch.partnerBranchId)) {
+        logger.error("adminStoresService.updateStore_relink_refused", { key: "partnerBranchId" });
+        return fail(
+          "UPDATE_FAILED",
+          "A store's branch link cannot be changed here; nothing was saved.",
+          false,
+        );
+      }
+      if ("branchId" in patch && !sameBranchLink(existing.branchId, patch.branchId)) {
+        logger.error("adminStoresService.updateStore_relink_refused", { key: "branchId" });
+        return fail(
+          "UPDATE_FAILED",
+          "A store's branch link cannot be changed here; nothing was saved.",
+          false,
+        );
       }
 
       // toPublicStoreDoc is the exact anonymous-read whitelist: `storeStatus*`,
-      // private fields and any closure flag the caller attached are dropped
-      // before the payload leaves the device. Branch links are never taken from
-      // the caller — they stay pinned to the cached pre-write values; gate
-      // fields stay as evidence, never as caller-supplied authority.
+      // private fields, branch links, `petpoojaRestId`, and any closure flag
+      // the caller attached are dropped before the payload leaves the device.
       const publicPatch: Record<string, any> = {};
       for (const key of Object.keys(patch)) {
         if (
@@ -930,15 +955,13 @@ export const adminStoresService = {
           key !== "status" &&
           key !== "acceptingOrdersStatus" &&
           key !== "active" &&
-          key !== "branchId" &&
-          key !== "partnerBranchId"
+          key !== "branchId"
         ) {
           publicPatch[key] = patch[key];
         }
       }
       const publicDoc = toPublicStoreDoc({ ...existing, ...publicPatch });
       try {
-        const { partnerFunctionsApi } = await import("@/services/partnerFunctionsApi");
         await partnerFunctionsApi.resolveAdminStoreWrite({ storeId, publicDoc });
         return ok(undefined);
       } catch (err) {
