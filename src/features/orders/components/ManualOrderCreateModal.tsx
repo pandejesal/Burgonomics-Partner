@@ -6,6 +6,7 @@ import { useStrictWalkInMenu, type WalkInIneligibilityReason } from '@/hooks/use
 import { resolveWalkInBranchName } from '@/utils/walkInBranch';
 import { useWalkInQuote } from '@/features/orders/hooks/useWalkInQuote';
 import { ApiRequestError, partnerFunctionsApi, type WalkInReceipt, type WalkInTender } from '@/services/partnerFunctionsApi';
+import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
 
 interface ManualOrderCreateModalProps {
   isOpen: boolean;
@@ -78,6 +79,11 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
   // While the cart is empty there is nothing to price; once it has items the
   // total is unknown until the server answers.
   const quotePending = cart.length > 0 && totals === null;
+
+  const dialogRef = useDialogFocusTrap<HTMLDivElement>({
+    active: isOpen,
+    onEscape: onClose,
+  });
 
   if (!isOpen) return null;
   const selected = cart.map(line => ({ ...line, item: menu.eligibleItems.find(item => item.id === line.productId) }));
@@ -154,8 +160,8 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
       paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))',
     }}
   >
-    <div className="bg-neutral-950 text-white border border-neutral-700 rounded-2xl w-full max-w-2xl max-h-full overflow-y-auto p-5">
-      <div className="flex justify-between items-center"><h2 className="text-lg font-bold">New walk-in order</h2><button type="button" onClick={onClose} aria-label="Close">Close</button></div>
+    <div className="bg-neutral-950 text-white border border-neutral-700 rounded-2xl w-full max-w-2xl max-h-full overflow-y-auto p-5" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="walk-in-title">
+      <div className="flex justify-between items-center"><h2 id="walk-in-title" className="text-lg font-bold">New walk-in order</h2><button type="button" onClick={onClose} aria-label="Close">Close</button></div>
       <p className="text-sm text-neutral-300" data-testid="walk-in-tender-hint">
         {tender === 'upi'
           ? 'Payment collected at the till — confirm the UPI transfer before ringing the order'
