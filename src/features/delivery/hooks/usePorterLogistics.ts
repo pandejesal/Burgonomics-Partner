@@ -15,6 +15,7 @@ import {
 } from '@/services/partnerFunctionsApi';
 import { toast } from 'sonner';
 import { logger } from '@/core/logging/logger';
+import { isActiveDeliveryOrder } from '@/features/delivery/utils/dispatchability';
 import type { Order } from '@/types';
 
 export interface InHouseRiderInfo {
@@ -106,23 +107,7 @@ export function usePorterLogistics() {
   // Filter only active delivery orders for branch. Fail-closed like the
   // KDS makeline: unroutable orders (no branchId) never render anywhere.
   const activeDeliveryOrders = useMemo(() => {
-    return orders.filter((o) => {
-      if (selectedBranchId && o.branchId !== selectedBranchId) {
-        return false;
-      }
-      const fulfillment = (o as any).fulfillment || o.orderType;
-      if (fulfillment !== 'delivery') return false;
-
-      const status = (o.status || '').toLowerCase();
-      return (
-        status === 'ready' ||
-        status === 'preparing' ||
-        status === 'out_for_delivery' ||
-        status === 'pending' ||
-        status === 'placed' ||
-        status === 'accepted'
-      );
-    });
+    return orders.filter((o) => isActiveDeliveryOrder(o, selectedBranchId));
   }, [orders, selectedBranchId]);
 
   // Multi-provider quote (POST /dispatch/quote): pickup comes from the
