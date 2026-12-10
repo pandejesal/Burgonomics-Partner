@@ -305,6 +305,65 @@ export function BranchConfigModal({
             </div>
           </div>
 
+          {/* Outlet coordinates — required before the geofence can exist. */}
+          <div className="p-4 bg-[#0A0A0A] border border-[#1E3A24] rounded-2xl space-y-2">
+            <div>
+              <h4 className="text-xs font-bold text-white">Outlet location</h4>
+              <p className="text-[10px] text-zinc-400">
+                Delivery distance is measured from these coordinates. In Google Maps, right-click the
+                outlet and copy the two numbers.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block text-[10px] font-semibold text-zinc-300">
+                Latitude
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step="0.000001"
+                  min={-90}
+                  max={90}
+                  value={formData.coordinates?.lat ?? ''}
+                  onChange={(e) => {
+                    const lat = e.target.value === '' ? undefined : Number(e.target.value);
+                    setFormData({
+                      ...formData,
+                      coordinates: {
+                        lat: lat as number,
+                        lng: formData.coordinates?.lng as number,
+                      },
+                    });
+                  }}
+                  className="mt-1 min-h-11 w-full px-3 py-2 text-xs bg-[#112415] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-600 focus:outline-none focus:border-[#4ADE80]"
+                  placeholder="23.0225"
+                />
+              </label>
+              <label className="block text-[10px] font-semibold text-zinc-300">
+                Longitude
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step="0.000001"
+                  min={-180}
+                  max={180}
+                  value={formData.coordinates?.lng ?? ''}
+                  onChange={(e) => {
+                    const lng = e.target.value === '' ? undefined : Number(e.target.value);
+                    setFormData({
+                      ...formData,
+                      coordinates: {
+                        lat: formData.coordinates?.lat as number,
+                        lng: lng as number,
+                      },
+                    });
+                  }}
+                  className="mt-1 min-h-11 w-full px-3 py-2 text-xs bg-[#112415] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-600 focus:outline-none focus:border-[#4ADE80]"
+                  placeholder="72.5714"
+                />
+              </label>
+            </div>
+          </div>
+
           {/* Interactive Geofence Slider */}
           <GeofenceRadiusSlider
             radiusKm={formData.deliveryRadiusKm || 7}

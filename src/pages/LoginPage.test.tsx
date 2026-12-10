@@ -32,10 +32,10 @@ describe('LoginPage accessibility', () => {
     expect(html.match(/<main/g)?.length).toBe(1);
   });
 
-  it('gives the password toggle an accessible name and a >=24px target', () => {
+  it('gives the password toggle an accessible name and a >=44px target', () => {
     const button = html.match(/<button[^>]*aria-label="Show password"[^>]*>/)?.[0] ?? '';
-    expect(button).toContain('min-h-6');
-    expect(button).toContain('min-w-6');
+    expect(button).toContain('min-h-11');
+    expect(button).toContain('min-w-11');
   });
 
   it('keeps the password field labelled', () => {

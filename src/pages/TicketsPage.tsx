@@ -235,6 +235,7 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Search tickets by number, customer, phone, or problem"
             placeholder="Search Ticket #, Customer, Phone, or Problem..."
             className="w-full pl-10 pr-4 py-2 rounded-xl bg-neutral-950 border border-neutral-700 text-white placeholder-neutral-500 text-xs font-medium focus:outline-none focus:border-[#FF6600]"
           />

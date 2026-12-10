@@ -186,6 +186,12 @@ export function BranchesPage() {
     // while a staff override is in force is still closed — the action must not
     // silently request a reopen.
     const closing = !isStoreClosedByStaff(branch) && branch.active !== false;
+    if (closing) {
+      const confirmed = window.confirm(
+        `Close ${branch.name}? Customers will not be able to order until you reopen it.`
+      );
+      if (!confirmed) return;
+    }
     try {
       await toggleBranchStatus.mutateAsync({ branchId: branch.id, active: !closing });
       toast.success(

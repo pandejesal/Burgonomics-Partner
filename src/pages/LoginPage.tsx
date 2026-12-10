@@ -1,5 +1,5 @@
 import { LegalLinks } from '@/components/LegalLinks';
-import { useState, useRef, type FormEvent } from 'react';
+import { useState, useRef, useEffect, type FormEvent } from 'react';
 import { useAuthContext } from '@/core/auth/AuthContext';
 import { useAuthStore } from '@/stores/authStore';
 import { useNavigate } from 'react-router-dom';
@@ -51,6 +51,15 @@ export function LoginPage() {
   const lockedRemainingSec =
     lockedUntil != null ? Math.max(0, Math.ceil((lockedUntil - Date.now()) / 1000)) : 0;
   const isLocked = lockedRemainingSec > 0;
+
+  // Re-render once a second while locked so the countdown actually ticks; the
+  // old render-time subtraction froze on "retry in 42s" until the user typed.
+  const [, setLockTick] = useState(0);
+  useEffect(() => {
+    if (lockedUntil == null || lockedUntil <= Date.now()) return;
+    const timer = setInterval(() => setLockTick((value) => value + 1), 1000);
+    return () => clearInterval(timer);
+  }, [lockedUntil]);
 
   const handleEmailSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -149,7 +158,7 @@ export function LoginPage() {
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full pl-10 pr-3.5 py-2.5 bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80] focus:ring-1 focus:ring-[#4ADE80] transition-all"
+                  className="min-h-11 w-full pl-10 pr-3.5 py-2.5 bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80] focus:ring-1 focus:ring-[#4ADE80] transition-all"
                   placeholder="operator@burgonomics.com"
                   required
                   autoComplete="username"
@@ -169,7 +178,7 @@ export function LoginPage() {
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full pl-10 pr-10 py-2.5 bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80] focus:ring-1 focus:ring-[#4ADE80] transition-all"
+                  className="min-h-11 w-full pl-10 pr-12 py-2.5 bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80] focus:ring-1 focus:ring-[#4ADE80] transition-all"
                   placeholder="••••••••••••"
                   required
                   autoComplete="current-password"
@@ -181,7 +190,7 @@ export function LoginPage() {
                   onClick={() => setShowPassword(!showPassword)}
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
                   aria-pressed={showPassword}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-6 min-w-6 inline-flex items-center justify-center rounded-md text-zinc-500 hover:text-zinc-300 transition-colors"
+                  className="absolute right-0.5 top-1/2 -translate-y-1/2 min-h-11 min-w-11 inline-flex items-center justify-center rounded-md text-zinc-500 hover:text-zinc-300 transition-colors"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>

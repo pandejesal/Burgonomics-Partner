@@ -179,6 +179,7 @@ export function DeliveryQueuePage() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Search deliveries by order number, customer, or rider"
             placeholder="Search by Order #, Customer, or Rider..."
             className="w-full pl-10 pr-4 py-2 rounded-xl bg-neutral-950 border border-neutral-700 text-white placeholder-neutral-500 text-xs font-medium focus:outline-none focus:border-[#FF6600]"
           />

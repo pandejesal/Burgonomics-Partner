@@ -673,6 +673,7 @@ export const ChatPage: React.FC = () => {
               <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-2.5" />
               <input
                 type="text"
+                aria-label="Search rooms or team members"
                 placeholder="Search rooms or team members..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -1052,6 +1053,7 @@ export const ChatPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setShowAttachModal(true)}
+                    aria-label="Attach order or ticket reference"
                     className="p-2.5 rounded-xl bg-bg hover:bg-surface-hover text-zinc-400 hover:text-white border border-border transition-colors cursor-pointer"
                     title="Attach Order or Incident Ticket Reference"
                   >
@@ -1061,6 +1063,7 @@ export const ChatPage: React.FC = () => {
                   <input
                     ref={composerRef}
                     type="text"
+                    aria-label={`Message ${displayThread.title}`}
                     placeholder={`Message ${displayThread.title}...`}
                     value={inputMessage}
                     onChange={(e) => setInputMessage(e.target.value)}

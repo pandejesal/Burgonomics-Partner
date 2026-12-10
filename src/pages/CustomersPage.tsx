@@ -135,6 +135,7 @@ export function CustomersPage() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Search customers by phone, name, or email"
             placeholder="Search by 10-digit Phone, Name, or Email..."
             className="w-full pl-10 pr-4 py-2 rounded-xl bg-neutral-950 border border-neutral-700 text-white placeholder-neutral-500 text-xs font-medium focus:outline-none focus:border-[#FF6600]"
           />
@@ -163,9 +164,8 @@ export function CustomersPage() {
           empty list when the directory errors (e.g. role-denied reads). */}
       {isError && (
         <div className="p-4 rounded-3xl bg-red-950/40 border border-red-800 text-xs text-red-300 font-semibold">
-          Couldn't load the customer directory
-          {error instanceof Error && error.message ? `: ${error.message}` : "."} Check
-          your connection and branch access, then reload.
+          Couldn't load the customer directory. Check your connection and branch access, then
+          reload.
         </div>
       )}
 

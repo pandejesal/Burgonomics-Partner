@@ -38,9 +38,20 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
   const branchName = resolveWalkInBranchName(branches, branchId);
   const [orderType, setOrderType] = useState<'takeaway' | 'dinein'>('takeaway');
   const [tender, setTender] = useState<WalkInTender>('cash');
-  // A till ticket is one sale: a UPI tender left over from a previous ticket
-  // would file the next cash sale as UPI-paid. Reset on every open/close.
-  useEffect(() => { setTender('cash'); }, [isOpen]);
+  // A till ticket is one sale: nothing from the previous customer may carry
+  // over (tender, name, phone, table, notes, cart or cash). Reset on open.
+  useEffect(() => {
+    if (!isOpen) return;
+    setTender('cash');
+    setTableNumber('');
+    setCustomerName('Walk-in Customer');
+    setCustomerPhone('');
+    setNotes('');
+    setCart([]);
+    setCash('');
+    setError(null);
+    setPriceChange(null);
+  }, [isOpen]);
   const [tableNumber, setTableNumber] = useState('');
   const [customerName, setCustomerName] = useState('Walk-in Customer');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -167,7 +178,7 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
         {orderType === 'dinein' && <label className="block">Table number <input className="block bg-neutral-800 p-2" value={tableNumber} onChange={e => setTableNumber(e.target.value)} maxLength={64} /></label>}
         <label className="block">Notes (optional) <textarea className="block bg-neutral-800 p-2" value={notes} onChange={e => setNotes(e.target.value)} maxLength={1000} /></label>
         <section><h3 className="font-bold">Add items from menu</h3>
-          {menu.isLoading && <p>Loading menu…</p>}{menu.error && <p role="alert">Menu could not be loaded: {menu.error.message}</p>}
+          {menu.isLoading && <p>Loading menu…</p>}{menu.error && <p role="alert">Menu could not be loaded. Close and try again, or contact support if it keeps failing.</p>}
           {!menu.isLoading && !menu.error && menu.allItems.length === 0 && <p>No menu items available.</p>}
           <div className="flex flex-wrap gap-2">{menu.eligibleItems.map(item => <button className="bg-neutral-800 rounded p-2" type="button" key={item.id} onClick={() => add(item.id)}>{item.name} ₹{item.price}</button>)}
             {menu.ineligibleItems.map(item => <button className="bg-neutral-800 rounded p-2 opacity-60" type="button" key={item.id} disabled>{item.name} — {reasons[item.reason]}</button>)}</div>

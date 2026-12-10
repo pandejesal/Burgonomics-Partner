@@ -15,6 +15,7 @@ import { KOTTimerBadge } from './KOTTimerBadge';
 import { DeliveryFeeUnverifiedWarning } from '@/features/orders/components/DeliveryFeeUnverifiedWarning';
 import { orderRef } from '@/features/orders/utils/orderRef';
 import { modifierLabelsFrom, petpoojaKotNeedsResolution } from '@/utils/orderContract';
+import { canAdvanceToDispatched } from '@/features/delivery/riderEvidence';
 import type { Order, OrderStatus } from '@/types';
 
 /** Loop 10 (DPDP): wall-screen phones show last-5 only; tap-to-call keeps full number in href. */
@@ -69,6 +70,10 @@ export function KDSOrderCard({
   // The preparing → ready bump certifies the food is packed: it stays locked
   // until every item line is checked. Other transitions need no checklist.
   const bumpGated = isPreparing && !allItemsChecked;
+  // A delivery ticket cannot be bumped to out-for-delivery without a rider.
+  // The stepper already enforces this; the KDS bar did not, so it announced a
+  // dispatch that was not happening.
+  const riderGate = isReady && isDelivery && !canAdvanceToDispatched(order);
   const bumpReasonId = `kds-bump-reason-${order.id}`;
 
   const handleBump = () => {
@@ -77,7 +82,7 @@ export function KDSOrderCard({
     // (checklist-incomplete) press is a no-op — the button stays focusable
     // (aria-disabled, never native disabled) so keyboard/AT users can reach
     // the reason, which is a visible element referenced by aria-describedby.
-    if (isBumping || bumpGated) return;
+    if (isBumping || bumpGated || riderGate) return;
     if (isPending) {
       onBumpOrder(order.id, 'preparing');
     } else if (isPreparing) {
@@ -280,15 +285,15 @@ export function KDSOrderCard({
         <button
           type="button"
           onClick={handleBump}
-          aria-disabled={isBumping || bumpGated}
+          aria-disabled={isBumping || bumpGated || riderGate}
           aria-busy={isBumping}
-          aria-describedby={bumpGated ? bumpReasonId : undefined}
+          aria-describedby={bumpGated || riderGate ? bumpReasonId : undefined}
           className={`w-full h-14 min-h-[56px] rounded-xl font-black text-sm uppercase tracking-wider flex items-center justify-center gap-2 shadow-md transition-all active:scale-[0.98] ${
-            isBumping || bumpGated
+            isBumping || bumpGated || riderGate
               ? 'cursor-not-allowed'
               : 'cursor-pointer'
           } ${
-            bumpGated
+            bumpGated || riderGate
               ? 'bg-neutral-800 text-neutral-500 border border-neutral-700'
               : isPending
               ? 'bg-[#0E4825] hover:bg-[#135d30] text-emerald-300 border border-emerald-500/50 shadow-emerald-950/50 animate-pulse'
@@ -316,13 +321,21 @@ export function KDSOrderCard({
           {isReady && (
             <>
               <CheckCircle2 className="w-5 h-5 stroke-[2.5]" />
-              <span>{isDelivery ? 'Mark out for delivery' : 'Hand over to customer'}</span>
+              <span>
+                {riderGate
+                  ? 'Assign a rider in Delivery Queue'
+                  : isDelivery
+                    ? 'Mark out for delivery'
+                    : 'Hand over to customer'}
+              </span>
             </>
           )}
         </button>
-        {bumpGated && (
+        {(bumpGated || riderGate) && (
           <p id={bumpReasonId} className="mt-1.5 text-[11px] font-bold text-neutral-400">
-            Check every item line before marking ready
+            {bumpGated
+              ? 'Check every item line before marking ready'
+              : 'This delivery has no rider yet — assign one in the Delivery Queue first'}
           </p>
         )}
       </div>
