@@ -107,9 +107,11 @@ export function StoreOperatingToggle({ branch }: StoreOperatingToggleProps) {
     // Closing the outlet is the customer gate: confirm before one tap stops
     // every order. Busy/breach paths keep their existing semantics.
     if (newStatus === 'closed' && prevStatus !== 'closed') {
-      const confirmed = window.confirm(
-        `Close ${branch?.name ?? 'this outlet'}? Customers will not be able to order until you reopen it.`,
-      );
+      const confirmed =
+        typeof window === 'undefined' ||
+        window.confirm(
+          `Close ${branch?.name ?? 'this outlet'}? Customers will not be able to order until you reopen it.`,
+        ) !== false;
       if (!confirmed) return;
     }
 

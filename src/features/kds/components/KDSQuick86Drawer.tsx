@@ -88,10 +88,11 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName }: KDSQ
     const args = get86ToggleArgs(item);
     // 86ing is an outlet-wide kill switch: confirm before a mid-rush mis-tap.
     // Restoring stock is safe and stays one tap.
-    if (args.available === false) {
-      const confirmed = window.confirm(
-        `Mark "${item.name}" out of stock at ${branchName ?? 'this outlet'}? Customers will not be able to order it until it is restored.`
-      );
+    if (args.available === false && typeof window !== 'undefined') {
+      const confirmed =
+        window.confirm(
+          `Mark "${item.name}" out of stock at ${branchName ?? 'this outlet'}? Customers will not be able to order it until it is restored.`
+        ) !== false;
       if (!confirmed) return;
     }
     if (typeof rawToggle === 'function') {

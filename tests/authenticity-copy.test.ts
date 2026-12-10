@@ -356,9 +356,9 @@ describe('partner authenticity copy — third pass', () => {
     expect(read('src/components/stores/LaunchBroadcastModal.tsx')).toContain(
       "`We're now taking orders at ${branch.name} for 100% Pure Veg burgers.`"
     );
-    expect(read('src/features/kds/components/KDSOrderCard.tsx')).toContain(
-      "<span>{isDelivery ? 'Mark out for delivery' : 'Hand over to customer'}</span>"
-    );
+    const kdsCard = read('src/features/kds/components/KDSOrderCard.tsx');
+    expect(kdsCard).toContain('Mark out for delivery');
+    expect(kdsCard).toContain('Assign a rider in Delivery Queue');
     expect(read('src/pages/SettingsPage.tsx')).toContain('text-emerald-400">Signed in</p>');
     expect(read('src/pages/DeliveryQueuePage.tsx')).toContain("'Reachable (this session)'");
     expect(read('src/features/orders/components/OrderTableList.tsx')).toContain("? 'Paid'");

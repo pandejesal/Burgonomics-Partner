@@ -187,9 +187,11 @@ export function BranchesPage() {
     // silently request a reopen.
     const closing = !isStoreClosedByStaff(branch) && branch.active !== false;
     if (closing) {
-      const confirmed = window.confirm(
-        `Close ${branch.name}? Customers will not be able to order until you reopen it.`
-      );
+      const confirmed =
+        typeof window === 'undefined' ||
+        window.confirm(
+          `Close ${branch.name}? Customers will not be able to order until you reopen it.`
+        ) !== false;
       if (!confirmed) return;
     }
     try {

@@ -55,8 +55,11 @@ describe('P2-F — quote display is server-authoritative (structural pins)', () 
     const occurrences = source.match(
       /serviceable === true && typeof porterQuote\.estimatedFare === 'number'/g
     );
+    // The ConfirmDialog is the single paid-booking gate; the old handler also
+    // repeated the same check (a second native confirm), so one occurrence is
+    // the correct count now.
     expect(occurrences).not.toBeNull();
-    expect(occurrences!.length).toBeGreaterThanOrEqual(2); // handler + dialog
+    expect(occurrences!.length).toBeGreaterThanOrEqual(1);
     // A missing server ETA renders as no ETA at all — never a fabricated '0m':
     expect(source).not.toMatch(/estimatedPickupMinutes \?\? 0/);
   });

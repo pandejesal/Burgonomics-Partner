@@ -88,7 +88,11 @@ describe('KDSOrderCard — bump routing and copy (committed behavior)', () => {
     const cardOf = renderCard;
 
     const deliveryCard = cardOf({
-      order: kdsOrder({ id: 'ord_kds_dl', status: 'ready', orderType: 'delivery' }),
+      order: {
+        ...kdsOrder({ id: 'ord_kds_dl', status: 'ready', orderType: 'delivery' }),
+        dispatchStatus: 'dispatched',
+        dispatchOrderId: 'BZ-KDS-1',
+      },
       checkedItems: {},
       onToggleItemCheck: vi.fn(),
       onBumpOrder: onBumpDelivery,
@@ -121,10 +125,30 @@ describe('KDSOrderCard — bump routing and copy (committed behavior)', () => {
     expect(onBumpTakeaway).toHaveBeenCalledWith('ord_kds_tw', 'delivered');
   });
 
+  it('gates a ready delivery bump until a rider is assigned', () => {
+    const onBump = vi.fn();
+    const card = renderCard({
+      order: kdsOrder({ id: 'ord_no_rider', status: 'ready', orderType: 'delivery' }),
+      checkedItems: {},
+      onToggleItemCheck: vi.fn(),
+      onBumpOrder: onBump,
+    });
+    const btn = findButton(card, 'Assign a rider in Delivery Queue');
+    expect(btn).toBeTruthy();
+    expect(btn.props['aria-disabled']).toBe(true);
+    btn.props.onClick();
+    expect(onBump).not.toHaveBeenCalled();
+    expect(flattenText(card)).toContain('assign one in the Delivery Queue first');
+  });
+
   it('never calls a dispatch network API from the KDS card flow', () => {
     const onBump = vi.fn();
     const card = renderCard({
-      order: kdsOrder({ id: 'ord_kds_dl', status: 'ready', orderType: 'delivery' }),
+      order: {
+        ...kdsOrder({ id: 'ord_kds_dl', status: 'ready', orderType: 'delivery' }),
+        dispatchStatus: 'dispatched',
+        dispatchOrderId: 'BZ-KDS-2',
+      },
       checkedItems: {},
       onToggleItemCheck: vi.fn(),
       onBumpOrder: onBump,
@@ -133,7 +157,6 @@ describe('KDSOrderCard — bump routing and copy (committed behavior)', () => {
     (globalThis as any).__partneropsRealFetch = realFetch;
     const fetchSpy = vi.fn();
     globalThis.fetch = fetchSpy as any;
-
     const bumpBtn = findButton(card, 'Mark out for delivery');
     bumpBtn.props.onClick();
 
@@ -188,7 +211,11 @@ describe('KDSOrderCard — copy/effect honesty (copy describes the status change
   it('never implies a booking: ready-delivery copy says Mark out for delivery, no fetch', () => {
     const onBump = vi.fn();
     const card = renderCard({
-      order: kdsOrder({ id: 'ord_kds_dl', status: 'ready', orderType: 'delivery' }),
+      order: {
+        ...kdsOrder({ id: 'ord_kds_dl', status: 'ready', orderType: 'delivery' }),
+        dispatchStatus: 'dispatched',
+        dispatchOrderId: 'BZ-KDS-3',
+      },
       checkedItems: {},
       onToggleItemCheck: vi.fn(),
       onBumpOrder: onBump,

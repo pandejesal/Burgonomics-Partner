@@ -458,7 +458,7 @@ describe('Narrow Viewport Focus Reflow & Sticky Unpin Suite', () => {
 
       const h1 = container.querySelector('h1');
       expect(h1?.textContent).toContain('Live Orders & Petpooja Billing');
-      expect(h1?.textContent).toContain('Auto-refreshes every 30s');
+      expect(h1?.textContent).toContain('Updates every 30s');
     });
   });
 
