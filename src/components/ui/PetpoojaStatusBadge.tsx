@@ -3,13 +3,14 @@ import { RefreshCw } from 'lucide-react';
 import { isManualMenuSyncCurrent, useGuardedManualMenuSync } from '@/hooks/useMenu';
 import { useAuthStore } from '@/stores/authStore';
 import { canSyncPetpoojaMenu, MENU_SYNC_DENIED_COPY } from '@/services/petpoojaMenuSyncRoles';
+import { partnerFunctionsApi } from '@/services/partnerFunctionsApi';
 
 interface PetpoojaStatusBadgeProps {
   branchId: string;
   onSyncComplete?: () => void;
 }
 
-export type PetpoojaBadgeStatus = 'online' | 'syncing' | 'error' | 'unknown';
+export type PetpoojaBadgeStatus = 'online' | 'syncing' | 'error' | 'unknown' | 'not_linked';
 
 // Loop 58/120: pure status→label/color map. The badge used to mount as
 // 'online'/'Live' with a 'Just now' timestamp it never measured — every
@@ -25,7 +26,9 @@ export function petpoojaBadgeMeta(status: PetpoojaBadgeStatus): {
     case 'syncing':
       return { label: 'Syncing', dot: 'bg-amber-500' };
     case 'error':
-      return { label: 'Fallback', dot: 'bg-rose-500' };
+      return { label: 'Sync failed', dot: 'bg-rose-500' };
+    case 'not_linked':
+      return { label: 'Not linked', dot: 'bg-rose-500' };
     case 'unknown':
     default:
       return { label: 'Unknown', dot: 'bg-zinc-500' };
@@ -48,8 +51,44 @@ export const PetpoojaStatusBadge: React.FC<PetpoojaStatusBadgeProps> = ({
   const [status, setStatus] = useState<PetpoojaBadgeStatus>('unknown');
 
   useEffect(() => {
+    let active = true;
     setStatus('unknown');
     setLastSyncTime('Not checked');
+    if (!branchId) return undefined;
+    void partnerFunctionsApi
+      .getPetpoojaStatus(branchId)
+      .then((result) => {
+        if (!active) return;
+        if (!result.linked) {
+          setStatus('not_linked');
+          setLastSyncTime('Not linked');
+          return;
+        }
+        setLastSyncTime(
+          result.lastSyncAt
+            ? new Date(result.lastSyncAt).toLocaleString([], {
+                day: '2-digit',
+                month: 'short',
+                hour: '2-digit',
+                minute: '2-digit',
+              })
+            : 'Never synced'
+        );
+        setStatus(
+          result.lastSyncStatus === 'success'
+            ? 'online'
+            : result.lastSyncStatus === 'failed'
+              ? 'error'
+              : 'unknown'
+        );
+      })
+      .catch((err) => {
+        console.error('[Petpooja status] fetch failed:', err);
+        if (active) setStatus('unknown');
+      });
+    return () => {
+      active = false;
+    };
   }, [branchId, user?.id, user?.role]);
 
   // Loop 58/120: no timer pulse — the old 60s interval rewrote the
@@ -92,6 +131,8 @@ export const PetpoojaStatusBadge: React.FC<PetpoojaStatusBadgeProps> = ({
         return 'sync in progress';
       case 'error':
         return 'last sync attempt failed';
+      case 'not_linked':
+        return 'no Petpooja outlet is linked';
       case 'unknown':
       default:
         return 'not verified yet';
@@ -102,7 +143,9 @@ export const PetpoojaStatusBadge: React.FC<PetpoojaStatusBadgeProps> = ({
   // not point at a control it does not render.
   const statusHint = !maySync
     ? 'POS link not verified yet — a manager can sync the Petpooja catalog'
-    : 'POS link not verified yet — tap the sync icon to verify';
+    : status === 'not_linked'
+      ? 'This outlet has no Petpooja outlet id — link it in Store Network, then sync'
+      : 'POS link not verified yet — tap the sync icon to verify';
 
   return (
     // Bounded reflow at narrow widths with large root text: `shrink-0` plus
@@ -127,7 +170,7 @@ export const PetpoojaStatusBadge: React.FC<PetpoojaStatusBadgeProps> = ({
       <span className="min-w-0 font-medium text-zinc-300">Petpooja POS:</span>
       <span
         className="min-w-0 font-semibold uppercase tracking-wider text-[10px] text-zinc-300"
-        title={status === 'unknown' ? statusHint : undefined}
+        title={status === 'unknown' || status === 'not_linked' ? statusHint : undefined}
       >
         {meta.label}
       </span>

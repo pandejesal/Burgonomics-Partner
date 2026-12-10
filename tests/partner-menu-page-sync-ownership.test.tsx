@@ -192,7 +192,7 @@ describe('MenuPage — a retired manual sync claims nothing on the current outle
 
   /** The header chip the operator reads as "our menu is live". */
   const chipSaysLive = () => /Petpooja POS:\s*Live/.test(text());
-  const chipSaysFallback = () => /Petpooja POS:\s*Fallback/.test(text());
+  const chipSaysFallback = () => /Petpooja POS:\s*Sync failed/.test(text());
   const syncButton = () =>
     Array.from(container.querySelectorAll('button')).find((b) =>
       (b.textContent ?? '').includes('Sync'),

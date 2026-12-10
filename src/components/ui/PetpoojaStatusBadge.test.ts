@@ -21,7 +21,13 @@ describe('Loop 58: Petpooja badge honesty', () => {
   it('maps syncing and error distinctly from verified-live', () => {
     expect(petpoojaBadgeMeta('syncing').label).toBe('Syncing');
     expect(petpoojaBadgeMeta('syncing').label).not.toBe('Live');
-    expect(petpoojaBadgeMeta('error').label).toBe('Fallback');
+    expect(petpoojaBadgeMeta('error').label).toBe('Sync failed');
     expect(petpoojaBadgeMeta('error').dot).toContain('rose');
+  });
+
+  it('names an outlet with no POS link instead of calling it unknown', () => {
+    const meta = petpoojaBadgeMeta('not_linked');
+    expect(meta.label).toBe('Not linked');
+    expect(meta.dot).toContain('rose');
   });
 });

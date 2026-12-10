@@ -1158,6 +1158,22 @@ export const partnerFunctionsApi = {
   },
 
   /**
+   * Durable Petpooja link + last sync status for one outlet. The header badge
+   * used to reset to "Unknown" on every reload because it only knew about
+   * syncs performed in the current browser session.
+   */
+  async getPetpoojaStatus(branchId: string): Promise<{
+    linked: boolean;
+    linkSource: 'branch_secrets' | 'branches' | null;
+    lastSyncAt: number | null;
+    lastSyncStatus: 'success' | 'failed' | null;
+    lastError: string | null;
+    lastSource: string | null;
+  }> {
+    return await apiRequest('/petpooja/status', { branchId }, { timeoutMs: 15000 });
+  },
+
+  /**
    * Pushes an 86-ing (stock toggle) to the Petpooja POS for one item.
    * Firestore is updated by the caller for instant UX; this propagates
    * the change to the physical POS. Best-effort — caller warns on failure.
