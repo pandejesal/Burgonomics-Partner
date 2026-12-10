@@ -86,6 +86,14 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName }: KDSQ
     // wrong branch's product doc (and 86 that outlet's POS SKU).
     if (unscopedOutlet) return;
     const args = get86ToggleArgs(item);
+    // 86ing is an outlet-wide kill switch: confirm before a mid-rush mis-tap.
+    // Restoring stock is safe and stays one tap.
+    if (args.available === false) {
+      const confirmed = window.confirm(
+        `Mark "${item.name}" out of stock at ${branchName ?? 'this outlet'}? Customers will not be able to order it until it is restored.`
+      );
+      if (!confirmed) return;
+    }
     if (typeof rawToggle === 'function') {
       rawToggle(args);
       return;
