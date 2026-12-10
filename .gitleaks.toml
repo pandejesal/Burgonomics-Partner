@@ -1,0 +1,13 @@
+# Gitleaks configuration.
+#
+# `.env.staging` contains only the Firebase *web* configuration. Those values
+# are shipped in every browser bundle by design (apiKey, authDomain, projectId,
+# appId) and are not credentials. Tracking the file is deliberate: without it a
+# production `vite build` silently loads `.env.production.local` and the staging
+# host talks to the production Firebase project.
+[allowlist]
+  description = "Public Firebase web config in the staging env file"
+  paths = [
+    '''(^|/)\.env\.staging$''',
+    '''(^|/)\.env\.example$''',
+  ]
