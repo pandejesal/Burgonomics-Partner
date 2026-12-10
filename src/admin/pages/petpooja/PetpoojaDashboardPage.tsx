@@ -123,7 +123,7 @@ export function PetpoojaDashboardPage() {
           </div>
           <div>
             <span className="block text-xs font-bold text-gray-400 uppercase tracking-wider">
-              Gateway Daemon State
+              Relay Reachability
             </span>
             <div className="flex items-center gap-2 mt-0.5">
               <span
@@ -133,8 +133,8 @@ export function PetpoojaDashboardPage() {
               />
               <span className="text-xs font-bold text-gray-800 dark:text-gray-200">
                 {gatewayConnected
-                  ? "LIVE • Gateway connected"
-                  : "STANDBY • Awaiting live merchant credentials"}
+                  ? "REACHABLE • Vendor link not verified"
+                  : "UNREACHABLE • Relay did not answer"}
               </span>
             </div>
           </div>
@@ -167,10 +167,14 @@ export function PetpoojaDashboardPage() {
 
         <motion.div variants={itemVariants}>
           <StatCard
-            title="Gateway Status"
-            value={gatewayConnected ? "Healthy" : "Standby"}
+            title="Relay Status"
+            value={gatewayConnected ? "Reachable" : "Unreachable"}
             icon={CheckCircle}
-            subtext={health?.message || "Awaiting live gateway telemetry"}
+            subtext={
+              gatewayConnected
+                ? "The Burgonomics relay answered. This probe does not verify Petpooja credentials or menu provisioning."
+                : health?.message || "Awaiting live gateway telemetry"
+            }
           />
         </motion.div>
 

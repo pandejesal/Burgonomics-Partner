@@ -606,8 +606,8 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
       message = !connected
         ? "API reachable but reports unhealthy"
         : outboxDepth > 0
-          ? `Live — ${outboxDepth} order(s) queued for retry`
-          : "Live — Petpooja bridge connected";
+          ? `Relay reachable — ${outboxDepth} order(s) queued for retry`
+          : "Relay reachable — Petpooja vendor link not verified";
     } catch (err) {
       message = err instanceof Error ? err.message : message;
     }
@@ -621,7 +621,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
           service: "Petpooja POS API Bridge",
           status: connected ? "healthy" : "failing",
           latencyMs,
-          details: connected ? `Live via ${this.base}` : message,
+          details: connected ? `Reachable via ${this.base} (vendor credentials not probed)` : message,
         },
         {
           service: "Order Push Outbox",
