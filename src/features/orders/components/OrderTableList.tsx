@@ -35,6 +35,61 @@ interface OrderTableListProps {
  */
 export const ORDER_TABLE_PAGE_SIZE = 25;
 
+/** Fulfillment channel pill, shared by the table row and the phone card. */
+function FulfillmentBadge({ order }: { order: Order }) {
+  if (order.orderType === 'delivery') {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-orange-500/20 text-orange-400 font-bold text-[10px] uppercase">
+        <Bike className="w-3 h-3" />
+        <span>Delivery</span>
+      </span>
+    );
+  }
+  if (order.orderType === 'takeaway') {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-bold text-[10px] uppercase">
+        <ShoppingBag className="w-3 h-3" />
+        <span>Takeaway</span>
+      </span>
+    );
+  }
+  if (order.orderType === 'dinein') {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-400 font-bold text-[10px] uppercase">
+        <UtensilsCrossed className="w-3 h-3" />
+        <span>T-{order.tableNumber || '01'}</span>
+      </span>
+    );
+  }
+  return null;
+}
+
+/** Payment-stream pill, shared by the table row and the phone card. */
+function PaymentBadge({ order }: { order: Order }) {
+  const stream = orderPaymentChannel(order);
+  const meta =
+    stream === 'razorpay'
+      ? { label: 'Razorpay', cls: 'bg-purple-500/20 text-purple-300 border-purple-500/40' }
+      : stream === 'cash'
+        ? { label: 'Cash', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' }
+        : { label: 'Unpaid', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
+  return (
+    <span
+      data-payment-stream={stream}
+      title={
+        stream === 'razorpay'
+          ? 'Gateway payment confirmed by the server'
+          : stream === 'cash'
+            ? 'Collected at the counter / cash on delivery'
+            : 'No server gateway marker — earns nothing'
+      }
+      className={`inline-flex items-center px-2 py-0.5 rounded border text-[10px] font-black uppercase tracking-wider ${meta.cls}`}
+    >
+      {meta.label}
+    </span>
+  );
+}
+
 export function OrderTableList({
   orders,
   onPrintKot,
@@ -97,13 +152,116 @@ export function OrderTableList({
   };
 
   return (
-    <div
+    <div className={`space-y-3 ${className}`} data-testid="orders-list-root">
+      {/* Phone layout: the 860px table is unusable below a desktop column, so
+          each order becomes a card with the same facts and the same actions.
+          Both surfaces stay mounted; CSS decides visibility (no JS viewport). */}
+      <ul className="grid gap-3 lg:hidden" data-testid="orders-card-list">
+        {visibleOrders.map((order) => {
+          const shortCode = orderRef(order);
+          const isDelivery = order.orderType === 'delivery';
+          const itemsSummary =
+            order.items && order.items.length > 0
+              ? `${order.items[0].quantity}x ${order.items[0].name}${
+                  order.items.length > 1 ? ` + ${order.items.length - 1} more` : ''
+                }`
+              : 'No items';
+
+          return (
+            <li
+              key={order.id}
+              data-testid="order-card"
+              className="rounded-2xl border border-neutral-800 bg-neutral-950/80 shadow-md overflow-hidden"
+            >
+              <div className="flex items-start justify-between gap-3 p-3">
+                <div className="min-w-0">
+                  <span className="font-mono text-base font-black text-white block">
+                    #{shortCode}
+                  </span>
+                  <span className="text-[11px] text-neutral-500">
+                    {formatTime(order.createdAt)}
+                  </span>
+                </div>
+                <div className="flex flex-col items-end gap-1 shrink-0">
+                  <span className="font-mono font-black text-white text-sm">
+                    ₹{order.total || order.subtotal || 0}
+                  </span>
+                  <OrderStatusBadge status={order.status} />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 border-t border-neutral-800 px-3 py-2">
+                <FulfillmentBadge order={order} />
+                <div className="text-right shrink-0">
+                  <PaymentBadge order={order} />
+                </div>
+              </div>
+
+              <div className="border-t border-neutral-800 px-3 py-2 space-y-0.5">
+                <p className="font-bold text-white text-xs truncate">{order.customerName}</p>
+                {order.customerPhone ? (
+                  <a
+                    href={`tel:${order.customerPhone}`}
+                    className="font-mono text-[11px] text-neutral-400 underline decoration-dotted underline-offset-2"
+                  >
+                    {order.customerPhone}
+                  </a>
+                ) : null}
+                <p className="text-[11px] text-neutral-400 truncate">{itemsSummary}</p>
+              </div>
+
+              <div className="border-t border-neutral-800 px-3 py-2">
+                <div className="flex items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onPrintKot?.(order);
+                    }}
+                    aria-label={`Print KOT for order ${shortCode}`}
+                    className="p-1.5 min-h-[44px] min-w-[44px] grid place-items-center rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-300 hover:text-white border border-neutral-700 transition-colors cursor-pointer"
+                    title="Print KOT Thermal Slip"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                  </button>
+
+                  {isDelivery && order.status === 'ready' && (
+                    <Link
+                      to={deliveryQueuePath}
+                      data-dispatch-choice
+                      onClick={(e) => e.stopPropagation()}
+                      aria-label={`Open Delivery Queue for order ${shortCode}`}
+                      className="px-2 py-1 min-h-[44px] rounded-lg bg-orange-600 hover:bg-orange-500 text-white font-bold text-[10px] flex items-center gap-1 transition-colors cursor-pointer"
+                      title="Open Delivery Queue"
+                    >
+                      <Send className="w-3 h-3" />
+                      <span>Delivery queue</span>
+                    </Link>
+                  )}
+
+                  <Link
+                    to={`/orders/${order.id}`}
+                    aria-label={`View full details for order ${shortCode}`}
+                    className="p-1.5 min-h-[44px] min-w-[44px] grid place-items-center rounded-lg bg-[#0E4825] hover:bg-[#135d30] text-emerald-300 border border-emerald-500/40 transition-colors cursor-pointer"
+                    title="View Full Order Details"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </Link>
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+
+      <div className="hidden lg:block">
+      <div
       // A wide table inside a narrow column hides STATUS and ACTIONS from a
       // kitchen operator at 1024px with no affordance that more exists. The
       // region is now keyboard-scrollable and labelled (WCAG 2.1.1: a
       // scrollable region must be focusable), identity and actions are pinned
       // with sticky columns, and the hint below says the table scrolls.
-      className={`relative overflow-x-auto rounded-2xl border border-neutral-800 bg-neutral-950/80 shadow-md ${className}`}
+      className="relative overflow-x-auto rounded-2xl border border-neutral-800 bg-neutral-950/80 shadow-md"
       role="region"
       aria-label="Live orders table, scrollable horizontally"
       tabIndex={0}
@@ -135,8 +293,6 @@ export function OrderTableList({
             const shortCode = orderRef(order);
 
             const isDelivery = order.orderType === 'delivery';
-            const isTakeaway = order.orderType === 'takeaway';
-            const isDineIn = order.orderType === 'dinein';
 
             const itemsSummary =
               order.items && order.items.length > 0
@@ -167,24 +323,7 @@ export function OrderTableList({
 
                 {/* Fulfillment Channel */}
                 <td className="py-3 px-4">
-                  {isDelivery && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-orange-500/20 text-orange-400 font-bold text-[10px] uppercase">
-                      <Bike className="w-3 h-3" />
-                      <span>Delivery</span>
-                    </span>
-                  )}
-                  {isTakeaway && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-bold text-[10px] uppercase">
-                      <ShoppingBag className="w-3 h-3" />
-                      <span>Takeaway</span>
-                    </span>
-                  )}
-                  {isDineIn && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-400 font-bold text-[10px] uppercase">
-                      <UtensilsCrossed className="w-3 h-3" />
-                      <span>T-{order.tableNumber || '01'}</span>
-                    </span>
-                  )}
+                  <FulfillmentBadge order={order} />
                 </td>
 
                 {/* Items Summary */}
@@ -202,30 +341,7 @@ export function OrderTableList({
 
                 {/* Payment Mode */}
                 <td className="py-3 px-4">
-                  {(() => {
-                    const stream = orderPaymentChannel(order);
-                    const meta =
-                      stream === 'razorpay'
-                        ? { label: 'Razorpay', cls: 'bg-purple-500/20 text-purple-300 border-purple-500/40' }
-                        : stream === 'cash'
-                          ? { label: 'Cash', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' }
-                          : { label: 'Unpaid', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
-                    return (
-                      <span
-                        data-payment-stream={stream}
-                        title={
-                          stream === 'razorpay'
-                            ? 'Gateway payment confirmed by the server'
-                            : stream === 'cash'
-                              ? 'Collected at the counter / cash on delivery'
-                              : 'No server gateway marker — earns nothing'
-                        }
-                        className={`inline-flex items-center px-2 py-0.5 rounded border text-[10px] font-black uppercase tracking-wider ${meta.cls}`}
-                      >
-                        {meta.label}
-                      </span>
-                    );
-                  })()}
+                  <PaymentBadge order={order} />
                   <span className="capitalize font-bold text-[11px] text-neutral-300 block mt-1">
                     {order.paymentMethod === 'cod'
                       ? 'Cash'
@@ -309,14 +425,17 @@ export function OrderTableList({
         </tbody>
       </table>
       {/* A kitchen operator at 1024px could not tell the table scrolled, so
-          STATUS and ACTIONS were effectively invisible. The hint is inside the
-          scroll container's parent so it never scrolls away. */}
+          STATUS and ACTIONS were effectively invisible. The hint now sits
+          outside the scroller, so it never scrolls away. */}
       <p className="border-t border-neutral-800 px-4 py-2 text-[11px] text-neutral-500">
         Scroll the table sideways for Status and Actions. Actions stay pinned on
         the right.
       </p>
+      </div>
+      </div>
+
       {hiddenCount > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-800 px-4 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-neutral-800 bg-neutral-950/80 px-4 py-2">
           <span className="text-[11px] font-semibold text-neutral-400">
             Showing {visibleOrders.length} of {orders.length} orders.
           </span>

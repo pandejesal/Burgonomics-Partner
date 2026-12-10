@@ -121,4 +121,46 @@ describe('KDSPage loading placeholder a11y', () => {
       expect(wrapper.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
     });
   });
+
+  it('shows one makeline column at a time on phones without unmounting the others', async () => {
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(
+        <MemoryRouter>
+          <KDSPage />
+        </MemoryRouter>
+      );
+    });
+
+    const nav = container.querySelector<HTMLElement>('nav[aria-label="Makeline columns"]');
+    expect(nav).not.toBeNull();
+    const buttons = Array.from(nav!.querySelectorAll('button'));
+    expect(buttons).toHaveLength(3);
+    expect(buttons.map((button) => button.getAttribute('aria-pressed'))).toEqual([
+      'true',
+      'false',
+      'false',
+    ]);
+
+    const newColumn = () => container.querySelector<HTMLElement>('section[aria-label="New KOTs"]')!;
+    const grillColumn = () =>
+      container.querySelector<HTMLElement>('section[aria-label="On The Grill"]')!;
+    const readyColumn = () =>
+      container.querySelector<HTMLElement>('section[aria-label="Ready at Counter"]')!;
+
+    expect(newColumn().className).not.toContain('hidden md:flex');
+    expect(grillColumn().className).toContain('hidden md:flex');
+    expect(readyColumn().className).toContain('hidden md:flex');
+
+    await act(async () => buttons[1].click());
+
+    expect(buttons[1].getAttribute('aria-pressed')).toBe('true');
+    expect(newColumn().className).toContain('hidden md:flex');
+    expect(grillColumn().className).not.toContain('hidden md:flex');
+
+    // All three stay mounted: CSS visibility, not conditional rendering.
+    expect(container.querySelectorAll('section[aria-label]')).toHaveLength(3);
+  });
 });

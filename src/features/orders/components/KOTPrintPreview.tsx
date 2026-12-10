@@ -5,6 +5,7 @@ import { formatOrderForKOT, generateASCIIReceipt } from '../services/thermalPrin
 import { printSlipDocument, SLIP_COLUMNS } from '@/utils/printDocument';
 import { getStoredPrinterConfig } from '@/utils/printerConfig';
 import { petpoojaKotNeedsResolution } from '@/utils/orderContract';
+import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
 import type { Order } from '@/types';
 
 interface KOTPrintPreviewProps {
@@ -45,6 +46,11 @@ export function KOTPrintPreview({ order, isOpen, onClose }: KOTPrintPreviewProps
       total: 0,
     };
   }
+
+  const dialogRef = useDialogFocusTrap<HTMLDivElement>({
+    active: isOpen,
+    onEscape: onClose,
+  });
 
   if (!isOpen) return null;
 
@@ -119,12 +125,19 @@ export function KOTPrintPreview({ order, isOpen, onClose }: KOTPrintPreviewProps
     <>
       {/* Interactive Modal */}
       <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 print:hidden">
-        <div className="bg-[#0F0F0F] border border-neutral-800 rounded-3xl w-full max-w-lg shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+        <div
+          ref={dialogRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="kot-preview-title"
+          tabIndex={-1}
+          className="bg-[#0F0F0F] border border-neutral-800 rounded-3xl w-full max-w-lg shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        >
           {/* Header */}
           <div className="p-4 bg-neutral-900 border-b border-neutral-800 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Printer className="w-5 h-5 text-[#FF6600]" />
-              <h2 className="text-base font-black text-white">
+              <h2 id="kot-preview-title" className="text-base font-black text-white">
                 Thermal KOT Slip Preview ({paperWidth})
               </h2>
             </div>

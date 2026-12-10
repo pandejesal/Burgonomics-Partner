@@ -32,6 +32,7 @@ vi.mock('react', async (importOriginal) => {
       return [value, setter];
     },
     useEffect: vi.fn(),
+    useRef: (initial: unknown) => ({ current: initial }),
   };
 });
 

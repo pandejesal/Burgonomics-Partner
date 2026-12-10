@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, Sparkles, Layers } from 'lucide-react';
 import type { MenuItem } from '@/types';
+import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
 
 interface ComboBuilderDrawerProps {
   isOpen: boolean;
@@ -31,6 +32,11 @@ export function ComboBuilderDrawer({
   const [selectedBurgerId, setSelectedBurgerId] = useState<string>('');
   const [selectedSideId, setSelectedSideId] = useState<string>('');
   const [selectedDrinkId, setSelectedDrinkId] = useState<string>('');
+
+  const dialogRef = useDialogFocusTrap<HTMLDivElement>({
+    active: isOpen,
+    onEscape: onClose,
+  });
 
   if (!isOpen) return null;
 
@@ -80,8 +86,15 @@ export function ComboBuilderDrawer({
 
   return (
     <div className="fixed inset-0 z-50 overflow-hidden bg-black/80 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="absolute inset-y-0 right-0 max-w-full flex pl-10">
-        <div className="w-screen max-w-md bg-[#112415] border-l border-[#1E3A24] text-white shadow-2xl flex flex-col justify-between">
+      <div className="absolute inset-y-0 right-0 flex w-full max-w-md">
+        <div
+          ref={dialogRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="combo-builder-title"
+          tabIndex={-1}
+          className="w-full bg-[#112415] border-l border-[#1E3A24] text-white shadow-2xl flex flex-col justify-between"
+        >
           {/* Header */}
           <div className="p-5 bg-[#0A0A0A] border-b border-[#1E3A24] flex items-center justify-between">
             <div className="flex items-center gap-2.5">
@@ -89,7 +102,7 @@ export function ComboBuilderDrawer({
                 <Layers className="w-4 h-4 text-[#4ADE80]" />
               </div>
               <div>
-                <h2 className="text-sm font-black text-white">Dynamic Combo Meal Builder</h2>
+                <h2 id="combo-builder-title" className="text-sm font-black text-white">Dynamic Combo Meal Builder</h2>
                 <p className="text-[11px] text-zinc-400">Bundle burger + side + beverage with deal pricing</p>
               </div>
             </div>

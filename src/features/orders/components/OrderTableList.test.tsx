@@ -99,14 +99,21 @@ describe('partner Live Orders identity', () => {
       order({ id: 'ord_1793721600000_OlxLGP', shortCode: undefined }),
     ]);
 
-    const labels = Array.from(container.querySelectorAll('[aria-label]')).map(
-      (el) => el.getAttribute('aria-label') ?? '',
-    );
-    const detailLabels = labels.filter((l) => l.startsWith('View full details'));
+    const detailLabelsIn = (surface: string) =>
+      Array.from(container.querySelectorAll(`${surface} [aria-label]`))
+        .map((el) => el.getAttribute('aria-label') ?? '')
+        .filter((label) => label.startsWith('View full details'));
 
-    expect(detailLabels).toHaveLength(2);
-    expect(new Set(detailLabels).size).toBe(2);
-    expect(detailLabels.join(' ')).not.toMatch(/ORD_17\b/);
+    const tableLabels = detailLabelsIn('[data-testid="orders-table-scroll-region"]');
+    const cardLabels = detailLabelsIn('[data-testid="orders-card-list"]');
+
+    expect(tableLabels).toHaveLength(2);
+    expect(new Set(tableLabels).size).toBe(2);
+    expect(tableLabels.join(' ')).not.toMatch(/ORD_17\b/);
+
+    // The phone cards carry the same distinct actions.
+    expect(cardLabels).toHaveLength(2);
+    expect(new Set(cardLabels).size).toBe(2);
   });
 });
 
@@ -146,5 +153,24 @@ describe('partner Live Orders narrow-layout reachability', () => {
   it('gives the table a min width so columns cannot collapse into each other', async () => {
     await render([order()]);
     expect(container.querySelector('table')?.className).toMatch(/min-w-/);
+  });
+
+  it('renders every order as a phone card with the same facts and actions', async () => {
+    await render([order({ customerName: 'Aarav Patel', total: 420 })]);
+
+    const cardList = container.querySelector('[data-testid="orders-card-list"]');
+    expect(cardList?.className).toContain('lg:hidden');
+
+    const cards = container.querySelectorAll('[data-testid="order-card"]');
+    expect(cards).toHaveLength(1);
+    const card = cards[0] as HTMLElement;
+    expect(card.textContent).toContain('Aarav Patel');
+    expect(card.textContent).toContain('420');
+    expect(card.querySelector('[aria-label^="Print KOT"]')).not.toBeNull();
+    expect(card.querySelector('[aria-label^="View full details"]')).not.toBeNull();
+
+    // The table stays mounted for desktop and is hidden below `lg`.
+    const region = container.querySelector('[data-testid="orders-table-scroll-region"]');
+    expect(region?.parentElement?.className).toContain('hidden lg:block');
   });
 });

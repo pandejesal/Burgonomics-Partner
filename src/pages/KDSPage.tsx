@@ -220,6 +220,9 @@ export function KDSPage() {
   // Channel filter: 'all' | 'delivery' | 'takeaway' | 'dinein'
   const [channelFilter, setChannelFilter] = useState<OrderType | 'all'>('all');
 
+  // Phone layout: one makeline column at a time. Desktop keeps all three.
+  const [mobileColumn, setMobileColumn] = useState<'pending' | 'preparing' | 'ready'>('pending');
+
   // MT-12: 1-tap 86 quick-toggle drawer visibility
   const [is86DrawerOpen, setIs86DrawerOpen] = useState(false);
 
@@ -568,7 +571,7 @@ export function KDSPage() {
   return (
     <div
       ref={rootRef}
-      className="relative min-h-screen bg-[#050505] text-white flex flex-col font-sans select-none"
+      className="relative h-dvh md:h-auto md:min-h-screen bg-[#050505] text-white flex flex-col font-sans select-none"
     >
       {/* UX audit 2026-11-26 #6: the top safe-area inset had THREE owners on
           this screen — the root's `pt-safe`, the toolbar's
@@ -870,15 +873,47 @@ export function KDSPage() {
         )}
       </header>
 
+      {/* Phone: one makeline column at a time. CSS-only hiding keeps all three
+          columns mounted, so timers, checklist state and SLA announcements for
+          off-tab tickets keep running. Desktop shows all three as before. */}
+      <nav className="md:hidden flex gap-2 px-3 pt-3" role="group" aria-label="Makeline columns">
+        {(
+          [
+            { id: 'pending', label: 'New', count: filteredPending.length },
+            { id: 'preparing', label: 'Preparing', count: filteredPreparing.length },
+            { id: 'ready', label: 'Ready', count: filteredReady.length },
+          ] as const
+        ).map((column) => {
+          const active = mobileColumn === column.id;
+          return (
+            <button
+              key={column.id}
+              type="button"
+              aria-pressed={active}
+              onClick={() => setMobileColumn(column.id)}
+              className={`flex-1 min-h-11 rounded-xl px-2 text-xs font-black uppercase tracking-wider border transition-colors ${
+                active
+                  ? 'bg-neutral-900 text-white border-neutral-700'
+                  : 'text-neutral-400 border-transparent'
+              }`}
+            >
+              {column.label} ({column.count})
+            </button>
+          );
+        })}
+      </nav>
+
       {/* Main 3-Column Makeline Kanban Grid. UX #14: scrolling belongs to the
           COLUMN, not to `main` — three nested vertical scrollers meant a drag
           over a ticket scrolled the ticket's item list instead of the
           makeline. `main` keeps the grid and hands vertical scroll down. */}
-      <main className="flex-1 min-h-0 p-3 sm:p-4 grid grid-cols-1 md:grid-cols-3 gap-4 md:overflow-hidden">
+      <main className="flex-1 min-h-0 p-3 sm:p-4 grid grid-cols-1 grid-rows-[minmax(0,1fr)] md:grid-rows-none md:grid-cols-3 gap-4 md:overflow-hidden">
         {/* Column 1: New KOTs (Pending) */}
         <section
           aria-label="New KOTs"
-          className="flex flex-col min-h-0 rounded-2xl bg-[#090909] border border-neutral-800/80 overflow-hidden"
+          className={`${
+            mobileColumn === 'pending' ? 'flex' : 'hidden md:flex'
+          } flex-col min-h-0 rounded-2xl bg-[#090909] border border-neutral-800/80 overflow-hidden`}
         >
           <div className="p-3 bg-neutral-900/90 border-b border-neutral-800 flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -918,7 +953,9 @@ export function KDSPage() {
         {/* Column 2: On The Grill (Preparing) */}
         <section
           aria-label="On The Grill"
-          className="flex flex-col min-h-0 rounded-2xl bg-[#090909] border border-neutral-800/80 overflow-hidden"
+          className={`${
+            mobileColumn === 'preparing' ? 'flex' : 'hidden md:flex'
+          } flex-col min-h-0 rounded-2xl bg-[#090909] border border-neutral-800/80 overflow-hidden`}
         >
           <div className="p-3 bg-neutral-900/90 border-b border-neutral-800 flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -958,7 +995,9 @@ export function KDSPage() {
         {/* Column 3: Ready / Packing */}
         <section
           aria-label="Ready at Counter"
-          className="flex flex-col min-h-0 rounded-2xl bg-[#090909] border border-neutral-800/80 overflow-hidden"
+          className={`${
+            mobileColumn === 'ready' ? 'flex' : 'hidden md:flex'
+          } flex-col min-h-0 rounded-2xl bg-[#090909] border border-neutral-800/80 overflow-hidden`}
         >
           <div className="p-3 bg-neutral-900/90 border-b border-neutral-800 flex items-center justify-between">
             <div className="flex items-center gap-2">

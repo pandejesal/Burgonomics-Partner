@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
 import {
   X,
   Store,
@@ -116,6 +117,11 @@ export function BranchConfigModal({
 
   const [validationError, setValidationError] = useState<string | null>(null);
 
+  const dialogRef = useDialogFocusTrap<HTMLDivElement>({
+    active: isOpen,
+    onEscape: onClose,
+  });
+
   useEffect(() => {
     if (!isOpen) return;
     // Every open starts from a clean draft; edit mode overlays its record.
@@ -140,7 +146,14 @@ export function BranchConfigModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm select-none">
-      <div className="bg-[#112415] border border-[#1E3A24] rounded-3xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl text-white">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="branch-config-title"
+        tabIndex={-1}
+        className="bg-[#112415] border border-[#1E3A24] rounded-3xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl text-white"
+      >
         {/* Header */}
         <div className="p-6 border-b border-[#1E3A24] flex items-center justify-between">
           <div className="flex items-center space-x-3">
@@ -148,7 +161,7 @@ export function BranchConfigModal({
               <Store className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-white">
+              <h2 id="branch-config-title" className="text-base font-bold text-white">
                 {initialData ? 'Configure Store Outlet' : 'Onboard New Store Outlet'}
               </h2>
               <p className="text-xs text-zinc-400">

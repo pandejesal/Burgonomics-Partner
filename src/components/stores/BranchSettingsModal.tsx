@@ -12,6 +12,7 @@ import type { Branch, AcceptingOrdersStatus } from '@/types';
 import { isStoreClosedByStaff } from '@/features/stores/services/operatingGate';
 import { useAuthStore } from '@/stores/authStore';
 import { canReadBranchSecrets, readBranchSecrets } from '@/utils/branchSecrets';
+import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
 
 interface BranchSettingsModalProps {
   isOpen: boolean;
@@ -107,6 +108,11 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
     }
   }, [branch]);
 
+  const dialogRef = useDialogFocusTrap<HTMLDivElement>({
+    active: isOpen && Boolean(branch),
+    onEscape: onClose,
+  });
+
   if (!isOpen || !branch) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -156,7 +162,14 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-      <div className="bg-surface border border-border rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl text-white">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="branch-settings-title"
+        tabIndex={-1}
+        className="bg-surface border border-border rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl text-white"
+      >
         {/* Header */}
         <div className="p-6 border-b border-border flex items-center justify-between sticky top-0 bg-surface z-10">
           <div className="flex items-center space-x-3">
@@ -164,7 +177,7 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
               <Settings className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-white">Delivery & Outlet Settings</h2>
+              <h2 id="branch-settings-title" className="text-lg font-bold text-white">Delivery &amp; Outlet Settings</h2>
               <p className="text-xs text-zinc-400">
                 Live configuration synced in real-time to the Burgonomics Delivery App
               </p>
