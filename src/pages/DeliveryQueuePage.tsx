@@ -116,7 +116,7 @@ export function DeliveryQueuePage() {
             </span>
           </h1>
           <p className="text-xs text-neutral-400">
-            Automated multi-provider courier allocation (Borzo / Shadowfax) and live fare quotes
+            Courier dispatch and live fare quotes from the providers configured for this outlet
           </p>
         </div>
 

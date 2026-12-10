@@ -134,8 +134,8 @@ export function OrdersPage() {
             </span>
           </h1>
           <p className="text-xs text-neutral-400">
-            Customer order board synchronized with Petpooja POS &amp; Kitchen Makeline. Updates
-            every 30 seconds.
+            Customer order board. Petpooja is the billing authority — the POS badge above shows
+            whether this outlet is linked and syncing.
           </p>
         </div>
 
