@@ -419,7 +419,7 @@ export function OrderDetailPage() {
               <button
                 type="button"
                 onClick={handleCopyId}
-                className="p-1 rounded text-neutral-400 hover:text-white cursor-pointer"
+                className="grid h-11 w-11 place-items-center rounded text-neutral-400 hover:text-white cursor-pointer"
                 title="Copy Full Order ID"
                 aria-label={copiedId ? 'Order ID copied to clipboard' : 'Copy full order ID'}
               >
@@ -440,7 +440,7 @@ export function OrderDetailPage() {
           <button
             type="button"
             onClick={() => setShowKOTModal(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-700 hover:bg-neutral-800 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 min-h-11 px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-700 hover:bg-neutral-800 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer"
           >
             <Printer className="w-4 h-4 text-[#FF6600]" />
             <span>Print 80mm KOT</span>
@@ -451,7 +451,7 @@ export function OrderDetailPage() {
             type="button"
             disabled={isSyncingPetpooja}
             onClick={handlePetpoojaSync}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-700 hover:bg-neutral-800 text-neutral-300 hover:text-white font-bold text-xs transition-colors cursor-pointer disabled:opacity-50"
+            className="flex items-center gap-1.5 min-h-11 px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-700 hover:bg-neutral-800 text-neutral-300 hover:text-white font-bold text-xs transition-colors cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isSyncingPetpooja ? 'animate-spin' : ''}`} />
             <span>{order.petpoojaOrderId ? 'Re-sync POS' : 'Sync Petpooja'}</span>
@@ -473,7 +473,7 @@ export function OrderDetailPage() {
             <button
               type="button"
               onClick={() => setShowTestRunner(true)}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-700 hover:bg-neutral-800 text-neutral-300 hover:text-white font-bold text-xs transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 min-h-11 px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-700 hover:bg-neutral-800 text-neutral-300 hover:text-white font-bold text-xs transition-colors cursor-pointer"
             >
               <FlaskConical className="w-3.5 h-3.5" />
               <span>Petpooja Test Lab</span>
@@ -491,7 +491,7 @@ export function OrderDetailPage() {
               <button
                 type="button"
                 onClick={() => setShowCancelModal(true)}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-950/60 hover:bg-rose-900 border border-rose-800/60 text-rose-300 font-bold text-xs transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 min-h-11 px-3.5 py-2 rounded-xl bg-rose-950/60 hover:bg-rose-900 border border-rose-800/60 text-rose-300 font-bold text-xs transition-colors cursor-pointer"
               >
                 <XCircle className="w-4 h-4" />
                 <span>Cancel / Refund</span>
@@ -630,7 +630,7 @@ export function OrderDetailPage() {
             <div className="grid grid-cols-2 gap-2 pt-1">
               <a
                 href={`tel:${order.customerPhone}`}
-                className="py-2 px-3 rounded-xl bg-neutral-950 hover:bg-neutral-800 border border-neutral-700 text-neutral-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                className="min-h-11 py-2 px-3 rounded-xl bg-neutral-950 hover:bg-neutral-800 border border-neutral-700 text-neutral-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
               >
                 <Phone className="w-3.5 h-3.5 text-emerald-400" />
                 <span>Call Client</span>
@@ -640,7 +640,7 @@ export function OrderDetailPage() {
                 href={`https://wa.me/${order.customerPhone.replace(/[^0-9]/g, '')}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="py-2 px-3 rounded-xl bg-emerald-950/60 hover:bg-emerald-900 border border-emerald-800/60 text-emerald-300 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                className="min-h-11 py-2 px-3 rounded-xl bg-emerald-950/60 hover:bg-emerald-900 border border-emerald-800/60 text-emerald-300 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
               >
                 <MessageCircle className="w-3.5 h-3.5" />
                 <span>WhatsApp</span>
@@ -685,7 +685,7 @@ export function OrderDetailPage() {
                     href={`https://www.google.com/maps/dir/?api=1${mapsOriginParam}&destination=${order.deliveryAddress.lat},${order.deliveryAddress.lng}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#FF6600] hover:underline"
+                    className="inline-flex min-h-11 items-center gap-1 text-[11px] font-bold text-[#FF6600] hover:underline"
                   >
                     <span>Open in Google Maps</span>
                     <ExternalLink className="w-3 h-3" />
