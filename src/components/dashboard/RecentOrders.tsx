@@ -34,7 +34,7 @@ export function RecentOrders({ orders }: RecentOrdersProps) {
   return (
     <div className="bg-surface rounded-2xl border border-border shadow-md overflow-hidden text-white">
       <div className="p-4 lg:p-5 border-b border-border flex items-center justify-between">
-        <h3 className="font-bold text-white text-sm">Recent Active Orders</h3>
+        <h3 className="font-bold text-white text-sm">Recent Orders</h3>
         <Link
           to="/orders"
           className="text-xs text-accent-light hover:text-[#f27529] font-semibold transition-colors"
@@ -45,7 +45,7 @@ export function RecentOrders({ orders }: RecentOrdersProps) {
 
       <div className="divide-y divide-[#1E3A24]">
         {orders.length === 0 ? (
-          <div className="p-6 text-center text-xs text-zinc-400">No active orders right now</div>
+          <div className="p-6 text-center text-xs text-zinc-400">No recent orders</div>
         ) : (
           orders.map((order) => {
             const statusLabel = getStatusLabel(order.status);

@@ -346,19 +346,9 @@ export function OrderDetailPage() {
       toast.error("You're offline — booking not attempted. Reconnect and retry.");
       return;
     }
-    // Paid-booking confirm with the SERVER-backed fare and provider only —
-    // a fabricated client number must never be presented as the booking price.
-    const fareHint =
-      porterQuote?.serviceable === true && typeof porterQuote.estimatedFare === 'number'
-        ? `(server quote ~₹${porterQuote.estimatedFare} via ${dispatchProviderLabel(porterQuote.winner)})`
-        : '';
-    const confirmed =
-      typeof window === 'undefined'
-        ? true
-        : window.confirm(
-            `Book a PAID courier rider${fareHint} for this order? This charges the branch and cannot be undone.`
-          );
-    if (!confirmed) return;
+    // The caller shows a ConfirmDialog with the server-backed fare and provider
+    // before this runs. A second native confirm here made staff approve the same
+    // spend twice.
     setIsDispatchingPorter(true);
     try {
       if (autoDispatchPorter && typeof autoDispatchPorter.mutateAsync === 'function') {

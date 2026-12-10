@@ -749,7 +749,7 @@ export function PorterDispatchCard({
 
         <div className="flex items-start gap-2 text-neutral-400">
           <MapPin className="w-3.5 h-3.5 text-orange-400 shrink-0 mt-0.5" />
-          <p className="truncate flex-1">{addressText}</p>
+          <p className="line-clamp-3 break-words flex-1">{addressText}</p>
         </div>
 
         {order.deliveryAddress?.lat && order.deliveryAddress?.lng && (

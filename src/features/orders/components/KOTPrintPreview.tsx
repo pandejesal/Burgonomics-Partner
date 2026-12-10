@@ -190,7 +190,7 @@ export function KOTPrintPreview({ order, isOpen, onClose }: KOTPrintPreviewProps
           <div className="p-6 bg-neutral-950/80 overflow-y-auto max-h-[60vh] flex justify-center">
             <div
               className={`bg-white text-black p-5 rounded-lg font-mono text-[12px] leading-relaxed shadow-lg border-t-8 border-dashed border-neutral-400 ${
-                paperWidth === '80mm' ? 'w-[320px]' : 'w-[240px] text-[11px]'
+                paperWidth === '80mm' ? 'w-full max-w-[320px]' : 'w-full max-w-[240px] text-[11px]'
               }`}
             >
               <div className="text-center pb-2 border-b-2 border-dashed border-black">

@@ -288,7 +288,7 @@ export function OrderTableList({
                         title="Open Delivery Queue"
                       >
                         <Send className="w-3 h-3" />
-                        <span>Dispatch</span>
+                        <span>Delivery queue</span>
                       </Link>
                     )}
 
