@@ -95,23 +95,29 @@ export function MenuItemToggleRow({
           )}
         </span>
 
-        {/* Toggle Switch */}
+        {/* Toggle Switch. The hit area is 44x44 (the visible pill stays 44x24):
+            on a phone a 24px-tall switch sat between two rows and was easy to
+            miss or hit the wrong item. */}
         {canEdit ? (
           <button
             type="button"
             onClick={() => onToggleStock(item)}
-            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-              isAvailable ? 'bg-[#4ADE80]' : 'bg-zinc-700'
-            }`}
+            className="relative inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#4ADE80] focus-visible:ring-offset-2 focus-visible:ring-offset-[#112415]"
             role="switch"
             aria-checked={isAvailable}
             aria-label={`${item.name} availability`}
           >
             <span
-              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-black shadow ring-0 transition duration-200 ease-in-out ${
-                isAvailable ? 'translate-x-5' : 'translate-x-0'
+              className={`flex h-6 w-11 items-center rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out ${
+                isAvailable ? 'bg-[#4ADE80]' : 'bg-zinc-700'
               }`}
-            />
+            >
+              <span
+                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-black shadow ring-0 transition duration-200 ease-in-out ${
+                  isAvailable ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </span>
           </button>
         ) : (
           <span className="text-[10px] text-zinc-500 font-mono">Read Only</span>

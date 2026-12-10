@@ -150,7 +150,7 @@ export function StaffMemberTable({
                 <button
                   type="button"
                   onClick={() => onEdit(member)}
-                  className="px-3 py-1.5 rounded-xl bg-[#0A0A0A] hover:bg-[#162E1B] text-zinc-200 hover:text-white border border-[#1E3A24] font-bold text-xs transition-colors flex items-center gap-1 cursor-pointer"
+                  className="min-h-11 px-3 py-1.5 rounded-xl bg-[#0A0A0A] hover:bg-[#162E1B] text-zinc-200 hover:text-white border border-[#1E3A24] font-bold text-xs transition-colors flex items-center gap-1 cursor-pointer"
                 >
                   <Edit2 className="w-3.5 h-3.5 text-[#4ADE80]" />
                   <span>Edit</span>
@@ -159,7 +159,7 @@ export function StaffMemberTable({
                 <button
                   type="button"
                   onClick={() => onToggleStatus(member.id, !isActive)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors flex items-center gap-1 cursor-pointer ${
+                  className={`min-h-11 px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors flex items-center gap-1 cursor-pointer ${
                     isActive
                       ? 'bg-amber-950/40 text-amber-300 border-amber-800/60 hover:bg-amber-900/60'
                       : 'bg-emerald-950/40 text-emerald-300 border-emerald-800/60 hover:bg-emerald-900/60'
@@ -173,7 +173,7 @@ export function StaffMemberTable({
                   <button
                     type="button"
                     onClick={() => onRevoke(member)}
-                    className="p-2 rounded-xl bg-rose-950/40 text-rose-300 border border-rose-800/40 hover:bg-rose-900/60 transition-colors cursor-pointer"
+                    className="grid h-11 w-11 place-items-center rounded-xl bg-rose-950/40 text-rose-300 border border-rose-800/40 hover:bg-rose-900/60 transition-colors cursor-pointer"
                     title="Revoke User Access"
                   >
                     <Trash2 className="w-3.5 h-3.5" />

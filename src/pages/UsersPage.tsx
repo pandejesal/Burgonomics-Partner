@@ -161,7 +161,7 @@ export function UsersPage() {
           <button
             type="button"
             onClick={() => setShowInviteModal(true)}
-            className="flex items-center gap-2 px-4 py-2.5 bg-[#0E4825] hover:bg-[#155e32] text-white rounded-xl font-bold text-xs transition-colors shadow-md border border-[#4ADE80]/30 cursor-pointer"
+            className="flex min-h-11 items-center gap-2 px-4 py-2.5 bg-[#0E4825] hover:bg-[#155e32] text-white rounded-xl font-bold text-xs transition-colors shadow-md border border-[#4ADE80]/30 cursor-pointer"
           >
             <UserPlus className="w-4 h-4 text-[#4ADE80]" />
             <span>Onboard Team Member</span>
@@ -230,7 +230,7 @@ export function UsersPage() {
             <button
               key={key}
               onClick={() => setRoleFilter(key)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              className={`min-h-11 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                 roleFilter === key
                   ? 'bg-[#0E4825] text-white shadow-sm border border-[#4ADE80]/30'
                   : 'bg-[#0A0A0A] text-zinc-400 hover:text-white border border-[#1E3A24]'
@@ -249,7 +249,7 @@ export function UsersPage() {
             placeholder="Search staff, email, phone..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-3 py-2 text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80]"
+            className="min-h-11 w-full pl-9 pr-3 py-2 text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80]"
           />
         </div>
       </div>

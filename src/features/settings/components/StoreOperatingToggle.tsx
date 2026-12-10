@@ -308,7 +308,7 @@ export function StoreOperatingToggle({ branch }: StoreOperatingToggleProps) {
                 type="button"
                 onClick={savePrepTime}
                 disabled={!prepDirty || updateBranchSettings.isPending}
-                className="px-3 py-1.5 rounded-lg bg-[#0E4825] text-white text-[11px] font-black disabled:opacity-50 cursor-pointer min-w-0 max-w-full break-words"
+                className="min-h-11 px-3 py-1.5 rounded-lg bg-[#0E4825] text-white text-[11px] font-black disabled:opacity-50 cursor-pointer min-w-0 max-w-full break-words"
               >
                 {updateBranchSettings.isPending ? 'Saving…' : 'Save prep time'}
               </button>
@@ -324,7 +324,7 @@ export function StoreOperatingToggle({ branch }: StoreOperatingToggleProps) {
             value={prepTime}
             onChange={(e) => setPrepTime(Number(e.target.value))}
             disabled={!branch?.id}
-            className="w-full accent-[#FF6600] h-2 bg-neutral-800 rounded-lg cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed min-w-0"
+            className="min-h-11 w-full accent-[#FF6600] bg-transparent cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed min-w-0"
           />
           {!branch?.id && (
             <p className="text-[10px] text-amber-400">

@@ -89,7 +89,7 @@ export function CustomersPage() {
         <button
           type="button"
           onClick={handleExportCsv}
-          className="flex items-center gap-2 px-4 py-2.5 bg-[#0E4825] hover:bg-[#135d30] border border-emerald-500/40 text-emerald-300 rounded-xl font-bold text-xs transition-colors shadow-md cursor-pointer"
+          className="flex min-h-11 items-center gap-2 px-4 py-2.5 bg-[#0E4825] hover:bg-[#135d30] border border-emerald-500/40 text-emerald-300 rounded-xl font-bold text-xs transition-colors shadow-md cursor-pointer"
         >
           <Download className="w-4 h-4" />
           <span>Export CRM (.csv)</span>
@@ -137,7 +137,7 @@ export function CustomersPage() {
             onChange={(e) => setSearchQuery(e.target.value)}
             aria-label="Search customers by phone, name, or email"
             placeholder="Search by 10-digit Phone, Name, or Email..."
-            className="w-full pl-10 pr-4 py-2 rounded-xl bg-neutral-950 border border-neutral-700 text-white placeholder-neutral-500 text-xs font-medium focus:outline-none focus:border-[#FF6600]"
+            className="min-h-11 w-full pl-10 pr-4 py-2 rounded-xl bg-neutral-950 border border-neutral-700 text-white placeholder-neutral-500 text-xs font-medium focus:outline-none focus:border-[#FF6600]"
           />
         </div>
 
@@ -148,7 +148,7 @@ export function CustomersPage() {
               key={seg}
               type="button"
               onClick={() => setSegmentFilter(seg)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 ${
+              className={`min-h-11 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 ${
                 segmentFilter === seg
                   ? 'bg-[#0E4825] text-emerald-300 shadow-xs'
                   : 'text-neutral-400 hover:text-white'

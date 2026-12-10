@@ -69,7 +69,7 @@ export function SettingsPage() {
           <button
             type="button"
             onClick={() => signOut()}
-            className="px-3.5 py-2 rounded-xl bg-rose-950/60 hover:bg-rose-900 border border-rose-800/60 text-rose-300 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 self-start sm:self-auto"
+            className="min-h-11 px-3.5 py-2 rounded-xl bg-rose-950/60 hover:bg-rose-900 border border-rose-800/60 text-rose-300 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 self-start sm:self-auto"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Sign Out</span>
@@ -113,7 +113,7 @@ export function SettingsPage() {
         {canViewDiagnostics && <button
           type="button"
           onClick={() => setShowDevDiagnostics(true)}
-          className="text-neutral-400 hover:text-white font-bold text-[11px] underline cursor-pointer"
+          className="min-h-11 px-2 inline-flex items-center text-neutral-400 hover:text-white font-bold text-[11px] underline cursor-pointer"
         >
           Dev Diagnostics
         </button>}

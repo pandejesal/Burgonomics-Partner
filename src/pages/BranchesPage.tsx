@@ -469,7 +469,7 @@ export function BranchesPage() {
                         {userCanEdit && (
                           <button
                             onClick={() => setEditingBranch(branch)}
-                            className="px-3 py-1.5 rounded-xl bg-[#112415] hover:bg-[#16301B] text-zinc-200 hover:text-white border border-[#1E3A24] font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                            className="min-h-11 px-3 py-1.5 rounded-xl bg-[#112415] hover:bg-[#16301B] text-zinc-200 hover:text-white border border-[#1E3A24] font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
                           >
                             <Settings className="w-3.5 h-3.5 text-[#4ADE80]" />
                             <span>Config</span>
@@ -479,7 +479,7 @@ export function BranchesPage() {
                         {isComingSoon && canPublishBranchAnnouncement(user?.role) && (
                           <button
                             onClick={() => setBroadcastingBranch(branch)}
-                            className="px-3 py-1.5 rounded-xl bg-[#0E4825] hover:bg-[#155e32] text-white border border-[#4ADE80]/30 font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                            className="min-h-11 px-3 py-1.5 rounded-xl bg-[#0E4825] hover:bg-[#155e32] text-white border border-[#4ADE80]/30 font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
                           >
                             <Send className="w-3.5 h-3.5" />
                             <span>Broadcast</span>
@@ -491,7 +491,7 @@ export function BranchesPage() {
                         <button
                           onClick={() => handleToggleBranchOperatingStatus(branch)}
                           disabled={toggleBranchStatus.isPending}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-wait ${
+                          className={`min-h-11 px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-wait ${
                             closing
                               ? 'bg-amber-950/40 text-amber-300 border-amber-800/60 hover:bg-amber-900/60'
                               : 'bg-emerald-950/40 text-emerald-300 border-emerald-800/60 hover:bg-emerald-900/60'

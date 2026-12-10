@@ -108,7 +108,7 @@ export function NotificationsPage() {
         <button
           type="button"
           onClick={() => setActiveTab('all')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+          className={`min-h-11 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
             activeTab === 'all'
               ? 'bg-[#0E4825] text-emerald-300 shadow-xs'
               : 'text-neutral-400 hover:text-white'
@@ -120,7 +120,7 @@ export function NotificationsPage() {
         <button
           type="button"
           onClick={() => setActiveTab('order')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 ${
+          className={`min-h-11 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 ${
             activeTab === 'order'
               ? 'bg-orange-600 text-white shadow-xs'
               : 'text-neutral-400 hover:text-white'
@@ -133,7 +133,7 @@ export function NotificationsPage() {
         <button
           type="button"
           onClick={() => setActiveTab('ticket')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 ${
+          className={`min-h-11 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 ${
             activeTab === 'ticket'
               ? 'bg-amber-600 text-white shadow-xs'
               : 'text-neutral-400 hover:text-white'
@@ -146,7 +146,7 @@ export function NotificationsPage() {
         <button
           type="button"
           onClick={() => setActiveTab('system')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 ${
+          className={`min-h-11 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 ${
             activeTab === 'system'
               ? 'bg-cyan-700 text-white shadow-xs'
               : 'text-neutral-400 hover:text-white'

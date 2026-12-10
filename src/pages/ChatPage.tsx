@@ -646,7 +646,7 @@ export const ChatPage: React.FC = () => {
             <div className="grid grid-cols-2 p-1 bg-bg rounded-xl border border-border text-xs font-bold">
               <button
                 onClick={() => setActiveTab('channels')}
-                className={`py-1.5 rounded-lg transition-colors flex items-center justify-center space-x-1.5 cursor-pointer ${
+                className={`min-h-11 py-1.5 rounded-lg transition-colors flex items-center justify-center space-x-1.5 cursor-pointer ${
                   activeTab === 'channels'
                     ? 'bg-accent text-white shadow-sm'
                     : 'text-zinc-400 hover:text-white'
@@ -657,7 +657,7 @@ export const ChatPage: React.FC = () => {
               </button>
               <button
                 onClick={() => setActiveTab('direct')}
-                className={`py-1.5 rounded-lg transition-colors flex items-center justify-center space-x-1.5 cursor-pointer ${
+                className={`min-h-11 py-1.5 rounded-lg transition-colors flex items-center justify-center space-x-1.5 cursor-pointer ${
                   activeTab === 'direct'
                     ? 'bg-accent text-white shadow-sm'
                     : 'text-zinc-400 hover:text-white'
@@ -670,14 +670,14 @@ export const ChatPage: React.FC = () => {
 
             {/* Search Input */}
             <div className="relative">
-              <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-2.5" />
+              <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 aria-label="Search rooms or team members"
                 placeholder="Search rooms or team members..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
+                className="min-h-11 w-full pl-9 pr-3 py-1.5 text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
               />
             </div>
           </div>

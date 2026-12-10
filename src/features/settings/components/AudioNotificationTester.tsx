@@ -146,7 +146,7 @@ export function AudioNotificationTester() {
             <button
               type="button"
               onClick={() => handleToggleMute(!isMuted)}
-              className="p-2 rounded-xl bg-neutral-900 border border-neutral-700 text-neutral-300 hover:text-white cursor-pointer shrink-0"
+              className="grid h-11 w-11 place-items-center rounded-xl bg-neutral-900 border border-neutral-700 text-neutral-300 hover:text-white cursor-pointer shrink-0"
               title={isMuted ? 'Unmute' : 'Mute'}
             >
               {isMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
@@ -159,7 +159,7 @@ export function AudioNotificationTester() {
               value={isMuted ? 0 : volume}
               disabled={isMuted}
               onChange={(e) => setVolume(Number(e.target.value))}
-              className="flex-1 min-w-0 w-full accent-[#FF6600] h-2 bg-neutral-800 rounded-lg cursor-pointer"
+              className="min-h-11 flex-1 min-w-0 w-full accent-[#FF6600] bg-transparent cursor-pointer"
             />
           </div>
 
@@ -174,7 +174,7 @@ export function AudioNotificationTester() {
               type="button"
               disabled={isPlayingTest}
               onClick={handleTestChime}
-              className="px-3.5 py-2 rounded-xl bg-[#0E4825] hover:bg-[#135d30] text-emerald-300 font-bold text-xs flex items-center justify-center sm:justify-start gap-1.5 transition-colors cursor-pointer disabled:opacity-50 shrink-0 self-start sm:self-auto max-w-full min-w-0"
+              className="min-h-11 px-3.5 py-2 rounded-xl bg-[#0E4825] hover:bg-[#135d30] text-emerald-300 font-bold text-xs flex items-center justify-center sm:justify-start gap-1.5 transition-colors cursor-pointer disabled:opacity-50 shrink-0 self-start sm:self-auto max-w-full min-w-0"
             >
               <Play className="w-3.5 h-3.5" />
               <span>{isPlayingTest ? 'Playing Chime...' : 'Test Kitchen Chime'}</span>
@@ -202,7 +202,7 @@ export function AudioNotificationTester() {
           <button
             type="button"
             onClick={handleRequestPushPermission}
-            className="w-full py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-white font-bold text-xs flex items-center justify-center gap-2 border border-neutral-700 transition-colors cursor-pointer"
+            className="min-h-11 w-full py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-white font-bold text-xs flex items-center justify-center gap-2 border border-neutral-700 transition-colors cursor-pointer"
           >
             <Bell className="w-3.5 h-3.5 text-emerald-400" />
             <span>

@@ -108,7 +108,7 @@ export function BranchSwitcher({
               <select
                 value={selectedBranchId}
                 onChange={(e) => onSelectBranch(e.target.value)}
-                className="w-full max-w-full truncate rounded-xl border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 text-xs font-bold text-white focus:border-[#FF6600] focus:outline-none sm:w-auto sm:max-w-[240px]"
+                className="min-h-11 w-full max-w-full truncate rounded-xl border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 text-xs font-bold text-white focus:border-[#FF6600] focus:outline-none sm:w-auto sm:max-w-[240px]"
               >
                 <option value="all">All Outlets</option>
                 {branches.map((b) => (
@@ -134,7 +134,7 @@ export function BranchSwitcher({
           <button
             type="button"
             onClick={handleToggleClick}
-            className={`flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-black uppercase tracking-wider shadow-md transition-all cursor-pointer active:scale-95 sm:w-auto ${
+            className={`flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-black uppercase tracking-wider shadow-md transition-all cursor-pointer active:scale-95 sm:w-auto ${
               isAccepting
                 ? 'border border-emerald-500/40 bg-[#0E4825] text-emerald-300 hover:bg-[#135d30]'
                 : 'border border-rose-500/40 bg-rose-950 text-rose-300 hover:bg-rose-900'
@@ -186,7 +186,7 @@ export function BranchSwitcher({
                 ref={cancelButtonRef}
                 type="button"
                 onClick={() => setShowConfirmModal(false)}
-                className="px-4 py-2 rounded-xl bg-neutral-900 text-neutral-300 hover:text-white font-bold text-xs cursor-pointer"
+                className="min-h-11 px-4 py-2 rounded-xl bg-neutral-900 text-neutral-300 hover:text-white font-bold text-xs cursor-pointer"
               >
                 Cancel
               </button>
@@ -195,7 +195,7 @@ export function BranchSwitcher({
                 type="button"
                 disabled={isToggling}
                 onClick={handleConfirmToggle}
-                className={`px-4 py-2 rounded-xl font-black text-xs uppercase tracking-wider shadow-md transition-all cursor-pointer ${
+                className={`min-h-11 px-4 py-2 rounded-xl font-black text-xs uppercase tracking-wider shadow-md transition-all cursor-pointer ${
                   isAccepting
                     ? 'bg-rose-900 hover:bg-rose-800 text-white'
                     : 'bg-[#0E4825] hover:bg-[#135d30] text-emerald-300'

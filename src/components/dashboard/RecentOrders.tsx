@@ -37,7 +37,7 @@ export function RecentOrders({ orders }: RecentOrdersProps) {
         <h3 className="font-bold text-white text-sm">Recent Orders</h3>
         <Link
           to="/orders"
-          className="text-xs text-accent-light hover:text-[#f27529] font-semibold transition-colors"
+          className="min-h-11 px-2 -mx-2 inline-flex items-center text-xs text-accent-light hover:text-[#f27529] font-semibold transition-colors"
         >
           View all live orders
         </Link>

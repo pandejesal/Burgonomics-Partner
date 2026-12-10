@@ -237,7 +237,7 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
             onChange={(e) => setSearchQuery(e.target.value)}
             aria-label="Search tickets by number, customer, phone, or problem"
             placeholder="Search Ticket #, Customer, Phone, or Problem..."
-            className="w-full pl-10 pr-4 py-2 rounded-xl bg-neutral-950 border border-neutral-700 text-white placeholder-neutral-500 text-xs font-medium focus:outline-none focus:border-[#FF6600]"
+            className="min-h-11 w-full pl-10 pr-4 py-2 rounded-xl bg-neutral-950 border border-neutral-700 text-white placeholder-neutral-500 text-xs font-medium focus:outline-none focus:border-[#FF6600]"
           />
         </div>
 
@@ -254,7 +254,7 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
               key={tab.id}
               type="button"
               onClick={() => setActiveTierTab(tab.id as any)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 ${
+              className={`min-h-11 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 ${
                 activeTierTab === tab.id
                   ? 'bg-[#0E4825] text-emerald-300 shadow-xs'
                   : 'text-neutral-400 hover:text-white'

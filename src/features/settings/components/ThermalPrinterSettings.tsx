@@ -94,7 +94,7 @@ export function ThermalPrinterSettings() {
           type="button"
           disabled={isTestingPrint}
           onClick={handleTestPrint}
-          className="px-4 py-2 rounded-xl bg-[#FF6600] hover:bg-[#e05a00] text-white font-black text-xs uppercase tracking-wider shadow-md transition-all active:scale-95 cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5 shrink-0 self-start sm:self-auto"
+          className="min-h-11 px-4 py-2 rounded-xl bg-[#FF6600] hover:bg-[#e05a00] text-white font-black text-xs uppercase tracking-wider shadow-md transition-all active:scale-95 cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5 shrink-0 self-start sm:self-auto"
         >
           <Printer className="w-3.5 h-3.5" />
           <span>{isTestingPrint ? 'Printing Slip...' : 'Test Print KOT'}</span>
@@ -207,7 +207,7 @@ export function ThermalPrinterSettings() {
                 key={num}
                 type="button"
                 onClick={() => setConfig((prev) => ({ ...prev, copies: num }))}
-                className={`w-8 h-8 rounded-xl font-mono text-xs font-bold border transition-colors cursor-pointer ${
+                className={`h-11 w-11 rounded-xl font-mono text-xs font-bold border transition-colors cursor-pointer ${
                   config.copies === num
                     ? 'bg-[#0E4825] border-emerald-500 text-emerald-300'
                     : 'bg-neutral-950 border-neutral-800 text-neutral-400 hover:text-white'
