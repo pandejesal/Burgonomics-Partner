@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthStore } from '@/stores/authStore';
 import { useBranches } from '@/hooks/useBranches';
 import { useSettlements, settlementErrorMessage } from '@/hooks/useSettlements';
@@ -107,6 +107,60 @@ export function SettlementsPage({
   // the UTR, and the balance stays visible instead of the statement reading paid.
   const [amount, setAmount] = useState('');
   const [isExporting, setIsExporting] = useState(false);
+  const [cancelArmed, setCancelArmed] = useState(false);
+  const paymentFormRef = useRef<HTMLDivElement | null>(null);
+  const referenceInputRef = useRef<HTMLInputElement | null>(null);
+  const paymentTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  const openPaymentForm = (
+    statement: SettlementStatement,
+    trigger?: HTMLButtonElement | null,
+  ) => {
+    paymentTriggerRef.current = trigger ?? null;
+    setPaidTarget(statement);
+    setReference('');
+    setPaidOn(todayIso());
+    setNote('');
+    setAmount('');
+    setCancelArmed(false);
+  };
+
+  // Opening the form must actually bring it into view and put the cursor in the
+  // first field; on a phone it renders below a 900px table.
+  useEffect(() => {
+    if (!paidTarget) return;
+    const reduce =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    paymentFormRef.current?.scrollIntoView?.({
+      block: 'start',
+      behavior: reduce ? 'auto' : 'smooth',
+    });
+    referenceInputRef.current?.focus({ preventScroll: true });
+  }, [paidTarget?.id]);
+
+  const formDirty =
+    reference.trim() !== '' ||
+    note.trim() !== '' ||
+    amount.trim() !== '' ||
+    paidOn !== todayIso();
+
+  const closePaymentForm = () => {
+    setPaidTarget(null);
+    setCancelArmed(false);
+    const trigger = paymentTriggerRef.current;
+    if (trigger && typeof document !== 'undefined' && document.contains(trigger)) {
+      trigger.focus();
+    }
+  };
+
+  const requestCancel = () => {
+    if (!formDirty) {
+      closePaymentForm();
+      return;
+    }
+    setCancelArmed(true);
+  };
 
   const hook = useSettlements({
     monthKey,
@@ -418,13 +472,7 @@ export function SettlementsPage({
                           {canMarkPaid && outstanding !== null && outstanding !== 0 && (
                             <button
                               type="button"
-                              onClick={() => {
-                                setPaidTarget(statement);
-                                setReference('');
-                                setPaidOn(todayIso());
-                                setNote('');
-                                setAmount('');
-                              }}
+                              onClick={(e) => openPaymentForm(statement, e.currentTarget)}
                               className="min-h-11 px-3 py-2 rounded-lg bg-accent text-white font-bold"
                             >
                               Mark as paid
@@ -674,10 +722,19 @@ export function SettlementsPage({
 
       {/* Mark as paid — evidence only */}
       {paidTarget && (
-        <div className="rounded-2xl border border-neutral-800 bg-neutral-900 p-5 space-y-4">
+        <div
+          ref={paymentFormRef}
+          role="group"
+          aria-labelledby="record-payment-title"
+          tabIndex={-1}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') requestCancel();
+          }}
+          className="rounded-2xl border border-neutral-800 bg-neutral-900 p-5 space-y-4 scroll-mt-24"
+        >
           <div className="flex items-center gap-2">
             <IndianRupee className="w-4 h-4 text-accent" />
-            <h2 className="font-bold text-white">
+            <h2 id="record-payment-title" className="font-bold text-white">
               Record payment · {paidTarget.branchName} · {settlementMoney(paidTarget.outstandingPaise ?? 0)}
             </h2>
           </div>
@@ -691,6 +748,7 @@ export function SettlementsPage({
                 Payment reference
               </span>
               <input
+                ref={referenceInputRef}
                 type="text"
                 value={reference}
                 onChange={(e) => setReference(e.target.value)}
@@ -752,13 +810,36 @@ export function SettlementsPage({
               {hook.isMarkingPaid ? <Spinner size="sm" /> : <CheckCircle2 className="w-4 h-4" />}
               Record payment
             </button>
-            <button
-              type="button"
-              onClick={() => setPaidTarget(null)}
-              className="min-h-11 px-4 py-2 rounded-xl bg-neutral-800 text-zinc-200 font-bold text-xs"
-            >
-              Cancel
-            </button>
+            {cancelArmed ? (
+              <>
+                <p role="status" className="w-full text-[11px] font-semibold text-amber-300">
+                  Your reference, date, amount and note will be discarded. Nothing has been
+                  recorded.
+                </p>
+                <button
+                  type="button"
+                  onClick={closePaymentForm}
+                  className="min-h-11 px-4 py-2 rounded-xl bg-rose-700 text-white font-bold text-xs"
+                >
+                  Discard entry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCancelArmed(false)}
+                  className="min-h-11 px-4 py-2 rounded-xl bg-neutral-800 text-zinc-200 font-bold text-xs"
+                >
+                  Keep editing
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={requestCancel}
+                className="min-h-11 px-4 py-2 rounded-xl bg-neutral-800 text-zinc-200 font-bold text-xs"
+              >
+                Cancel
+              </button>
+            )}
           </div>
         </div>
       )}
