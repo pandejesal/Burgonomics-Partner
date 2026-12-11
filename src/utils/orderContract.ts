@@ -526,6 +526,28 @@ export function normalizeOrderDoc(id: string, data: Record<string, any>): Order 
       : {}),
     porterOrderId: data.porterOrderId,
     deliveryStatus: data.deliveryStatus,
+    // Dispatch fields are server-written and must survive normalization.
+    ...(typeof data.dispatchProvider === 'string'
+      ? { dispatchProvider: data.dispatchProvider }
+      : {}),
+    ...(typeof data.dispatchType === 'string' ? { dispatchType: data.dispatchType } : {}),
+    ...(typeof data.dispatchOrderId === 'string'
+      ? { dispatchOrderId: data.dispatchOrderId }
+      : {}),
+    ...(typeof data.borzoOrderId === 'string' ? { borzoOrderId: data.borzoOrderId } : {}),
+    ...(typeof data.shadowfaxOrderId === 'string'
+      ? { shadowfaxOrderId: data.shadowfaxOrderId }
+      : {}),
+    ...(data.dispatchAcceptOverdue === true ? { dispatchAcceptOverdue: true } : {}),
+    ...(data.dispatchCancelAlert && typeof data.dispatchCancelAlert === 'object'
+      ? { dispatchCancelAlert: data.dispatchCancelAlert }
+      : {}),
+    ...(data.dispatchPendingCancel && typeof data.dispatchPendingCancel === 'object'
+      ? { dispatchPendingCancel: data.dispatchPendingCancel }
+      : {}),
+    ...(typeof data.hasLiveCourierBooking === 'boolean'
+      ? { hasLiveCourierBooking: data.hasLiveCourierBooking }
+      : {}),
     riderName: data.riderName,
     riderPhone: data.riderPhone,
     riderVehicleNumber: data.riderVehicleNumber,

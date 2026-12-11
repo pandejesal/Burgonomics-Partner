@@ -41,7 +41,7 @@ describe('createEmptyBranchDraft', () => {
 
   it('keeps the operational defaults that are decisions, not data', () => {
     const draft = createEmptyBranchDraft();
-    expect(draft.status).toBe('active');
+    expect(draft.status).toBe('coming_soon');
     expect(draft.deliveryRadiusKm).toBe(7);
     // The flat monthly fee is retired: a new outlet is never seeded with one.
     expect(draft.monthlyFee).toBeUndefined();

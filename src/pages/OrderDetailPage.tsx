@@ -56,7 +56,6 @@ export function OrderDetailPage() {
     error: orderError,
     updateStatus,
     pushToPetpooja,
-    autoDispatchPorter,
   } = useOrder(id || '');
 
   const [copiedId, setCopiedId] = useState(false);
@@ -340,23 +339,66 @@ export function OrderDetailPage() {
     }
   };
 
-  const handleDispatchPorterRider = async () => {
+  const handleDispatchCourier = async () => {
     if (isDispatchingPorter) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       toast.error("You're offline — booking not attempted. Reconnect and retry.");
       return;
     }
-    // The caller shows a ConfirmDialog with the server-backed fare and provider
-    // before this runs. A second native confirm here made staff approve the same
-    // spend twice.
+    // One live booking per order. The old button re-ran the legacy Porter
+    // booking on every tap with a fresh idempotency key, spending money twice.
+    if (
+      order.porterOrderId ||
+      order.borzoOrderId ||
+      order.shadowfaxOrderId ||
+      order.dispatchOrderId ||
+      order.hasLiveCourierBooking === true ||
+      order.deliveryStatus === 'dispatched' ||
+      order.deliveryStatus === 'in_transit'
+    ) {
+      toast.error('A courier is already booked for this order. Cancel it before re-booking.');
+      return;
+    }
+    if (
+      !porterQuote ||
+      porterQuote.serviceable !== true ||
+      typeof porterQuote.estimatedFare !== 'number'
+    ) {
+      toast.error('No live courier quote. Refresh the quote or dispatch from the Delivery Queue.');
+      return;
+    }
+    // The confirmation dialog shows the multi-provider quote; book that same
+    // quote (cheapest serviceable provider), not the legacy Porter-only rail.
     setIsDispatchingPorter(true);
     try {
-      if (autoDispatchPorter && typeof autoDispatchPorter.mutateAsync === 'function') {
-        await autoDispatchPorter.mutateAsync();
+      const result = await partnerFunctionsApi.dispatchBook({
+        orderId: order.id,
+        staffName: user?.name || user?.email || 'Branch Staff',
+        quotedFare: porterQuote.estimatedFare,
+        confirmFare: true,
+      });
+      if (result.needsFareConfirm) {
+        toast.warning(
+          `Fare changed to ₹${result.newFare ?? '—'} (was ₹${result.quotedFare ?? porterQuote.estimatedFare}). Re-confirm before booking.`,
+        );
+        return;
       }
-      toast.success('Porter courier successfully dispatched!');
+      if (result.manual_action_required) {
+        toast.info(result.message || result.instructions || 'Book this courier manually, then paste the booking id.');
+        return;
+      }
+      if (result.error) {
+        toast.info(result.error);
+        return;
+      }
+      const providerLabel = dispatchProviderLabel(result.provider ?? porterQuote.winner ?? 'porter');
+      toast.success(`${providerLabel} rider ${result.riderName || 'assigned'}`, {
+        description: result.trackingUrl ? 'Live tracking is available on the order.' : undefined,
+      });
+      void queryClient.invalidateQueries({ queryKey: ['order', order.id] });
+      void queryClient.invalidateQueries({ queryKey: ['orders'] });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Porter dispatch failed');
+      toast.error(err instanceof Error ? err.message : 'Courier dispatch failed — no rider was booked.');
     } finally {
       setIsDispatchingPorter(false);
     }
@@ -365,6 +407,19 @@ export function OrderDetailPage() {
   const isDelivery = order.orderType === 'delivery';
   const isTakeaway = order.orderType === 'takeaway';
   const isDineIn = order.orderType === 'dinein';
+  // Cancelling while a rider is booked leaves a live paid booking and flips the
+  // customer tracker to cancelled mid-delivery. Staff must cancel the courier
+  // booking first (Delivery Queue), then cancel the order.
+  const courierInFlight =
+    order.hasLiveCourierBooking === true ||
+    order.deliveryStatus === 'dispatched' ||
+    order.deliveryStatus === 'in_transit' ||
+    Boolean(
+      order.porterOrderId ||
+        order.borzoOrderId ||
+        order.shadowfaxOrderId ||
+        order.dispatchOrderId,
+    );
 
   const addressText =
     order.deliveryAddress?.full ||
@@ -491,7 +546,13 @@ export function OrderDetailPage() {
               <button
                 type="button"
                 onClick={() => setShowCancelModal(true)}
-                className="flex items-center gap-1.5 min-h-11 px-3.5 py-2 rounded-xl bg-rose-950/60 hover:bg-rose-900 border border-rose-800/60 text-rose-300 font-bold text-xs transition-colors cursor-pointer"
+                disabled={courierInFlight}
+                title={
+                  courierInFlight
+                    ? 'Cancel the live courier booking in the Delivery Queue before cancelling this order.'
+                    : undefined
+                }
+                className="flex items-center gap-1.5 min-h-11 px-3.5 py-2 rounded-xl bg-rose-950/60 hover:bg-rose-900 border border-rose-800/60 text-rose-300 font-bold text-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <XCircle className="w-4 h-4" />
                 <span>Cancel / Refund</span>
@@ -724,12 +785,36 @@ export function OrderDetailPage() {
 
                 <button
                   type="button"
-                  disabled={isDispatchingPorter || order.status === 'delivered' || order.status === 'cancelled'}
+                  disabled={
+                    isDispatchingPorter ||
+                    order.status === 'delivered' ||
+                    order.status === 'cancelled' ||
+                    order.hasLiveCourierBooking === true ||
+                    Boolean(
+                      order.porterOrderId ||
+                        order.borzoOrderId ||
+                        order.shadowfaxOrderId ||
+                        order.dispatchOrderId,
+                    ) ||
+                    porterQuote?.serviceable !== true
+                  }
                   onClick={() => setConfirmPorterDispatch(true)}
                   className="w-full py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md transition-all cursor-pointer disabled:opacity-50 min-h-[44px]"
                 >
                   <Bike className="w-4 h-4" />
-                  <span>{isDispatchingPorter ? 'Dispatching...' : 'Dispatch Porter Rider'}</span>
+                  <span>
+                    {isDispatchingPorter
+                      ? 'Dispatching...'
+                      : order.hasLiveCourierBooking ||
+                          order.porterOrderId ||
+                          order.borzoOrderId ||
+                          order.shadowfaxOrderId ||
+                          order.dispatchOrderId
+                        ? 'Courier already booked'
+                        : porterQuote?.serviceable === true
+                          ? `Dispatch via ${dispatchProviderLabel(porterQuote.winner ?? 'porter')}`
+                          : 'Courier quote unavailable'}
+                  </span>
                 </button>
                 {confirmPorterDispatch && (
                   <ConfirmDialog
@@ -737,7 +822,7 @@ export function OrderDetailPage() {
                     onClose={() => setConfirmPorterDispatch(false)}
                     onConfirm={() => {
                       setConfirmPorterDispatch(false);
-                      void handleDispatchPorterRider();
+                      void handleDispatchCourier();
                     }}
                     title="Dispatch courier rider?"
                     description={`This books a real paid courier${porterQuote?.serviceable === true && typeof porterQuote.estimatedFare === 'number' ? ` at an estimated fare of ₹${porterQuote.estimatedFare} via ${dispatchProviderLabel(porterQuote.winner)}${typeof porterQuote.estimatedPickupMinutes === 'number' ? ` (ETA ${porterQuote.estimatedPickupMinutes}m)` : ''}` : ''}. This action spends money.`}

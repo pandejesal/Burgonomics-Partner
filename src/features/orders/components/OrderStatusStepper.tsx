@@ -9,6 +9,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import type { OrderStatus, OrderType, Order } from '@/types';
+import { orderPaymentChannel } from '@/utils/analyticsMath';
 import {
   canAdvanceToDispatched,
   NO_RIDER_DISPATCH_COPY,
@@ -99,6 +100,24 @@ export function OrderStatusStepper({
 
   const nextStatus = getNextStatus();
   const prevStatus = getPreviousStatus();
+  const isTerminalStep = effectiveIndex >= steps.length - 1;
+  // Payment truth outranks convenience: an online order whose money never
+  // landed cannot enter the kitchen. The server refuses the bump; this stops
+  // the tap first so staff never print a KOT for an unpaid order.
+  const unpaidOnline = order
+    ? orderPaymentChannel(order) === 'unpaid' && order.paymentStatus !== 'completed'
+    : false;
+  const paymentBlocksAdvance = nextStatus !== null && unpaidOnline;
+
+  const requestUpdate = (target: OrderStatus) => {
+    if (isTerminalStep) {
+      const ok = window.confirm(
+        'This order is already completed. Rolling it back reopens delivery and invalidates the handover proof. Continue?',
+      );
+      if (!ok) return;
+    }
+    onUpdateStatus(target);
+  };
 
   // P1-G (item 11): "Dispatched" claims a rider is carrying the order. A
   // delivery order may only be moved there when one really exists — otherwise
@@ -197,8 +216,8 @@ export function OrderStatusStepper({
             <button
               type="button"
               disabled={isSubmitting}
-              onClick={() => onUpdateStatus(prevStatus)}
-              className="px-3 py-1.5 rounded-xl bg-neutral-950 border border-neutral-700 text-neutral-400 hover:text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+              onClick={() => requestUpdate(prevStatus)}
+              className="min-h-11 px-3 py-1.5 rounded-xl bg-neutral-950 border border-neutral-700 text-neutral-400 hover:text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Rollback</span>
@@ -207,15 +226,22 @@ export function OrderStatusStepper({
             <div />
           )}
 
-          {nextStatus && riderReady && (
+          {nextStatus && riderReady && !paymentBlocksAdvance && (
             <button
               type="button"
               disabled={isSubmitting}
-              onClick={() => onUpdateStatus(nextStatus)}
-              className="px-4 py-2 rounded-xl bg-[#0E4825] hover:bg-[#135d30] text-emerald-300 font-black text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-md transition-all cursor-pointer"
+              onClick={() => requestUpdate(nextStatus)}
+              className="min-h-11 px-4 py-2 rounded-xl bg-[#0E4825] hover:bg-[#135d30] text-emerald-300 font-black text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-md transition-all cursor-pointer"
             >
               <span>Advance to {steps[effectiveIndex + 1].label}</span>
             </button>
+          )}
+
+          {nextStatus && paymentBlocksAdvance && (
+            <p className="max-w-[22rem] text-[11px] font-semibold text-rose-300/90 leading-relaxed text-right">
+              Payment has not completed. The kitchen must not receive this order until the money
+              lands; collect payment or cancel it.
+            </p>
           )}
 
           {/* No rider on a delivery order: the handover action is not offered.

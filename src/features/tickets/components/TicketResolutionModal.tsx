@@ -66,10 +66,13 @@ export function TicketResolutionModal({
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isOpen) {
-      setSubmitError(null);
-    }
-  }, [isOpen]);
+    // A resolution is ticket-specific. The old effect only cleared the error, so
+    // opening ticket B prefilled ticket A's action and notes — and a refund
+    // could be executed under the previous ticket's reason.
+    setAction('REFUND_ORDER');
+    setNotes('');
+    setSubmitError(null);
+  }, [isOpen, ticket?.id]);
 
   if (!isOpen || !ticket) return null;
 

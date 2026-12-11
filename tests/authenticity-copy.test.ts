@@ -419,9 +419,11 @@ describe('partner authenticity copy — third pass', () => {
       'description="Store operations, Petpooja mapping, operating shifts, API status, and queue logs."'
     );
 
-    expect(read('src/features/dashboard/components/BranchSwitcher.tsx')).toContain(
-      "name: 'All outlets',"
-    );
+    const branchSwitcher = read('src/features/dashboard/components/BranchSwitcher.tsx');
+    // "All Outlets" must never be dressed up as a real outlet for the master
+    // switch; the user is told to select one.
+    expect(branchSwitcher).toContain("Select an outlet");
+    expect(branchSwitcher).not.toContain("name: 'All outlets'");
     expect(read('src/admin/pages/petpooja/PetpoojaStoresPage.tsx')).toContain(
       'Petpooja store controls'
     );

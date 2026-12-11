@@ -54,6 +54,14 @@
 		<string>burgonomics.com</string>
 		<string>partner.burgonomics.com</string>
 		<string>burgonomics.netlify.app</string>
+		<!-- Auth/reCAPTCHA and payment subresources loaded inside the shell. -->
+		<string>burgonomics-7faa8.firebaseapp.com</string>
+		<string>burgonomics-prod.firebaseapp.com</string>
+		<string>checkout.razorpay.com</string>
+		<string>api.razorpay.com</string>
+		<string>apis.google.com</string>
+		<string>www.google.com</string>
+		<string>www.gstatic.com</string>
 	</array>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>

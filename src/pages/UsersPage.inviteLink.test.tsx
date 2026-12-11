@@ -55,7 +55,9 @@ vi.mock('@/stores/authStore', () => ({
 }));
 
 vi.mock('@/hooks/useBranches', () => ({
-  useBranches: () => ({ branches: [] }),
+  useBranches: () => ({
+    branches: [{ id: 'br_test', name: 'Test Outlet', city: 'Surat' }],
+  }),
 }));
 
 vi.mock('@/hooks/useUsers', () => ({
@@ -110,6 +112,12 @@ function fillInviteForm(container: HTMLElement): void {
   if (!nameInput || !emailInput) throw new Error('invite form inputs not rendered');
   setInputValue(nameInput, 'Ramesh Patel');
   setInputValue(emailInput, STAFF_EMAIL);
+  // Branch assignment is now explicit; the form no longer ships a hardcoded
+  // outlet. Select the fixture outlet before submitting.
+  const branchSelect = container.querySelector('select') as HTMLSelectElement | null;
+  if (!branchSelect) throw new Error('invite branch select not rendered');
+  branchSelect.value = 'br_test';
+  branchSelect.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
 function submitInviteForm(container: HTMLElement): void {

@@ -1,5 +1,6 @@
 import { LegalLinks } from '@/components/LegalLinks';
 import React, { useState } from 'react';
+import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 import { useBranches } from '@/hooks/useBranches';
 import {
@@ -25,10 +26,18 @@ const roleLabels: Record<string, string> = {
 export function SettingsPage() {
   const { user, signOut } = useAuthStore();
   const { branches, isLoading: branchesLoading } = useBranches();
+  const selectedBranchId = useAppStore((s) => s.selectedBranchId);
   const [showDevDiagnostics, setShowDevDiagnostics] = useState(false);
   const canViewDiagnostics = user?.role === 'developer' || user?.role === 'brand_owner';
 
-  const myBranch = branches.find((b) => user?.branchIds?.includes(b.id)) ?? null;
+  // Bind the store controls to the outlet the operator is actually looking at.
+  // The old `find(first assigned)` silently acted on an arbitrary outlet for a
+  // multi-outlet owner; only a single-outlet account can default.
+  const myBranch =
+    branches.find((b) => b.id === selectedBranchId) ??
+    (user?.branchIds?.length === 1
+      ? branches.find((b) => b.id === user.branchIds[0]) ?? null
+      : null);
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto pb-16 select-none">

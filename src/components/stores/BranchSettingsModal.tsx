@@ -117,6 +117,33 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // Hours are free text in this form too. Invalid/equal times take the outlet
+    // off sale in the customer app (fail-closed resolver), so refuse the save.
+    const toMinutes = (value: string): number | null => {
+      const match = /^\s*(\d{1,2}):(\d{2})\s*(AM|PM)?\s*$/i.exec(value || '');
+      if (!match) return null;
+      let hour = Number(match[1]);
+      const minute = Number(match[2]);
+      if (!Number.isInteger(hour) || !Number.isInteger(minute) || minute > 59) return null;
+      const meridiem = match[3]?.toUpperCase();
+      if (meridiem) {
+        if (hour < 1 || hour > 12) return null;
+        hour = (hour % 12) + (meridiem === 'PM' ? 12 : 0);
+      } else if (hour > 23) {
+        return null;
+      }
+      return hour * 60 + minute;
+    };
+    const openMinutes = toMinutes(openTime);
+    const closeMinutes = toMinutes(closeTime);
+    if (openMinutes === null || closeMinutes === null) {
+      toast.error('Opening and closing times must be valid, e.g. 11:00 AM and 11:30 PM.');
+      return;
+    }
+    if (openMinutes === closeMinutes) {
+      toast.error('Opening and closing times must differ.');
+      return;
+    }
     // r3 A5: only an EXPLICIT gate change goes to the server route. An
     // unrelated edit from a stale open modal must not carry active/status and
     // accidentally request a reopen after another session closed the outlet.
@@ -130,10 +157,11 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
       deliveryRadiusKm: deliveryRadius,
       announcementBanner: announcement,
     };
-    // SEC-11: the POS id belongs to branch_secrets. Sent only when the role can
-    // read that collection (a branch role's payload must not carry it at all —
-    // `useBranches.updateBranchSettings` routes it for brand roles only).
-    if (canReadSecrets) {
+    // SEC-11: the POS id belongs to branch_secrets. Send it only when the
+    // brand-only read SUCCEEDED for this branch. While the read is pending or
+    // failed `secret` is null, and sending the rendered empty string used to
+    // overwrite a live POS link on an unrelated save.
+    if (canReadSecrets && secret?.branchId === branch.id) {
       payload.petpoojaStoreId = petpoojaStoreId;
     }
     if (status !== originalStatus) {

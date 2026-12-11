@@ -72,7 +72,9 @@ function PaymentBadge({ order }: { order: Order }) {
       ? { label: 'Razorpay', cls: 'bg-purple-500/20 text-purple-300 border-purple-500/40' }
       : stream === 'cash'
         ? { label: 'Cash', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' }
-        : { label: 'Unpaid', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
+        : stream === 'counterUpi'
+          ? { label: 'Counter UPI', cls: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' }
+          : { label: 'Unpaid', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
   return (
     <span
       data-payment-stream={stream}
@@ -81,7 +83,9 @@ function PaymentBadge({ order }: { order: Order }) {
           ? 'Gateway payment confirmed by the server'
           : stream === 'cash'
             ? 'Collected at the counter / cash on delivery'
-            : 'No server gateway marker — earns nothing'
+            : stream === 'counterUpi'
+              ? 'Counter UPI collected at the store'
+              : 'No server gateway marker — earns nothing'
       }
       className={`inline-flex items-center px-2 py-0.5 rounded border text-[10px] font-black uppercase tracking-wider ${meta.cls}`}
     >

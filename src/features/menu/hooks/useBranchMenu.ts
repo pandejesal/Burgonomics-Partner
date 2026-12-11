@@ -6,6 +6,7 @@ import {
   collection,
   doc,
   getDocs,
+  limit,
   query,
   setDoc,
   updateDoc,
@@ -96,7 +97,11 @@ export function useBranchMenu(branchIdOverride?: string | null) {
   // while outlet B — the one that actually ran out — kept selling it.
   const branchId =
     branchIdOverride === undefined
-      ? selectedBranchId || user?.branchIds?.[0] || null
+      ? // "All Outlets" is a real selection, not "pick the first one". A
+        // multi-outlet owner must choose an outlet before editing; only a
+        // single-outlet account can safely default.
+        selectedBranchId ||
+        (user?.branchIds?.length === 1 ? user.branchIds[0] : null)
       : branchIdOverride;
 
   // Divergences where the app truth landed but the POS push did not. The record
@@ -488,8 +493,24 @@ export function useBranchMenu(branchIdOverride?: string | null) {
         }
       }
       if (!restId) {
+        // Branch roles cannot read branch_secrets, but the branch's existing
+        // products carry the same public restId. Without it the combo is
+        // written but the customer menu (which scopes by restId) never sees it.
+        try {
+          const sample = await getDocs(
+            query(collection(db, 'products'), where('branchId', '==', branchId), limit(1))
+          );
+          const publicRestId = sample.docs[0]?.data()?.restId;
+          if (typeof publicRestId === 'string' && publicRestId.trim()) {
+            restId = publicRestId.trim();
+          }
+        } catch {
+          // Still null: the combo stays visible to Partner views only.
+        }
+      }
+      if (!restId) {
         console.warn(
-          `[useBranchMenu] Branch ${branchId} has no restId — combo ${comboId} will be invisible to the customer app until outlets are linked`
+          `[useBranchMenu] Branch ${branchId} has no restId — combo ${comboId} will be invisible to the customer app until outlets are linked`,
         );
       }
 

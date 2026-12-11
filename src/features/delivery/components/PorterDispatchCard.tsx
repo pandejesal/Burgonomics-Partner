@@ -15,6 +15,7 @@ import type { Order } from '@/types';
 import {
   dispatchProviderLabel,
   type DispatchFareConfirm,
+  type DispatchProviderId,
   type DispatchQuoteResult,
 } from '@/services/partnerFunctionsApi';
 import {
@@ -24,7 +25,7 @@ import {
   readDispatchCancelAlert,
   readPendingDispatchCancel,
 } from '@/features/delivery/dispatchPendingCancel';
-import { hasAssignedRider } from '@/features/delivery/riderEvidence';
+import { hasAssignedRider, hasLiveCourierBooking } from '@/features/delivery/riderEvidence';
 import { isSafeTelNumber, isSafeTrackingUrl } from '@/utils/urlSafety';
 import { playKDSChime } from '@/utils/kdsAudio';
 import { ConfirmDialog } from '../../../admin/components/Utilities';
@@ -54,7 +55,7 @@ interface PorterDispatchCardProps {
   onCancelPorter: (orderId: string) => void;
   onRebookPorter?: (order: Order) => void;
   /** 8-minute no-acceptance: cancel the overdue booking and rebook via a chosen provider. */
-  onRebookOverdue?: (order: Order, preferredProvider?: 'porter') => void;
+  onRebookOverdue?: (order: Order, preferredProvider?: DispatchProviderId) => void;
   /** DR7: book at the NEW fare the staff just confirmed. */
   onConfirmFare?: (order: Order) => void;
   onDismissFareConfirm?: (order: Order) => void;
@@ -306,7 +307,7 @@ export function PorterDispatchCard({
       : 'ORDER');
 
   const riderMeta = getRiderStatusMeta(order);
-  const isDispatched = order.status === 'out_for_delivery' || !!order.riderName;
+  const isDispatched = order.status === 'out_for_delivery' || hasLiveCourierBooking(order);
 
   // §4 No-Driver Rebook state (mirrors the pill logic in getRiderStatusMeta).
   const deliveryStatus = (order as any).deliveryStatus || (order as any).delivery?.status;
@@ -651,11 +652,20 @@ export function PorterDispatchCard({
             <button
               type="button"
               disabled={isRebooking}
-              onClick={() => onRebookOverdue?.(order, 'porter')}
+              onClick={() =>
+                onRebookOverdue?.(
+                  order,
+                  ((order as any).dispatchProvider || 'porter') as DispatchProviderId,
+                )
+              }
               className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50"
             >
               <RotateCcw className={`w-3.5 h-3.5 ${isRebooking ? 'animate-spin' : ''}`} />
-              <span>{isRebooking ? 'Rebooking...' : 'Rebook via Porter'}</span>
+              <span>
+                {isRebooking
+                  ? 'Rebooking...'
+                  : `Rebook via ${providerDashboardName((order as any).dispatchProvider || 'porter')}`}
+              </span>
             </button>
             <button
               type="button"

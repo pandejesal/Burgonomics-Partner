@@ -49,9 +49,14 @@ export function OrdersPage() {
         return false;
       }
 
-      // 1b. Payment stream (only the server marker proves Razorpay)
-      if (paymentFilter !== 'all' && orderPaymentChannel(o) !== paymentFilter) {
-        return false;
+      // 1b. Payment stream (only the server marker proves Razorpay). Counter
+      // UPI is money collected at the store, so it belongs under "Cash & counter".
+      if (paymentFilter !== 'all') {
+        const stream = orderPaymentChannel(o);
+        const matches =
+          stream === paymentFilter ||
+          (paymentFilter === 'cash' && stream === 'counterUpi');
+        if (!matches) return false;
       }
 
       // 2. Status Filter

@@ -77,7 +77,10 @@ export async function initAppCheck(): Promise<void> {
     const siteKey = import.meta.env.VITE_RECAPTCHA_SITE_KEY as string | undefined;
     if (!siteKey) return;
     const { initializeAppCheck, ReCaptchaV3Provider } = await import('firebase/app-check');
-    if (window.location.hostname === 'localhost') {
+    if (import.meta.env.DEV && window.location.hostname === 'localhost') {
+      // Debug tokens must never be minted by a production bundle, including
+      // one served from a localhost hostname (a Capacitor shell or a local
+      // reverse proxy). Only the dev server may register one.
       (self as any).FIREBASE_APPCHECK_DEBUG_TOKEN = true;
     }
     appCheckInstance = initializeAppCheck(app, {

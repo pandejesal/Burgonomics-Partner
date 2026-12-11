@@ -54,6 +54,16 @@ export async function downloadSettlementCsv(params: {
   const result = await fetchSettlementCsv(params);
   if (typeof document === 'undefined') return result;
 
+  // The Capacitor WebView has no download handler; anchor.click() saved
+  // nothing while the page toasted "Exported". Refuse honestly until a
+  // Filesystem/Share plugin is wired.
+  const { Capacitor } = await import('@capacitor/core');
+  if (Capacitor.isNativePlatform()) {
+    throw new Error(
+      'CSV export is not available in the mobile app yet — open the partner console in a browser to download it.',
+    );
+  }
+
   // UTF-8 BOM so Excel opens ₹ columns as UTF-8 rather than mojibake.
   const body = result.csv.startsWith('\uFEFF') ? result.csv : `\uFEFF${result.csv}`;
   const blob = new Blob([body], { type: 'text/csv;charset=utf-8;' });

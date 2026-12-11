@@ -202,6 +202,18 @@ export interface Order {
   riderPhone?: string;
   riderVehicleNumber?: string;
   riderTrackingUrl?: string;
+  // Dispatch truth written by the server. normalizeOrderDoc must carry these
+  // through: stripping them left the 8-minute accept-overdue card, the
+  // pending-cancel warning and Borzo/Shadowfax booking evidence dark.
+  dispatchProvider?: string;
+  dispatchType?: string;
+  dispatchOrderId?: string;
+  borzoOrderId?: string;
+  shadowfaxOrderId?: string;
+  dispatchAcceptOverdue?: boolean;
+  dispatchCancelAlert?: unknown;
+  dispatchPendingCancel?: unknown;
+  hasLiveCourierBooking?: boolean;
   kotPrinted?: boolean;
   kotPrintedAt?: Timestamp;
   cancellationReason?: string;

@@ -12,6 +12,7 @@ import {
   type DispatchFareConfirm,
   type DispatchManualLane,
   type DispatchQuoteResult,
+  type DispatchProviderId,
 } from '@/services/partnerFunctionsApi';
 import { toast } from 'sonner';
 import { logger } from '@/core/logging/logger';
@@ -134,7 +135,17 @@ export function usePorterLogistics() {
         order.deliveryAddress?.lat,
         order.deliveryAddress?.lng,
       ];
-      if (!coords.every((c) => typeof c === 'number' && Number.isFinite(c))) {
+      const isRealPair = (lat: unknown, lng: unknown): boolean =>
+        typeof lat === 'number' &&
+        typeof lng === 'number' &&
+        Number.isFinite(lat) &&
+        Number.isFinite(lng) &&
+        Math.abs(lat) <= 90 &&
+        Math.abs(lng) <= 180 &&
+        // normalizeOrderDoc's num() turns a missing address pin into 0, and
+        // 0,0 is the Gulf of Guinea, not a delivery. Refuse it.
+        !(lat === 0 && lng === 0);
+      if (!isRealPair(coords[0], coords[1]) || !isRealPair(coords[2], coords[3])) {
         throw new Error('Quote needs real pickup and drop coordinates — refusing to estimate from defaults.');
       }
       const q = await partnerFunctionsApi.dispatchQuote({
@@ -511,7 +522,7 @@ export function usePorterLogistics() {
   // second courier while the first may still be live is the failure this path
   // must never cause.
   const rebookOverdue = useCallback(
-    async (order: Order, preferredProvider?: 'porter') => {
+    async (order: Order, preferredProvider?: DispatchProviderId) => {
       setRebookingOrderIds((prev) => ({ ...prev, [order.id]: true }));
       try {
         const cancel = await partnerFunctionsApi.dispatchCancel({

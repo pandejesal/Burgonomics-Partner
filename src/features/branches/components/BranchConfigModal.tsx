@@ -30,7 +30,10 @@ export function createEmptyBranchDraft(): CreateBranchInput {
     city: '',
     address: '',
     phone: '',
-    status: 'active',
+    // Born coming_soon. Choosing Active is an explicit launch request and
+    // requires a linked storefront; the old default launched (and then
+    // self-deleted) every new branch on create.
+    status: 'coming_soon',
     expectedLaunchDate: '',
     bannerImage: '',
     petpoojaStoreId: '',
@@ -90,6 +93,32 @@ export function validateBranchDraft(draft: CreateBranchInput): string | null {
     !Number.isFinite(coordinates.lng)
   ) {
     return 'Outlet coordinates are required — set the delivery geofence location before saving. No default location is used.';
+  }
+
+  // Free-text hours used to accept "abc" or open == close; the customer app
+  // then fail-closes the outlet and nobody can order. Validate here.
+  const toMinutes = (value: string | undefined): number | null => {
+    const match = /^\s*(\d{1,2}):(\d{2})\s*(AM|PM)?\s*$/i.exec(value || '');
+    if (!match) return null;
+    let hour = Number(match[1]);
+    const minute = Number(match[2]);
+    if (!Number.isInteger(hour) || !Number.isInteger(minute) || minute > 59) return null;
+    const meridiem = match[3]?.toUpperCase();
+    if (meridiem) {
+      if (hour < 1 || hour > 12) return null;
+      hour = (hour % 12) + (meridiem === 'PM' ? 12 : 0);
+    } else if (hour > 23) {
+      return null;
+    }
+    return hour * 60 + minute;
+  };
+  const openMinutes = toMinutes(draft.operatingHours?.open);
+  const closeMinutes = toMinutes(draft.operatingHours?.close);
+  if (openMinutes === null || closeMinutes === null) {
+    return 'Opening and closing times must be valid times, e.g. 11:00 AM and 11:30 PM.';
+  }
+  if (openMinutes === closeMinutes) {
+    return 'Opening and closing times must differ.';
   }
 
   if (

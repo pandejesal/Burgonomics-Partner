@@ -28,15 +28,12 @@ export function BranchSwitcher({
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [isToggling, setIsToggling] = useState(false);
 
-  const selectedBranch =
-    branches.find((b) => b.id === selectedBranchId) || branches[0] || {
-      id: 'branch_all',
-      name: 'All outlets',
-      city: 'Gujarat',
-      isAcceptingOrders: true,
-    };
-
-  const isAccepting = selectedBranch.isAcceptingOrders !== false;
+  // "All Outlets" is not an outlet. The old fallback to branches[0] let the
+  // master switch pause/reopen an arbitrary store while the selector still
+  // displayed "All Outlets" (and fabricated an "online" card when the branch
+  // list failed to load). Require a real outlet for the toggle.
+  const selectedBranch = branches.find((b) => b.id === selectedBranchId) ?? null;
+  const isAccepting = selectedBranch?.isAcceptingOrders !== false;
 
   // "Pause store" stops every incoming order, so the confirm must be a real
   // dialog: focus enters on CANCEL (the safe action), Tab stays inside,
@@ -54,10 +51,18 @@ export function BranchSwitcher({
   });
 
   const handleToggleClick = () => {
+    if (!selectedBranch) {
+      toast.error('Select a single outlet before changing its status.');
+      return;
+    }
     setShowConfirmModal(true);
   };
 
   const handleConfirmToggle = async () => {
+    if (!selectedBranch) {
+      setShowConfirmModal(false);
+      return;
+    }
     setIsToggling(true);
     try {
       const nextStatus = !isAccepting;
@@ -119,8 +124,14 @@ export function BranchSwitcher({
               </select>
             ) : (
               <div className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate text-xs font-black text-white">{selectedBranch.name}</span>
-                <span className="shrink-0 text-[10px] font-bold text-neutral-500">({selectedBranch.city})</span>
+                <span className="truncate text-xs font-black text-white">
+                  {selectedBranch?.name ?? 'Select an outlet'}
+                </span>
+                {selectedBranch?.city && (
+                  <span className="shrink-0 text-[10px] font-bold text-neutral-500">
+                    ({selectedBranch.city})
+                  </span>
+                )}
                 <span title="Scoped to your assigned branch">
                   <Lock className="ml-1 h-3 w-3 shrink-0 text-neutral-500" />
                 </span>
@@ -134,20 +145,25 @@ export function BranchSwitcher({
           <button
             type="button"
             onClick={handleToggleClick}
-            className={`flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-black uppercase tracking-wider shadow-md transition-all cursor-pointer active:scale-95 sm:w-auto ${
-              isAccepting
-                ? 'border border-emerald-500/40 bg-[#0E4825] text-emerald-300 hover:bg-[#135d30]'
-                : 'border border-rose-500/40 bg-rose-950 text-rose-300 hover:bg-rose-900'
+            disabled={!selectedBranch}
+            className={`flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-black uppercase tracking-wider shadow-md transition-all cursor-pointer active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed sm:w-auto ${
+              !selectedBranch
+                ? 'border border-neutral-700 bg-neutral-900 text-neutral-400'
+                : isAccepting
+                  ? 'border border-emerald-500/40 bg-[#0E4825] text-emerald-300 hover:bg-[#135d30]'
+                  : 'border border-rose-500/40 bg-rose-950 text-rose-300 hover:bg-rose-900'
             }`}
           >
             <Power className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{isAccepting ? 'Store Online' : 'Store Paused'}</span>
+            <span className="truncate">
+              {!selectedBranch ? 'Select Outlet' : isAccepting ? 'Store Online' : 'Store Paused'}
+            </span>
           </button>
         </div>
       </div>
 
       {/* Confirmation Modal */}
-      {showConfirmModal && (
+      {showConfirmModal && selectedBranch && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
           <div
             ref={dialogRef}

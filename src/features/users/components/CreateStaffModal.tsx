@@ -34,8 +34,8 @@ export function CreateStaffModal({
     email: '',
     phone: '',
     role: 'branch_staff' as UserRole,
-    branchIds: ['branch_surat_01'] as string[],
-    cityIds: ['Surat'] as string[],
+    branchIds: [] as string[],
+    cityIds: [] as string[],
     // Readiness-6: no PIN collected — the strict server schema 400s it. Staff
     // set their own POS PIN at first sign-in via the server-side flow.
   });
@@ -70,8 +70,14 @@ export function CreateStaffModal({
     }
 
     try {
+      const isBranchRole =
+        formData.role === 'branch_staff' || formData.role === 'branch_owner';
       await onInvite({
         ...formData,
+        // Never send a branch/city binding to a role that does not use it; the
+        // old form leaked the hidden defaults into every invite.
+        branchIds: isBranchRole ? formData.branchIds : [],
+        cityIds: formData.role === 'regional_manager' ? formData.cityIds : [],
         phone: normalized.ok ? normalized.phone : '',
       });
     } catch {
@@ -224,9 +230,19 @@ export function CreateStaffModal({
               </label>
               <select
                 value={formData.branchIds[0] || ''}
-                onChange={(e) => setFormData({ ...formData, branchIds: [e.target.value] })}
-                className="w-full px-3.5 py-2.5 text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white focus:outline-none focus:border-[#4ADE80]"
+                onChange={(e) => {
+                  const branch = branches.find((b) => b.id === e.target.value);
+                  setFormData({
+                    ...formData,
+                    branchIds: e.target.value ? [e.target.value] : [],
+                    // Derive the city from the chosen outlet. The old form sent
+                    // a hardcoded 'Surat' with every invite.
+                    cityIds: branch?.city ? [branch.city] : [],
+                  });
+                }}
+                className="min-h-11 w-full px-3.5 py-2.5 text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white focus:outline-none focus:border-[#4ADE80]"
               >
+                <option value="">Select outlet…</option>
                 {branches.map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.name} ({b.city})

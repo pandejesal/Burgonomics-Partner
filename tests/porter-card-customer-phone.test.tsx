@@ -92,7 +92,7 @@ describe('8-minute rider-acceptance fallback', () => {
     const html = card(order);
 
     expect(html).toContain('No rider accepted in 8 minutes');
-    expect(html).toContain('Rebook via Porter');
+    expect(html).toContain('Rebook via Borzo');
     expect(html).toContain('Rebook best available');
   });
 

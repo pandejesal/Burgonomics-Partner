@@ -333,7 +333,18 @@ export function useUsers() {
           console.error(`[useUsers] Skipping unreadable user document ${d.id}:`, err);
         }
       });
-      return normalizedUsers;
+      // The collection contains customer-app profiles too. Rendering them as
+      // "Staff" offered Edit/Suspend/Revoke and could grant a customer a
+      // partner-console role. Staff roles only.
+      const STAFF_ROLES = new Set([
+        'brand_owner',
+        'developer',
+        'regional_manager',
+        'branch_owner',
+        'branch_staff',
+        'support',
+      ]);
+      return normalizedUsers.filter((u) => STAFF_ROLES.has(String(u.role)));
     },
     enabled: !!user,
   });
@@ -365,9 +376,9 @@ export function useUsers() {
       const { partnerFunctionsApi } = await import(
         "@/services/partnerFunctionsApi"
       );
-      // Return the whole invite result, not just the uid: the server adds a
-      // `passwordResetLink` when it reuses an existing account, and the
-      // caller surfaces that one-time link. Nothing here logs or persists it.
+      // Return the whole invite result, not just the uid: the server now mints
+      // a `passwordResetLink` for every invited account (new Admin-SDK accounts
+      // have no password at all), and the caller surfaces that one-time link. Nothing here logs or persists it.
       return await partnerFunctionsApi.inviteStaff(payload);
     },
     onSuccess: () => {

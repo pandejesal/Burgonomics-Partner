@@ -125,8 +125,18 @@ export function BranchesPage() {
       toast.error('Branch creation is brand-only — your role cannot onboard an outlet.');
       return;
     }
-    await createBranch.mutateAsync(data);
-    setBranchInitialData(null);
+    try {
+      await createBranch.mutateAsync(data);
+      setBranchInitialData(null);
+      toast.success('Branch created.');
+    } catch (err) {
+      // The hook compensates (deletes the just-created doc) when a launch or
+      // secrets write fails; the modal used to swallow the rejection entirely,
+      // so the operator saw nothing and retried blindly.
+      toast.error('Branch onboarding failed.', {
+        description: err instanceof Error ? err.message : String(err),
+      });
+    }
   };
 
   const handleSaveBranchSettings = async (branchId: string, settings: Partial<Branch>) => {
