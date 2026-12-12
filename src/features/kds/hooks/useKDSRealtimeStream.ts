@@ -1528,6 +1528,12 @@ export function useKDSRealtimeStream() {
         scopedDeliveryPage = [];
         scopedDeliveryFromCache = true;
         deliveredFeeds.delete("delivery");
+      } else if (feed === "delivery") {
+        // Global two-feed board: the dead Delivery listener never delivers
+        // again, so its retained page would keep `mergedFromCache` true
+        // forever and no later merge could ever be verified. Drop the page.
+        globalPagesRef.current.delete("placedAt");
+        deliveredFeeds.delete("delivery");
       }
       const kind = classifyKdsStreamFailure(err);
       const code = (err as { code?: string } | null)?.code;
@@ -1740,15 +1746,14 @@ export function useKDSRealtimeStream() {
         (retained) => retained.fromCache,
       );
       const feed: KdsFeedId = field === "placedAt" ? "delivery" : "primary";
-      // A cache-sourced merge must not overwrite a board that a server-fresh
-      // generation already put on screen: `ingest` withholds the verified
-      // stamp for such merges but still published the (cached) rows. Keep the
-      // displayed fresh rows instead, and withdraw the verified/liveness
-      // claims — the merge no longer proves the board, so neither may the
-      // header/columns keep claiming it. The latch stays set, so later
-      // cache-sourced merges are blocked too, until a fully server-sourced
-      // merge republishes and re-verifies the board.
-      if (mergedFromCache && globalServerFreshRef.current) {
+      // A CACHE-sourced snapshot must not overwrite a board that a
+      // server-fresh generation already put on screen: `ingest` withholds the
+      // verified stamp for such merges but still published the (cached) rows.
+      // Gate on the ARRIVING feed's provenance (`fromCache`), not the merged
+      // aggregate: one stale sibling page must never block healthy server
+      // snapshots from the other feed (that would freeze new KOTs and the
+      // chime). The merged stamp still stays withheld via `mergedFromCache`.
+      if (fromCache && globalServerFreshRef.current) {
         deliveredFeeds.delete(feed);
         publishReadiness();
         streamHydratedRef.current = false;
