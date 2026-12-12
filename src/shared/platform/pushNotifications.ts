@@ -228,9 +228,27 @@ async function subscribeUserTopics(user: User | null): Promise<void> {
   if (toAdd.length === 0 && toDrop.length === 0) return;
   try {
     const { partnerFunctionsApi } = await import('@/services/partnerFunctionsApi');
-    if (toAdd.length > 0) await partnerFunctionsApi.subscribeToTopics(token, toAdd);
-    if (toDrop.length > 0) await partnerFunctionsApi.unsubscribeFromTopics(token, toDrop);
-    subscribedTopics = wanted;
+    // The server processes at most 12 topics per call and the request schema
+    // rejects more than 50 — a 28-outlet brand builds 58 topics, so a single
+    // request 400'd and subscribed NOTHING. Chunk both directions, and record
+    // only what the server actually accepted so dropped topics are retried.
+    const TOPIC_CHUNK = 12;
+    const accepted: string[] = [];
+    for (let i = 0; i < toAdd.length; i += TOPIC_CHUNK) {
+      const chunk = toAdd.slice(i, i + TOPIC_CHUNK);
+      const res = await partnerFunctionsApi.subscribeToTopics(token, chunk);
+      const applied = Array.isArray(res?.subscribed) ? res.subscribed : chunk;
+      accepted.push(...applied.filter((topic) => chunk.includes(topic)));
+    }
+    for (let i = 0; i < toDrop.length; i += TOPIC_CHUNK) {
+      await partnerFunctionsApi.unsubscribeFromTopics(
+        token,
+        toDrop.slice(i, i + TOPIC_CHUNK)
+      );
+    }
+    subscribedTopics = Array.from(
+      new Set([...subscribedTopics, ...accepted])
+    ).filter((topic) => wanted.includes(topic));
   } catch (subErr) {
     console.warn('[Push] Topic subscription reconcile failed:', subErr);
   }
