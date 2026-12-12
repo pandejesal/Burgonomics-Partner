@@ -1221,6 +1221,10 @@ export function useKDSRealtimeStream() {
             writePendingKdsBumps(fresh);
           }
           logger.warn("kds.bump_queued_offline", { orderId });
+          // Enqueueing changes no drain dependency, so without this the queued
+          // bump waited for an `online` event that may never fire (Wi-Fi up,
+          // router down) and was TTL-expired after 10 minutes.
+          setDrainRetry((n) => n + 1);
           toast.error("Offline — bump queued", {
             description:
               "It will apply automatically when you are back online.",
@@ -1295,7 +1299,14 @@ export function useKDSRealtimeStream() {
       // A scope change while the request was in flight: drop the local pop so a
       // superseded scope's entry is not consumed from another operator's view.
       if (latestAuthScopeKeyRef.current !== callScope) return false;
-      setRecallStack(live.slice(0, -1));
+      // Functional update: a bump that resolved while the recall was in flight
+      // pushed its own entry, and writing back the pre-flight `live` array
+      // silently dropped it.
+      setRecallStack((prev) =>
+        prev.length > 0 && prev[prev.length - 1]?.order?.id === order.id
+          ? prev.slice(0, -1)
+          : prev.filter((entry) => entry.order?.id !== order.id)
+      );
       return true;
     } catch (err: any) {
       logger.warn("kds.recall_failed", { message: err?.message });
