@@ -50,8 +50,23 @@ export function shouldSeedDirectory(
   return liveCount === 0 && isDev;
 }
 
-/** Directory page size. The UI discloses this cap (CustomersPage). */
+/**
+ * Directory page size. The UI discloses this cap (CustomersPage).
+ *
+ * Honesty note: the brand-wide read orders by createdAt desc before the
+ * limit, so it returns the newest 500. The branch-scoped read cannot:
+ * firestore.indexes.json has no favoriteBranchId+createdAt composite index,
+ * so its per-chunk limit applies in document-id order before the fetched
+ * rows are sorted newest-first in memory. Scoped results are therefore the
+ * newest among the fetched window, NOT guaranteed newest overall.
+ */
 export const CUSTOMER_DIRECTORY_CAP = 500;
+
+/** Disclosure copy for the cap above; CustomersPage should render this. */
+export const CUSTOMER_DIRECTORY_CAP_NOTICE =
+  "Shows up to 500 profiles. Brand-wide: the newest 500 by createdAt. " +
+  "Branch-scoped: capped per outlet chunk in document-id order, then sorted " +
+  "newest-first — not guaranteed to be the newest profiles overall.";
 
 function createdAtMillis(customer: Customer): number {
   const value: unknown = customer.createdAt;
@@ -89,8 +104,12 @@ export function useCustomers() {
         // (names/phones/emails/addresses) and filter PII in memory: the
         // scope is a server-side `where` on favoriteBranchId. No orderBy
         // here — firestore.indexes.json has no favoriteBranchId+createdAt
-        // composite index, and a single-field `in` needs none; merged
-        // chunks are sorted newest-first below (ordering, not scoping).
+        // composite index, and a single-field `in` needs none. HONEST CAP:
+        // the per-chunk limit below applies in document-id order (Firestore's
+        // default) BEFORE the in-memory newest-first sort, so the slice is
+        // newest-first among fetched rows only, not newest overall. See
+        // CUSTOMER_DIRECTORY_CAP_NOTICE. (Brand-wide path below does order by
+        // createdAt desc server-side, so its cap is genuinely newest-500.)
         // Loop 39/120: bounded — the customers collection grows without
         // bound; dashboard counts stay exact at real scale under this cap.
         // `regional_manager` is global for outlet SELECTION only
@@ -343,8 +362,16 @@ export function useCustomers() {
         // Legacy orders carry `userId` instead of `customerId`, so both
         // fields are queried (normalizeOrderDoc maps userId→customerId);
         // an order matching both queries is counted once via `seen`.
-        // Branch-scoped callers additionally carry the branch filter so
-        // rules-allowed scoped order reads stay inside their outlets.
+        //
+        // ONE `in` group per query. The previous shape ANDed
+        // `customerId in (10)` with `branchId in (chunk)`: Firestore rejects
+        // an AND of OR groups past 30 disjunctions, so scoped readers with
+        // >=4 outlets failed every chunk and silently kept stored aggregates.
+        // Now scoped callers iterate outlets one at a time with an equality
+        // `branchId == outlet` (not an `in`), keeping disjunctions at <=10
+        // while staying provably inside the orders read rules
+        // (regionalOrderRead / ownsBranch need the branch constraint in the
+        // query). Results are also re-filtered by branch in memory below.
         if (!seeded && list.length > 0) {
           try {
             const byCustomer = new Map<string, Order[]>();
@@ -352,20 +379,21 @@ export function useCustomers() {
             const chunks: string[][] = [];
             for (let i = 0; i < ids.length; i += 10)
               chunks.push(ids.slice(i, i + 10));
-            const branchChunks: string[][] = branchScoped
-              ? chunkOrderBranchIds(assignedBranchIds)
-              : [[]];
+            const assignedBranchSet = branchScoped
+              ? new Set(assignedBranchIds)
+              : null;
+            const outletFilters: (string | null)[] = branchScoped
+              ? [...assignedBranchIds]
+              : [null];
             const snaps = await Promise.all(
               chunks.flatMap((chunk) =>
                 (["customerId", "userId"] as const).flatMap((field) =>
-                  branchChunks.map((branchChunk) =>
+                  outletFilters.map((branchId) =>
                     getDocs(
                       query(
                         collection(db, "orders"),
                         where(field, "in", chunk),
-                        ...(branchChunk.length > 0
-                          ? [where("branchId", "in", branchChunk)]
-                          : []),
+                        ...(branchId ? [where("branchId", "==", branchId)] : []),
                       ),
                     ),
                   ),
@@ -375,12 +403,19 @@ export function useCustomers() {
             const seen = new Set<string>();
             for (const snap of snaps) {
               for (const d of snap.docs) {
+                const raw = d.data() as Record<string, any>;
+                const order = normalizeOrderDoc(d.id, raw);
+                // Scoped callers: drop any order outside assigned outlets
+                // (defense in depth behind the per-outlet equality query).
+                if (
+                  assignedBranchSet &&
+                  !(order.branchId && assignedBranchSet.has(order.branchId))
+                )
+                  continue;
                 if (d.id) {
                   if (seen.has(d.id)) continue;
                   seen.add(d.id);
                 }
-                const raw = d.data() as Record<string, any>;
-                const order = normalizeOrderDoc(d.id, raw);
                 const cid =
                   order.customerId ||
                   String(raw.customerId ?? raw.userId ?? "");

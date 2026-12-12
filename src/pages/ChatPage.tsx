@@ -900,8 +900,16 @@ export const ChatPage: React.FC = () => {
                 </div>
               )}
 
-              {/* Messages Stream */}
-              <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              {/* Messages Stream: role="log" so newly appended messages are
+                  announced. aria-atomic="false" (log default) announces only
+                  the new message, not the whole history. */}
+              <div
+                role="log"
+                aria-live="polite"
+                aria-atomic="false"
+                aria-label="Messages"
+                className="flex-1 overflow-y-auto p-4 space-y-4"
+              >
                 {loadingMessages ? (
                   <div className="p-8 text-center text-xs text-zinc-500">
                     Loading messages...
@@ -923,6 +931,9 @@ export const ChatPage: React.FC = () => {
                     return (
                       <div
                         key={msg.id}
+                        // Operator's own sends are already known to them (they
+                        // typed/sent them); only incoming messages announce.
+                        aria-live={isMe ? 'off' : undefined}
                         className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
                       >
                         <div className="flex items-center space-x-2 mb-1">

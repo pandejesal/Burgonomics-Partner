@@ -357,10 +357,15 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       if (duration === "2_hours") {
         disabledUntil = new Date(now.getTime() + 2 * 60 * 60 * 1000);
       } else if (duration === "rest_of_day") {
-        const tomorrow = new Date(now);
-        tomorrow.setDate(tomorrow.getDate() + 1);
-        tomorrow.setHours(6, 0, 0, 0);
-        disabledUntil = tomorrow;
+        // Next 06:00 boundary: today if now is before 06:00 (e.g. an 86 at
+        // 02:00 expires today at 06:00), otherwise tomorrow at 06:00. The
+        // old always-tomorrow logic stretched early-morning 86s to ~28h.
+        const boundary = new Date(now);
+        boundary.setHours(6, 0, 0, 0);
+        if (boundary <= now) {
+          boundary.setDate(boundary.getDate() + 1);
+        }
+        disabledUntil = boundary;
       }
 
       const itemRef = doc(db, "products", itemId);

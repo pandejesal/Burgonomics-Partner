@@ -588,6 +588,12 @@ export function useKDSRealtimeStream() {
     >
   >(new Map());
   const pageScopeRef = useRef<string | null>(null);
+  // Latch: a fully server-sourced merged global board has been displayed in
+  // the current scope. Deliberately separate from `verifiedScope` /
+  // `streamHydrated`, which are withdrawn when a later cache-sourced merge
+  // arrives — this latch is what still protects those fresh rows from being
+  // replaced by cached rows. Reset only on an authorisation-scope change.
+  const globalServerFreshRef = useRef<boolean>(false);
 
   // Resubscribe + refetch. Declared before bumpOrder so a stale-precondition
   // (409) failure can force the board to catch up with the terminal that won.
@@ -962,7 +968,14 @@ export function useKDSRealtimeStream() {
           o.customerId !== WALK_IN_CUSTOMER_ID
         )
           return false;
-        if (selectedBranchId && o.branchId !== selectedBranchId) {
+        // 'all' is the app-wide selection, not a branch id: treat it like no
+        // selection (mirrors useOrders / resolveScopedBranchIds), otherwise
+        // every order's branchId fails the comparison and the board empties.
+        if (
+          selectedBranchId &&
+          selectedBranchId !== "all" &&
+          o.branchId !== selectedBranchId
+        ) {
           return false;
         }
         const status = o.status as string;
@@ -1328,6 +1341,7 @@ export function useKDSRealtimeStream() {
     if (pageScopeRef.current !== authScopeKey) {
       pageScopeRef.current = authScopeKey;
       globalPagesRef.current = new Map();
+      globalServerFreshRef.current = false;
       setHasVerifiedLiveData(false);
       setVerifiedScope(null);
       setStreamHydrated(false);
@@ -1725,14 +1739,31 @@ export function useKDSRealtimeStream() {
       const mergedFromCache = retainedPages.some(
         (retained) => retained.fromCache,
       );
-      ingest(
-        [...merged.values()],
-        field === "placedAt" ? "delivery" : "primary",
-        {
-          fromCache: mergedFromCache,
-          ownFromCache: fromCache,
-        },
-      );
+      const feed: KdsFeedId = field === "placedAt" ? "delivery" : "primary";
+      // A cache-sourced merge must not overwrite a board that a server-fresh
+      // generation already put on screen: `ingest` withholds the verified
+      // stamp for such merges but still published the (cached) rows. Keep the
+      // displayed fresh rows instead, and withdraw the verified/liveness
+      // claims — the merge no longer proves the board, so neither may the
+      // header/columns keep claiming it. The latch stays set, so later
+      // cache-sourced merges are blocked too, until a fully server-sourced
+      // merge republishes and re-verifies the board.
+      if (mergedFromCache && globalServerFreshRef.current) {
+        deliveredFeeds.delete(feed);
+        publishReadiness();
+        streamHydratedRef.current = false;
+        setStreamHydrated(false);
+        setHasVerifiedLiveData(false);
+        setVerifiedScope(null);
+        return;
+      }
+      if (!mergedFromCache) {
+        globalServerFreshRef.current = true;
+      }
+      ingest([...merged.values()], feed, {
+        fromCache: mergedFromCache,
+        ownFromCache: fromCache,
+      });
     };
     const handleStreamError = (feed: KdsFeedId) => (err: any) => {
       // Preserve last-good data on an index deployment gap; a cold query

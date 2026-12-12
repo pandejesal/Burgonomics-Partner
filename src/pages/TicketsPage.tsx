@@ -123,12 +123,13 @@ export function TicketsPage({
     try {
       if (payload.action === "REFUND_ORDER") {
         // Fail closed: a missing/zero amount used to fall through to a FULL
-        // refund of the captured total. The operator must state the amount.
-        if (
-          typeof payload.refundAmount !== "number" ||
-          !Number.isFinite(payload.refundAmount) ||
-          payload.refundAmount <= 0
-        ) {
+        // refund of the captured total. Normalize to paise precision (the
+        // server converts rupees*100) so ₹249.50 is not silently sent as ₹250.
+        const normalizedRupees =
+          typeof payload.refundAmount === "number" && Number.isFinite(payload.refundAmount)
+            ? Math.round(payload.refundAmount * 100) / 100
+            : NaN;
+        if (!Number.isFinite(normalizedRupees) || normalizedRupees <= 0) {
           toast.error(
             "Enter the refund amount before resolving with a refund.",
           );
@@ -139,7 +140,7 @@ export function TicketsPage({
         await partnerFunctionsApi.resolveTicket({
           ticketId: payload.ticketId,
           action: "partial_refund",
-          amount: Math.round(payload.refundAmount),
+          amount: normalizedRupees,
           notes: payload.notes,
         });
         toast.success("Refund executed server-side. Ticket resolved.");
@@ -301,6 +302,7 @@ export function TicketsPage({
             <button
               key={tab.id}
               type="button"
+              aria-pressed={activeTierTab === tab.id}
               onClick={() => setActiveTierTab(tab.id as any)}
               className={`min-h-11 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 ${
                 activeTierTab === tab.id
