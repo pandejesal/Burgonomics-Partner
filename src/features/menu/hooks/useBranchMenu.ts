@@ -6,7 +6,6 @@ import {
   collection,
   doc,
   getDocs,
-  limit,
   query,
   setDoc,
   updateDoc,
@@ -19,7 +18,6 @@ import { useAuth } from '@/hooks/useAuth';
 import { partnerFunctionsApi } from '@/services/partnerFunctionsApi';
 import { fetchAppliedStockVersion } from '@/services/petpoojaSync';
 import { toast } from 'sonner';
-import { canReadBranchSecrets, readBranchSecrets } from '@/utils/branchSecrets';
 import { usePosSyncDivergences } from './usePosSyncDivergences';
 import {
   clearPosStockDivergenceEverywhere,
@@ -550,49 +548,18 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       const comboId = `combo_${Date.now().toString(36)}`;
       const itemRef = doc(db, 'products', comboId);
 
-      // SEC-11: the POS store id lives in the brand-only `branch_secrets`
-      // collection now; `branches/*` no longer carries it (every operator role
-      // can read the directory). A role the rules deny cannot read the secret,
-      // so its combos go out without a restId — the app-only path it already
-      // had — rather than a stale or fabricated one.
-      let restId: string | null = null;
-      if (canReadBranchSecrets(user?.role)) {
-        try {
-          const secrets = await readBranchSecrets(branchId);
-          const value = secrets?.petpoojaStoreId;
-          if (typeof value === 'string' && value.trim()) restId = value.trim();
-        } catch {
-          // restId stays null — combo still visible to Partner scoped views
-        }
-      }
-      if (!restId) {
-        // Branch roles cannot read branch_secrets, but the branch's existing
-        // products carry the same public restId. Without it the combo is
-        // written but the customer menu (which scopes by restId) never sees it.
-        try {
-          const sample = await getDocs(
-            query(collection(db, 'products'), where('branchId', '==', branchId), limit(1))
-          );
-          const publicRestId = sample.docs[0]?.data()?.restId;
-          if (typeof publicRestId === 'string' && publicRestId.trim()) {
-            restId = publicRestId.trim();
-          }
-        } catch {
-          // Still null: the combo stays visible to Partner views only.
-        }
-      }
-      if (!restId) {
-        console.warn(
-          `[useBranchMenu] Branch ${branchId} has no restId — combo ${comboId} will be invisible to the customer app until outlets are linked`,
-        );
-      }
-
+      // SEC-11 / cross-tenant catalogue injection: `restId` decides which
+      // outlet's CUSTOMER menu a product appears in, and a branch role could
+      // previously write any value here — planting an attacker-priced combo
+      // in another outlet's menu. The client no longer sends it at all; the
+      // server trigger `onComboProductCreatedStampRestId` derives it from the
+      // caller's own branch secrets. The rules refuse a client-supplied restId
+      // on the branch create arm.
       await setDoc(itemRef, {
         id: comboId,
         // Loop 6: NO fabricated petpoojaItemId — combos don't exist in
         // Petpooja, and a fake id in the shared id space risks 86ing an
         // unrelated POS item. pushStock skips docs without one (app-only 86).
-        ...(restId ? { restId } : {}),
         name: comboData.name,
         description: comboData.description,
         price: comboData.price,

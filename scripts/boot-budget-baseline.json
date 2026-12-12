@@ -12,7 +12,7 @@
     "node_modules/@capacitor/splash-screen/dist/esm/index.js": 271,
     "node_modules/@capacitor/status-bar/dist/esm/index.js": 198,
     "node_modules/sonner/dist/index.mjs": 9370,
-    "partnerFunctionsApi.js": 4188,
+    "partnerFunctionsApi.js": 6136,
     "query.js": 4952,
     "queryClient.js": 3194,
     "rolldown-runtime.js": 429,
