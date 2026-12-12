@@ -101,8 +101,8 @@ export function canAccessRoute(
   // a bare `return true` so a role added to UserRole later cannot silently
   // inherit the whole console (the header's "default deny" contract).
   if (role === "brand_owner" || role === "developer") return true;
-  const exhaustive: never = role;
-  return exhaustive;
+  role satisfies never;
+  return false;
 }
 
 /**

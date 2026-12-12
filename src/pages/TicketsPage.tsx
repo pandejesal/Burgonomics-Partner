@@ -1,13 +1,13 @@
-import React, { useState, useMemo } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import { useTickets } from '@/hooks/useTickets';
-import { useAuthStore } from '@/stores/authStore';
-import { RaiseTicketModal } from '@/components/tickets/RaiseTicketModal';
+import React, { useState, useMemo } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useTickets } from "@/hooks/useTickets";
+import { useAuthStore } from "@/stores/authStore";
+import { RaiseTicketModal } from "@/components/tickets/RaiseTicketModal";
 import {
   TicketQueueTable,
   TicketResolutionModal,
   type TicketResolutionPayload,
-} from '@/features/tickets';
+} from "@/features/tickets";
 import {
   Plus,
   Search,
@@ -15,26 +15,28 @@ import {
   Clock,
   Flame,
   AlertTriangle,
-} from 'lucide-react';
-import type { Ticket } from '@/types';
-import { DataWarningBanner } from '@/components/ui/DataWarningBanner';
-import { partnerFunctionsApi } from '@/services/partnerFunctionsApi';
+} from "lucide-react";
+import type { Ticket } from "@/types";
+import { DataWarningBanner } from "@/components/ui/DataWarningBanner";
+import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
 import {
   resolveTicketTier,
   getNextEscalationTarget,
   isActiveTicketStatus,
   isTerminalTicketStatus,
-} from '@/utils/ticketContract';
-import { filterTicketQueue } from '@/utils/ticketQueue';
-import { toast } from 'sonner';
+} from "@/utils/ticketContract";
+import { filterTicketQueue } from "@/utils/ticketQueue";
+import { toast } from "sonner";
 
-export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = {}) {
+export function TicketsPage({
+  initialTickets,
+}: { initialTickets?: Ticket[] } = {}) {
   const { user } = useAuthStore();
   const [activeTierTab, setActiveTierTab] = useState<
-    'all' | 'L1_STORE' | 'L2_REGIONAL' | 'L3_EXECUTIVE' | 'resolved'
-  >('all');
-  const [categoryFilter, setCategoryFilter] = useState<string>('all');
-  const [searchQuery, setSearchQuery] = useState('');
+    "all" | "L1_STORE" | "L2_REGIONAL" | "L3_EXECUTIVE" | "resolved"
+  >("all");
+  const [categoryFilter, setCategoryFilter] = useState<string>("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [showRaiseModal, setShowRaiseModal] = useState(false);
   const [resolvingTicket, setResolvingTicket] = useState<Ticket | null>(null);
 
@@ -43,7 +45,7 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
   // filterTicketQueue below. Passing the tab through here made `tickets`
   // itself tab-filtered (tier:'resolved' returned only terminal rows), so
   // KPIs derived from it showed zero active tickets on the Resolved tab.
-  const hookResult = useTickets({ tier: 'all' });
+  const hookResult = useTickets({ tier: "all" });
   const tickets = initialTickets ?? hookResult.tickets;
   const isLoading = initialTickets ? false : hookResult.isLoading;
   const error = initialTickets ? null : hookResult.error;
@@ -65,18 +67,20 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
   };
 
   const handleQuickEscalate = async (ticket: Ticket) => {
-    const isClosed = ticket.status === 'resolved' || ticket.status === 'closed';
+    const isClosed = ticket.status === "resolved" || ticket.status === "closed";
     if (isClosed) {
       toast.error("Cannot escalate a resolved or closed ticket.");
       return;
     }
 
     const currentLevel = resolveTicketTier(ticket);
-    if (currentLevel === 'L3_EXECUTIVE') {
-      toast.info("Ticket is already at the highest escalation tier (L3 Executive); cannot escalate further.");
+    if (currentLevel === "L3_EXECUTIVE") {
+      toast.info(
+        "Ticket is already at the highest escalation tier (L3 Executive); cannot escalate further.",
+      );
       return;
     }
-    if (currentLevel === 'unknown') {
+    if (currentLevel === "unknown") {
       toast.error("Cannot escalate ticket with unknown assignment tier.");
       return;
     }
@@ -96,9 +100,9 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
       await partnerFunctionsApi.escalateTicket({
         ticketId: ticket.id,
         targetTier,
-        reason: `Manual escalation to ${nextLevel} by ${user?.name || 'Staff'}.`,
+        reason: `Manual escalation to ${nextLevel} by ${user?.name || "Staff"}.`,
       });
-      await queryClient.invalidateQueries({ queryKey: ['tickets'] });
+      await queryClient.invalidateQueries({ queryKey: ["tickets"] });
       toast.success(`Escalated to ${nextLevel}.`);
     } catch (err) {
       toast.error("Escalation NOT recorded.", {
@@ -125,8 +129,12 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
           !Number.isFinite(payload.refundAmount) ||
           payload.refundAmount <= 0
         ) {
-          toast.error("Enter the refund amount before resolving with a refund.");
-          return;
+          toast.error(
+            "Enter the refund amount before resolving with a refund.",
+          );
+          throw new Error(
+            "Refund amount is required before resolving with a refund.",
+          );
         }
         await partnerFunctionsApi.resolveTicket({
           ticketId: payload.ticketId,
@@ -143,18 +151,25 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
         });
         toast.success("Ticket resolved with recorded explanation.");
       }
-      await queryClient.invalidateQueries({ queryKey: ['tickets'] });
+      await queryClient.invalidateQueries({ queryKey: ["tickets"] });
       setResolvingTicket(null);
     } catch (err) {
-      toast.error("Refund outcome is unknown — check the Payments screen before retrying.", {
-        description: err instanceof Error ? err.message : String(err),
-      });
+      toast.error(
+        "Refund outcome is unknown — check the Payments screen before retrying.",
+        {
+          description: err instanceof Error ? err.message : String(err),
+        },
+      );
       throw err;
     }
   };
 
   const filteredTickets = useMemo(() => {
-    return filterTicketQueue(tickets, { activeTierTab, categoryFilter, searchQuery });
+    return filterTicketQueue(tickets, {
+      activeTierTab,
+      categoryFilter,
+      searchQuery,
+    });
   }, [tickets, activeTierTab, categoryFilter, searchQuery]);
 
   // KPIs are computed from the full `tickets` list, deliberately NOT from
@@ -162,14 +177,20 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
   // and category filters (e.g. Active Queue must not drop to 0 on Resolved).
   // Active KPIs use the same active predicate as the queue: `escalated` is an
   // active backend status, terminal rows are excluded from every active count.
-  const openCount = tickets.filter((t) => isActiveTicketStatus(t.status)).length;
+  const openCount = tickets.filter((t) =>
+    isActiveTicketStatus(t.status),
+  ).length;
   const l2Count = tickets.filter(
-    (t) => isActiveTicketStatus(t.status) && resolveTicketTier(t) === 'L2_REGIONAL'
+    (t) =>
+      isActiveTicketStatus(t.status) && resolveTicketTier(t) === "L2_REGIONAL",
   ).length;
   const l3Count = tickets.filter(
-    (t) => isActiveTicketStatus(t.status) && resolveTicketTier(t) === 'L3_EXECUTIVE'
+    (t) =>
+      isActiveTicketStatus(t.status) && resolveTicketTier(t) === "L3_EXECUTIVE",
   ).length;
-  const resolvedCount = tickets.filter((t) => isTerminalTicketStatus(t.status)).length;
+  const resolvedCount = tickets.filter((t) =>
+    isTerminalTicketStatus(t.status),
+  ).length;
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-16 select-none">
@@ -184,9 +205,9 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
             </span>
           </h1>
           <p className="text-xs text-neutral-400">
-            {user?.role === 'branch_owner'
-              ? 'Customer complaints & store-level ticket SLA management'
-              : 'Support tickets with 3-tier SLA escalation — branch 60m, brand +120m, developer +240m'}
+            {user?.role === "branch_owner"
+              ? "Customer complaints & store-level ticket SLA management"
+              : "Support tickets with 3-tier SLA escalation — branch 60m, brand +120m, developer +240m"}
           </p>
         </div>
 
@@ -208,25 +229,35 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
             <Clock className="w-4 h-4 text-blue-400" />
           </div>
           <p className="text-2xl font-black text-white">{openCount}</p>
-          <p className="text-[11px] text-neutral-500">Unresolved customer tickets</p>
+          <p className="text-[11px] text-neutral-500">
+            Unresolved customer tickets
+          </p>
         </div>
 
         <div className="bg-[#090909] border border-neutral-800 rounded-3xl p-4 space-y-1">
           <div className="flex items-center justify-between text-neutral-400">
-            <span className="text-xs font-bold uppercase">L2 Regional Escalations</span>
+            <span className="text-xs font-bold uppercase">
+              L2 Regional Escalations
+            </span>
             <AlertTriangle className="w-4 h-4 text-amber-400" />
           </div>
           <p className="text-2xl font-black text-amber-400">{l2Count}</p>
-          <p className="text-[11px] text-neutral-500">Brand tier · branch 60m breached, next +120m</p>
+          <p className="text-[11px] text-neutral-500">
+            Brand tier · branch 60m breached, next +120m
+          </p>
         </div>
 
         <div className="bg-[#090909] border border-neutral-800 rounded-3xl p-4 space-y-1">
           <div className="flex items-center justify-between text-neutral-400">
-            <span className="text-xs font-bold uppercase">L3 Executive Alerts</span>
+            <span className="text-xs font-bold uppercase">
+              L3 Executive Alerts
+            </span>
             <Flame className="w-4 h-4 text-rose-400" />
           </div>
           <p className="text-2xl font-black text-rose-400">{l3Count}</p>
-          <p className="text-[11px] text-neutral-500">Developer tier · brand +120m breached, final +240m rung</p>
+          <p className="text-[11px] text-neutral-500">
+            Developer tier · brand +120m breached, final +240m rung
+          </p>
         </div>
 
         <div className="bg-[#090909] border border-neutral-800 rounded-3xl p-4 space-y-1">
@@ -234,8 +265,12 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
             <span className="text-xs font-bold uppercase">Resolved Total</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-400" />
           </div>
-          <p className="text-2xl font-black text-emerald-400">{resolvedCount}</p>
-          <p className="text-[11px] text-neutral-500">Completed support inquiries</p>
+          <p className="text-2xl font-black text-emerald-400">
+            {resolvedCount}
+          </p>
+          <p className="text-[11px] text-neutral-500">
+            Completed support inquiries
+          </p>
         </div>
       </div>
 
@@ -257,11 +292,11 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
         {/* Tier Tabs */}
         <div className="flex items-center gap-1 p-1 rounded-2xl bg-neutral-950 border border-neutral-800 overflow-x-auto">
           {[
-            { id: 'all', label: 'All Active' },
-            { id: 'L1_STORE', label: 'L1 Store' },
-            { id: 'L2_REGIONAL', label: 'L2 Regional' },
-            { id: 'L3_EXECUTIVE', label: 'L3 Executive' },
-            { id: 'resolved', label: 'Resolved' },
+            { id: "all", label: "All Active" },
+            { id: "L1_STORE", label: "L1 Store" },
+            { id: "L2_REGIONAL", label: "L2 Regional" },
+            { id: "L3_EXECUTIVE", label: "L3 Executive" },
+            { id: "resolved", label: "Resolved" },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -269,8 +304,8 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
               onClick={() => setActiveTierTab(tab.id as any)}
               className={`min-h-11 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 ${
                 activeTierTab === tab.id
-                  ? 'bg-[#0E4825] text-emerald-300 shadow-xs'
-                  : 'text-neutral-400 hover:text-white'
+                  ? "bg-[#0E4825] text-emerald-300 shadow-xs"
+                  : "text-neutral-400 hover:text-white"
               }`}
             >
               {tab.label}
@@ -289,9 +324,9 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
         onOpenResolveModal={setResolvingTicket}
         onQuickEscalate={handleQuickEscalate}
         onClearFilters={() => {
-          setActiveTierTab('all');
-          setCategoryFilter('all');
-          setSearchQuery('');
+          setActiveTierTab("all");
+          setCategoryFilter("all");
+          setSearchQuery("");
         }}
       />
 
