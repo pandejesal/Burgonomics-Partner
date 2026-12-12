@@ -37,7 +37,13 @@ export function CustomersPage() {
       // 2. Instant Search by Phone Number, Name, Email, or Favorite Branch
       if (q) {
         const matchesName = (c.name || '').toLowerCase().includes(q);
-        const matchesPhone = (c.phone || '').includes(q);
+        // Digits-only comparison: numbers are stored formatted ("+91 98251
+        // 12345") in some records and bare in others, so a raw substring
+        // search silently missed one format. Require >=3 digits so a text
+        // query cannot match every phone.
+        const qDigits = q.replace(/\D/g, '');
+        const matchesPhone =
+          qDigits.length >= 3 && (c.phone || '').replace(/\D/g, '').includes(qDigits);
         const matchesEmail = (c.email || '').toLowerCase().includes(q);
         const matchesBranch = (c.favoriteBranchName || '').toLowerCase().includes(q);
 
@@ -73,7 +79,17 @@ export function CustomersPage() {
             : 0,
       },
       { header: 'Favorite Branch', accessor: (c) => c.favoriteBranchName || c.favoriteBranchId || 'N/A' },
-      { header: 'Last Order Date', accessor: (c) => String(c.lastOrderDate || 'N/A') },
+      {
+        header: 'Last Order Date',
+        accessor: (c) => {
+          const value: any = c.lastOrderDate;
+          if (value && typeof value === 'object' && typeof value.toDate === 'function') {
+            return value.toDate().toISOString();
+          }
+          if (value instanceof Date) return value.toISOString();
+          return value ? String(value) : 'N/A';
+        },
+      },
     ]);
   };
 

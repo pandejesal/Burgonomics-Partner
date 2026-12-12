@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, ShoppingBag, LifeBuoy, Search, ChevronRight } from 'lucide-react';
 import { useOrders } from '@/hooks/useOrders';
 import { useTickets } from '@/hooks/useTickets';
+import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
 import type { Order, Ticket } from '@/types';
 
 interface AttachReferenceModalProps {
@@ -22,6 +23,13 @@ export const AttachReferenceModal: React.FC<AttachReferenceModalProps> = ({
 
   const { orders, isLoading: loadingOrders } = useOrders();
   const { tickets, isLoading: loadingTickets } = useTickets();
+  // Modal a11y contract: focus moves in, Tab wraps, Escape closes, focus
+  // returns to the composer's Attach button. Hook must run before the early
+  // return so the hook order is stable across open/closed renders.
+  const dialogRef = useDialogFocusTrap<HTMLDivElement>({
+    active: isOpen,
+    onEscape: onClose,
+  });
 
   if (!isOpen) return null;
 
@@ -41,11 +49,20 @@ export const AttachReferenceModal: React.FC<AttachReferenceModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm select-none">
-      <div className="bg-surface border border-border rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl text-white">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="attach-reference-title"
+        className="bg-surface border border-border rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl text-white"
+      >
         {/* Header */}
         <div className="p-5 border-b border-border flex items-center justify-between">
           <div>
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
+            <h2
+              id="attach-reference-title"
+              className="text-base font-bold text-white flex items-center gap-2"
+            >
               <span>Attach Reference Card</span>
               <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-accent/20 text-accent-light border border-accent/40 uppercase font-mono">
                 1-Click Embed
@@ -68,6 +85,7 @@ export const AttachReferenceModal: React.FC<AttachReferenceModalProps> = ({
           <div className="grid grid-cols-2 p-1 bg-bg rounded-xl border border-border text-xs font-bold">
             <button
               onClick={() => setTab('orders')}
+              aria-pressed={tab === 'orders'}
               className={`py-2 rounded-lg transition-colors flex items-center justify-center space-x-1.5 cursor-pointer ${
                 tab === 'orders'
                   ? 'bg-accent text-white shadow-sm'
@@ -79,6 +97,7 @@ export const AttachReferenceModal: React.FC<AttachReferenceModalProps> = ({
             </button>
             <button
               onClick={() => setTab('tickets')}
+              aria-pressed={tab === 'tickets'}
               className={`py-2 rounded-lg transition-colors flex items-center justify-center space-x-1.5 cursor-pointer ${
                 tab === 'tickets'
                   ? 'bg-accent text-white shadow-sm'
@@ -94,6 +113,7 @@ export const AttachReferenceModal: React.FC<AttachReferenceModalProps> = ({
             <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-2.5" />
             <input
               type="text"
+              aria-label="Search orders or tickets"
               placeholder={tab === 'orders' ? 'Search order ID, customer...' : 'Search ticket ID, title...'}
               value={search}
               onChange={(e) => setSearch(e.target.value)}

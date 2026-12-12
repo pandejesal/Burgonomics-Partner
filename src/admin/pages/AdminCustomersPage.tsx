@@ -234,11 +234,22 @@ export const AdminCustomersPage: React.FC = () => {
       if (segment) {
         targets = customers
           .filter((c) => {
-            const { city, minSpend, minOrders, loyaltyTier } = segment.filters;
+            const { city, minSpend, minOrders, loyaltyTier, lastOrderDays } =
+              segment.filters;
             if (city && c.city !== city) return false;
             if (minSpend && c.totalSpent < minSpend) return false;
             if (minOrders && c.ordersCount < minOrders) return false;
             if (loyaltyTier && c.loyaltyTier !== loyaltyTier) return false;
+            // Same rule as the table preview: "Inactive >= N days". The
+            // campaign builder used to drop this silently, so an inactivity
+            // segment broadcast to recently active customers.
+            if (lastOrderDays) {
+              const lastDate = new Date(c.lastOrderDate);
+              const diffDays = Math.ceil(
+                Math.abs(Date.now() - lastDate.getTime()) / (1000 * 60 * 60 * 24),
+              );
+              if (diffDays < lastOrderDays) return false;
+            }
             return true;
           })
           .map((c) => c.id);
