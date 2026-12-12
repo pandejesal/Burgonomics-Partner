@@ -192,8 +192,6 @@ jobs:
           MOBILE_PRODUCTION_ENV: ${{ secrets.MOBILE_PRODUCTION_ENV }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
       - run: npm run build:mobile
-        env:
-          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       - run: npx cap sync android
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
