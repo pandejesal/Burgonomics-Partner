@@ -1,4 +1,4 @@
-import type { UserRole } from '@/types';
+import type { UserRole } from "@/types";
 
 /**
  * Single source of truth for partner route access.
@@ -12,29 +12,43 @@ import type { UserRole } from '@/types';
  * stays brand/regional-only.
  */
 export const REFUND_CONSOLE_ROLES: readonly UserRole[] = [
-  'brand_owner',
-  'developer',
-  'branch_owner',
-  'branch_staff',
+  "brand_owner",
+  "developer",
+  "branch_owner",
+  "branch_staff",
 ];
 
-export function canAccessRoute(role: UserRole | undefined, pathname: string): boolean {
+export function canAccessRoute(
+  role: UserRole | undefined,
+  pathname: string,
+): boolean {
   if (!role) return false;
 
-  // Normalize: strip trailing slashes so "/orders/" polices like "/orders".
-  const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  // Normalize: strip trailing slashes so "/orders/" polices like "/orders",
+  // and lower-case because the router matches case-insensitively
+  // (`caseSensitive` defaults to false). A case-sensitive prefix check let a
+  // restricted role reach `/Customers` or `/Settlements` by capitalizing it.
+  const path = (
+    pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname
+  ).toLowerCase();
 
   // Customer accounts can never hold a partner-console session (authStore
   // rejects them at sign-in). Deny explicitly so the full-access fallthrough
   // below can never read as a customer grant.
-  if (role === 'customer') return false;
+  if (role === "customer") return false;
 
   // Narrow exception to the /admin deny below: one path, no portal access.
-  if (path === '/admin/refunds') return REFUND_CONSOLE_ROLES.includes(role);
+  if (path === "/admin/refunds") return REFUND_CONSOLE_ROLES.includes(role);
 
   // Kitchen staff: KDS and base order views only
-  if (role === 'branch_staff') {
-    const allowed = ['/kds', '/orders', '/dashboard', '/menu', '/delivery-queue'];
+  if (role === "branch_staff") {
+    const allowed = [
+      "/kds",
+      "/orders",
+      "/dashboard",
+      "/menu",
+      "/delivery-queue",
+    ];
     return allowed.some((prefix) => path.startsWith(prefix));
   }
 
@@ -49,8 +63,8 @@ export function canAccessRoute(role: UserRole | undefined, pathname: string): bo
   // `branch_settlements` document is brand-only, so that projection cannot be
   // bypassed by reading Firestore directly. Generating a month and recording a
   // payment stay brand-only, and the screen hides those actions.
-  if (role === 'branch_owner') {
-    const restricted = ['/branches', '/users', '/admin', '/customers'];
+  if (role === "branch_owner") {
+    const restricted = ["/branches", "/users", "/admin", "/customers"];
     return !restricted.some((prefix) => path.startsWith(prefix));
   }
 
@@ -64,21 +78,31 @@ export function canAccessRoute(role: UserRole | undefined, pathname: string): bo
   // /settlements is denied to support and regional managers: the settlement
   // read scope admits the owner, brand roles and a branch's own owner only, so
   // offering the screen would only produce a server refusal.
-  if (role === 'support') {
-    const restricted = ['/admin', '/settings', '/customers', '/settlements', '/users'];
+  if (role === "support") {
+    const restricted = [
+      "/admin",
+      "/settings",
+      "/customers",
+      "/settlements",
+      "/users",
+    ];
     return !restricted.some((prefix) => path.startsWith(prefix));
   }
 
   // Regional managers: console-wide reporting, but customer PII and the team
   // roster stay behind the brand-admin rules gate — the UI must not offer
   // /customers or /users here.
-  if (role === 'regional_manager') {
-    const restricted = ['/customers', '/settlements', '/users'];
+  if (role === "regional_manager") {
+    const restricted = ["/customers", "/settlements", "/users"];
     return !restricted.some((prefix) => path.startsWith(prefix));
   }
 
-  // brand_owner, developer: full partner-console access
-  return true;
+  // brand_owner, developer: full partner-console access. Explicit rather than
+  // a bare `return true` so a role added to UserRole later cannot silently
+  // inherit the whole console (the header's "default deny" contract).
+  if (role === "brand_owner" || role === "developer") return true;
+  const exhaustive: never = role;
+  return exhaustive;
 }
 
 /**
@@ -87,7 +111,10 @@ export function canAccessRoute(role: UserRole | undefined, pathname: string): bo
  * support and regional_manager are denied, so franchise UI must not be offered
  * to them (a denied read otherwise looks like an empty pipeline).
  */
-export const FRANCHISE_LEAD_READ_ROLES: UserRole[] = ['brand_owner', 'developer'];
+export const FRANCHISE_LEAD_READ_ROLES: UserRole[] = [
+  "brand_owner",
+  "developer",
+];
 
 /** Brand-level roles (brand_owner / developer). Branch roles never are. */
 export function isBrandRole(role: UserRole | undefined): boolean {
@@ -105,7 +132,7 @@ export function canReadFranchiseLeads(role: UserRole | undefined): boolean {
  * an action that can only end in permission-denied.
  */
 export function canCreateWalkInOrders(role: UserRole | undefined): boolean {
-  return role === 'branch_owner' || role === 'branch_staff';
+  return role === "branch_owner" || role === "branch_staff";
 }
 
 /**
@@ -113,8 +140,10 @@ export function canCreateWalkInOrders(role: UserRole | undefined): boolean {
  * (brand_owner, developer, support) or ownsBranch (branch roles are not on
  * this screen). regional_manager matches no arm.
  */
-export function canPublishBranchAnnouncement(role: UserRole | undefined): boolean {
-  return role === 'brand_owner' || role === 'developer' || role === 'support';
+export function canPublishBranchAnnouncement(
+  role: UserRole | undefined,
+): boolean {
+  return role === "brand_owner" || role === "developer" || role === "support";
 }
 
 /**
@@ -122,12 +151,14 @@ export function canPublishBranchAnnouncement(role: UserRole | undefined): boolea
  * branch_owner/branch_staff with ownsBranch. support and regional_manager may
  * only use the server ticket routes.
  */
-export function canWriteTicketTimelineDirectly(role: UserRole | undefined): boolean {
+export function canWriteTicketTimelineDirectly(
+  role: UserRole | undefined,
+): boolean {
   return (
-    role === 'brand_owner' ||
-    role === 'developer' ||
-    role === 'branch_owner' ||
-    role === 'branch_staff'
+    role === "brand_owner" ||
+    role === "developer" ||
+    role === "branch_owner" ||
+    role === "branch_staff"
   );
 }
 
@@ -136,12 +167,12 @@ export function canWriteTicketTimelineDirectly(role: UserRole | undefined): bool
  * design (denied above) — it never appears in sidebar/header navigation.
  */
 export const PARTNER_CONSOLE_ROLES: UserRole[] = [
-  'brand_owner',
-  'developer',
-  'support',
-  'regional_manager',
-  'branch_owner',
-  'branch_staff',
+  "brand_owner",
+  "developer",
+  "support",
+  "regional_manager",
+  "branch_owner",
+  "branch_staff",
 ];
 
 /**

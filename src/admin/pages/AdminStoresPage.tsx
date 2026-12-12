@@ -1,4 +1,13 @@
-import React, { Suspense, lazy, useState, useMemo, useEffect, useLayoutEffect, useRef, useId } from "react";
+import React, {
+  Suspense,
+  lazy,
+  useState,
+  useMemo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useId,
+} from "react";
 import {
   Store as StoreIcon,
   MapPin,
@@ -44,7 +53,10 @@ import {
 import { useAdmin } from "@/admin/hooks/useAdmin";
 import { BrandOnlyUnavailable } from "@/admin/components/BrandOnlyAccess";
 import { useDialogFocusTrap } from "@/components/ui/useDialogFocusTrap";
-import { adminStoresService, storeDirectoryReadMode } from "../services/adminStoresService";
+import {
+  adminStoresService,
+  storeDirectoryReadMode,
+} from "../services/adminStoresService";
 import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
 import {
   applyStaffStoreStatus,
@@ -107,7 +119,8 @@ export function generateStoreId(): string {
 //   phone                 normalized/validated input (no placeholder numbers)
 //   petpoojaRestId        trimmed input, or null (no invented rest_ mapping)
 //   imageUrl              null
-//   hours                 { open: "10:00", close: "23:00" } (opening default)
+//   hours                 { open, close } from the opening/closing time
+//                         inputs ("" when blank — no fabricated default)
 //   isOpen/isBusy         false / false
 //   isRecentlyOpened      true (it was literally just registered)
 //   supports              { delivery, takeaway, dineIn } = true
@@ -115,7 +128,7 @@ export function generateStoreId(): string {
 //                         30 / 15 / 29 (delivery params)
 //   deliveryRadiusKm/MinOrder/MaxDistance
 //                         5 / 150 / 7 (delivery params)
-//   richHours             default 10:00–23:00 week
+//   richHours             opening/closing times applied to every day
 //   email                 null → "No contact email on file"
 //   managerName/managerPhone null (nobody hired yet)
 //   webhookUrl            null → "Not configured"
@@ -141,6 +154,12 @@ export interface NewStoreInput {
   /** Normalized by normalizeIndianMobile before the call. */
   phone: string;
   petpoojaRestId?: string | null;
+  /** Operator-entered operating times; blank/omitted stays "" — never a fake default. */
+  openingTime?: string;
+  closingTime?: string;
+  /** Aliases using the RichStoreHours naming (open/close). */
+  openTime?: string;
+  closeTime?: string;
   lat?: string | number;
   lng?: string | number;
 }
@@ -155,7 +174,9 @@ export interface NewStoreInput {
  * (it discards non-finite coordinates), so the two surfaces disagreed about
  * whether the store existed.
  */
-export const parseCoord = (value: string | number | null | undefined): number | null => {
+export const parseCoord = (
+  value: string | number | null | undefined,
+): number | null => {
   if (value === null || value === undefined) return null;
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
   const trimmed = value.trim();
@@ -172,6 +193,13 @@ export function buildNewStore(
   let id = generateStoreId();
   while (taken.has(id)) id = generateStoreId();
 
+  // Honor the operator's Petpooja mapping: trimmed input, or null when blank.
+  const petpoojaRestId = input.petpoojaRestId?.trim() || null;
+  // Honor the opening/closing time inputs exactly as entered — a blank form
+  // field ("") stays blank instead of being dressed up as 10:00–23:00.
+  const openingTime = (input.openingTime ?? input.openTime ?? "").trim();
+  const closingTime = (input.closingTime ?? input.closeTime ?? "").trim();
+
   return {
     id,
     name: input.name,
@@ -182,7 +210,7 @@ export function buildNewStore(
     lng: parseCoord(input.lng),
     phone: input.phone,
     imageUrl: null,
-    hours: { open: "10:00", close: "23:00" },
+    hours: { open: openingTime, close: closingTime },
     isOpen: false,
     isBusy: false,
     isRecentlyOpened: true,
@@ -190,15 +218,15 @@ export function buildNewStore(
     etaMinutes: 30,
     pickupEtaMinutes: 15,
     deliveryFee: 29,
-    petpoojaRestId: null,
+    petpoojaRestId,
     richHours: {
-      monday: { open: "10:00", close: "23:00" },
-      tuesday: { open: "10:00", close: "23:00" },
-      wednesday: { open: "10:00", close: "23:00" },
-      thursday: { open: "10:00", close: "23:00" },
-      friday: { open: "10:00", close: "23:59" },
-      saturday: { open: "10:00", close: "23:59" },
-      sunday: { open: "10:00", close: "23:59" },
+      monday: { open: openingTime, close: closingTime },
+      tuesday: { open: openingTime, close: closingTime },
+      wednesday: { open: openingTime, close: closingTime },
+      thursday: { open: openingTime, close: closingTime },
+      friday: { open: openingTime, close: closingTime },
+      saturday: { open: openingTime, close: closingTime },
+      sunday: { open: openingTime, close: closingTime },
     },
     email: null,
     managerName: null,
@@ -249,7 +277,9 @@ export function petpoojaHealthStatus(
   return "degraded";
 }
 
-export function displayMenuVersion(menuVersion: RichStore["menuVersion"]): string {
+export function displayMenuVersion(
+  menuVersion: RichStore["menuVersion"],
+): string {
   return menuVersion || "—";
 }
 
@@ -259,7 +289,9 @@ export function displayCircuitBreaker(
   return circuitBreaker ? circuitBreaker.toUpperCase() : "NOT CONNECTED";
 }
 
-export function displayLastSyncTime(lastSyncTime: RichStore["lastSyncTime"]): string {
+export function displayLastSyncTime(
+  lastSyncTime: RichStore["lastSyncTime"],
+): string {
   if (!lastSyncTime) return "Never";
   const at = new Date(lastSyncTime);
   return Number.isNaN(at.getTime()) ? "Never" : at.toLocaleTimeString();
@@ -328,10 +360,10 @@ export function storeDirectoryAccess(
   return { isReadOnly: !canManageStores, canRunSync };
 }
 
-const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean }> = ({
-  defaultStoreId,
-  isCreate: initialIsCreate,
-}) => {
+const AdminStoresContent: React.FC<{
+  defaultStoreId?: string;
+  isCreate?: boolean;
+}> = ({ defaultStoreId, isCreate: initialIsCreate }) => {
   // Persistence state
   const [stores, setStores] = useState<RichStore[]>([]);
   const [isLoadingStores, setIsLoadingStores] = useState(true);
@@ -502,7 +534,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
       if (!res.success) {
         // Restore the confirmed snapshot, not the optimistic render.
         setStores(confirmedStoresRef.current);
-        toast.error("Store directory save failed.", { description: res.error.message });
+        toast.error("Store directory save failed.", {
+          description: res.error.message,
+        });
         return false;
       }
       // Advance the confirmed snapshot only on real success.
@@ -525,7 +559,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
   const [viewTab, setViewTab] = useState<ViewTab>("grid");
 
   // Selected store detail route tracking
-  const [activeStoreId, setActiveStoreId] = useState<string | null>(defaultStoreId || null);
+  const [activeStoreId, setActiveStoreId] = useState<string | null>(
+    defaultStoreId || null,
+  );
   const [isCreating, setIsCreating] = useState(!!initialIsCreate);
 
   // Active sync states
@@ -533,7 +569,8 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
   const [syncingStoreId, setSyncingStoreId] = useState<string | null>(null);
 
   // Modals / Overlays
-  const [confirmToggleStore, setConfirmToggleStore] = useState<RichStore | null>(null);
+  const [confirmToggleStore, setConfirmToggleStore] =
+    useState<RichStore | null>(null);
   // Pending state for the page-local confirm flow (Revision 1 / #29 blocker 1):
   // keeps the dialog visible and blocks repeat submission until the write
   // resolves. The shared ConfirmDialog could not do this (it fires onClose()
@@ -562,6 +599,10 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
   const [newStorePhone, setNewStorePhone] = useState("");
   const [newStoreLat, setNewStoreLat] = useState("23.034362");
   const [newStoreLng, setNewStoreLng] = useState("72.5548094");
+  // Opening/closing times start blank and render blank — the inputs bind to
+  // this state directly, with no display-side fallback default.
+  const [newStoreOpeningTime, setNewStoreOpeningTime] = useState("");
+  const [newStoreClosingTime, setNewStoreClosingTime] = useState("");
 
   // New Staff Form State
   const [newStaffName, setNewStaffName] = useState("");
@@ -630,13 +671,18 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
       // 4. Sync Filter — unknown/unlinked stores are their own bucket; they
       // are neither healthy nor a measured connection fault (P0-3).
       if (selectedSync !== "All") {
-        if (selectedSync === "Healthy" && store.webhookStatus !== "active") return false;
+        if (selectedSync === "Healthy" && store.webhookStatus !== "active")
+          return false;
         if (
           selectedSync === "Degraded" &&
-          (store.webhookStatus === "active" || store.webhookStatus === "unknown")
+          (store.webhookStatus === "active" ||
+            store.webhookStatus === "unknown")
         )
           return false;
-        if (selectedSync === "NotConnected" && store.webhookStatus !== "unknown")
+        if (
+          selectedSync === "NotConnected" &&
+          store.webhookStatus !== "unknown"
+        )
           return false;
       }
 
@@ -647,7 +693,8 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
           store.name.toLowerCase().includes(q) ||
           store.area.toLowerCase().includes(q) ||
           store.address.toLowerCase().includes(q) ||
-          (store.petpoojaRestId && store.petpoojaRestId.toLowerCase().includes(q)) ||
+          (store.petpoojaRestId &&
+            store.petpoojaRestId.toLowerCase().includes(q)) ||
           (store.managerName && store.managerName.toLowerCase().includes(q)) ||
           (store.email && store.email.toLowerCase().includes(q)) ||
           store.id.toLowerCase().includes(q)
@@ -688,7 +735,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
     const busy = visible.filter((s) => s.isBusy).length;
     const rev = visible.reduce((sum, s) => sum + (s.todayRevenue ?? 0), 0);
     const ords = visible.reduce((sum, s) => sum + (s.todayOrders ?? 0), 0);
-    const healthySyncs = visible.filter((s) => s.webhookStatus === "active").length;
+    const healthySyncs = visible.filter(
+      (s) => s.webhookStatus === "active",
+    ).length;
 
     return { total, open, busy, rev, ords, healthySyncs };
   }, [filteredStores]);
@@ -747,7 +796,8 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
         toast.error(
           `"${name}" is not linked to an outlet — customers cannot be stopped or reopened from here.`,
           {
-            description: "A brand admin must set the outlet's branch link first.",
+            description:
+              "A brand admin must set the outlet's branch link first.",
           },
         );
         return;
@@ -765,7 +815,11 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
           // P0-3: flipping open/closed used to also stamp webhookStatus
           // active/failed, a circuit-breaker state and a fresh lastSyncTime —
           // all fabricated, none of them measured by this action.
-          return { ...s, isOpen: nextStatus, isBusy: nextStatus ? s.isBusy : false };
+          return {
+            ...s,
+            isOpen: nextStatus,
+            isBusy: nextStatus ? s.isBusy : false,
+          };
         }
         return s;
       });
@@ -779,7 +833,8 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
       setConfirmToggleStore(null);
     } catch (err) {
       if (isStale(generation)) return;
-      const message = (err as Error)?.message || "the server refused the change";
+      const message =
+        (err as Error)?.message || "the server refused the change";
       toast.error(`Store "${name}" status NOT changed — ${message}`, {
         description: "The previous status is still in force.",
       });
@@ -820,7 +875,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
   // branches, so failures toast loud and flip no state.
   const handleSyncStore = async (storeId: string) => {
     if (!syncAllowed) {
-      toast.error("Access denied — Petpooja sync is not permitted for your role.");
+      toast.error(
+        "Access denied — Petpooja sync is not permitted for your role.",
+      );
       return;
     }
     // The aria-disabled control stays in the tab order; guard duplicate starts.
@@ -836,7 +893,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
     // Own THIS toast id: dismissing must never close another context's toast
     // (`toast.dismiss(undefined)` dismisses ALL). Registration makes the
     // instance cleanup close it at the boundary even if the vendor never settles.
-    const loadingToastId = openOwnedLoadingToast("Syncing menu from Petpooja...");
+    const loadingToastId = openOwnedLoadingToast(
+      "Syncing menu from Petpooja...",
+    );
     try {
       const result = await partnerFunctionsApi.syncPetpoojaMenu(storeId);
       // Immediately after the await, before ANY state/metadata/claim.
@@ -881,7 +940,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
   // keep their existing state.
   const handleSyncAllStores = async () => {
     if (!syncAllowed) {
-      toast.error("Access denied — Petpooja sync is not permitted for your role.");
+      toast.error(
+        "Access denied — Petpooja sync is not permitted for your role.",
+      );
       return;
     }
     // The control stays focusable when unavailable, so guard the in-flight
@@ -935,7 +996,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
         console.error("Petpooja batch sync failures:", failed);
         toast.error(
           `${syncedIds.size} synced, ${failed.length} failed — ${failed[0]}${
-            failed.length > 1 ? ` (+${failed.length - 1} more, see console)` : ""
+            failed.length > 1
+              ? ` (+${failed.length - 1} more, see console)`
+              : ""
           }${metadataSaved ? "" : " (directory metadata not saved)"}`,
         );
       }
@@ -971,7 +1034,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
     }
     const validPhone = normalizeIndianMobile(newStorePhone);
     if (!validPhone) {
-      toast.error("Enter a valid 10-digit store phone — no placeholder numbers.");
+      toast.error(
+        "Enter a valid 10-digit store phone — no placeholder numbers.",
+      );
       return;
     }
 
@@ -987,6 +1052,8 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
         area: newStoreArea,
         address: newStoreAddress,
         phone: validPhone,
+        openingTime: newStoreOpeningTime,
+        closingTime: newStoreClosingTime,
         lat: newStoreLat,
         lng: newStoreLng,
       },
@@ -1005,6 +1072,8 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
     setNewStoreArea("");
     setNewStoreAddress("");
     setNewStorePhone("");
+    setNewStoreOpeningTime("");
+    setNewStoreClosingTime("");
   };
 
   // Staff management
@@ -1090,7 +1159,17 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
       return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
     const headers = privateUnavailable
-      ? ["id", "name", "city", "area", "address", "phone", "isOpen", "isBusy", "petpoojaRestId"]
+      ? [
+          "id",
+          "name",
+          "city",
+          "area",
+          "address",
+          "phone",
+          "isOpen",
+          "isBusy",
+          "petpoojaRestId",
+        ]
       : [
           "id",
           "name",
@@ -1118,7 +1197,12 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
         s.isBusy,
         s.petpoojaRestId ?? "",
       ];
-      const privates = [s.webhookStatus, s.menuVersion, s.todayRevenue, s.todayOrders];
+      const privates = [
+        s.webhookStatus,
+        s.menuVersion,
+        s.todayRevenue,
+        s.todayOrders,
+      ];
       return [...discovery, ...(privateUnavailable ? [] : privates)]
         .map(escapeCsv)
         .join(",");
@@ -1143,20 +1227,26 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
     () =>
       filteredStores.filter(
         (s): s is typeof s & { lat: number; lng: number } =>
-          typeof s.lat === "number" && Number.isFinite(s.lat) &&
-          typeof s.lng === "number" && Number.isFinite(s.lng),
+          typeof s.lat === "number" &&
+          Number.isFinite(s.lat) &&
+          typeof s.lng === "number" &&
+          Number.isFinite(s.lng),
       ),
     [filteredStores],
   );
 
   const avgLat = useMemo(() => {
     const list = pinnedStores;
-    return list.length > 0 ? list.reduce((sum, s) => sum + s.lat, 0) / list.length : 23.034362;
+    return list.length > 0
+      ? list.reduce((sum, s) => sum + s.lat, 0) / list.length
+      : 23.034362;
   }, [pinnedStores]);
 
   const avgLng = useMemo(() => {
     const list = pinnedStores;
-    return list.length > 0 ? list.reduce((sum, s) => sum + s.lng, 0) / list.length : 72.5548094;
+    return list.length > 0
+      ? list.reduce((sum, s) => sum + s.lng, 0) / list.length
+      : 72.5548094;
   }, [pinnedStores]);
 
   const getRadarCoordinates = (storeLat: number, storeLng: number) => {
@@ -1196,8 +1286,8 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
         </p>
         <p className="max-w-md text-xs text-red-600">{storesLoadError}</p>
         <p className="max-w-md text-xs text-red-600">
-          Registering, editing and console actions are blocked until the directory
-          loads — nothing is written in the meantime.
+          Registering, editing and console actions are blocked until the
+          directory loads — nothing is written in the meantime.
         </p>
         <button
           type="button"
@@ -1232,8 +1322,15 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
             className="space-y-6"
           >
             {isLoadingStores ? (
-              <div className="flex h-64 items-center justify-center" role="status">
-                <RotateCw className="animate-spin text-orange-500" size={32} aria-hidden="true" />
+              <div
+                className="flex h-64 items-center justify-center"
+                role="status"
+              >
+                <RotateCw
+                  className="animate-spin text-orange-500"
+                  size={32}
+                  aria-hidden="true"
+                />
                 <span className="sr-only">Loading outlet directory</span>
               </div>
             ) : storesLoadError ? (
@@ -1250,7 +1347,11 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                   />
                   <StatCard
                     title="Consolidated Revenue (Today)"
-                    value={privateUnavailable ? "Unavailable" : `₹${stats.rev.toLocaleString()}`}
+                    value={
+                      privateUnavailable
+                        ? "Unavailable"
+                        : `₹${stats.rev.toLocaleString()}`
+                    }
                     icon={TrendingUp}
                     subtext={
                       privateUnavailable
@@ -1274,7 +1375,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                   />
                   <StatCard
                     title="Pending Order Queues"
-                    value={privateUnavailable ? "Unavailable" : stats.ords.toString()}
+                    value={
+                      privateUnavailable ? "Unavailable" : stats.ords.toString()
+                    }
                     icon={Users}
                     subtext={
                       privateUnavailable
@@ -1317,7 +1420,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                                 : "text-gray-500 hover:text-gray-900 dark:hover:text-white"
                             }`}
                           >
-                            {tab === "radar" ? "Logistics Radar" : `${tab} View`}
+                            {tab === "radar"
+                              ? "Logistics Radar"
+                              : `${tab} View`}
                           </button>
                         ))}
                       </div>
@@ -1408,11 +1513,16 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                         // A11Y lane 3: keyboard users can still reach and hear
                         // why the action is blocked; the handler fails closed.
                         aria-disabled={!syncAllowed || isSyncingAll}
-                        aria-describedby={!syncAllowed ? syncReasonId : undefined}
+                        aria-describedby={
+                          !syncAllowed ? syncReasonId : undefined
+                        }
                         title={!syncAllowed ? syncUnavailableReason : undefined}
                         className="flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs font-bold hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 text-gray-700 dark:text-gray-300 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
                       >
-                        <RotateCw size={12} className={isSyncingAll ? "animate-spin" : ""} />
+                        <RotateCw
+                          size={12}
+                          className={isSyncingAll ? "animate-spin" : ""}
+                        />
                         <span>POS Batch Sync</span>
                       </button>
                       <div className="h-4 w-[1px] bg-gray-200 dark:bg-gray-800" />
@@ -1440,8 +1550,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                       No Burgonomics Outlets Found
                     </h3>
                     <p className="mt-1 max-w-md text-sm text-gray-500 font-semibold">
-                      No stores match the active search criteria or your RBAC permission assignment
-                      boundaries. Try clearing your filters.
+                      No stores match the active search criteria or your RBAC
+                      permission assignment boundaries. Try clearing your
+                      filters.
                     </p>
                     <button
                       onClick={() => {
@@ -1492,7 +1603,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                                 <div className="flex flex-col items-end gap-2">
                                   <button
                                     type="button"
-                                    onClick={() => handleToggleStoreActiveState(store.id)}
+                                    onClick={() =>
+                                      handleToggleStoreActiveState(store.id)
+                                    }
                                     aria-pressed={store.isOpen}
                                     aria-label={`${store.isOpen ? "OPEN" : "CLOSED"} — toggle store status for ${store.name}`}
                                     className={`cursor-pointer inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-black border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current ${
@@ -1502,13 +1615,17 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                                     }`}
                                   >
                                     <span className="h-1 w-1 rounded-full bg-current" />
-                                    <span>{store.isOpen ? "OPEN" : "CLOSED"}</span>
+                                    <span>
+                                      {store.isOpen ? "OPEN" : "CLOSED"}
+                                    </span>
                                   </button>
 
                                   {store.isOpen && (
                                     <button
                                       type="button"
-                                      onClick={() => handleToggleBusyState(store.id)}
+                                      onClick={() =>
+                                        handleToggleBusyState(store.id)
+                                      }
                                       aria-pressed={store.isBusy}
                                       aria-label={`${store.isBusy ? "BUSY (Queue Limit)" : "NORMAL QUEUE"} — toggle queue status for ${store.name}`}
                                       className={`cursor-pointer inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-black border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current ${
@@ -1518,7 +1635,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                                       }`}
                                     >
                                       <span>
-                                        {store.isBusy ? "BUSY (Queue Limit)" : "NORMAL QUEUE"}
+                                        {store.isBusy
+                                          ? "BUSY (Queue Limit)"
+                                          : "NORMAL QUEUE"}
                                       </span>
                                     </button>
                                   )}
@@ -1558,7 +1677,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                                 <div className="flex items-center gap-1 text-gray-500">
                                   <HealthBadge
                                     system="petpooja"
-                                    status={petpoojaHealthStatus(store.webhookStatus)}
+                                    status={petpoojaHealthStatus(
+                                      store.webhookStatus,
+                                    )}
                                   />
                                   <span className="font-mono text-[10px] font-bold text-gray-400">
                                     {displayMenuVersion(store.menuVersion)}
@@ -1586,9 +1707,13 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                           <thead>
                             <tr className="border-b border-gray-50 bg-gray-50/50 text-[10px] font-black uppercase tracking-wider text-gray-500 dark:border-gray-800 dark:bg-gray-900/55">
                               <th className="py-4 px-6">Outlet ID</th>
-                              <th className="py-4 px-6">Store Name & Address</th>
+                              <th className="py-4 px-6">
+                                Store Name & Address
+                              </th>
                               <th className="py-4 px-6">POS Revenue</th>
-                              <th className="py-4 px-6">Fulfillment API Sync</th>
+                              <th className="py-4 px-6">
+                                Fulfillment API Sync
+                              </th>
                               <th className="py-4 px-6">POS State</th>
                               <th className="py-4 px-6 text-right">Actions</th>
                             </tr>
@@ -1624,7 +1749,10 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                                     ) : (
                                       <>
                                         <span className="block font-black text-gray-900 dark:text-white">
-                                          ₹{(store.todayRevenue ?? 0).toLocaleString()}
+                                          ₹
+                                          {(
+                                            store.todayRevenue ?? 0
+                                          ).toLocaleString()}
                                         </span>
                                         <span className="block text-[10px] text-gray-400 font-bold">
                                           {store.todayOrders} live orders
@@ -1657,7 +1785,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                                 <td className="py-4 px-6">
                                   <button
                                     type="button"
-                                    onClick={() => handleToggleStoreActiveState(store.id)}
+                                    onClick={() =>
+                                      handleToggleStoreActiveState(store.id)
+                                    }
                                     aria-pressed={store.isOpen}
                                     aria-label={`${store.isOpen ? "OPEN" : "CLOSED"} — toggle store status for ${store.name}`}
                                     className={`cursor-pointer inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-black border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current ${
@@ -1674,16 +1804,27 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                                     <button
                                       type="button"
                                       onClick={() => handleSyncStore(store.id)}
-                                      aria-disabled={syncingStoreId === store.id || !syncAllowed}
-                                      aria-describedby={!syncAllowed ? syncReasonId : undefined}
-                                      title={syncAllowed ? "Sync Menu" : syncUnavailableReason}
+                                      aria-disabled={
+                                        syncingStoreId === store.id ||
+                                        !syncAllowed
+                                      }
+                                      aria-describedby={
+                                        !syncAllowed ? syncReasonId : undefined
+                                      }
+                                      title={
+                                        syncAllowed
+                                          ? "Sync Menu"
+                                          : syncUnavailableReason
+                                      }
                                       aria-label={`Sync Menu for ${store.name}`}
                                       className="rounded-lg p-1.5 text-gray-400 hover:text-primary aria-disabled:cursor-not-allowed aria-disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
                                     >
                                       <RotateCw
                                         size={14}
                                         className={
-                                          syncingStoreId === store.id ? "animate-spin" : ""
+                                          syncingStoreId === store.id
+                                            ? "animate-spin"
+                                            : ""
                                         }
                                       />
                                     </button>
@@ -1722,14 +1863,18 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
 
                           <div className="absolute top-4 right-4 z-10 text-right font-mono text-[9px] text-gray-500">
                             <span>
-                              CENTER COORDS: {avgLat.toFixed(4)}N, {avgLng.toFixed(4)}E
+                              CENTER COORDS: {avgLat.toFixed(4)}N,{" "}
+                              {avgLng.toFixed(4)}E
                             </span>
                           </div>
 
                           {/* Radar SVG Circle */}
                           <div className="relative h-96 w-96 max-w-full my-6 flex items-center justify-center">
                             {/* Interactive SVG overlay */}
-                            <svg className="absolute inset-0 h-full w-full" viewBox="0 0 400 400">
+                            <svg
+                              className="absolute inset-0 h-full w-full"
+                              viewBox="0 0 400 400"
+                            >
                               {/* Concentric rings */}
                               <circle
                                 cx="200"
@@ -1833,14 +1978,25 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                                   x2="100%"
                                   y2="100%"
                                 >
-                                  <stop offset="0%" stopColor="#16A34A" stopOpacity="0" />
-                                  <stop offset="100%" stopColor="#16A34A" stopOpacity="0.8" />
+                                  <stop
+                                    offset="0%"
+                                    stopColor="#16A34A"
+                                    stopOpacity="0"
+                                  />
+                                  <stop
+                                    offset="100%"
+                                    stopColor="#16A34A"
+                                    stopOpacity="0.8"
+                                  />
                                 </linearGradient>
                               </defs>
 
                               {/* Plot Stores on Radar Map */}
                               {pinnedStores.map((store) => {
-                                const { x, y } = getRadarCoordinates(store.lat, store.lng);
+                                const { x, y } = getRadarCoordinates(
+                                  store.lat,
+                                  store.lng,
+                                );
                                 const isStoreOpen = store.isOpen;
                                 const isStoreBusy = store.isBusy;
                                 const stateLabel = storeOperatingStateLabel(
@@ -1857,7 +2013,11 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                                     className="cursor-pointer group focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-400"
                                     onClick={() => setActiveStoreId(store.id)}
                                     onKeyDown={(event) => {
-                                      if (event.key !== "Enter" && event.key !== " ") return;
+                                      if (
+                                        event.key !== "Enter" &&
+                                        event.key !== " "
+                                      )
+                                        return;
                                       event.preventDefault();
                                       setActiveStoreId(store.id);
                                     }}
@@ -1869,10 +2029,14 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                                         cy={y}
                                         r={isStoreBusy ? "12" : "8"}
                                         fill="none"
-                                        stroke={isStoreBusy ? "#F59E0B" : "#10B981"}
+                                        stroke={
+                                          isStoreBusy ? "#F59E0B" : "#10B981"
+                                        }
                                         strokeWidth="1"
                                         className="animate-ping origin-center"
-                                        style={{ transformOrigin: `${x}px ${y}px` }}
+                                        style={{
+                                          transformOrigin: `${x}px ${y}px`,
+                                        }}
                                         opacity="0.5"
                                       />
                                     )}
@@ -1917,15 +2081,24 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                             className="relative z-10 flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-[10px] font-bold uppercase tracking-wider text-gray-300"
                           >
                             <span className="flex items-center gap-1.5">
-                              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[#10B981]" />
+                              <span
+                                aria-hidden="true"
+                                className="h-2 w-2 rounded-full bg-[#10B981]"
+                              />
                               Open
                             </span>
                             <span className="flex items-center gap-1.5">
-                              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[#F59E0B]" />
+                              <span
+                                aria-hidden="true"
+                                className="h-2 w-2 rounded-full bg-[#F59E0B]"
+                              />
                               Busy
                             </span>
                             <span className="flex items-center gap-1.5">
-                              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[#EF4444]" />
+                              <span
+                                aria-hidden="true"
+                                className="h-2 w-2 rounded-full bg-[#EF4444]"
+                              />
                               Closed
                             </span>
                           </div>
@@ -1969,7 +2142,10 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                                           : "bg-emerald-500"
                                     }`}
                                   />
-                                  {storeOperatingStateLabel(store.isOpen, store.isBusy)}
+                                  {storeOperatingStateLabel(
+                                    store.isOpen,
+                                    store.isBusy,
+                                  )}
                                 </span>
                               </button>
                             ))}
@@ -2003,7 +2179,8 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                 REGISTER NEW BURGONOMICS OUTLET
               </h2>
               <button
-                type="button" aria-label="Close new outlet form"
+                type="button"
+                aria-label="Close new outlet form"
                 onClick={() => setIsCreating(false)}
                 className="rounded-lg bg-gray-50 p-1.5 text-gray-500 hover:text-gray-900 dark:bg-gray-800 dark:text-gray-400"
               >
@@ -2121,6 +2298,31 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-black text-gray-400 uppercase mb-1.5">
+                    Opening Time
+                  </label>
+                  <input
+                    type="time"
+                    value={newStoreOpeningTime}
+                    onChange={(e) => setNewStoreOpeningTime(e.target.value)}
+                    className="w-full rounded-xl border border-gray-200 py-2.5 px-4 text-sm font-semibold outline-none focus:border-primary dark:border-gray-700 dark:bg-gray-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-black text-gray-400 uppercase mb-1.5">
+                    Closing Time
+                  </label>
+                  <input
+                    type="time"
+                    value={newStoreClosingTime}
+                    onChange={(e) => setNewStoreClosingTime(e.target.value)}
+                    className="w-full rounded-xl border border-gray-200 py-2.5 px-4 text-sm font-semibold outline-none focus:border-primary dark:border-gray-700 dark:bg-gray-800"
+                  />
+                </div>
+              </div>
+
               <div className="flex justify-end gap-3 border-t border-gray-50 pt-4 dark:border-gray-800">
                 <button
                   type="button"
@@ -2170,14 +2372,18 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                   <button
                     type="button"
                     onClick={() => handleSyncStore(activeStore.id)}
-                    aria-disabled={syncingStoreId === activeStore.id || !syncAllowed}
+                    aria-disabled={
+                      syncingStoreId === activeStore.id || !syncAllowed
+                    }
                     aria-describedby={!syncAllowed ? syncReasonId : undefined}
                     title={!syncAllowed ? syncUnavailableReason : undefined}
                     className="flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-black hover:bg-gray-50 dark:bg-gray-800 dark:border-gray-700 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
                   >
                     <RotateCw
                       size={12}
-                      className={syncingStoreId === activeStore.id ? "animate-spin" : ""}
+                      className={
+                        syncingStoreId === activeStore.id ? "animate-spin" : ""
+                      }
                     />
                     <span>Sync POS Settings</span>
                   </button>
@@ -2212,7 +2418,10 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
 
                     <div className="space-y-3 text-sm font-semibold text-gray-600 dark:text-gray-300">
                       <div className="flex items-start gap-2">
-                        <MapPin size={16} className="text-gray-400 shrink-0 mt-0.5" />
+                        <MapPin
+                          size={16}
+                          className="text-gray-400 shrink-0 mt-0.5"
+                        />
                         <span className="text-xs">{activeStore.address}</span>
                       </div>
                       <div className="flex items-center gap-2">
@@ -2221,12 +2430,15 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                       </div>
                       <div className="flex items-center gap-2">
                         <FileText size={16} className="text-gray-400" />
-                        <span className="text-xs">{displayEmail(activeStore.email)}</span>
+                        <span className="text-xs">
+                          {displayEmail(activeStore.email)}
+                        </span>
                       </div>
                       <div className="flex items-center gap-2">
                         <Clock size={16} className="text-gray-400" />
                         <span className="text-xs font-mono">
-                          OPERATING HOURS: {activeStore.hours.open} - {activeStore.hours.close}
+                          OPERATING HOURS: {activeStore.hours.open} -{" "}
+                          {activeStore.hours.close}
                         </span>
                       </div>
                     </div>
@@ -2271,29 +2483,32 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                     </div>
 
                     <div className="divide-y divide-gray-50 dark:divide-gray-800 text-xs font-semibold">
-                      {Object.entries(activeStore.richHours).map(([day, shift]) => {
-                        const s = shift as RichStoreHours;
-                        return (
-                          <div
-                            key={day}
-                            className="flex py-2.5 items-center justify-between text-gray-600 dark:text-gray-300"
-                          >
-                            <span className="capitalize font-black text-gray-900 dark:text-white w-20">
-                              {day}
-                            </span>
-                            <div className="flex-1 flex items-center gap-2 justify-end">
-                              <span className="font-mono bg-gray-50 dark:bg-gray-900 px-2 py-0.5 rounded border border-gray-100 dark:border-gray-800">
-                                Shift 1: {s.open} - {s.close}
+                      {Object.entries(activeStore.richHours).map(
+                        ([day, shift]) => {
+                          const s = shift as RichStoreHours;
+                          return (
+                            <div
+                              key={day}
+                              className="flex py-2.5 items-center justify-between text-gray-600 dark:text-gray-300"
+                            >
+                              <span className="capitalize font-black text-gray-900 dark:text-white w-20">
+                                {day}
                               </span>
-                              {s.secondShiftOpen && (
-                                <span className="font-mono bg-primary/5 text-primary px-2 py-0.5 rounded border border-primary/10">
-                                  Shift 2: {s.secondShiftOpen} - {s.secondShiftClose}
+                              <div className="flex-1 flex items-center gap-2 justify-end">
+                                <span className="font-mono bg-gray-50 dark:bg-gray-900 px-2 py-0.5 rounded border border-gray-100 dark:border-gray-800">
+                                  Shift 1: {s.open} - {s.close}
                                 </span>
-                              )}
+                                {s.secondShiftOpen && (
+                                  <span className="font-mono bg-primary/5 text-primary px-2 py-0.5 rounded border border-primary/10">
+                                    Shift 2: {s.secondShiftOpen} -{" "}
+                                    {s.secondShiftClose}
+                                  </span>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                        );
-                      })}
+                          );
+                        },
+                      )}
                     </div>
                   </div>
 
@@ -2340,7 +2555,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                               </div>
                               <span
                                 className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white dark:border-[#1C1C1E] ${
-                                  member.isOnline ? "bg-emerald-500" : "bg-gray-300"
+                                  member.isOnline
+                                    ? "bg-emerald-500"
+                                    : "bg-gray-300"
                                 }`}
                               />
                             </div>
@@ -2390,7 +2607,10 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                           className="cursor-pointer flex items-center justify-between rounded-xl border border-gray-50 bg-gray-50/20 p-2.5 hover:border-primary/20 dark:border-gray-800 dark:bg-gray-900/10"
                         >
                           <div className="flex items-center gap-2">
-                            <FileText size={16} className="text-orange-500 shrink-0" />
+                            <FileText
+                              size={16}
+                              className="text-orange-500 shrink-0"
+                            />
                             <div>
                               <span className="block text-xs font-black text-gray-900 dark:text-white truncate max-w-[200px]">
                                 {doc.name}
@@ -2423,7 +2643,10 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                       <h3 className="text-sm font-black text-gray-900 dark:text-white uppercase tracking-wider">
                         Immediate Operations & Status Controls
                       </h3>
-                      <Activity size={16} className="text-accent dark:text-accent-light" />
+                      <Activity
+                        size={16}
+                        className="text-accent dark:text-accent-light"
+                      />
                     </div>
 
                     {/* Status switches */}
@@ -2439,7 +2662,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                           </span>
                         </div>
                         <button
-                          onClick={() => handleToggleStoreActiveState(activeStore.id)}
+                          onClick={() =>
+                            handleToggleStoreActiveState(activeStore.id)
+                          }
                           disabled={isReadOnly}
                           className={`rounded-xl px-4 py-1.5 text-xs font-black border transition-all ${
                             activeStore.isOpen
@@ -2496,13 +2721,17 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-semibold">
                       <div className="space-y-2 rounded-xl bg-gray-50 p-3 dark:bg-gray-900/30">
                         <div className="flex flex-col justify-between">
-                          <span className="text-gray-400 mb-1">POS Rest ID:</span>
+                          <span className="text-gray-400 mb-1">
+                            POS Rest ID:
+                          </span>
                           <span className="font-mono font-black text-gray-900 dark:text-white py-0.5">
                             {activeStore.petpoojaRestId || "Not Linked"}
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-gray-400">Circuit Breaker:</span>
+                          <span className="text-gray-400">
+                            Circuit Breaker:
+                          </span>
                           <span
                             className={`font-mono font-bold ${
                               activeStore.circuitBreaker
@@ -2514,7 +2743,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-gray-400">Last Synced POS:</span>
+                          <span className="text-gray-400">
+                            Last Synced POS:
+                          </span>
                           <span className="font-mono text-gray-500">
                             {displayLastSyncTime(activeStore.lastSyncTime)}
                           </span>
@@ -2554,7 +2785,10 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                         {activeStore.webhookUrl ? (
                           <button
                             onClick={() =>
-                              handleCopyText(activeStore.webhookUrl as string, "Webhook URL")
+                              handleCopyText(
+                                activeStore.webhookUrl as string,
+                                "Webhook URL",
+                              )
                             }
                             className="text-primary dark:text-emerald-400 hover:underline shrink-0 ml-2"
                           >
@@ -2572,14 +2806,22 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                       <button
                         type="button"
                         onClick={() => handleSyncStore(activeStore.id)}
-                        aria-disabled={syncingStoreId === activeStore.id || !syncAllowed}
-                        aria-describedby={!syncAllowed ? syncReasonId : undefined}
+                        aria-disabled={
+                          syncingStoreId === activeStore.id || !syncAllowed
+                        }
+                        aria-describedby={
+                          !syncAllowed ? syncReasonId : undefined
+                        }
                         title={!syncAllowed ? syncUnavailableReason : undefined}
                         className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-primary text-white py-2 text-xs font-black hover:bg-[#082E17] aria-disabled:bg-gray-100 aria-disabled:text-gray-400 aria-disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
                       >
                         <RotateCw
                           size={12}
-                          className={syncingStoreId === activeStore.id ? "animate-spin" : ""}
+                          className={
+                            syncingStoreId === activeStore.id
+                              ? "animate-spin"
+                              : ""
+                          }
                         />
                         <span>Run Full Sync</span>
                       </button>
@@ -2623,7 +2865,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                                 : "bg-red-100 text-red-800"
                           }`}
                         >
-                          {displayQueueWorkerStatus(activeStore.queueWorkerStatus)}
+                          {displayQueueWorkerStatus(
+                            activeStore.queueWorkerStatus,
+                          )}
                         </span>
                       </div>
 
@@ -2663,7 +2907,8 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                       </div>
 
                       <p className="text-[11px] font-bold text-red-700 dark:text-red-400">
-                        Queue controls are unavailable — no queue backend is connected in this build.
+                        Queue controls are unavailable — no queue backend is
+                        connected in this build.
                       </p>
                     </div>
                   )}
@@ -2779,7 +3024,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-6">
           <div
             className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
-            onClick={isTogglingStore ? undefined : () => setConfirmToggleStore(null)}
+            onClick={
+              isTogglingStore ? undefined : () => setConfirmToggleStore(null)
+            }
           />
           <div
             ref={confirmToggleDialogRef}
@@ -2808,7 +3055,8 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
               id="confirm-toggle-store-title"
               className="font-sans text-base font-black tracking-tight text-gray-900 dark:text-white"
             >
-              {confirmToggleStore.isOpen ? "CLOSE" : "OPEN"} Burgonomics Outlet POS?
+              {confirmToggleStore.isOpen ? "CLOSE" : "OPEN"} Burgonomics Outlet
+              POS?
             </h3>
             <p
               id="confirm-toggle-store-description"
@@ -2816,7 +3064,8 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
             >
               Are you sure you want to toggle POS operating state of{" "}
               {confirmToggleStore.name}? Customers ordering from{" "}
-              {confirmToggleStore.name} will see updated availability right away.
+              {confirmToggleStore.name} will see updated availability right
+              away.
             </p>
 
             <div className="mt-6 flex justify-end gap-3">
@@ -2848,11 +3097,17 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
           <div className="relative w-full max-w-xl rounded-2xl bg-white p-5 dark:bg-[#1C1C1E] shadow-xl border border-gray-100 dark:border-gray-800 animate-in fade-in zoom-in duration-150">
             <div className="flex items-center justify-between border-b border-gray-50 pb-3 dark:border-gray-800">
               <div className="flex items-center gap-2">
-                <FileText size={18} className="text-accent dark:text-accent-light" />
-                <h3 className="font-black text-sm text-gray-900 dark:text-white">{viewDoc.name}</h3>
+                <FileText
+                  size={18}
+                  className="text-accent dark:text-accent-light"
+                />
+                <h3 className="font-black text-sm text-gray-900 dark:text-white">
+                  {viewDoc.name}
+                </h3>
               </div>
               <button
-                type="button" aria-label="Close document preview"
+                type="button"
+                aria-label="Close document preview"
                 onClick={() => setViewDoc(null)}
                 className="rounded-lg bg-gray-50 p-1 text-gray-400 hover:text-gray-900 dark:bg-gray-800 dark:text-gray-300"
               >
@@ -2917,7 +3172,8 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                 ASSIGN NEW KITCHEN STAFF
               </h3>
               <button
-                type="button" aria-label="Close assign staff dialog"
+                type="button"
+                aria-label="Close assign staff dialog"
                 onClick={() => setShowAddStaffModal(false)}
                 className="rounded-lg bg-gray-50 p-1 text-gray-400 hover:text-gray-900 dark:bg-gray-800 dark:text-gray-300"
               >
@@ -2947,7 +3203,9 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                   </label>
                   <select
                     value={newStaffRole}
-                    onChange={(e) => setNewStaffRole(e.target.value as StaffMember["role"])}
+                    onChange={(e) =>
+                      setNewStaffRole(e.target.value as StaffMember["role"])
+                    }
                     className="w-full rounded-xl border border-gray-200 py-2 px-3 text-xs font-semibold outline-none focus:border-primary dark:border-gray-700 dark:bg-gray-800"
                   >
                     <option value="Chef">Chef / Cook</option>
@@ -3024,9 +3282,10 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
  * shape; only this thin boundary is new. Routes keep using this same named
  * export.
  */
-export const AdminStoresPage: React.FC<{ defaultStoreId?: string; isCreate?: boolean }> = (
-  props,
-) => {
+export const AdminStoresPage: React.FC<{
+  defaultStoreId?: string;
+  isCreate?: boolean;
+}> = (props) => {
   const { admin, role } = useAdmin();
   const sessionKey = `${admin?.id ?? ""}|${role}`;
   return <AdminStoresContent key={sessionKey} {...props} />;

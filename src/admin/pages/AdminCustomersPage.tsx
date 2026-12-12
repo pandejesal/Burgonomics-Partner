@@ -21,13 +21,20 @@ import { AdminButton } from "../components/Buttons";
 import { StatusBadge } from "../components/Badges";
 import { ConfirmDialog } from "../components/Utilities";
 import { CustomerAvatar } from "../components/CustomerAvatar";
-import { customerStorage, CustomerProfile, SavedSegment } from "./customersData";
+import {
+  customerStorage,
+  CustomerProfile,
+  SavedSegment,
+} from "./customersData";
 import { useAdmin } from "../hooks/useAdmin";
 import { demoFixturesAllowed } from "../demoSurface";
 import { toast } from "sonner";
 
 // Loop 9/120: audit attribution names the ACTING admin — never a hardcoded identity.
-export function actorLabelFor(fullName: string | undefined, role: string): string {
+export function actorLabelFor(
+  fullName: string | undefined,
+  role: string,
+): string {
   return fullName && role ? `${fullName} (${role})` : role || "Staff";
 }
 
@@ -39,8 +46,12 @@ export const AdminCustomersPage: React.FC = () => {
   const actorLabel = actorLabelFor(admin?.fullName, role);
 
   // Storage Subscription
-  const [customers, setCustomers] = useState<CustomerProfile[]>(customerStorage.getCustomers());
-  const [segments, setSegments] = useState<SavedSegment[]>(customerStorage.getSegments());
+  const [customers, setCustomers] = useState<CustomerProfile[]>(
+    customerStorage.getCustomers(),
+  );
+  const [segments, setSegments] = useState<SavedSegment[]>(
+    customerStorage.getSegments(),
+  );
 
   useEffect(() => {
     const sub = customerStorage.subscribe(() => {
@@ -61,20 +72,25 @@ export const AdminCustomersPage: React.FC = () => {
   const [selectedSegment, setSelectedSegment] = useState("all");
 
   // Dialog / Action states
-  const [selectedCustForAction, setSelectedCustForAction] = useState<CustomerProfile | null>(null);
-  const [confirmBlockCust, setConfirmBlockCust] = useState<CustomerProfile | null>(null);
+  const [selectedCustForAction, setSelectedCustForAction] =
+    useState<CustomerProfile | null>(null);
+  const [confirmBlockCust, setConfirmBlockCust] =
+    useState<CustomerProfile | null>(null);
 
   // Points Adjust Modal State
-  const [pointsAdjustCust, setPointsAdjustCust] = useState<CustomerProfile | null>(null);
+  const [pointsAdjustCust, setPointsAdjustCust] =
+    useState<CustomerProfile | null>(null);
   const [pointsAmount, setPointsAmount] = useState(100);
-  const [pointsAction, setPointsAction] = useState<"ADD" | "REMOVE" | "EXPIRE">("ADD");
+  const [pointsAction, setPointsAction] = useState<"ADD" | "REMOVE" | "EXPIRE">(
+    "ADD",
+  );
   const [pointsReason, setPointsReason] = useState("");
 
   // Broadcast campaign Modal State
   const [showCampaignModal, setShowCampaignModal] = useState(false);
-  const [campaignType, setCampaignType] = useState<"SMS" | "Push" | "WhatsApp" | "Email">(
-    "WhatsApp",
-  );
+  const [campaignType, setCampaignType] = useState<
+    "SMS" | "Push" | "WhatsApp" | "Email"
+  >("WhatsApp");
   const [campaignTitle, setCampaignTitle] = useState("");
   const [campaignBody, setCampaignBody] = useState("");
   const [campaignSegmentFilter, setCampaignSegmentFilter] = useState("all");
@@ -102,7 +118,9 @@ export const AdminCustomersPage: React.FC = () => {
     const goldOrAbove = customers.filter((c) =>
       ["Gold", "Platinum", "VIP"].includes(c.loyaltyTier),
     ).length;
-    const returningCustCount = customers.filter((c) => c.ordersCount > 3).length;
+    const returningCustCount = customers.filter(
+      (c) => c.ordersCount > 3,
+    ).length;
     const totalSpentSum = customers.reduce((sum, c) => sum + c.totalSpent, 0);
     const avgSpend = total > 0 ? totalSpentSum / total : 0;
     const totalOrders = customers.reduce((sum, c) => sum + c.ordersCount, 0);
@@ -113,7 +131,8 @@ export const AdminCustomersPage: React.FC = () => {
       total,
       activeToday,
       goldOrAbove,
-      returningPercent: total > 0 ? Math.round((returningCustCount / total) * 100) : 0,
+      returningPercent:
+        total > 0 ? Math.round((returningCustCount / total) * 100) : 0,
       totalSpentSum,
       avgSpend,
       avgOrderValue,
@@ -139,10 +158,12 @@ export const AdminCustomersPage: React.FC = () => {
       if (selectedCity !== "all" && c.city !== selectedCity) return false;
 
       // Store filter
-      if (selectedStore !== "all" && c.preferredStore !== selectedStore) return false;
+      if (selectedStore !== "all" && c.preferredStore !== selectedStore)
+        return false;
 
       // Tier filter
-      if (selectedTier !== "all" && c.loyaltyTier !== selectedTier) return false;
+      if (selectedTier !== "all" && c.loyaltyTier !== selectedTier)
+        return false;
 
       // Status filter
       if (selectedStatus !== "all" && c.status !== selectedStatus) return false;
@@ -151,7 +172,8 @@ export const AdminCustomersPage: React.FC = () => {
       if (selectedSegment !== "all") {
         const segment = segments.find((s) => s.id === selectedSegment);
         if (segment) {
-          const { city, minSpend, minOrders, lastOrderDays, loyaltyTier } = segment.filters;
+          const { city, minSpend, minOrders, lastOrderDays, loyaltyTier } =
+            segment.filters;
           if (city && c.city !== city) return false;
           if (minSpend && c.totalSpent < minSpend) return false;
           if (minOrders && c.ordersCount < minOrders) return false;
@@ -159,7 +181,9 @@ export const AdminCustomersPage: React.FC = () => {
 
           if (lastOrderDays) {
             const lastDate = new Date(c.lastOrderDate);
-            const diffTime = Math.abs(new Date().getTime() - lastDate.getTime());
+            const diffTime = Math.abs(
+              new Date().getTime() - lastDate.getTime(),
+            );
             const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
             if (diffDays < lastOrderDays) return false;
           }
@@ -184,7 +208,9 @@ export const AdminCustomersPage: React.FC = () => {
     e.preventDefault();
     if (!pointsAdjustCust) return;
     if (!pointsReason.trim()) {
-      toast.error("Please supply a reason for modifying points for auditing purposes.");
+      toast.error(
+        "Please supply a reason for modifying points for auditing purposes.",
+      );
       return;
     }
 
@@ -246,7 +272,8 @@ export const AdminCustomersPage: React.FC = () => {
             if (lastOrderDays) {
               const lastDate = new Date(c.lastOrderDate);
               const diffDays = Math.ceil(
-                Math.abs(Date.now() - lastDate.getTime()) / (1000 * 60 * 60 * 24),
+                Math.abs(Date.now() - lastDate.getTime()) /
+                  (1000 * 60 * 60 * 24),
               );
               if (diffDays < lastOrderDays) return false;
             }
@@ -274,6 +301,12 @@ export const AdminCustomersPage: React.FC = () => {
   };
 
   const handleDownloadReport = (format: "CSV" | "EXCEL" | "PDF") => {
+    if (format === "PDF") {
+      toast.error(
+        "PDF export isn't available yet. Please use CSV or Excel instead.",
+      );
+      return;
+    }
     // Loop 9/120 honest copy: this exports the LOCAL directory snapshot —
     // the old toast claimed cryptographic signing that never happens.
     toast.success(`Compiling Customer ${format} from the local directory...`);
@@ -315,14 +348,14 @@ export const AdminCustomersPage: React.FC = () => {
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.setAttribute("href", url);
-        link.setAttribute("download", `burgonomics-crm-export-${Date.now()}.csv`);
+        link.setAttribute(
+          "download",
+          `burgonomics-crm-export-${Date.now()}.csv`,
+        );
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
         toast.success(`CRM database downloaded successfully.`);
-      } else {
-        // PDF Simulation
-        toast.success("PDF document compiled with vector charts and billing histories.");
       }
     }, 1200);
   };
@@ -346,7 +379,10 @@ export const AdminCustomersPage: React.FC = () => {
           </span>
           <Link to="/admin/customers/analytics">
             <AdminButton variant="outline" size="sm">
-              <TrendingUp size={13} className="mr-1.5 text-accent dark:text-accent-light" />
+              <TrendingUp
+                size={13}
+                className="mr-1.5 text-accent dark:text-accent-light"
+              />
               <span>CRM Analytics</span>
             </AdminButton>
           </Link>
@@ -362,7 +398,11 @@ export const AdminCustomersPage: React.FC = () => {
               <span>Configure Loyalty</span>
             </AdminButton>
           </Link>
-          <AdminButton variant="primary" size="sm" onClick={() => setShowCampaignModal(true)}>
+          <AdminButton
+            variant="primary"
+            size="sm"
+            onClick={() => setShowCampaignModal(true)}
+          >
             <Mail size={13} className="mr-1.5" />
             <span>Broadcast Campaign</span>
           </AdminButton>
@@ -391,7 +431,10 @@ export const AdminCustomersPage: React.FC = () => {
             LIFETIME CRM REVENUE
           </span>
           <span className="block text-2xl font-black font-mono tracking-tight text-gray-900 mt-1 dark:text-white">
-            ₹{stats.totalSpentSum.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+            ₹
+            {stats.totalSpentSum.toLocaleString("en-IN", {
+              minimumFractionDigits: 2,
+            })}
           </span>
           <span className="block text-[10px] text-gray-400 font-mono mt-1">
             Average Spend: ₹{stats.avgSpend.toFixed(2)} / cust
@@ -463,7 +506,11 @@ export const AdminCustomersPage: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-2 self-end md:self-auto shrink-0">
-              <AdminButton variant="outline" size="sm" onClick={() => handleDownloadReport("CSV")}>
+              <AdminButton
+                variant="outline"
+                size="sm"
+                onClick={() => handleDownloadReport("CSV")}
+              >
                 <Download size={13} className="mr-1.5" />
                 <span>Export CSV</span>
               </AdminButton>
@@ -556,7 +603,9 @@ export const AdminCustomersPage: React.FC = () => {
         {filteredCustomers.length === 0 ? (
           <div className="py-12 text-center text-gray-400 font-mono">
             <AlertCircle size={24} className="mx-auto mb-2 opacity-40" />
-            <h4 className="font-bold text-gray-900 dark:text-white text-xs">No Customer Matches</h4>
+            <h4 className="font-bold text-gray-900 dark:text-white text-xs">
+              No Customer Matches
+            </h4>
             <p className="text-[10px] text-gray-400 mt-1">
               Reset your active search query or segments to fetch profiles.
             </p>
@@ -577,7 +626,8 @@ export const AdminCustomersPage: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-gray-50 dark:divide-gray-800/40">
                 {filteredCustomers.map((c) => {
-                  let tierColor = "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300";
+                  let tierColor =
+                    "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300";
                   if (c.loyaltyTier === "VIP")
                     tierColor =
                       "bg-purple-100 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300 font-extrabold";
@@ -647,7 +697,9 @@ export const AdminCustomersPage: React.FC = () => {
 
                       {/* Orders Count */}
                       <td className="py-4 px-4 text-center font-mono font-bold text-gray-700 dark:text-gray-300">
-                        <span className="block text-[12px]">{c.ordersCount}</span>
+                        <span className="block text-[12px]">
+                          {c.ordersCount}
+                        </span>
                         <span className="text-[9px] text-gray-400 font-sans font-medium">
                           Last order: {c.lastOrderDate}
                         </span>
@@ -662,7 +714,11 @@ export const AdminCustomersPage: React.FC = () => {
                       <td className="py-4 px-4 text-center">
                         <StatusBadge
                           status={c.status === "Active" ? "active" : "inactive"}
-                          label={c.status === "Blocked" ? "Blocked (local)" : c.status}
+                          label={
+                            c.status === "Blocked"
+                              ? "Blocked (local)"
+                              : c.status
+                          }
                         />
                       </td>
 
@@ -690,14 +746,20 @@ export const AdminCustomersPage: React.FC = () => {
                                   : "Clear local demo tag: Active"
                             }
                             className={`p-1.5 rounded-lg border ${
-                              localTagEnabled ? "cursor-pointer" : "cursor-not-allowed opacity-40"
+                              localTagEnabled
+                                ? "cursor-pointer"
+                                : "cursor-not-allowed opacity-40"
                             } ${
                               c.status === "Active"
                                 ? "border-red-100 text-red-500 hover:bg-red-50"
                                 : "border-emerald-100 text-emerald-500 hover:bg-emerald-50"
                             }`}
                           >
-                            {c.status === "Active" ? <Ban size={13} /> : <CheckCircle size={13} />}
+                            {c.status === "Active" ? (
+                              <Ban size={13} />
+                            ) : (
+                              <CheckCircle size={13} />
+                            )}
                           </button>
 
                           {/* Profile deep-link */}
@@ -770,7 +832,9 @@ export const AdminCustomersPage: React.FC = () => {
                     min={1}
                     required
                     value={pointsAmount}
-                    onChange={(e) => setPointsAmount(parseInt(e.target.value) || 0)}
+                    onChange={(e) =>
+                      setPointsAmount(parseInt(e.target.value) || 0)
+                    }
                     className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-150 dark:border-gray-800 rounded-xl py-2 px-3 text-xs font-bold text-gray-800 dark:text-white focus:outline-none"
                   />
                 </div>
@@ -797,7 +861,11 @@ export const AdminCustomersPage: React.FC = () => {
                   >
                     Cancel
                   </button>
-                  <AdminButton type="submit" variant="primary" className="flex-1 py-2 rounded-xl">
+                  <AdminButton
+                    type="submit"
+                    variant="primary"
+                    className="flex-1 py-2 rounded-xl"
+                  >
                     Apply Points
                   </AdminButton>
                 </div>
@@ -819,30 +887,38 @@ export const AdminCustomersPage: React.FC = () => {
             >
               <div className="flex items-center justify-between border-b border-gray-50 dark:border-gray-800/60 pb-3 mb-4">
                 <div className="space-y-0.5 flex items-center gap-1.5">
-                  <Sparkles size={14} className="text-accent dark:text-accent-light" />
+                  <Sparkles
+                    size={14}
+                    className="text-accent dark:text-accent-light"
+                  />
                   <h3 className="text-xs font-black text-gray-900 dark:text-white uppercase tracking-tight">
                     Broadcast Marketing Campaign
                   </h3>
                 </div>
               </div>
 
-              <form onSubmit={handleCampaignSubmit} className="space-y-4 font-sans text-xs">
+              <form
+                onSubmit={handleCampaignSubmit}
+                className="space-y-4 font-sans text-xs"
+              >
                 {/* Gateway */}
                 <div className="grid grid-cols-4 gap-1 bg-gray-50 dark:bg-gray-900 p-1 rounded-xl">
-                  {(["SMS", "Push", "WhatsApp", "Email"] as const).map((type) => (
-                    <button
-                      key={type}
-                      type="button"
-                      onClick={() => setCampaignType(type)}
-                      className={`py-1.5 rounded-lg text-[9px] font-black uppercase font-mono transition-all ${
-                        campaignType === type
-                          ? "bg-primary text-white"
-                          : "text-gray-400 hover:text-gray-900"
-                      }`}
-                    >
-                      {type}
-                    </button>
-                  ))}
+                  {(["SMS", "Push", "WhatsApp", "Email"] as const).map(
+                    (type) => (
+                      <button
+                        key={type}
+                        type="button"
+                        onClick={() => setCampaignType(type)}
+                        className={`py-1.5 rounded-lg text-[9px] font-black uppercase font-mono transition-all ${
+                          campaignType === type
+                            ? "bg-primary text-white"
+                            : "text-gray-400 hover:text-gray-900"
+                        }`}
+                      >
+                        {type}
+                      </button>
+                    ),
+                  )}
                 </div>
 
                 {/* Target segment */}
@@ -855,7 +931,9 @@ export const AdminCustomersPage: React.FC = () => {
                     onChange={(e) => setCampaignSegmentFilter(e.target.value)}
                     className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-150 dark:border-gray-800 rounded-xl py-2 px-3 focus:outline-none"
                   >
-                    <option value="all">Entire Customer Database (All Profiles)</option>
+                    <option value="all">
+                      Entire Customer Database (All Profiles)
+                    </option>
                     {segments.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.name} ({s.description})
@@ -900,7 +978,11 @@ export const AdminCustomersPage: React.FC = () => {
                   >
                     Cancel
                   </button>
-                  <AdminButton type="submit" variant="primary" className="flex-1 py-2 rounded-xl">
+                  <AdminButton
+                    type="submit"
+                    variant="primary"
+                    className="flex-1 py-2 rounded-xl"
+                  >
                     <Send size={11} className="mr-1 inline" />
                     <span>Launch Campaign</span>
                   </AdminButton>
@@ -925,7 +1007,9 @@ export const AdminCustomersPage: React.FC = () => {
               : `Clear the local demo-only 'Blocked' tag for ${confirmBlockCust.fullName} on this device? This does not change any server account or login access.`
           }
           confirmLabel={
-            confirmBlockCust.status === "Active" ? "Set Local Tag" : "Clear Local Tag"
+            confirmBlockCust.status === "Active"
+              ? "Set Local Tag"
+              : "Clear Local Tag"
           }
         />
       )}

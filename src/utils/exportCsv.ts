@@ -10,39 +10,57 @@ export interface CsvColumn<T> {
 
 const FORMULA_INJECTION_TRIGGER = /^[=+\-@\t\r]/;
 
-export function escapeCsvValue(val: string | number | boolean | null | undefined): string {
+export function escapeCsvValue(
+  val: string | number | boolean | null | undefined,
+): string {
   if (val === null || val === undefined) return '""';
   const raw = String(val);
   // Neutralize spreadsheet formula injection: Excel/Sheets evaluate cells
   // starting with =, +, -, @, tab, or CR as formulas. A leading apostrophe
   // forces text interpretation; applied before quoting/quote-escaping.
-  const safe = FORMULA_INJECTION_TRIGGER.test(raw) ? `'${raw}` : raw;
+  //
+  // A REAL NUMBER is never a formula: prefixing negatives turned -450.00 into
+  // text, so SUM silently ignored refund/discount/adjustment rows. Only
+  // strings (and booleans) take the apostrophe.
+  const isNumber = typeof val === "number" && Number.isFinite(val);
+  const safe =
+    !isNumber && FORMULA_INJECTION_TRIGGER.test(raw) ? `'${raw}` : raw;
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
-export function exportToCsv<T>(filename: string, data: T[], columns: CsvColumn<T>[]): void {
+export function exportToCsv<T>(
+  filename: string,
+  data: T[],
+  columns: CsvColumn<T>[],
+): void {
   if (!data || data.length === 0) {
-    toast.error('No data available to export.');
+    toast.error("No data available to export.");
     return;
   }
 
   // Header row
-  const headerRow = columns.map((col) => escapeCsvValue(col.header)).join(',');
+  const headerRow = columns.map((col) => escapeCsvValue(col.header)).join(",");
 
   // Data rows
   const rows = data.map((item) =>
-    columns.map((col) => escapeCsvValue(col.accessor(item))).join(',')
+    columns.map((col) => escapeCsvValue(col.accessor(item))).join(","),
   );
 
-  const csvContent = '\uFEFF' + [headerRow, ...rows].join('\r\n');
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const csvContent = "\uFEFF" + [headerRow, ...rows].join("\r\n");
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
 
   const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.setAttribute('href', url);
-  link.setAttribute('download', `${filename}_${new Date().toISOString().slice(0, 10)}.csv`);
+  const link = document.createElement("a");
+  link.setAttribute("href", url);
+  link.setAttribute(
+    "download",
+    `${filename}_${new Date().toISOString().slice(0, 10)}.csv`,
+  );
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  // Revoke on a later task: browsers start reading the blob URL
+  // asynchronously, and revoking in the same tick can abort the download
+  // silently in some engines.
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
