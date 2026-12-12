@@ -8,17 +8,23 @@ export interface CsvColumn<T> {
   accessor: (item: T) => string | number | boolean | null | undefined;
 }
 
+const FORMULA_INJECTION_TRIGGER = /^[=+\-@\t\r]/;
+
+export function escapeCsvValue(val: string | number | boolean | null | undefined): string {
+  if (val === null || val === undefined) return '""';
+  const raw = String(val);
+  // Neutralize spreadsheet formula injection: Excel/Sheets evaluate cells
+  // starting with =, +, -, @, tab, or CR as formulas. A leading apostrophe
+  // forces text interpretation; applied before quoting/quote-escaping.
+  const safe = FORMULA_INJECTION_TRIGGER.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
 export function exportToCsv<T>(filename: string, data: T[], columns: CsvColumn<T>[]): void {
   if (!data || data.length === 0) {
     toast.error('No data available to export.');
     return;
   }
-
-  const escapeCsvValue = (val: string | number | boolean | null | undefined): string => {
-    if (val === null || val === undefined) return '""';
-    const str = String(val).replace(/"/g, '""');
-    return `"${str}"`;
-  };
 
   // Header row
   const headerRow = columns.map((col) => escapeCsvValue(col.header)).join(',');

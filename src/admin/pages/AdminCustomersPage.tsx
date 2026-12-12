@@ -23,6 +23,7 @@ import { ConfirmDialog } from "../components/Utilities";
 import { CustomerAvatar } from "../components/CustomerAvatar";
 import { customerStorage, CustomerProfile, SavedSegment } from "./customersData";
 import { useAdmin } from "../hooks/useAdmin";
+import { demoFixturesAllowed } from "../demoSurface";
 import { toast } from "sonner";
 
 // Loop 9/120: audit attribution names the ACTING admin — never a hardcoded identity.
@@ -200,8 +201,19 @@ export const AdminCustomersPage: React.FC = () => {
     setPointsAmount(100);
   };
 
+  // No server suspend/ban action exists — this only flips a localStorage
+  // demo tag. Keep it available in dev/test, disabled in production.
+  const localTagEnabled = demoFixturesAllowed(import.meta.env.PROD);
+
   const handleToggleBlock = () => {
     if (!confirmBlockCust) return;
+    if (!localTagEnabled) {
+      toast.error(
+        "Suspend is unavailable in production: no server ban action is wired. This control is a local demo-only tag.",
+      );
+      setConfirmBlockCust(null);
+      return;
+    }
     customerStorage.toggleBlockStatus(confirmBlockCust.id, actorLabel);
     setConfirmBlockCust(null);
   };
@@ -518,7 +530,7 @@ export const AdminCustomersPage: React.FC = () => {
               >
                 <option value="all">All Accounts</option>
                 <option value="Active">Active Profile</option>
-                <option value="Blocked">Blocked / Suspended</option>
+                <option value="Blocked">Blocked (local demo tag)</option>
               </select>
             </div>
           </div>
@@ -639,7 +651,7 @@ export const AdminCustomersPage: React.FC = () => {
                       <td className="py-4 px-4 text-center">
                         <StatusBadge
                           status={c.status === "Active" ? "active" : "inactive"}
-                          label={c.status}
+                          label={c.status === "Blocked" ? "Blocked (local)" : c.status}
                         />
                       </td>
 
@@ -655,11 +667,20 @@ export const AdminCustomersPage: React.FC = () => {
                             <Award size={13} className="text-yellow-600" />
                           </button>
 
-                          {/* Suspension toggle */}
+                          {/* Local demo-only tag toggle (no server suspension exists) */}
                           <button
                             onClick={() => setConfirmBlockCust(c)}
-                            title={c.status === "Active" ? "Suspend Account" : "Reinstate Profile"}
-                            className={`p-1.5 rounded-lg border cursor-pointer ${
+                            disabled={!localTagEnabled}
+                            title={
+                              !localTagEnabled
+                                ? "Unavailable in production — no server ban action is wired"
+                                : c.status === "Active"
+                                  ? "Set local demo-only tag: Blocked (does not log customer out)"
+                                  : "Clear local demo tag: Active"
+                            }
+                            className={`p-1.5 rounded-lg border ${
+                              localTagEnabled ? "cursor-pointer" : "cursor-not-allowed opacity-40"
+                            } ${
                               c.status === "Active"
                                 ? "border-red-100 text-red-500 hover:bg-red-50"
                                 : "border-emerald-100 text-emerald-500 hover:bg-emerald-50"
@@ -886,13 +907,15 @@ export const AdminCustomersPage: React.FC = () => {
           onClose={() => setConfirmBlockCust(null)}
           onConfirm={handleToggleBlock}
           isDestructive={confirmBlockCust.status === "Active"}
-          title={`${confirmBlockCust.status === "Active" ? "Suspend" : "Reinstate"} Account?`}
+          title={`${confirmBlockCust.status === "Active" ? "Set local demo-only tag" : "Clear local demo tag"}?`}
           description={
             confirmBlockCust.status === "Active"
-              ? `Are you sure you want to suspend account ${confirmBlockCust.fullName}? They will be logged out of all active Android/Web sessions immediately and banned from checkouts.`
-              : `Are you sure you want to reinstate profile ${confirmBlockCust.fullName}? This will restore access to OTP logging instantly.`
+              ? `Set a local demo-only 'Blocked' tag for ${confirmBlockCust.fullName} on this device? No server action is wired: the customer is NOT logged out, NOT banned from checkout, and other devices are unaffected.`
+              : `Clear the local demo-only 'Blocked' tag for ${confirmBlockCust.fullName} on this device? This does not change any server account or login access.`
           }
-          confirmLabel={confirmBlockCust.status === "Active" ? "Suspend Profile" : "Restore Access"}
+          confirmLabel={
+            confirmBlockCust.status === "Active" ? "Set Local Tag" : "Clear Local Tag"
+          }
         />
       )}
     </div>

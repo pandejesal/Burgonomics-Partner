@@ -13,7 +13,7 @@ import {
   orderBy,
   Timestamp,
 } from 'firebase/firestore';
-import { subDays, format } from 'date-fns';
+import { subDays } from 'date-fns';
 import { fetchAliasedStoreOrders, normalizeOrderDoc } from '@/utils/orderContract';
 import {
   billableOrders,
@@ -322,6 +322,23 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
 
       const startTimestamp = Timestamp.fromDate(startDate);
 
+      // Chart buckets must span exactly the fetch window above: week starts
+      // Monday IST and month starts on the 1st IST, so a fixed 7/30-day
+      // trailing range plotted pre-window days (never read) as false zeros.
+      // Elapsed IST days from the anchored start through today; for year
+      // this is already 365. Day-key arithmetic at UTC midnight is DST-free.
+      const startDayKey = istDayKey(startDate);
+      const todayKey = istDayKey(now);
+      const elapsedIstDays =
+        startDayKey && todayKey
+          ? Math.round(
+              (Date.parse(`${todayKey}T00:00:00Z`) -
+                Date.parse(`${startDayKey}T00:00:00Z`)) /
+                86_400_000
+            ) + 1
+          : 0;
+      const chartDayRange: string[] = istDayRange(now, elapsedIstDays);
+
       let orders: any[] = [];
       let aliasedOrders: Array<{ id: string; data: Record<string, any> }> = [];
       // A capped page is a window, not the period: it travels with the result.
@@ -434,7 +451,10 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
       // Dev-only benchmark seed model (Runbook §8) — production with sparse
       // Firestore reports real (possibly zero) numbers, never invented revenue.
       const demo = import.meta.env.DEV;
-      const daysCount = period === 'week' ? 7 : period === 'month' ? 30 : 12;
+      // DEV seed uses the same buckets the chart plots (year keeps its
+      // 12-point demo shortcut over the last 12 of the 365 window days).
+      const seedDates =
+        period === 'year' ? chartDayRange.slice(-12) : chartDayRange;
       const seedDailyRevenue: DailyRevenue[] = [];
       const baseDailyRevs = [
         38420, 42150, 41200, 46800, 58900, 68400, 64200, 39100, 43500, 45200, 51000, 63400,
@@ -443,17 +463,15 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
       ];
 
       if (demo) {
-        for (let i = daysCount - 1; i >= 0; i--) {
-          const d = subDays(now, i);
-          const dateStr = format(d, 'yyyy-MM-dd');
-          const rev = baseDailyRevs[i % baseDailyRevs.length] + Math.floor(Math.random() * 2500);
-          const ordCount = Math.floor(rev / 480);
+        seedDates.forEach((dateStr, idx) => {
+          const rev =
+            baseDailyRevs[idx % baseDailyRevs.length] + Math.floor(Math.random() * 2500);
           seedDailyRevenue.push({
             date: dateStr,
             revenue: rev,
-            orders: ordCount,
+            orders: Math.floor(rev / 480),
           });
-        }
+        });
       }
 
       const summary = orders.length > 0 ? summarizeOrderRevenue(orders) : null;
@@ -538,10 +556,7 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
       // PAR-01: IST day buckets — `toISOString()` is UTC and split the Indian
       // business day at 05:30, so early-morning orders fell on the prior day.
       const orderDay = (o: NormOrder): string => istDayKey(o.createdAt);
-      const dayRange: string[] = istDayRange(
-        now,
-        period === "week" ? 7 : period === "month" ? 30 : 365
-      );
+      const dayRange: string[] = chartDayRange;
       const realDailyRevenue: DailyRevenue[] = dayRange.map((date) => {
         // Same counted-sale rule as the headline: a day chart that sums every
         // fetched order would disagree with its own totals above.

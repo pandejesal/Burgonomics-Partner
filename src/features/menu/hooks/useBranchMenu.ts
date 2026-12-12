@@ -17,6 +17,7 @@ import {
 import { useAppStore } from '@/stores/appStore';
 import { useAuth } from '@/hooks/useAuth';
 import { partnerFunctionsApi } from '@/services/partnerFunctionsApi';
+import { fetchAppliedStockVersion } from '@/services/petpoojaSync';
 import { toast } from 'sonner';
 import { canReadBranchSecrets, readBranchSecrets } from '@/utils/branchSecrets';
 import { usePosSyncDivergences } from './usePosSyncDivergences';
@@ -41,6 +42,22 @@ interface StockPushOutcome {
   status: StockPushStatus;
   petpoojaItemId?: string;
   error?: string;
+  /**
+   * The product's `stockVersion` as committed by the server ACK, when known.
+   * Server-owned (rules forbid staff writes): the client only ever READS the
+   * value the functions route wrote and reflects it locally — it never
+   * fabricates or increments it. This is the field `menuSyncWebhook`'s merge
+   * fence compares against its snapshot, so a server bump after a snapshot
+   * preserves the staff 86 instead of re-listing the item.
+   */
+  stockVersion?: number;
+}
+
+/** Defensively read an optional numeric `stockVersion` off an ACK payload. */
+function stockVersionFromAck(payload: unknown): number | undefined {
+  if (!payload || typeof payload !== 'object') return undefined;
+  const version = (payload as { stockVersion?: unknown }).stockVersion;
+  return typeof version === 'number' && Number.isFinite(version) ? version : undefined;
 }
 
 /**
@@ -71,8 +88,26 @@ async function pushStock(
     return { status: 'skipped' };
   }
   try {
-    await partnerFunctionsApi.toggle86Item({ branchId, itemId: petpoojaItemId, inStock });
-    return { status: 'synced', petpoojaItemId };
+    const ack = await partnerFunctionsApi.toggle86Item({ branchId, itemId: petpoojaItemId, inStock });
+    // SUCCESSFUL push only: resolve the server's `stockVersion`. Prefer a
+    // version carried on the ACK itself; otherwise re-read the product doc
+    // the ACK just committed (the ACK is server-side, so this reflects the
+    // server's version, never a client-fabricated one). A failed re-read
+    // must not downgrade an acknowledged POS push — the version is simply
+    // unknown locally until the next snapshot.
+    let stockVersion = stockVersionFromAck(ack);
+    if (stockVersion === undefined) {
+      try {
+        stockVersion = await fetchAppliedStockVersion(itemId);
+      } catch {
+        stockVersion = undefined;
+      }
+    }
+    return {
+      status: 'synced',
+      petpoojaItemId,
+      ...(stockVersion !== undefined ? { stockVersion } : {}),
+    };
   } catch (err) {
     console.warn('[useBranchMenu] Petpooja stock push failed (Firestore state kept):', err);
     return {
@@ -153,6 +188,20 @@ export function useBranchMenu(branchIdOverride?: string | null) {
         itemId: outcome.petpoojaItemId,
         productId,
       });
+      // Reflect the SERVER's version into the local menu cache so it does not
+      // keep serving the pre-push snapshot. Read-only on the client: the
+      // value came from the functions ACK / a post-ACK re-read, and nothing
+      // here writes `stockVersion` back to Firestore (rules forbid it).
+      if (outcome.stockVersion !== undefined) {
+        const stockVersion = outcome.stockVersion;
+        queryClient.setQueryData<MenuItem[]>(['menuItems', outletId], (prev) =>
+          prev?.map((i) =>
+            i.id === productId
+              ? ({ ...i, stockVersion } as MenuItem & { stockVersion: number })
+              : i,
+          ),
+        );
+      }
       setLedgerVersion((v) => v + 1);
     }
     return null;
@@ -336,8 +385,9 @@ export function useBranchMenu(branchIdOverride?: string | null) {
   const retryPosSync = useMutation({
     mutationFn: async (entry: PosSyncDivergence) => {
       if (!branchId) throw new Error('No branch selected');
+      let ack: unknown;
       try {
-        await partnerFunctionsApi.toggle86Item({
+        ack = await partnerFunctionsApi.toggle86Item({
           branchId,
           itemId: entry.itemId,
           inStock: entry.wantInStock,
@@ -365,6 +415,29 @@ export function useBranchMenu(branchIdOverride?: string | null) {
         itemId: entry.itemId,
         ...(entry.productId ? { productId: entry.productId } : {}),
       });
+      // Successful retry: reflect the SERVER's stockVersion locally (ACK
+      // payload first, else a post-ACK re-read) — never written by the client.
+      if (entry.productId) {
+        let appliedStockVersion = stockVersionFromAck(ack);
+        if (appliedStockVersion === undefined) {
+          try {
+            appliedStockVersion = await fetchAppliedStockVersion(entry.productId);
+          } catch {
+            appliedStockVersion = undefined;
+          }
+        }
+        if (appliedStockVersion !== undefined) {
+          const stockVersion = appliedStockVersion;
+          const productId = entry.productId;
+          queryClient.setQueryData<MenuItem[]>(['menuItems', branchId], (prev) =>
+            prev?.map((i) =>
+              i.id === productId
+                ? ({ ...i, stockVersion } as MenuItem & { stockVersion: number })
+                : i,
+            ),
+          );
+        }
+      }
       setLedgerVersion((v) => v + 1);
       return { entry, cleared };
     },

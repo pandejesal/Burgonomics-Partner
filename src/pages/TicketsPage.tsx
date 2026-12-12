@@ -39,9 +39,11 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
   const [resolvingTicket, setResolvingTicket] = useState<Ticket | null>(null);
 
   const queryClient = useQueryClient();
-  const hookResult = useTickets({
-    tier: activeTierTab === 'resolved' ? 'resolved' : 'all',
-  });
+  // Always fetch the full list: the visible tab is applied client-side via
+  // filterTicketQueue below. Passing the tab through here made `tickets`
+  // itself tab-filtered (tier:'resolved' returned only terminal rows), so
+  // KPIs derived from it showed zero active tickets on the Resolved tab.
+  const hookResult = useTickets({ tier: 'all' });
   const tickets = initialTickets ?? hookResult.tickets;
   const isLoading = initialTickets ? false : hookResult.isLoading;
   const error = initialTickets ? null : hookResult.error;
@@ -155,6 +157,9 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
     return filterTicketQueue(tickets, { activeTierTab, categoryFilter, searchQuery });
   }, [tickets, activeTierTab, categoryFilter, searchQuery]);
 
+  // KPIs are computed from the full `tickets` list, deliberately NOT from
+  // `filteredTickets`: they must stay stable across the visible tab, search,
+  // and category filters (e.g. Active Queue must not drop to 0 on Resolved).
   // Active KPIs use the same active predicate as the queue: `escalated` is an
   // active backend status, terminal rows are excluded from every active count.
   const openCount = tickets.filter((t) => isActiveTicketStatus(t.status)).length;

@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { useCustomers } from '@/hooks/useCustomers';
+import { useCustomers, CUSTOMER_DIRECTORY_CAP } from '@/hooks/useCustomers';
 import { useAuthStore } from '@/stores/authStore';
 import { exportToCsv } from '@/utils/exportCsv';
 import { CustomerTable } from '@/features/customers';
@@ -84,14 +84,15 @@ export function CustomersPage() {
         <div>
           <h1 className="text-2xl font-black text-white tracking-wide flex items-center gap-2.5">
             <span>Customer 360 & CRM</span>
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-950 border border-emerald-500/40 text-emerald-400 font-bold">
-              RFM Analytics Live
-            </span>
           </h1>
           <p className="text-xs text-neutral-400">
             {user?.role === 'branch_owner'
               ? 'Customer records & analytics scoped to your branch'
               : 'Customer profiles and spend history across all outlets'}
+          </p>
+          <p className="text-[11px] text-neutral-500">
+            Showing the {CUSTOMER_DIRECTORY_CAP} most recent customer profiles — older profiles are
+            not listed.
           </p>
         </div>
 

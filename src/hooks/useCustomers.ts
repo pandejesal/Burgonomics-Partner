@@ -4,7 +4,7 @@ import { useAppStore } from '@/stores/appStore';
 import { db } from '@/config/firebase';
 import { collection, query, getDocs, orderBy, limit, where, Timestamp } from 'firebase/firestore';
 import type { Customer, Order } from '@/types';
-import { isGlobalRole } from '@/utils/branchScope';
+import { chunkOrderBranchIds, isGlobalRole } from '@/utils/branchScope';
 import { summarizeCountedSales } from '@/utils/analyticsMath';
 import { normalizeOrderDoc } from '@/utils/orderContract';
 
@@ -31,24 +31,75 @@ export function shouldSeedDirectory(liveCount: number, isDev: boolean): boolean 
   return liveCount === 0 && isDev;
 }
 
+/** Directory page size. The UI discloses this cap (CustomersPage). */
+export const CUSTOMER_DIRECTORY_CAP = 500;
+
+function createdAtMillis(customer: Customer): number {
+  const value: unknown = customer.createdAt;
+  if (value && typeof value === 'object' && 'toMillis' in value) {
+    const toMillis = (value as { toMillis: unknown }).toMillis;
+    if (typeof toMillis === 'function') return (toMillis as () => number).call(value);
+  }
+  if (typeof value === 'number') return value;
+  if (typeof value === 'string') return Date.parse(value) || 0;
+  return 0;
+}
+
 export function useCustomers() {
   const { user } = useAuthStore();
   const { selectedCity, selectedBranchId } = useAppStore();
 
   return useQuery<Customer[]>({
-    queryKey: ['customers', user?.id, user?.role, selectedCity, selectedBranchId],
+    queryKey: ['customers', user?.id, user?.role, user?.branchIds, selectedCity, selectedBranchId],
     queryFn: async () => {
       try {
+        // Branch-scoped roles must never download the whole collection
+        // (names/phones/emails/addresses) and filter PII in memory: the
+        // scope is a server-side `where` on favoriteBranchId. No orderBy
+        // here — firestore.indexes.json has no favoriteBranchId+createdAt
+        // composite index, and a single-field `in` needs none; merged
+        // chunks are sorted newest-first below (ordering, not scoping).
         // Loop 39/120: bounded — the customers collection grows without
         // bound; dashboard counts stay exact at real scale under this cap.
-        const customersSnap = await getDocs(
-          query(collection(db, 'customers'), orderBy('createdAt', 'desc'), limit(500))
-        );
+        const branchScoped = !isGlobalRole(user?.role);
+        const assignedBranchIds = branchScoped
+          ? [...new Set((user?.branchIds ?? []).filter(
+              (b): b is string => typeof b === 'string' && b.length > 0,
+            ))]
+          : [];
 
-        let list: Customer[] = customersSnap.docs.map((d) => ({
-          id: d.id,
-          ...d.data(),
-        })) as Customer[];
+        let list: Customer[];
+        if (branchScoped) {
+          if (assignedBranchIds.length === 0) return []; // fail closed, no fetch
+          const snaps = await Promise.all(
+            chunkOrderBranchIds(assignedBranchIds).map((chunk) =>
+              getDocs(
+                query(
+                  collection(db, 'customers'),
+                  where('favoriteBranchId', 'in', chunk),
+                  limit(CUSTOMER_DIRECTORY_CAP)
+                )
+              )
+            )
+          );
+          const byId = new Map<string, Customer>();
+          for (const snap of snaps) {
+            for (const d of snap.docs) {
+              if (!byId.has(d.id)) byId.set(d.id, { id: d.id, ...d.data() } as Customer);
+            }
+          }
+          list = [...byId.values()]
+            .sort((a, b) => createdAtMillis(b) - createdAtMillis(a))
+            .slice(0, CUSTOMER_DIRECTORY_CAP);
+        } else {
+          const customersSnap = await getDocs(
+            query(collection(db, 'customers'), orderBy('createdAt', 'desc'), limit(CUSTOMER_DIRECTORY_CAP))
+          );
+          list = customersSnap.docs.map((d) => ({
+            id: d.id,
+            ...d.data(),
+          })) as Customer[];
+        }
 
         // Seed rich CRM data if empty or sparse for live testing — DEV ONLY.
         // Loop 39/120: an empty prod collection must stay empty, never fill
@@ -195,15 +246,9 @@ export function useCustomers() {
           ] : [];
         }
 
-        // Scoped-role scoping (branch_owner AND branch_staff): strictly
-        // assigned branches. Unknown-branch customers stay visible so no
-        // regular is silently dropped from the outlet's view.
-        if (!isGlobalRole(user?.role) && user?.branchIds?.length) {
-          const mine = user.branchIds;
-          list = list.filter(
-            (c) => !c.favoriteBranchId || mine.includes(c.favoriteBranchId)
-          );
-        } else {
+        // Branch-scoped roles were already narrowed server-side above.
+        // Global roles keep the city/branch selection filtering here.
+        if (!branchScoped) {
           // City & Branch Filtering for Brand Owner / Dev / Support / Regional
           if (selectedCity && selectedCity !== 'all') {
             list = list.filter((c) => !c.favoriteCity || c.favoriteCity.toLowerCase() === selectedCity.toLowerCase());

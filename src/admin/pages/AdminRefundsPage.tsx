@@ -17,6 +17,7 @@ import { StatusBadge } from "../components/Badges";
 import { ConfirmDialog } from "../components/Utilities";
 import { RefundDetails } from "./paymentsData";
 import { loadRefundsFromServer } from "./refundsData";
+import { exportToCsv } from "@/utils/exportCsv";
 import {
   isCounterReturnMethodConflict,
   partnerFunctionsApi,
@@ -156,6 +157,9 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
       `Refund released via Razorpay${outcome.reused ? " (already processed — idempotent replay)" : ""}.`,
       { description: `Refund ID: ${outcome.id ?? r.id}` },
     );
+    // The ledger row is a one-shot read; without this the row keeps rendering
+    // PENDING with live Approve/Reject controls after a successful release.
+    setLedgerRefreshKey((key) => key + 1);
     return true;
   };
 
@@ -223,6 +227,9 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
       setRejectionReason("");
       setRejectionReasonError(null);
       toast.success(`Refund request ${res.id} rejected and recorded.`);
+      // Same one-shot ledger as release: reload so the rejected row stops
+      // showing live Approve/Reject controls.
+      setLedgerRefreshKey((key) => key + 1);
     } catch (err) {
       toast.error("Rejection was not recorded — no change was made.", {
         description: err instanceof Error ? err.message : String(err),
@@ -350,28 +357,28 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
   };
 
   const handleDownloadReport = () => {
-    toast.success("Compiling refund reports and audit trail metadata...");
-    setTimeout(() => {
-      const element = document.createElement("a");
-      const file = new Blob(
-        [
-          "Refund ID,Payment ID,Order Reference,Customer Name,Store Name,Amount,Reason,Status,Processed By,Timestamp\n" +
-            refunds
-              .map(
-                (r) =>
-                  `${r.id},${r.paymentId},${r.orderId},"${r.customerName}","${r.storeName}",${r.amountPaise != null ? `₹${(r.amountPaise / 100).toFixed(2)}` : "Unspecified"},"${r.reason}",${r.status},"${r.processedBy}",${r.createdAt}`,
-              )
-              .join("\n"),
-        ],
-        { type: "text/plain" },
-      );
-      element.href = URL.createObjectURL(file);
-      element.download = "burgonomics-refunds-ledger.csv";
-      document.body.appendChild(element);
-      element.click();
-      document.body.removeChild(element);
-      toast.success("Refund report downloaded successfully.");
-    }, 1000);
+    if (refunds.length === 0) {
+      toast.error("No refund rows to export.");
+      return;
+    }
+    // Shared encoder: doubles embedded quotes AND neutralizes spreadsheet
+    // formula injection (a customer name or reason starting with = + - @).
+    exportToCsv("burgonomics-refunds-ledger", refunds, [
+      { header: "Refund ID", accessor: (r) => r.id },
+      { header: "Payment ID", accessor: (r) => r.paymentId },
+      { header: "Order Reference", accessor: (r) => r.orderId },
+      { header: "Customer Name", accessor: (r) => r.customerName },
+      { header: "Store Name", accessor: (r) => r.storeName },
+      {
+        header: "Amount",
+        accessor: (r) =>
+          r.amountPaise != null ? `₹${(r.amountPaise / 100).toFixed(2)}` : "Unspecified",
+      },
+      { header: "Reason", accessor: (r) => r.reason },
+      { header: "Status", accessor: (r) => r.status },
+      { header: "Processed By", accessor: (r) => r.processedBy },
+      { header: "Timestamp", accessor: (r) => r.createdAt },
+    ]);
   };
 
   return (

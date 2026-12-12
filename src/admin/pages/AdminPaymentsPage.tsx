@@ -34,7 +34,7 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
   initialTxns,
   initialStreamError = null,
 }) => {
-  const { role } = useAdmin();
+  const { admin, role, assignedStoreIds = [] } = useAdmin();
 
   // Real-time state subscription
   const [txns, setTxns] = useState<TransactionDetails[]>(initialTxns || []);
@@ -81,19 +81,61 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
   const [isLiveActive, setIsLiveActive] = useState(true);
   const [pulseLive] = useState(false);
 
-  // Filter Store Managers to only see their store
-  const isStoreManager = role === "branch_owner";
-  const managerStoreId = "str_001"; // Burgonomics Navrangpura
-  const managerStoreName = "Burgonomics Navrangpura";
+  // Branch scope comes from the signed-in session (assignedStoreIds, sourced
+  // from the user's branchIds) — never a hardcoded fixture outlet. The live
+  // service already reads only the registry/session-scoped branches; this
+  // client-side clamp is defense-in-depth and also covers injected rows.
+  // A branch role with no assignment fails closed to an honest empty state
+  // below, instead of another branch's ledger.
+  const isBranchRole = role === "branch_owner" || role === "branch_staff";
+  const assignedScope = useMemo(() => {
+    const fromSession = (assignedStoreIds ?? []).filter(
+      (id): id is string => typeof id === "string" && id.length > 0,
+    );
+    const legacy = admin?.assignedStoreId;
+    const ids = fromSession.length > 0 ? fromSession : legacy ? [legacy] : [];
+    return [...new Set(ids)];
+  }, [assignedStoreIds, admin?.assignedStoreId]);
+
+  // Store ids this branch scope may show: the assigned ids themselves (rows
+  // whose store fell back to branchId), plus directory outlets linked to an
+  // assigned branch via their branch fields when the directory carries them.
+  const allowedStoreIds = useMemo(() => {
+    const allowed = new Set<string>(assignedScope);
+    for (const store of storeDirectory) {
+      const record = store as unknown as Record<string, unknown>;
+      const linkedBranch =
+        typeof record.branchId === "string"
+          ? record.branchId
+          : typeof record.partnerBranchId === "string"
+            ? record.partnerBranchId
+            : null;
+      if (linkedBranch && assignedScope.includes(linkedBranch) && store.id) {
+        allowed.add(store.id);
+      }
+    }
+    return allowed;
+  }, [assignedScope, storeDirectory]);
+
+  const hasBranchAssignment = !isBranchRole || assignedScope.length > 0;
+  const scopedStoreOptions = useMemo(
+    () =>
+      isBranchRole
+        ? storeOptions.filter((opt) => allowedStoreIds.has(opt.id))
+        : storeOptions,
+    [isBranchRole, allowedStoreIds, storeOptions],
+  );
+  const assignedScopeLabel = useMemo(() => {
+    const names = storeDirectory
+      .filter((s) => s.id && allowedStoreIds.has(s.id))
+      .map((s) => s.name)
+      .filter(Boolean);
+    return names.length > 0 ? names.join(", ") : assignedScope.join(", ");
+  }, [allowedStoreIds, assignedScope, storeDirectory]);
+
   // What this ledger can and cannot see. Rendered verbatim so the board never
   // implies a complete historical ledger from a bounded page.
   const ledgerCoverage = adminPaymentsService.ledgerCoverage();
-
-  useEffect(() => {
-    if (isStoreManager) {
-      setSelectedStore(managerStoreId);
-    }
-  }, [isStoreManager]);
 
   // Handle Manual Force Sync (Loop 26/120 honesty: the list is live-
   // subscribed, so there is no handshake to run — the old "Mocked for UI
@@ -107,7 +149,7 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
   // Export functions
   const handleExport = (type: "csv" | "excel") => {
     const header = "Transaction ID,Order Number,Customer,Store,Amount,Status,Gateway,Date";
-    const rows = txns.map(
+    const rows = filteredTxns.map(
       (t) =>
         `${t.id},${t.orderId},${t.customer.name},${t.store.name},₹${(t.amountPaise / 100).toFixed(2)},${t.status},${t.gateway},${t.createdAt}`,
     );
@@ -126,14 +168,15 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
     document.body.appendChild(element);
     element.click();
     document.body.removeChild(element);
-    toast.success(`Downloaded ${txns.length} transaction${txns.length === 1 ? "" : "s"} as ${type.toUpperCase()}.`);
+    toast.success(`Downloaded ${filteredTxns.length} transaction${filteredTxns.length === 1 ? "" : "s"} as ${type.toUpperCase()}.`);
   };
 
   // Filtered Payments list
   const filteredTxns = useMemo(() => {
     return txns.filter((t) => {
-      // Store Manager restriction
-      if (isStoreManager && t.store.id !== managerStoreId) {
+      // Branch scope restriction: branch roles see only assigned outlets;
+      // no assignment means no rows (fail closed, honest empty state).
+      if (isBranchRole && !allowedStoreIds.has(t.store.id)) {
         return false;
       }
 
@@ -190,7 +233,8 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
     selectedGateway,
     selectedDate,
     amountRange,
-    isStoreManager,
+    isBranchRole,
+    allowedStoreIds,
   ]);
 
   // Aggregate Metrics based on filtered list
@@ -277,7 +321,11 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
           title="Payment Operations Terminal"
           description={[
             ledgerCoverage.statement,
-            isStoreManager ? `Scoped to ${managerStoreName}.` : null,
+            isBranchRole && assignedScope.length > 0
+              ? `Scoped to your assigned branch${assignedScope.length === 1 ? "" : "es"}: ${assignedScopeLabel}.`
+              : isBranchRole
+                ? "No branch is assigned to this account, so no payments are shown."
+                : null,
             "Detail drill-down and refund controls on this board do not settle money.",
           ]
             .filter(Boolean)
@@ -350,6 +398,23 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
                   : streamError}
               </p>
             </div>
+          </div>
+        </div>
+      )}
+
+      {!hasBranchAssignment && (
+        <div
+          role="status"
+          className="flex gap-2.5 rounded-xl border border-gray-200 bg-gray-50 p-3.5 text-gray-900 dark:border-gray-800 dark:bg-gray-900/40 dark:text-white"
+        >
+          <AlertTriangle size={16} className="mt-0.5 shrink-0 text-gray-400" />
+          <div className="text-xs font-sans leading-relaxed">
+            <span className="font-extrabold block">No branch assigned to this account</span>
+            <span className="text-[11px] block mt-0.5 text-gray-500 dark:text-gray-400">
+              This payments ledger is scoped to your signed-in branch assignment. No branch
+              is assigned to this account, so no transactions are shown — ask a brand owner
+              to assign a branch before payments can appear here.
+            </span>
           </div>
         </div>
       )}
@@ -498,13 +563,12 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
                 Store Outlet
               </label>
               <select
-                disabled={isStoreManager}
                 value={selectedStore}
                 onChange={(e) => setSelectedStore(e.target.value)}
-                className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-50 dark:border-gray-800/80 rounded-xl px-3 py-2 text-xs font-bold focus:outline-none dark:text-white disabled:opacity-50"
+                className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-50 dark:border-gray-800/80 rounded-xl px-3 py-2 text-xs font-bold focus:outline-none dark:text-white"
               >
-                <option value="all">All Outlets</option>
-                {storeOptions.map((opt) => (
+                <option value="all">{isBranchRole ? "All Assigned Outlets" : "All Outlets"}</option>
+                {scopedStoreOptions.map((opt) => (
                   <option key={opt.id} value={opt.id}>
                     {opt.name}
                   </option>
@@ -588,7 +652,7 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
               <button
                 onClick={() => {
                   setSearchQuery("");
-                  if (!isStoreManager) setSelectedStore("all");
+                  setSelectedStore("all");
                   setSelectedStatus("all");
                   setSelectedGateway("all");
                   setSelectedDate("all");
@@ -617,12 +681,16 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
             <h5 className="text-xs font-bold text-gray-900 dark:text-white">
               {streamError
                 ? "Live Transaction Stream Unavailable"
-                : "No Transactions Match Filter Criteria"}
+                : !hasBranchAssignment
+                  ? "No branch assigned to this account"
+                  : "No Transactions Match Filter Criteria"}
             </h5>
             <p className="text-[10px] text-gray-400 mt-1 max-w-sm">
               {streamError
                 ? "Live payments data could not be retrieved from Firestore. Check permissions or network connection."
-                : `No captured payment appears in the ${ledgerCoverage.limit} most recent orders loaded by this page. This is a bounded read, not proof that no payment exists - widen the date range or open a specific order.`}
+                : !hasBranchAssignment
+                  ? "Payments are scoped to the branch assigned to your signed-in account, and this account has no branch assignment — so this empty ledger is expected, not a missing payment. Ask a brand owner to assign a branch."
+                  : `No captured payment appears in the ${ledgerCoverage.limit} most recent orders loaded by this page. This is a bounded read, not proof that no payment exists - widen the date range or open a specific order.`}
             </p>
           </div>
         ) : (

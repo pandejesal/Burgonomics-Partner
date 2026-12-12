@@ -1325,7 +1325,6 @@ export function useKDSRealtimeStream() {
     const hasScopedDeliveryFeed = scopedDeliveryStoreIds.length > 0;
     let scopedDeliveryPage: Array<{ id: string; data: Record<string, any> }> = [];
     let scopedDeliveryFromCache = false;
-    let scopedDeliveryFromServer = false;
     let lastScopedPrimaryDocs: Array<{ id: string; data: Record<string, any> }> | null = null;
     let lastScopedPrimaryFromCache = false;
     let unsubscribeScopedDelivery: (() => void) | null = null;
@@ -1373,6 +1372,16 @@ export function useKDSRealtimeStream() {
       // this newer failure. Advancing the gate makes `isCurrent(token)` false
       // for every outstanding merge.
       ingestionGate.next();
+      // A dead scoped Delivery feed must not keep its frozen page in every
+      // later primary merge, where it would overwrite fresher primary
+      // status/items while the board still reads verified. Drop it (and its
+      // server provenance) so primary ingests publish primary rows only and
+      // cannot stamp merged freshness on a single feed's behalf.
+      if (feed === 'delivery' && hasScopedDeliveryFeed) {
+        scopedDeliveryPage = [];
+        scopedDeliveryFromCache = true;
+        deliveredFeeds.delete('delivery');
+      }
       const kind = classifyKdsStreamFailure(err);
       const code = (err as { code?: string } | null)?.code;
       if (kind === 'missing_index') {
@@ -1417,7 +1426,7 @@ export function useKDSRealtimeStream() {
     const ingest = (
       rawDocs: Array<{ id: string; data: Record<string, any> }>,
       from: KdsFeedId = 'primary',
-      options?: { fromCache?: boolean },
+      options?: { fromCache?: boolean; ownFromCache?: boolean },
     ): void => {
       if (!alive) return;
       // A feed that errored in this generation is terminal: a late snapshot or
@@ -1433,25 +1442,26 @@ export function useKDSRealtimeStream() {
       // Tag the dataset with the scope it belongs to; the render fence compares
       // this against the live scope.
       setLiveOrdersScope(authScopeKey);
-      // A fromCache snapshot may RENDER (above) but proves nothing about the
-      // live feed: it must never verify the data, hydrate the stream,
-      // refresh the age chip, or clear a feed failure — cached rows
-      // advertising "Live" is exactly the frozen-board lie above.
+      // Per-feed credit vs merged freshness, kept apart:
+      // - `ownFromCache` (this feed's snapshot): a server snapshot — even an
+      //   EMPTY one — proves THIS feed delivers, so it is credited and can
+      //   clear only its OWN failure. A cache snapshot proves nothing.
+      // - merged `fromCache` (any constituent cached): the merged board is
+      //   not verified and its age chip must not move — one feed's freshness
+      //   is never attributed to the whole merged dataset. Cached rows
+      //   advertising "Live" is exactly the frozen-board lie above.
+      // No cross-feed credit either way: a primary ingest never marks the
+      // Delivery feed delivered (or vice versa); the Delivery listener
+      // credits itself in its callback, even before a primary page exists.
+      if (!(options?.ownFromCache ?? options?.fromCache)) {
+        deliveredFeeds.add(from);
+        publishReadiness();
+        clearFeedFailure(from);
+      }
       if (options?.fromCache) return;
       streamHydratedRef.current = true;
       setHasVerifiedLiveData(true);
       setVerifiedScope(authScopeKey);
-      // Any snapshot — including an EMPTY one — proves this feed delivers.
-      // Readiness is only published once every REQUIRED feed has done so.
-      deliveredFeeds.add(from);
-      // A primary merge that already folded in a server-delivered scoped
-      // Delivery page also proves that feed (its own listener may have
-      // fired before any primary page existed to merge into).
-      if (from === 'primary' && scopedDeliveryFromServer) deliveredFeeds.add('delivery');
-      publishReadiness();
-      // Only THIS feed recovered; a still-dead sibling keeps the makeline
-      // honestly unavailable.
-      clearFeedFailure(from);
       setLastRefreshAt(Date.now());
     };
 
@@ -1499,18 +1509,33 @@ export function useKDSRealtimeStream() {
         (snap) => {
           if (!alive) return;
           if (feedFailures.has('delivery')) return;
-          scopedDeliveryPage = snap.docs.map((d) => ({
-            id: d.id,
-            data: d.data() as Record<string, any>,
-          }));
           scopedDeliveryFromCache = snap.metadata?.fromCache === true;
-          if (!scopedDeliveryFromCache) scopedDeliveryFromServer = true;
+          if (scopedDeliveryFromCache) {
+            // A cache snapshot proves nothing and must not be retained: a
+            // frozen cached page merged into later primary ingests would
+            // regress status/items under a verified board. Drop any prior
+            // retained page, withdraw this feed's delivery credit, and let
+            // the ingest below publish the primary page alone (unverified).
+            scopedDeliveryPage = [];
+            deliveredFeeds.delete('delivery');
+            publishReadiness();
+          } else {
+            scopedDeliveryPage = snap.docs.map((d) => ({
+              id: d.id,
+              data: d.data() as Record<string, any>,
+            }));
+            // Credit THIS feed on its own server delivery — including when
+            // no primary page exists yet to merge into.
+            deliveredFeeds.add('delivery');
+            publishReadiness();
+          }
           noteFeedPage('delivery', snap.size);
           // No primary page yet: the first primary ingest folds this page
-          // in (and credits the feed) instead of publishing a partial board.
+          // in instead of publishing a partial board.
           if (lastScopedPrimaryDocs === null) return;
           ingest(mergeScopedDeliveryPage(lastScopedPrimaryDocs), 'delivery', {
             fromCache: scopedDeliveryFromCache || lastScopedPrimaryFromCache,
+            ownFromCache: scopedDeliveryFromCache,
           });
         },
         (err) => recordFeedFailure('delivery', err),
@@ -1597,6 +1622,7 @@ export function useKDSRealtimeStream() {
         lastScopedPrimaryFromCache = anyChunkFromCache;
         ingest(mergeScopedDeliveryPage(merged), 'primary', {
           fromCache: anyChunkFromCache || scopedDeliveryFromCache,
+          ownFromCache: anyChunkFromCache,
         });
       };
 
@@ -1712,6 +1738,7 @@ export function useKDSRealtimeStream() {
             lastScopedPrimaryFromCache = snapFromCache;
             ingest(mergeScopedDeliveryPage(merged), 'primary', {
               fromCache: snapFromCache || scopedDeliveryFromCache,
+              ownFromCache: snapFromCache,
             });
           })
           .catch((err) => {
@@ -1722,6 +1749,7 @@ export function useKDSRealtimeStream() {
             lastScopedPrimaryFromCache = snapFromCache;
             ingest(mergeScopedDeliveryPage(direct), 'primary', {
               fromCache: snapFromCache || scopedDeliveryFromCache,
+              ownFromCache: snapFromCache,
             });
           });
       },

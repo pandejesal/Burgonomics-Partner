@@ -1017,7 +1017,12 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
     if (!activeStore) return;
 
     const newStaff: StaffMember = {
-      id: `STF-${activeStore.id}-${Date.now().toString().slice(-4)}`,
+      // A millisecond timestamp truncated to 4 digits repeats every 10s, so two
+      // hires into one store could share an id and removing either unassigned
+      // both (the filter removes by id). Random suffix keeps ids unique.
+      id: `STF-${activeStore.id}-${Date.now().toString(36)}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}`,
       name: newStaffName,
       role: newStaffRole,
       phone: newStaffPhone,
@@ -1612,12 +1617,20 @@ const AdminStoresContent: React.FC<{ defaultStoreId?: string; isCreate?: boolean
                                 </td>
                                 <td className="py-4 px-6">
                                   <div className="font-mono">
-                                    <span className="block font-black text-gray-900 dark:text-white">
-                                      ₹{(store.todayRevenue ?? 0).toLocaleString()}
-                                    </span>
-                                    <span className="block text-[10px] text-gray-400 font-bold">
-                                      {store.todayOrders} live orders
-                                    </span>
+                                    {store.privateDataUnavailable ? (
+                                      <span className="block text-[10px] font-bold text-gray-400">
+                                        Financials unavailable for your role
+                                      </span>
+                                    ) : (
+                                      <>
+                                        <span className="block font-black text-gray-900 dark:text-white">
+                                          ₹{(store.todayRevenue ?? 0).toLocaleString()}
+                                        </span>
+                                        <span className="block text-[10px] text-gray-400 font-bold">
+                                          {store.todayOrders} live orders
+                                        </span>
+                                      </>
+                                    )}
                                   </div>
                                 </td>
                                 <td className="py-4 px-6">

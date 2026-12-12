@@ -35,7 +35,7 @@ import { DeliveryOtpModal } from '@/components/DeliveryOtpModal';
 import { orderStatusWriteErrorMessage } from '@/utils/orderErrors';
 import { useQueryClient } from '@tanstack/react-query';
 import { partnerFunctionsApi, dispatchProviderLabel } from '@/services/partnerFunctionsApi';
-import { buildCancelRefundRequest } from '@/utils/refundRequestIdentity';
+import { buildCancelRefundRequest, getRemainingRefundablePaise } from '@/utils/refundRequestIdentity';
 import type { DispatchQuoteResult } from '@/services/partnerFunctionsApi';
 import {
   PETPOOJA_KOT_UNCONFIRMED_LABEL,
@@ -198,6 +198,18 @@ export function OrderDetailPage() {
     (order as any).orderNumber ||
     order.id.slice(-6).toUpperCase();
 
+  // Remaining refundable balance (captured − already refunded, via the shared
+  // refundValidation math). After a partial refund the server refuses a
+  // full-total refund, so cancel-and-refund must request only what is left —
+  // and request nothing at all when the order is already fully refunded.
+  const remainingRefundablePaise = getRemainingRefundablePaise(order);
+  const refundFullyUsed = remainingRefundablePaise !== null && remainingRefundablePaise <= 0;
+  const modalOrder =
+    remainingRefundablePaise !== null &&
+    remainingRefundablePaise !== Math.round((Number(order.total) || 0) * 100)
+      ? { ...order, total: remainingRefundablePaise / 100 }
+      : order;
+
   const handleCopyId = () => {
     // Clipboard API throws on insecure origins — toast a fallback instead
     // of an unhandled rejection.
@@ -279,7 +291,21 @@ export function OrderDetailPage() {
       return;
     }
 
-    const request = buildCancelRefundRequest(order, reason);
+    // Refund disabled at zero remaining balance: the cancellation has already
+    // succeeded above, so never send a refund the server would refuse.
+    if (refundFullyUsed) {
+      toast.error('Order cancelled, but NO refund was issued.', {
+        description:
+          'This order is already fully refunded — there is no remaining balance to refund.',
+      });
+      return;
+    }
+
+    const request = buildCancelRefundRequest(
+      order,
+      reason,
+      remainingRefundablePaise !== null ? { remainingPaise: remainingRefundablePaise } : undefined,
+    );
     if (!request) {
       toast.error('Order cancelled, but NO refund was issued.', {
         description:
@@ -851,7 +877,7 @@ export function OrderDetailPage() {
 
       {/* Cancellation & Refund Modal */}
       <OrderCancelRefundModal
-        order={order}
+        order={modalOrder}
         isOpen={showCancelModal}
         onClose={() => setShowCancelModal(false)}
         onConfirmCancel={handleCancelAndRefund}

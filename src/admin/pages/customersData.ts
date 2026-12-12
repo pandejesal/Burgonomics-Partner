@@ -1,4 +1,5 @@
 import { toast } from "sonner";
+import { demoFixturesAllowed } from "../demoSurface";
 
 export interface AddressSnapshot {
   id: string;
@@ -211,7 +212,17 @@ class CustomerDataStorage {
     return true;
   }
 
+  // Local demo-only tag, NOT a server suspension: no backend action revokes
+  // sessions or bans checkout, so this only flips a localStorage status.
+  // Disabled in production bundles (Vite inlines PROD=true) — fail closed
+  // here as well as in the UI so other callers cannot re-enable it.
   toggleBlockStatus(id: string, operator: string) {
+    if (!demoFixturesAllowed(import.meta.env.PROD)) {
+      toast.error(
+        "Suspend is unavailable in production: no server ban action is wired. This control is a local demo-only tag.",
+      );
+      return false;
+    }
     const cust = this.customers.find((c) => c.id === id);
     if (!cust) return false;
 
@@ -219,13 +230,15 @@ class CustomerDataStorage {
     cust.auditLogs.unshift({
       id: `AUD-${Date.now().toString().slice(-4)}`,
       date: new Date().toISOString().slice(0, 19).replace("T", " "),
-      action: `Account status toggled to ${cust.status.toUpperCase()}`,
+      action: `Local demo-only tag set to ${cust.status.toUpperCase()} (not a server ban; no sessions revoked)`,
       operator,
       ipAddress: "local",
       device: "Admin Panel / Chrome",
     });
 
-    toast.success(`Customer profile status changed to ${cust.status}.`);
+    toast.info(
+      `Local demo-only tag set to ${cust.status} on this device — customer is NOT logged out or banned server-side.`,
+    );
     this.notify();
     return true;
   }

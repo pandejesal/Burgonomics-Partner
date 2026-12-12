@@ -4,6 +4,7 @@
  */
 
 import type { Order } from '@/types';
+import { refundableBalance, type RefundableBalance } from '@/utils/refundValidation';
 
 const REFUND_REQUEST_ID_REGEX = /^[A-Za-z0-9_-]{8,128}$/;
 
@@ -119,23 +120,115 @@ export interface CancelRefundRequest {
   reason: string;
 }
 
+/** Order fields the cancel-and-refund remainder can be derived from. */
+export type CancelRefundOrderInput = Pick<Order, 'id' | 'total' | 'razorpayPaymentId'> &
+  Partial<Pick<Order, 'refundStatus' | 'refundAmount' | 'refundedTotalPaise'>> & {
+    refundId?: string;
+    refundLedger?: Record<string, unknown>;
+    payment?: { razorpayPaymentId?: string; capturedAmountPaise?: number; transactionId?: string };
+    pricing?: { grandTotal?: number };
+    totals?: { grandTotal?: number };
+  };
+
 /**
- * Builds the whole-order cancel-and-refund payload from the normalized order
- * contract. Returns null when the order never recorded a gateway payment id —
- * nothing can be refunded, and the caller must say so instead of sending an
- * empty id to the gateway.
+ * Explicit remaining balance accepted by the builders: a RefundableBalance
+ * (or just its remainingPaise), a `{ balance }` wrapper, a
+ * `{ remainingRefundableRupees }` wrapper, or a remaining-rupees number.
+ */
+export type RemainingRefundableBalanceInput =
+  | Pick<RefundableBalance, 'remainingPaise'>
+  | { balance?: Pick<RefundableBalance, 'remainingPaise'> | null }
+  | { remainingRefundableRupees?: number }
+  | number
+  | null
+  | undefined;
+
+function explicitRemainingPaise(input: RemainingRefundableBalanceInput): number | null {
+  if (input === null || input === undefined) return null;
+  if (typeof input === 'number') return Number.isFinite(input) ? Math.round(input * 100) : null;
+  if (typeof input === 'object') {
+    if ('remainingPaise' in input && typeof input.remainingPaise === 'number') {
+      return Number.isFinite(input.remainingPaise) ? input.remainingPaise : null;
+    }
+    if ('remainingRefundableRupees' in input && typeof input.remainingRefundableRupees === 'number') {
+      return Number.isFinite(input.remainingRefundableRupees)
+        ? Math.round(input.remainingRefundableRupees * 100)
+        : null;
+    }
+    if ('balance' in input) return explicitRemainingPaise(input.balance);
+  }
+  return null;
+}
+
+/**
+ * Remaining refundable paise for an order: captured minus already refunded,
+ * via the shared refundValidation helper (the same math the server uses).
+ * The normalized Order drops the raw payment/pricing blocks, so the record
+ * handed to the helper fills those from the normalized fields (gateway id,
+ * grand total) while preserving any raw blocks the caller did pass. Returns
+ * null when the capture cannot be determined — callers then fall back to the
+ * order total and leave enforcement to the server.
+ */
+export function getRemainingRefundablePaise(
+  order: CancelRefundOrderInput,
+  balance?: RemainingRefundableBalanceInput,
+): number | null {
+  const explicit = explicitRemainingPaise(balance);
+  if (explicit !== null) return explicit;
+  const raw = order as unknown as Record<string, unknown>;
+  const rawPayment =
+    raw.payment && typeof raw.payment === 'object' && !Array.isArray(raw.payment)
+      ? (raw.payment as Record<string, unknown>)
+      : {};
+  const rawPricing =
+    raw.pricing && typeof raw.pricing === 'object' && !Array.isArray(raw.pricing)
+      ? (raw.pricing as Record<string, unknown>)
+      : {};
+  const grandTotal =
+    Number(rawPricing.grandTotal) || Number(order.total) || Number(order.totals?.grandTotal) || 0;
+  const balanceDerived = refundableBalance({
+    ...raw,
+    payment: {
+      ...rawPayment,
+      razorpayPaymentId:
+        rawPayment.razorpayPaymentId ?? order.razorpayPaymentId ?? raw['payment.razorpayPaymentId'],
+    },
+    pricing: { ...rawPricing, grandTotal },
+  });
+  return balanceDerived ? balanceDerived.remainingPaise : null;
+}
+
+/**
+ * Builds the cancel-and-refund payload from the normalized order contract,
+ * requesting only the REMAINING refundable balance. Requesting the full
+ * order total after a partial refund makes the server refuse the refund
+ * (REFUND_EXCEEDS_REMAINING) after the cancellation already succeeded.
+ * Returns null when the order recorded no gateway payment id, or when the
+ * remaining balance is known to be zero — nothing can be refunded then, and
+ * the caller must say so instead of sending a doomed request.
  */
 export function buildCancelRefundRequest(
-  order: Pick<Order, 'id' | 'total' | 'razorpayPaymentId'>,
+  order: CancelRefundOrderInput,
   reason: string,
+  balance?: RemainingRefundableBalanceInput,
 ): CancelRefundRequest | null {
-  const paymentId = order.razorpayPaymentId?.trim();
+  const paymentId =
+    order.razorpayPaymentId?.trim() || order.payment?.razorpayPaymentId?.trim() || order.payment?.transactionId?.trim() || '';
   if (!paymentId) return null;
+  const remainingPaise = getRemainingRefundablePaise(order, balance);
+  let amountRupees: number;
+  if (remainingPaise !== null) {
+    if (remainingPaise <= 0) return null;
+    amountRupees = remainingPaise / 100;
+  } else {
+    amountRupees = Number(order.total) || 0;
+    if (!(amountRupees > 0)) return null;
+  }
   return {
     refundRequestId: buildCancelRefundKey(order.id),
     orderId: order.id,
     razorpayPaymentId: paymentId,
-    amountRupees: order.total,
+    amountRupees,
     reason: `Cancelled (${reason})`,
   };
 }

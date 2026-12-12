@@ -3,6 +3,7 @@ import {
   collection,
   doc,
   writeBatch,
+  getDoc,
   getDocs,
   query,
   where,
@@ -833,6 +834,28 @@ export interface MenuSyncGuard {
 /** Thrown when a guard refuses at the moment of sending. */
 function menuSyncDenied(): Error {
   return new Error(MENU_SYNC_DENIED_COPY);
+}
+
+/**
+ * Read the SERVER's current `stockVersion` for one product, after a POS stock
+ * push has been acknowledged. `stockVersion` is server-owned (firestore.rules
+ * forbids branch-staff writes to it), and `menuSyncWebhook`'s guarded merge
+ * fence compares it against its snapshot: a version the server bumped after
+ * that snapshot preserves the staff 86 instead of writing stale `inStock`
+ * back over it. The client therefore never writes the field — it re-reads the
+ * value the functions ACK committed so the local menu cache reflects the
+ * server's version, not the stale snapshot `baseMenu` was built from.
+ * Returns `undefined` when the doc is gone or carries no numeric version;
+ * callers treat that as "no server version to reflect", never as a failure
+ * of the already-acknowledged POS push.
+ */
+export async function fetchAppliedStockVersion(
+  productId: string,
+): Promise<number | undefined> {
+  const snap = await getDoc(doc(db, 'products', productId));
+  if (!snap.exists()) return undefined;
+  const version = (snap.data() as { stockVersion?: unknown }).stockVersion;
+  return typeof version === 'number' && Number.isFinite(version) ? version : undefined;
 }
 
 /**
