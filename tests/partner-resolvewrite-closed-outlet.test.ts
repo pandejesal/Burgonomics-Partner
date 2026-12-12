@@ -55,8 +55,15 @@ vi.mock("@/config/firebase", () => ({
 vi.mock("@/services/partnerFunctionsApi", () => ({ partnerFunctionsApi: api }));
 
 vi.mock("firebase/firestore", () => ({
-  collection: (_db: unknown, name: string) => ({ kind: "collection", collection: name }),
-  doc: (_db: unknown, collection: string, id: string) => ({ kind: "doc", collection, id }),
+  collection: (_db: unknown, name: string) => ({
+    kind: "collection",
+    collection: name,
+  }),
+  doc: (_db: unknown, collection: string, id: string) => ({
+    kind: "doc",
+    collection,
+    id,
+  }),
   query: (ref: unknown) => ref,
   getDocs: async () => ({ forEach: () => undefined }),
   getDoc: async (ref: { collection: string; id: string }) => {
@@ -177,7 +184,6 @@ describe("adminStoresService.updateStore closed-outlet routing", () => {
       storeStatusSource: "manual",
       storeStatusReason: "caller-supplied",
       storeStatusUpdatedAt: "caller-supplied",
-      email: "private@example.test",
     } as any);
 
     expect(result.success).toBe(true);
@@ -231,7 +237,10 @@ describe("adminStoresService.updateStore closed-outlet routing", () => {
       todayRevenue: 10,
       staff: [{ id: "s1", name: "Ravi" }],
     });
-    state.docs.set("branches/br_open", { active: true, acceptingOrdersStatus: "open" });
+    state.docs.set("branches/br_open", {
+      active: true,
+      acceptingOrdersStatus: "open",
+    });
 
     const result = await adminStoresService.updateStore("str_open", {
       name: "Open Renamed",
@@ -255,7 +264,9 @@ describe("adminStoresService.updateStore closed-outlet routing", () => {
 
   it("surfaces a server failure cleanly with no local mutation", async () => {
     state.docs.set("admin_stores/str_closed", serverClosedPublic());
-    api.resolveAdminStoreWrite.mockRejectedValueOnce(new Error("Server refused the write"));
+    api.resolveAdminStoreWrite.mockRejectedValueOnce(
+      new Error("Server refused the write"),
+    );
     const before = JSON.stringify(Array.from(state.docs.entries()));
 
     const result = await adminStoresService.updateStore("str_closed", {
@@ -344,7 +355,10 @@ describe("adminStoresService.updateStore closed-outlet routing", () => {
   // must resolve the same branch for the chosen path to agree with the server.
 
   it("resolves server link first when it diverges from legacy branchId and that branch is closed", async () => {
-    state.links.set("str_divergent", { branchId: "br_closed", restId: "rest_1" });
+    state.links.set("str_divergent", {
+      branchId: "br_closed",
+      restId: "rest_1",
+    });
     state.docs.set("admin_stores/str_divergent", {
       ...openPublic(),
       branchId: "br_open",
@@ -354,7 +368,10 @@ describe("adminStoresService.updateStore closed-outlet routing", () => {
       acceptingOrdersStatus: "open",
       storeStatusOverride: true,
     });
-    state.docs.set("branches/br_open", { active: true, acceptingOrdersStatus: "open" });
+    state.docs.set("branches/br_open", {
+      active: true,
+      acceptingOrdersStatus: "open",
+    });
     api.resolveAdminStoreWrite.mockResolvedValueOnce({ ok: true });
 
     const result = await adminStoresService.updateStore("str_divergent", {
@@ -381,8 +398,14 @@ describe("adminStoresService.updateStore closed-outlet routing", () => {
       branchId: "br_closed",
     });
     state.docs.set("admin_stores_private/str_divergent", { email: "m@x.test" });
-    state.docs.set("branches/br_open", { active: true, acceptingOrdersStatus: "open" });
-    state.docs.set("branches/br_closed", { active: true, acceptingOrdersStatus: "closed" });
+    state.docs.set("branches/br_open", {
+      active: true,
+      acceptingOrdersStatus: "open",
+    });
+    state.docs.set("branches/br_closed", {
+      active: true,
+      acceptingOrdersStatus: "closed",
+    });
 
     const result = await adminStoresService.updateStore("str_divergent", {
       name: "Renamed",
@@ -401,7 +424,10 @@ describe("adminStoresService.updateStore closed-outlet routing", () => {
       ...openPublic(),
       partnerBranchId: "br_legacy",
     });
-    state.docs.set("branches/br_legacy", { active: true, acceptingOrdersStatus: "closed" });
+    state.docs.set("branches/br_legacy", {
+      active: true,
+      acceptingOrdersStatus: "closed",
+    });
     api.resolveAdminStoreWrite.mockResolvedValueOnce({ ok: true });
 
     const result = await adminStoresService.updateStore("str_legacy", {
@@ -419,7 +445,10 @@ describe("adminStoresService.updateStore closed-outlet routing", () => {
       ...openPublic(),
       partnerBranchId: "br_legacy",
     });
-    state.docs.set("branches/br_legacy", { active: false, acceptingOrdersStatus: "open" });
+    state.docs.set("branches/br_legacy", {
+      active: false,
+      acceptingOrdersStatus: "open",
+    });
     api.resolveAdminStoreWrite.mockResolvedValueOnce({ ok: true });
 
     const result = await adminStoresService.updateStore("str_legacy", {

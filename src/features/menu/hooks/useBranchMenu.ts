@@ -1,7 +1,7 @@
-import { useState } from 'react';
-import { useMenu } from '@/hooks/useMenu';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { db } from '@/config/firebase';
+import { useState } from "react";
+import { useMenu } from "@/hooks/useMenu";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { db } from "@/config/firebase";
 import {
   collection,
   doc,
@@ -12,24 +12,24 @@ import {
   where,
   writeBatch,
   Timestamp,
-} from 'firebase/firestore';
-import { useAppStore } from '@/stores/appStore';
-import { useAuth } from '@/hooks/useAuth';
-import { partnerFunctionsApi } from '@/services/partnerFunctionsApi';
-import { fetchAppliedStockVersion } from '@/services/petpoojaSync';
-import { toast } from 'sonner';
-import { usePosSyncDivergences } from './usePosSyncDivergences';
+} from "firebase/firestore";
+import { useAppStore } from "@/stores/appStore";
+import { useAuth } from "@/hooks/useAuth";
+import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
+import { fetchAppliedStockVersion } from "@/services/petpoojaSync";
+import { toast } from "sonner";
+import { usePosSyncDivergences } from "./usePosSyncDivergences";
 import {
   clearPosStockDivergenceEverywhere,
   reportPosStockDivergence,
   type DivergenceSaveTarget,
   type PosSyncDivergence,
-} from '../services/posSyncDivergence';
-import type { EightSixDuration } from '../components/Instant86ingModal';
-import type { MenuItem } from '@/types';
+} from "../services/posSyncDivergence";
+import type { EightSixDuration } from "../components/Instant86ingModal";
+import type { MenuItem } from "@/types";
 
 /** POS push outcome — 'skipped' (no POS identity) is NOT a failure. */
-type StockPushStatus = 'synced' | 'skipped' | 'failed';
+type StockPushStatus = "synced" | "skipped" | "failed";
 
 /**
  * What one best-effort POS push achieved. A 'failed' outcome carries the POS
@@ -53,9 +53,11 @@ interface StockPushOutcome {
 
 /** Defensively read an optional numeric `stockVersion` off an ACK payload. */
 function stockVersionFromAck(payload: unknown): number | undefined {
-  if (!payload || typeof payload !== 'object') return undefined;
+  if (!payload || typeof payload !== "object") return undefined;
   const version = (payload as { stockVersion?: unknown }).stockVersion;
-  return typeof version === 'number' && Number.isFinite(version) ? version : undefined;
+  return typeof version === "number" && Number.isFinite(version)
+    ? version
+    : undefined;
 }
 
 /**
@@ -67,7 +69,7 @@ async function pushStock(
   branchId: string,
   items: MenuItem[] | undefined,
   itemId: string,
-  inStock: boolean
+  inStock: boolean,
 ): Promise<StockPushOutcome> {
   const menuItem = items?.find((i) => i.id === itemId);
   // Loop 6: combos carry fabricated local ids (createComboMeal) unknown to
@@ -75,18 +77,26 @@ async function pushStock(
   // id collision, or silently no-op. Combos 86 on the customer app only;
   // component-level POS 86ing is a product call.
   if (menuItem?.isCombo) {
-    console.warn(`[useBranchMenu] Combo ${itemId} has no POS identity — POS push skipped (app-only 86)`);
-    return { status: 'skipped' };
+    console.warn(
+      `[useBranchMenu] Combo ${itemId} has no POS identity — POS push skipped (app-only 86)`,
+    );
+    return { status: "skipped" };
   }
   const petpoojaItemId = menuItem?.petpoojaItemId;
   if (!petpoojaItemId) {
     // Never push a Firestore doc id to the POS as an item id — the KOT side
     // would 86 the wrong item (or nothing) with a success response.
-    console.warn(`[useBranchMenu] No petpoojaItemId for ${itemId} — POS push skipped`);
-    return { status: 'skipped' };
+    console.warn(
+      `[useBranchMenu] No petpoojaItemId for ${itemId} — POS push skipped`,
+    );
+    return { status: "skipped" };
   }
   try {
-    const ack = await partnerFunctionsApi.toggle86Item({ branchId, itemId: petpoojaItemId, inStock });
+    const ack = await partnerFunctionsApi.toggle86Item({
+      branchId,
+      itemId: petpoojaItemId,
+      inStock,
+    });
     // SUCCESSFUL push only: resolve the server's `stockVersion`. Prefer a
     // version carried on the ACK itself; otherwise re-read the product doc
     // the ACK just committed (the ACK is server-side, so this reflects the
@@ -102,16 +112,22 @@ async function pushStock(
       }
     }
     return {
-      status: 'synced',
+      status: "synced",
       petpoojaItemId,
       ...(stockVersion !== undefined ? { stockVersion } : {}),
     };
   } catch (err) {
-    console.warn('[useBranchMenu] Petpooja stock push failed (Firestore state kept):', err);
+    console.warn(
+      "[useBranchMenu] Petpooja stock push failed (Firestore state kept):",
+      err,
+    );
     return {
-      status: 'failed',
+      status: "failed",
       petpoojaItemId,
-      error: err instanceof Error ? err.message : 'Petpooja POS refused the stock push.',
+      error:
+        err instanceof Error
+          ? err.message
+          : "Petpooja POS refused the stock push.",
     };
   }
 }
@@ -165,7 +181,7 @@ export function useBranchMenu(branchIdOverride?: string | null) {
     inStock: boolean,
     outcome: StockPushOutcome,
   ): Promise<DivergenceSaveTarget | null> => {
-    if (outcome.status === 'failed' && outcome.petpoojaItemId) {
+    if (outcome.status === "failed" && outcome.petpoojaItemId) {
       const target = await reportPosStockDivergence({
         branchId: outletId,
         itemId: outcome.petpoojaItemId,
@@ -173,10 +189,10 @@ export function useBranchMenu(branchIdOverride?: string | null) {
         wantInStock: inStock,
         ...(outcome.error ? { lastError: outcome.error } : {}),
       });
-      if (target === 'device') setLedgerVersion((v) => v + 1);
+      if (target === "device") setLedgerVersion((v) => v + 1);
       return target;
     }
-    if (outcome.status === 'synced' && outcome.petpoojaItemId) {
+    if (outcome.status === "synced" && outcome.petpoojaItemId) {
       // Always ask for the clear, not only when this device lists the row: the
       // divergence may have been recorded by ANOTHER till at this outlet, and
       // this device's listener may not have delivered it yet. The clear is
@@ -192,7 +208,7 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       // here writes `stockVersion` back to Firestore (rules forbid it).
       if (outcome.stockVersion !== undefined) {
         const stockVersion = outcome.stockVersion;
-        queryClient.setQueryData<MenuItem[]>(['menuItems', outletId], (prev) =>
+        queryClient.setQueryData<MenuItem[]>(["menuItems", outletId], (prev) =>
           prev?.map((i) =>
             i.id === productId
               ? ({ ...i, stockVersion } as MenuItem & { stockVersion: number })
@@ -216,9 +232,10 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       isAvailable?: boolean;
       notifyError?: boolean;
     }) => {
-      const activeState = available !== undefined ? available : isAvailable ?? true;
-      if (!branchId) throw new Error('No branch selected');
-      const itemRef = doc(db, 'products', itemId);
+      const activeState =
+        available !== undefined ? available : (isAvailable ?? true);
+      if (!branchId) throw new Error("No branch selected");
+      const itemRef = doc(db, "products", itemId);
       const payload = {
         // F4: the readers AND every availability flag (inStock / isAvailable /
         // available). Writing only inStock left legacy docs with
@@ -242,8 +259,18 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       // Server confirmation first, then POS propagation (best-effort): the
       // returned status drives the honest POS-sync toast in onSuccess, and a
       // failure is recorded server-side so EVERY device at the outlet can retry.
-      const outcome = await pushStock(branchId, baseMenu.items, itemId, activeState);
-      const divergenceTarget = await trackPosPush(branchId, itemId, activeState, outcome);
+      const outcome = await pushStock(
+        branchId,
+        baseMenu.items,
+        itemId,
+        activeState,
+      );
+      const divergenceTarget = await trackPosPush(
+        branchId,
+        itemId,
+        activeState,
+        outcome,
+      );
       return {
         itemId,
         available: activeState,
@@ -255,43 +282,58 @@ export function useBranchMenu(branchIdOverride?: string | null) {
     // (or the onError rollback below) is the server confirmation — the UI
     // never claims a state Firestore refused to take.
     onMutate: async ({ itemId, available, isAvailable }) => {
-      const activeState = available !== undefined ? available : isAvailable ?? true;
-      await queryClient.cancelQueries({ queryKey: ['menuItems', branchId] });
-      const previous = queryClient.getQueryData<MenuItem[]>(['menuItems', branchId]);
+      const activeState =
+        available !== undefined ? available : (isAvailable ?? true);
+      await queryClient.cancelQueries({ queryKey: ["menuItems", branchId] });
+      const previous = queryClient.getQueryData<MenuItem[]>([
+        "menuItems",
+        branchId,
+      ]);
       if (previous) {
         queryClient.setQueryData<MenuItem[]>(
-          ['menuItems', branchId],
+          ["menuItems", branchId],
           previous.map((i) =>
             i.id === itemId
-              ? { ...i, inStock: activeState, isAvailable: activeState, available: activeState }
-              : i
-          )
+              ? {
+                  ...i,
+                  inStock: activeState,
+                  isAvailable: activeState,
+                  available: activeState,
+                }
+              : i,
+          ),
         );
       }
       return { previous, itemId };
     },
     onError: (err, vars, ctx) => {
       if (ctx?.previous) {
-        queryClient.setQueryData<MenuItem[]>(['menuItems', branchId], ctx.previous);
+        queryClient.setQueryData<MenuItem[]>(
+          ["menuItems", branchId],
+          ctx.previous,
+        );
       }
       // Non-blocking: the drawer stays open, the item reverts, staff retries.
       if (vars.notifyError !== false) {
-        toast.error('Could not update item stock', {
-          description: err instanceof Error ? err.message : 'Firestore write failed — item reverted.',
+        toast.error("Could not update item stock", {
+          description:
+            err instanceof Error
+              ? err.message
+              : "Firestore write failed — item reverted.",
         });
       }
     },
     onSuccess: (result) => {
-      queryClient.invalidateQueries({ queryKey: ['menuItems', branchId] });
+      queryClient.invalidateQueries({ queryKey: ["menuItems", branchId] });
       // Non-blocking POS warning: Firestore (the app truth) already took the
       // change — only the physical Petpooja POS is stale. 'skipped' (combos
       // /unlinked items) is by design and stays silent.
-      if (result?.posStatus === 'failed') {
-        toast.warning('Item updated in app — Petpooja POS sync failed.', {
+      if (result?.posStatus === "failed") {
+        toast.warning("Item updated in app — Petpooja POS sync failed.", {
           description:
-            result.posDivergenceTarget === 'server'
-              ? 'Every device at this outlet now shows a POS-sync row with a retry.'
-              : 'Recorded on this device only — other tills will not see it until the server is reachable. The menu screen keeps the retry row.',
+            result.posDivergenceTarget === "server"
+              ? "Every device at this outlet now shows a POS-sync row with a retry."
+              : "Recorded on this device only — other tills will not see it until the server is reachable. The menu screen keeps the retry row.",
         });
       }
     },
@@ -308,20 +350,20 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       reason: string;
       notifyError?: boolean;
     }) => {
-      if (!branchId) throw new Error('No branch selected');
+      if (!branchId) throw new Error("No branch selected");
       let disabledUntil: Date | null = null;
       const now = new Date();
 
-      if (duration === '2_hours') {
+      if (duration === "2_hours") {
         disabledUntil = new Date(now.getTime() + 2 * 60 * 60 * 1000);
-      } else if (duration === 'rest_of_day') {
+      } else if (duration === "rest_of_day") {
         const tomorrow = new Date(now);
         tomorrow.setDate(tomorrow.getDate() + 1);
         tomorrow.setHours(6, 0, 0, 0);
         disabledUntil = tomorrow;
       }
 
-      const itemRef = doc(db, 'products', itemId);
+      const itemRef = doc(db, "products", itemId);
       const payload = {
         inStock: false,
         // F4: readers AND the availability flags — keep all of them false so
@@ -344,9 +386,14 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       // toast a `skipped` push honestly: nothing went to the POS and NO
       // divergence row exists, so the panel must not be claimed.
       const outcome = await pushStock(branchId, baseMenu.items, itemId, false);
-      const divergenceTarget = await trackPosPush(branchId, itemId, false, outcome);
+      const divergenceTarget = await trackPosPush(
+        branchId,
+        itemId,
+        false,
+        outcome,
+      );
       return {
-        posSynced: outcome.status === 'synced',
+        posSynced: outcome.status === "synced",
         posStatus: outcome.status,
         posDivergenceTarget: divergenceTarget,
       };
@@ -360,13 +407,17 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       // severity-aware role="alert" passes notifyError:false so one rejected
       // write yields ONE error surface, not two. Default callers keep the toast.
       if (vars.notifyError !== false) {
-        toast.error('Could not 86 this item — it was NOT marked out of stock.', {
-          description: err instanceof Error ? err.message : 'Firestore write failed.',
-        });
+        toast.error(
+          "Could not 86 this item — it was NOT marked out of stock.",
+          {
+            description:
+              err instanceof Error ? err.message : "Firestore write failed.",
+          },
+        );
       }
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['menuItems', branchId] });
+      queryClient.invalidateQueries({ queryKey: ["menuItems", branchId] });
     },
   });
 
@@ -382,7 +433,7 @@ export function useBranchMenu(branchIdOverride?: string | null) {
    */
   const retryPosSync = useMutation({
     mutationFn: async (entry: PosSyncDivergence) => {
-      if (!branchId) throw new Error('No branch selected');
+      if (!branchId) throw new Error("No branch selected");
       let ack: unknown;
       try {
         ack = await partnerFunctionsApi.toggle86Item({
@@ -392,7 +443,9 @@ export function useBranchMenu(branchIdOverride?: string | null) {
         });
       } catch (err) {
         const message =
-          err instanceof Error ? err.message : 'Petpooja POS refused the stock push.';
+          err instanceof Error
+            ? err.message
+            : "Petpooja POS refused the stock push.";
         // Counted server-side: a retry that failed is still a divergence, and
         // `attemptedAtMs` is what stops a replayed report double-counting it.
         const target = await reportPosStockDivergence({
@@ -405,7 +458,7 @@ export function useBranchMenu(branchIdOverride?: string | null) {
           lastError: message,
           attemptedAtMs: Date.now(),
         });
-        if (target === 'device') setLedgerVersion((v) => v + 1);
+        if (target === "device") setLedgerVersion((v) => v + 1);
         throw new Error(`POS sync still failing — ${message}`, { cause: err });
       }
       const cleared = await clearPosStockDivergenceEverywhere({
@@ -419,7 +472,9 @@ export function useBranchMenu(branchIdOverride?: string | null) {
         let appliedStockVersion = stockVersionFromAck(ack);
         if (appliedStockVersion === undefined) {
           try {
-            appliedStockVersion = await fetchAppliedStockVersion(entry.productId);
+            appliedStockVersion = await fetchAppliedStockVersion(
+              entry.productId,
+            );
           } catch {
             appliedStockVersion = undefined;
           }
@@ -427,12 +482,16 @@ export function useBranchMenu(branchIdOverride?: string | null) {
         if (appliedStockVersion !== undefined) {
           const stockVersion = appliedStockVersion;
           const productId = entry.productId;
-          queryClient.setQueryData<MenuItem[]>(['menuItems', branchId], (prev) =>
-            prev?.map((i) =>
-              i.id === productId
-                ? ({ ...i, stockVersion } as MenuItem & { stockVersion: number })
-                : i,
-            ),
+          queryClient.setQueryData<MenuItem[]>(
+            ["menuItems", branchId],
+            (prev) =>
+              prev?.map((i) =>
+                i.id === productId
+                  ? ({ ...i, stockVersion } as MenuItem & {
+                      stockVersion: number;
+                    })
+                  : i,
+              ),
           );
         }
       }
@@ -440,19 +499,22 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       return { entry, cleared };
     },
     onSuccess: ({ cleared }) => {
-      toast.success('Petpooja POS stock synced.');
-      if (cleared === 'server-error') {
+      toast.success("Petpooja POS stock synced.");
+      if (cleared === "server-error") {
         // The POS took the toggle but the shared ledger row survived: say so
         // rather than let other tills keep showing a stale retry row in silence.
-        toast.warning('POS synced — other devices may still list this item briefly.', {
-          description:
-            'The sync ledger could not be cleared from this device. It clears on the next successful sync or refresh.',
-        });
+        toast.warning(
+          "POS synced — other devices may still list this item briefly.",
+          {
+            description:
+              "The sync ledger could not be cleared from this device. It clears on the next successful sync or refresh.",
+          },
+        );
       }
     },
     onError: (err) => {
-      toast.error('POS sync NOT completed — the item stays listed below.', {
-        description: err instanceof Error ? err.message : 'Retry failed.',
+      toast.error("POS sync NOT completed — the item stays listed below.", {
+        description: err instanceof Error ? err.message : "Retry failed.",
       });
     },
   });
@@ -467,13 +529,13 @@ export function useBranchMenu(branchIdOverride?: string | null) {
     }) => {
       // No category docs exist (categories derive from items): hiding a
       // category 86s every item in it. Each item still pushes to Petpooja.
-      if (!branchId) throw new Error('No branch selected');
+      if (!branchId) throw new Error("No branch selected");
       const snap = await getDocs(
         query(
-          collection(db, 'products'),
-          where('branchId', '==', branchId),
-          where('categoryId', '==', categoryId)
-        )
+          collection(db, "products"),
+          where("branchId", "==", branchId),
+          where("categoryId", "==", categoryId),
+        ),
       );
       const batch = writeBatch(db);
       snap.docs.forEach((d) => {
@@ -487,12 +549,16 @@ export function useBranchMenu(branchIdOverride?: string | null) {
             available: isAvailable,
             // Re-enabling clears stale 86 metadata (see toggleAvailability).
             ...(isAvailable
-              ? { disabledUntil: null, eightSixDuration: null, eightSixReason: null }
+              ? {
+                  disabledUntil: null,
+                  eightSixDuration: null,
+                  eightSixReason: null,
+                }
               : {}),
             updatedAt: Timestamp.now(),
             lastSyncedAt: Timestamp.now(),
           },
-          { merge: true }
+          { merge: true },
         );
       });
       await batch.commit();
@@ -504,16 +570,21 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       let posSkipped = 0;
       let deviceOnly = 0;
       for (const d of snap.docs) {
-        const outcome = await pushStock(branchId, baseMenu.items, d.id, isAvailable);
+        const outcome = await pushStock(
+          branchId,
+          baseMenu.items,
+          d.id,
+          isAvailable,
+        );
         const target = await trackPosPush(branchId, d.id, isAvailable, outcome);
-        if (outcome.status === 'failed') posFailed += 1;
-        if (outcome.status === 'skipped') posSkipped += 1;
-        if (target === 'device') deviceOnly += 1;
+        if (outcome.status === "failed") posFailed += 1;
+        if (outcome.status === "skipped") posSkipped += 1;
+        if (target === "device") deviceOnly += 1;
       }
       return { itemCount: snap.docs.length, posFailed, posSkipped, deviceOnly };
     },
     onSuccess: (result) => {
-      queryClient.invalidateQueries({ queryKey: ['menuItems', branchId] });
+      queryClient.invalidateQueries({ queryKey: ["menuItems", branchId] });
       if (result?.posFailed) {
         toast.warning(
           `${result.posFailed} of ${result.itemCount} items did not reach Petpooja POS.`,
@@ -521,15 +592,16 @@ export function useBranchMenu(branchIdOverride?: string | null) {
             description:
               result.deviceOnly > 0
                 ? `The customer app has the new state. ${result.deviceOnly} item(s) are recorded on THIS device only — other tills will not see them until the server is reachable. Each failed item keeps a retry row in the menu screen.`
-                : 'The customer app has the new state. Every device at this outlet lists each failed item in the menu screen POS-sync panel with a retry.',
-          }
+                : "The customer app has the new state. Every device at this outlet lists each failed item in the menu screen POS-sync panel with a retry.",
+          },
         );
       }
     },
     onError: (err) => {
       // The batch is atomic: a rejection means NO item in the category moved.
-      toast.error('Could not update the category — no items were changed.', {
-        description: err instanceof Error ? err.message : 'Firestore batch write failed.',
+      toast.error("Could not update the category — no items were changed.", {
+        description:
+          err instanceof Error ? err.message : "Firestore batch write failed.",
       });
     },
   });
@@ -544,9 +616,9 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       sideIds: string[];
       drinkIds: string[];
     }) => {
-      if (!branchId) throw new Error('No branch selected');
+      if (!branchId) throw new Error("No branch selected");
       const comboId = `combo_${Date.now().toString(36)}`;
-      const itemRef = doc(db, 'products', comboId);
+      const itemRef = doc(db, "products", comboId);
 
       // SEC-11 / cross-tenant catalogue injection: `restId` decides which
       // outlet's CUSTOMER menu a product appears in, and a branch role could
@@ -555,6 +627,30 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       // server trigger `onComboProductCreatedStampRestId` derives it from the
       // caller's own branch secrets. The rules refuse a client-supplied restId
       // on the branch create arm.
+      const componentIds = [
+        ...(comboData.burgerIds ?? []),
+        ...(comboData.sideIds ?? []),
+        ...(comboData.drinkIds ?? []),
+      ];
+      // A combo is veg only when EVERY selected component is known-veg.
+      // Unknown ids (stale/foreign catalogue) fail safe to non-veg rather
+      // than inheriting the old hardcoded `isVeg: true`.
+      const catalogById = new Map<string, MenuItem>();
+      for (const item of queryClient.getQueryData<MenuItem[]>([
+        "menuItems",
+        branchId,
+      ]) ?? []) {
+        catalogById.set(item.id, item);
+      }
+      for (const item of baseMenu.items ?? []) {
+        catalogById.set(item.id, item);
+      }
+      const isVeg =
+        componentIds.length > 0 &&
+        componentIds.every((id) => {
+          const item = catalogById.get(id);
+          return item !== undefined && (item.isVeg ?? item.veg) === true;
+        });
       await setDoc(itemRef, {
         id: comboId,
         // Loop 6: NO fabricated petpoojaItemId — combos don't exist in
@@ -564,11 +660,11 @@ export function useBranchMenu(branchIdOverride?: string | null) {
         description: comboData.description,
         price: comboData.price,
         originalPrice: comboData.originalPrice,
-        categoryId: 'cat_combos',
-        categoryName: 'Combo Meals',
+        categoryId: "cat_combos",
+        categoryName: "Combo Meals",
         branchId,
         inStock: true,
-        isVeg: true,
+        isVeg,
         isCombo: true,
         comboComponents: {
           burgers: comboData.burgerIds,
@@ -580,7 +676,7 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       });
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['menuItems', branchId] });
+      queryClient.invalidateQueries({ queryKey: ["menuItems", branchId] });
     },
   });
 

@@ -44,7 +44,9 @@ const MAX_BATCH_WRITES = 500;
  */
 export type StoreDirectoryReadMode = "brand" | "public-only";
 
-export function storeDirectoryReadMode(roleName: string): StoreDirectoryReadMode {
+export function storeDirectoryReadMode(
+  roleName: string,
+): StoreDirectoryReadMode {
   if (typeof roleName !== "string") return "public-only";
   const role = roleName.trim();
   if (role === "brand_owner" || role === "developer") return "brand";
@@ -150,6 +152,46 @@ export const PRIVATE_STORE_KEYS = [
 const PUBLIC_KEY_SET: ReadonlySet<string> = new Set(PUBLIC_STORE_KEYS);
 const PRIVATE_KEY_SET: ReadonlySet<string> = new Set(PRIVATE_STORE_KEYS);
 
+/**
+ * Private keys a page-load snapshot must never overwrite: live queue counters,
+ * revenue/analytics tallies and webhook runtime state are written by the
+ * server/workers after the page loaded, so a directory save that carried the
+ * snapshot's values would silently roll them back. Bulk private writes are
+ * patch-only for these keys (omitted entirely; the `{ merge: true }` companion
+ * write and the single atomic batch commit leave the live values untouched),
+ * and the transactional single-store merge likewise keeps the freshly read
+ * values no matter what the caller's patch contains. Every other private key
+ * (roster, manager contacts, documents, settings, delivery, media, hours) is
+ * operator-owned and may be patched by a directory save.
+ */
+export const SERVER_OWNED_PRIVATE_KEYS = [
+  "webhookUrl",
+  "webhookStatus",
+  "circuitBreaker",
+  "lastSyncTime",
+  "menuVersion",
+  "webhookFailures",
+  "retryCount",
+  "queueOrdersWaiting",
+  "queueOrdersActive",
+  "queueFailedJobs",
+  "queueDeadLetters",
+  "queueWorkerStatus",
+  "todayRevenue",
+  "todayOrders",
+  "avgOrderValue",
+  "popularItem",
+  "peakHour",
+  "customerCount",
+  "repeatCustomerPercentage",
+  "weeklyRevenueTrend",
+  "monthlyRevenueTrend",
+] as const;
+
+const SERVER_OWNED_PRIVATE_KEY_SET: ReadonlySet<string> = new Set(
+  SERVER_OWNED_PRIVATE_KEYS,
+);
+
 /** A default week so a store without `richHours` still renders seven rows. */
 function defaultWeek(): RichStore["richHours"] {
   const hours = { open: "10:00", close: "23:00" };
@@ -166,7 +208,8 @@ function defaultWeek(): RichStore["richHours"] {
 
 function finiteCoord(...candidates: unknown[]): number {
   for (const candidate of candidates) {
-    const numeric = typeof candidate === "number" ? candidate : Number(candidate);
+    const numeric =
+      typeof candidate === "number" ? candidate : Number(candidate);
     // A blank map pin used to persist NaN (parseFloat of an empty string).
     // NaN must never reach `.toFixed()` in the render, so it is collapsed to 0
     // and the UI shows "not pinned" instead of the string "NaN".
@@ -189,7 +232,10 @@ const text = (value: unknown): string | undefined =>
   typeof value === "string" ? value : undefined;
 
 /** A finite number, or `null` when the source had none. */
-const numOrNull = (value: unknown, fallback: number | null = null): number | null =>
+const numOrNull = (
+  value: unknown,
+  fallback: number | null = null,
+): number | null =>
   typeof value === "number" && Number.isFinite(value) ? value : fallback;
 
 /** A finite number, omitted when the source had none. */
@@ -201,7 +247,10 @@ const bool = (value: unknown, fallback = false): boolean =>
 
 const numericArray = (value: unknown): number[] | undefined => {
   if (!Array.isArray(value)) return undefined;
-  return value.filter((entry): entry is number => typeof entry === "number" && Number.isFinite(entry));
+  return value.filter(
+    (entry): entry is number =>
+      typeof entry === "number" && Number.isFinite(entry),
+  );
 };
 
 /**
@@ -209,15 +258,21 @@ const numericArray = (value: unknown): number[] | undefined => {
  * anything else (string, NaN, map) is rejected so it never reaches Firestore.
  * Two spellings are accepted so a legacy `latitude`-only document still maps.
  */
-const coordValue = (primary: unknown, alias: unknown): number | null | undefined => {
+const coordValue = (
+  primary: unknown,
+  alias: unknown,
+): number | null | undefined => {
   for (const candidate of [primary, alias]) {
-    if (typeof candidate === "number" && Number.isFinite(candidate)) return candidate;
+    if (typeof candidate === "number" && Number.isFinite(candidate))
+      return candidate;
     if (candidate === null) return null;
   }
   return undefined;
 };
 
-function rebuildHours(value: unknown): { open: string; close: string } | undefined {
+function rebuildHours(
+  value: unknown,
+): { open: string; close: string } | undefined {
   if (!isObject(value)) return undefined;
   const open = text(value.open);
   const close = text(value.close);
@@ -225,7 +280,9 @@ function rebuildHours(value: unknown): { open: string; close: string } | undefin
   return { open, close };
 }
 
-function rebuildSupports(value: unknown): { delivery: boolean; takeaway: boolean; dineIn: boolean } | undefined {
+function rebuildSupports(
+  value: unknown,
+): { delivery: boolean; takeaway: boolean; dineIn: boolean } | undefined {
   if (!isObject(value)) return undefined;
   return {
     delivery: bool(value.delivery),
@@ -275,7 +332,9 @@ function rebuildWeek(value: unknown): RichStore["richHours"] {
 function rebuildMedia(value: unknown): RichStore["media"] | undefined {
   if (!isObject(value)) return undefined;
   const gallery = Array.isArray(value.gallery)
-    ? value.gallery.filter((entry): entry is string => typeof entry === "string")
+    ? value.gallery.filter(
+        (entry): entry is string => typeof entry === "string",
+      )
     : [];
   return {
     heroBanner: text(value.heroBanner) ?? null,
@@ -319,13 +378,16 @@ function rebuildDocuments(value: unknown): RichStore["documents"] {
       name,
       type: type as RichStore["documents"][number]["type"],
       expiryDate: text(entry.expiryDate) ?? "",
-      status: (text(entry.status) ?? "active") as RichStore["documents"][number]["status"],
+      status: (text(entry.status) ??
+        "active") as RichStore["documents"][number]["status"],
     });
   }
   return out;
 }
 
-function rebuildPolygon(value: unknown): { lat: number; lng: number }[] | undefined {
+function rebuildPolygon(
+  value: unknown,
+): { lat: number; lng: number }[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const out: { lat: number; lng: number }[] = [];
   for (const entry of value) {
@@ -347,7 +409,9 @@ function rebuildPolygon(value: unknown): { lat: number; lng: number }[] | undefi
  * REBUILT here from known keys/scalars — never an arbitrary object spread, so
  * this cannot become a generic escape hatch for unknown private payloads.
  */
-function rebuildLegacyMetadata(source: Record<string, any>): Record<string, any> | undefined {
+function rebuildLegacyMetadata(
+  source: Record<string, any>,
+): Record<string, any> | undefined {
   const out: Record<string, any> = {};
 
   if (isObject(source.features)) {
@@ -377,11 +441,29 @@ function rebuildLegacyMetadata(source: Record<string, any>): Record<string, any>
  * rebuilt from validated scalars (so `name: { staff: [...] }` cannot smuggle
  * PII through a discovery key), and `undefined` never reaches Firestore.
  */
-export function toPublicStoreDoc(input: RichStore | Record<string, any>): Record<string, any> {
+export function toPublicStoreDoc(
+  input: RichStore | Record<string, any>,
+): Record<string, any> {
   const source = (isObject(input) ? input : {}) as Record<string, any>;
   const out: Record<string, any> = {};
 
-  for (const key of ["title", "branchId", "name", "address", "city", "area", "state", "pincode", "country", "phone", "status", "imageUrl", "turnOnAt", "createdAt", "updatedAt"] as const) {
+  for (const key of [
+    "title",
+    "branchId",
+    "name",
+    "address",
+    "city",
+    "area",
+    "state",
+    "pincode",
+    "country",
+    "phone",
+    "status",
+    "imageUrl",
+    "turnOnAt",
+    "createdAt",
+    "updatedAt",
+  ] as const) {
     const value = text(source[key]);
     if (value !== undefined) out[key] = value;
   }
@@ -408,10 +490,22 @@ export function toPublicStoreDoc(input: RichStore | Record<string, any>): Record
   const pricing = rebuildPricing(source.pricing);
   if (pricing) out.pricing = pricing;
 
-  for (const key of ["isOpen", "isBusy", "isRecentlyOpened", "isActive"] as const) {
+  for (const key of [
+    "isOpen",
+    "isBusy",
+    "isRecentlyOpened",
+    "isActive",
+  ] as const) {
     if (typeof source[key] === "boolean") out[key] = source[key];
   }
-  for (const key of ["etaMinutes", "pickupEtaMinutes", "minPrepMinutes", "deliveryFee", "deliveryRadiusKm", "distanceKm"] as const) {
+  for (const key of [
+    "etaMinutes",
+    "pickupEtaMinutes",
+    "minPrepMinutes",
+    "deliveryFee",
+    "deliveryRadiusKm",
+    "distanceKm",
+  ] as const) {
     const value = numOrNull(source[key]);
     if (value !== null) out[key] = value;
   }
@@ -425,11 +519,20 @@ export function toPublicStoreDoc(input: RichStore | Record<string, any>): Record
  * Public identity/discovery keys are deliberately NOT included, so a private
  * read can never override what the directory advertises.
  */
-export function toPrivateStoreDoc(input: RichStore | Record<string, any>): Record<string, any> {
+export function toPrivateStoreDoc(
+  input: RichStore | Record<string, any>,
+): Record<string, any> {
   const source = (isObject(input) ? input : {}) as Record<string, any>;
   const out: Record<string, any> = {};
 
-  for (const key of ["email", "managerName", "managerPhone", "webhookUrl", "lastSyncTime", "menuVersion"] as const) {
+  for (const key of [
+    "email",
+    "managerName",
+    "managerPhone",
+    "webhookUrl",
+    "lastSyncTime",
+    "menuVersion",
+  ] as const) {
     if (key in source) {
       const value = text(source[key]);
       // null is meaningful here ("no contact email on file" / "not connected").
@@ -437,7 +540,13 @@ export function toPrivateStoreDoc(input: RichStore | Record<string, any>): Recor
       else if (source[key] === null) out[key] = null;
     }
   }
-  for (const key of ["webhookStatus", "circuitBreaker", "queueWorkerStatus", "popularItem", "peakHour"] as const) {
+  for (const key of [
+    "webhookStatus",
+    "circuitBreaker",
+    "queueWorkerStatus",
+    "popularItem",
+    "peakHour",
+  ] as const) {
     const value = text(source[key]);
     if (value !== undefined) out[key] = value;
   }
@@ -473,8 +582,10 @@ export function toPrivateStoreDoc(input: RichStore | Record<string, any>): Recor
   }
 
   if (Array.isArray(source.staff)) out.staff = rebuildStaff(source.staff);
-  if (Array.isArray(source.documents)) out.documents = rebuildDocuments(source.documents);
-  if (source.richHours !== undefined) out.richHours = rebuildWeek(source.richHours);
+  if (Array.isArray(source.documents))
+    out.documents = rebuildDocuments(source.documents);
+  if (source.richHours !== undefined)
+    out.richHours = rebuildWeek(source.richHours);
   const media = rebuildMedia(source.media);
   if (media) out.media = media;
   const legacyMetadata = rebuildLegacyMetadata(source);
@@ -503,10 +614,15 @@ export function normalizeAdminStoreDoc(
   raw: Record<string, any> | undefined,
 ): RichStore {
   const data = (raw ?? {}) as Record<string, any>;
-  const week = data.richHours && typeof data.richHours === "object" ? data.richHours : null;
+  const week =
+    data.richHours && typeof data.richHours === "object"
+      ? data.richHours
+      : null;
   const richHours = defaultWeek();
   if (week) {
-    for (const day of Object.keys(richHours) as Array<keyof RichStore["richHours"]>) {
+    for (const day of Object.keys(richHours) as Array<
+      keyof RichStore["richHours"]
+    >) {
       const entry = (week as Record<string, any>)[day];
       if (entry && typeof entry === "object") {
         richHours[day] = { ...richHours[day], ...entry };
@@ -525,7 +641,9 @@ export function normalizeAdminStoreDoc(
     richHours,
     staff: Array.isArray(data.staff) ? data.staff : [],
     documents: Array.isArray(data.documents) ? data.documents : [],
-    weeklyRevenueTrend: Array.isArray(data.weeklyRevenueTrend) ? data.weeklyRevenueTrend : [],
+    weeklyRevenueTrend: Array.isArray(data.weeklyRevenueTrend)
+      ? data.weeklyRevenueTrend
+      : [],
     monthlyRevenueTrend: Array.isArray(data.monthlyRevenueTrend)
       ? data.monthlyRevenueTrend
       : [],
@@ -553,10 +671,16 @@ export function joinAdminStoreDocs(
   }
   // Server-projected link fields from GET /admin/stores (owned by the server;
   // never written back to admin_stores by toPublicStoreDoc).
-  if (typeof publicData.petpoojaRestId === "string" || publicData.petpoojaRestId === null) {
+  if (
+    typeof publicData.petpoojaRestId === "string" ||
+    publicData.petpoojaRestId === null
+  ) {
     merged.petpoojaRestId = publicData.petpoojaRestId;
   }
-  if (typeof publicData.partnerBranchId === "string" || publicData.partnerBranchId === null) {
+  if (
+    typeof publicData.partnerBranchId === "string" ||
+    publicData.partnerBranchId === null
+  ) {
     merged.partnerBranchId = publicData.partnerBranchId;
   }
   if (isObject(privateRaw)) {
@@ -598,10 +722,16 @@ export function publicOnlyStoreView(
 ): RichStore {
   const publicData = isObject(publicRaw) ? publicRaw : {};
   const sanitized = toPublicStoreDoc(publicData);
-  if (typeof publicData.petpoojaRestId === "string" || publicData.petpoojaRestId === null) {
+  if (
+    typeof publicData.petpoojaRestId === "string" ||
+    publicData.petpoojaRestId === null
+  ) {
     sanitized.petpoojaRestId = publicData.petpoojaRestId;
   }
-  if (typeof publicData.partnerBranchId === "string" || publicData.partnerBranchId === null) {
+  if (
+    typeof publicData.partnerBranchId === "string" ||
+    publicData.partnerBranchId === null
+  ) {
     sanitized.partnerBranchId = publicData.partnerBranchId;
   }
   const store = normalizeAdminStoreDoc(id, sanitized);
@@ -629,18 +759,30 @@ export function publicOnlyStoreView(
  */
 function stageStoreWrite(
   target: {
-    set: (ref: DocumentReference, data: Record<string, any>, options?: { merge?: boolean }) => void;
+    set: (
+      ref: DocumentReference,
+      data: Record<string, any>,
+      options?: { merge?: boolean },
+    ) => void;
   },
   store: RichStore | Record<string, any>,
   id: string,
+  options?: { omitServerOwnedPrivate?: boolean },
 ): void {
   target.set(
     doc(db, STORES_COLLECTION, id) as DocumentReference,
     toPublicStoreDoc(store),
   );
+  const privateDoc = toPrivateStoreDoc(store);
+  if (options?.omitServerOwnedPrivate) {
+    // Patch-only private write for the bulk directory save: the snapshot's
+    // queue/revenue/webhook values are dropped, so the merged companion write
+    // cannot overwrite live server-owned fields that changed since page load.
+    for (const key of SERVER_OWNED_PRIVATE_KEYS) delete privateDoc[key];
+  }
   target.set(
     doc(db, PRIVATE_STORES_COLLECTION, id) as DocumentReference,
-    toPrivateStoreDoc(store),
+    privateDoc,
     { merge: true },
   );
 }
@@ -706,7 +848,9 @@ export const adminStoresService = {
    *   console role (which the rules deny the private collection) keeps its
    *   discovery directory and never sees private values or legacy PII.
    */
-  async listStores(options: ListStoresOptions = {}): Promise<ApiResult<RichStore[]>> {
+  async listStores(
+    options: ListStoresOptions = {},
+  ): Promise<ApiResult<RichStore[]>> {
     const mode = options.mode === "public-only" ? "public-only" : "brand";
 
     const serverStores: Array<Record<string, any> & { id: string }> = [];
@@ -737,12 +881,16 @@ export const adminStoresService = {
     }
 
     if (mode === "public-only") {
-      return ok(serverStores.map((entry) => publicOnlyStoreView(entry.id, entry)));
+      return ok(
+        serverStores.map((entry) => publicOnlyStoreView(entry.id, entry)),
+      );
     }
 
     let privateSnap: Awaited<ReturnType<typeof getDocs>>;
     try {
-      privateSnap = await getDocs(query(collection(db, PRIVATE_STORES_COLLECTION)));
+      privateSnap = await getDocs(
+        query(collection(db, PRIVATE_STORES_COLLECTION)),
+      );
     } catch (err: any) {
       logger.error("adminStoresService.listStores_failed", err);
       return PRIVATE_JOIN_FAILED();
@@ -776,7 +924,11 @@ export const adminStoresService = {
         code: "invalid-argument",
         retryable: false,
       });
-      return fail("INVALID_INPUT", "Stores must be provided as an array.", false);
+      return fail(
+        "INVALID_INPUT",
+        "Stores must be provided as an array.",
+        false,
+      );
     }
 
     // Classify BEFORE any write. The predicate is the same canonical one the
@@ -791,7 +943,7 @@ export const adminStoresService = {
         if (store && typeof store.id === "string" && store.id) {
           const cachedSnap = await getDoc(doc(db, STORES_COLLECTION, store.id));
           const existing = cachedSnap.exists()
-            ? (cachedSnap.data() ?? {}) as Record<string, any>
+            ? ((cachedSnap.data() ?? {}) as Record<string, any>)
             : {};
           const branchId = await canonicalBranchId(store.id, existing);
           let branch: Record<string, any> | null = null;
@@ -807,7 +959,10 @@ export const adminStoresService = {
       }
     } catch (err) {
       logger.error("adminStoresService.bulkUpsert_failed", err);
-      return fail("UPSERT_FAILED", "Failed to check store closure state; nothing was saved.");
+      return fail(
+        "UPSERT_FAILED",
+        "Failed to check store closure state; nothing was saved.",
+      );
     }
 
     // The 500-write cap applies to the OPEN subset only: a closed outlet takes
@@ -862,7 +1017,12 @@ export const adminStoresService = {
       try {
         const batch = writeBatch(db);
         for (const store of openStores) {
-          stageStoreWrite(batch, store, store.id);
+          // One atomic batch commit, but patch-only for server-owned private
+          // keys: live queue/revenue/webhook values survive even though the
+          // caller's array is a page-load snapshot.
+          stageStoreWrite(batch, store, store.id, {
+            omitServerOwnedPrivate: true,
+          });
         }
         await batch.commit();
         succeeded += openStores.length;
@@ -889,7 +1049,10 @@ export const adminStoresService = {
    * transaction writes nothing at all, so a denial can never persist an empty
    * private document.
    */
-  async updateStore(storeId: string, updates: Partial<RichStore>): Promise<ApiResult<void>> {
+  async updateStore(
+    storeId: string,
+    updates: Partial<RichStore>,
+  ): Promise<ApiResult<void>> {
     const patch = (isObject(updates) ? updates : {}) as Record<string, any>;
 
     // Rule C: a staff close is SERVER state. The link branch comes from
@@ -926,19 +1089,77 @@ export const adminStoresService = {
       // or clear it: that would re-point a staff-closed store at a different
       // branch after the server authorised the write. Refuse with zero writes
       // before any transport call.
-      if ("partnerBranchId" in patch && !sameBranchLink(resolvedBranchId, patch.partnerBranchId)) {
-        logger.error("adminStoresService.updateStore_relink_refused", { key: "partnerBranchId" });
+      if (
+        "partnerBranchId" in patch &&
+        !sameBranchLink(resolvedBranchId, patch.partnerBranchId)
+      ) {
+        logger.error("adminStoresService.updateStore_relink_refused", {
+          key: "partnerBranchId",
+        });
         return fail(
           "UPDATE_FAILED",
           "A store's branch link cannot be changed here; nothing was saved.",
           false,
         );
       }
-      if ("branchId" in patch && !sameBranchLink(existing.branchId, patch.branchId)) {
-        logger.error("adminStoresService.updateStore_relink_refused", { key: "branchId" });
+      if (
+        "branchId" in patch &&
+        !sameBranchLink(existing.branchId, patch.branchId)
+      ) {
+        logger.error("adminStoresService.updateStore_relink_refused", {
+          key: "branchId",
+        });
         return fail(
           "UPDATE_FAILED",
           "A store's branch link cannot be changed here; nothing was saved.",
+          false,
+        );
+      }
+
+      // The resolver accepts ONLY the public projection, so an operator-owned
+      // private edit (staff roster, documents, manager contacts, settings,
+      // media, hours, delivery) cannot be persisted on this path. It must
+      // never be dropped silently behind a success result — the page would
+      // toast e.g. "staff assigned" for a roster that was never saved. Diff
+      // the caller's private projection against the FRESH private document
+      // (legacy public fallback when none exists yet): unchanged snapshot
+      // values pass (whole-array saves carry them along), server-owned
+      // values are ignored (the server owns them and this path never writes
+      // them), and any genuine operator-private change refuses loudly with
+      // zero writes and no resolver call.
+      let freshPrivateRaw: Record<string, any> | null = null;
+      try {
+        const freshPrivateSnap = await getDoc(
+          doc(db, PRIVATE_STORES_COLLECTION, storeId),
+        );
+        freshPrivateRaw = freshPrivateSnap.exists()
+          ? ((freshPrivateSnap.data() ?? {}) as Record<string, any>)
+          : null;
+      } catch (err) {
+        logger.error("adminStoresService.updateStore_failed", err);
+        return PRIVATE_JOIN_FAILED();
+      }
+      const currentPrivateDoc = toPrivateStoreDoc(
+        joinAdminStoreDocs(
+          storeId,
+          existing,
+          freshPrivateRaw,
+        ) as unknown as Record<string, any>,
+      );
+      const patchedPrivateDoc = toPrivateStoreDoc(patch);
+      const unsupportedPrivateKeys = Object.keys(patchedPrivateDoc).filter(
+        (key) =>
+          !SERVER_OWNED_PRIVATE_KEY_SET.has(key) &&
+          JSON.stringify(patchedPrivateDoc[key]) !==
+            JSON.stringify(currentPrivateDoc[key]),
+      );
+      if (unsupportedPrivateKeys.length > 0) {
+        logger.error("adminStoresService.updateStore_private_edit_refused", {
+          keys: unsupportedPrivateKeys,
+        });
+        return fail(
+          "UPDATE_FAILED",
+          `This outlet is closed, so private edits (${unsupportedPrivateKeys.join(", ")}) cannot be saved here; nothing was saved. Reopen the outlet first, then retry.`,
           false,
         );
       }
@@ -962,7 +1183,10 @@ export const adminStoresService = {
       }
       const publicDoc = toPublicStoreDoc({ ...existing, ...publicPatch });
       try {
-        await partnerFunctionsApi.resolveAdminStoreWrite({ storeId, publicDoc });
+        await partnerFunctionsApi.resolveAdminStoreWrite({
+          storeId,
+          publicDoc,
+        });
         return ok(undefined);
       } catch (err) {
         logger.error("adminStoresService.updateStore_failed", err);
@@ -975,12 +1199,16 @@ export const adminStoresService = {
         const publicSnap = await tx.get(doc(db, STORES_COLLECTION, storeId));
         if (!publicSnap.exists()) {
           // Throwing rolls the transaction back with zero writes.
-          throw Object.assign(new Error("store not found"), { code: "STORE_NOT_FOUND" });
+          throw Object.assign(new Error("store not found"), {
+            code: "STORE_NOT_FOUND",
+          });
         }
         const publicRaw = publicSnap.data() as Record<string, any>;
         let privateSnap: Awaited<ReturnType<typeof tx.get>>;
         try {
-          privateSnap = await tx.get(doc(db, PRIVATE_STORES_COLLECTION, storeId));
+          privateSnap = await tx.get(
+            doc(db, PRIVATE_STORES_COLLECTION, storeId),
+          );
         } catch (err) {
           // Tag the failure here so the caller can never mistake a denied
           // private read for a missing document (which would write an empty
@@ -998,7 +1226,13 @@ export const adminStoresService = {
           ...joinAdminStoreDocs(storeId, publicRaw, privateRaw),
         };
         for (const key of Object.keys(patch)) {
-          if (PUBLIC_KEY_SET.has(key) || PRIVATE_KEY_SET.has(key)) merged[key] = patch[key];
+          if (PUBLIC_KEY_SET.has(key) || PRIVATE_KEY_SET.has(key)) {
+            // Server-owned private fields are patch-excluded here too: the
+            // transaction keeps the freshly read live queue/revenue/webhook
+            // values even when a whole-record snapshot carries stale ones.
+            if (SERVER_OWNED_PRIVATE_KEY_SET.has(key)) continue;
+            merged[key] = patch[key];
+          }
         }
         merged.id = storeId;
 

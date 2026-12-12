@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
-import { X, Sparkles, Layers } from 'lucide-react';
-import type { MenuItem } from '@/types';
-import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
+import React, { useState } from "react";
+import { X, Sparkles, Layers } from "lucide-react";
+import type { MenuItem } from "@/types";
+import { useDialogFocusTrap } from "@/components/ui/useDialogFocusTrap";
 
 interface ComboBuilderDrawerProps {
   isOpen: boolean;
@@ -26,12 +26,12 @@ export function ComboBuilderDrawer({
   onCreateCombo,
   loading = false,
 }: ComboBuilderDrawerProps) {
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
   const [comboPrice, setComboPrice] = useState<number>(349);
-  const [selectedBurgerId, setSelectedBurgerId] = useState<string>('');
-  const [selectedSideId, setSelectedSideId] = useState<string>('');
-  const [selectedDrinkId, setSelectedDrinkId] = useState<string>('');
+  const [selectedBurgerId, setSelectedBurgerId] = useState<string>("");
+  const [selectedSideId, setSelectedSideId] = useState<string>("");
+  const [selectedDrinkId, setSelectedDrinkId] = useState<string>("");
 
   const dialogRef = useDialogFocusTrap<HTMLDivElement>({
     active: isOpen,
@@ -42,20 +42,20 @@ export function ComboBuilderDrawer({
 
   const burgers = availableItems.filter(
     (i) =>
-      i.categoryId?.toLowerCase().includes('burger') ||
-      i.category?.toLowerCase().includes('burger')
+      i.categoryId?.toLowerCase().includes("burger") ||
+      i.category?.toLowerCase().includes("burger"),
   );
   const sides = availableItems.filter(
     (i) =>
-      i.categoryId?.toLowerCase().includes('side') ||
-      i.categoryId?.toLowerCase().includes('fries') ||
-      i.category?.toLowerCase().includes('side')
+      i.categoryId?.toLowerCase().includes("side") ||
+      i.categoryId?.toLowerCase().includes("fries") ||
+      i.category?.toLowerCase().includes("side"),
   );
   const drinks = availableItems.filter(
     (i) =>
-      i.categoryId?.toLowerCase().includes('beverage') ||
-      i.categoryId?.toLowerCase().includes('shake') ||
-      i.category?.toLowerCase().includes('drink')
+      i.categoryId?.toLowerCase().includes("beverage") ||
+      i.categoryId?.toLowerCase().includes("shake") ||
+      i.category?.toLowerCase().includes("drink"),
   );
 
   const selectedBurger = availableItems.find((i) => i.id === selectedBurgerId);
@@ -63,13 +63,18 @@ export function ComboBuilderDrawer({
   const selectedDrink = availableItems.find((i) => i.id === selectedDrinkId);
 
   const originalPrice =
-    (selectedBurger?.price || 0) + (selectedSide?.price || 0) + (selectedDrink?.price || 0);
+    (selectedBurger?.price || 0) +
+    (selectedSide?.price || 0) +
+    (selectedDrink?.price || 0);
 
   const savings = Math.max(0, originalPrice - comboPrice);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !selectedBurgerId) return;
+    // Publish sits outside <form>, so native required/min validation never
+    // runs on click — reject invalid prices here, before any combo write.
+    if (!Number.isFinite(comboPrice) || comboPrice < 1) return;
 
     await onCreateCombo({
       name,
@@ -102,22 +107,36 @@ export function ComboBuilderDrawer({
                 <Layers className="w-4 h-4 text-[#4ADE80]" />
               </div>
               <div>
-                <h2 id="combo-builder-title" className="text-sm font-black text-white">Dynamic Combo Meal Builder</h2>
-                <p className="text-[11px] text-zinc-400">Bundle burger + side + beverage with deal pricing</p>
+                <h2
+                  id="combo-builder-title"
+                  className="text-sm font-black text-white"
+                >
+                  Dynamic Combo Meal Builder
+                </h2>
+                <p className="text-[11px] text-zinc-400">
+                  Bundle burger + side + beverage with deal pricing
+                </p>
               </div>
             </div>
             <button
               onClick={onClose}
               className="text-zinc-400 hover:text-white p-1 rounded-lg transition-colors cursor-pointer"
-             aria-label="Close" type="button">
+              aria-label="Close"
+              type="button"
+            >
               <X className="w-5 h-5" />
             </button>
           </div>
 
           {/* Body Form */}
-          <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-4 flex-1">
+          <form
+            onSubmit={handleSubmit}
+            className="p-5 overflow-y-auto space-y-4 flex-1"
+          >
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-zinc-300">Combo Title</label>
+              <label className="block text-xs font-bold text-zinc-300">
+                Combo Title
+              </label>
               <input
                 type="text"
                 required
@@ -129,7 +148,9 @@ export function ComboBuilderDrawer({
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-zinc-300">Description</label>
+              <label className="block text-xs font-bold text-zinc-300">
+                Description
+              </label>
               <textarea
                 rows={2}
                 placeholder="Includes Classic Smash Burger, Cajun Fries & Beverage"
@@ -161,7 +182,9 @@ export function ComboBuilderDrawer({
 
             {/* Side Selector */}
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-zinc-300">2. Select Side (Optional)</label>
+              <label className="block text-xs font-bold text-zinc-300">
+                2. Select Side (Optional)
+              </label>
               <select
                 value={selectedSideId}
                 onChange={(e) => setSelectedSideId(e.target.value)}
@@ -178,7 +201,9 @@ export function ComboBuilderDrawer({
 
             {/* Beverage Selector */}
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-zinc-300">3. Select Drink / Shake (Optional)</label>
+              <label className="block text-xs font-bold text-zinc-300">
+                3. Select Drink / Shake (Optional)
+              </label>
               <select
                 value={selectedDrinkId}
                 onChange={(e) => setSelectedDrinkId(e.target.value)}
@@ -200,7 +225,9 @@ export function ComboBuilderDrawer({
                 <span className="font-mono line-through">₹{originalPrice}</span>
               </div>
               <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-[#4ADE80]">Combo Special Price (₹):</label>
+                <label className="text-xs font-bold text-[#4ADE80]">
+                  Combo Special Price (₹):
+                </label>
                 <input
                   type="number"
                   required
@@ -213,7 +240,10 @@ export function ComboBuilderDrawer({
               {savings > 0 && (
                 <div className="flex justify-between text-[11px] text-[#FF6600] font-bold pt-1 border-t border-[#1E3A24]">
                   <span>Customer Savings:</span>
-                  <span>Save ₹{savings} ({Math.round((savings / (originalPrice || 1)) * 100)}% OFF)</span>
+                  <span>
+                    Save ₹{savings} (
+                    {Math.round((savings / (originalPrice || 1)) * 100)}% OFF)
+                  </span>
                 </div>
               )}
             </div>
@@ -225,16 +255,23 @@ export function ComboBuilderDrawer({
               type="button"
               onClick={onClose}
               className="px-4 py-2 bg-[#112415] text-zinc-300 hover:text-white rounded-xl text-xs font-bold border border-[#1E3A24] transition-colors cursor-pointer"
-             aria-label="Close">
+              aria-label="Close"
+            >
               Cancel
             </button>
             <button
               onClick={handleSubmit}
-              disabled={loading || !name.trim() || !selectedBurgerId}
+              disabled={
+                loading ||
+                !name.trim() ||
+                !selectedBurgerId ||
+                !Number.isFinite(comboPrice) ||
+                comboPrice < 1
+              }
               className="px-4 py-2 bg-[#0E4825] hover:bg-[#155e32] text-white rounded-xl text-xs font-bold border border-[#4ADE80]/30 transition-colors shadow-md disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              <span>{loading ? 'Creating...' : 'Publish Combo Deal'}</span>
+              <span>{loading ? "Creating..." : "Publish Combo Deal"}</span>
             </button>
           </div>
         </div>

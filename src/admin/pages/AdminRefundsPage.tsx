@@ -33,7 +33,11 @@ import {
 } from "./refundsView";
 import { checkRefundReleaseReadiness } from "../services/adminRefundContract";
 import { useAdmin } from "../hooks/useAdmin";
-import { canReleaseRefund, canRejectRefund, canRetryRefund } from "./refundRoles";
+import {
+  canReleaseRefund,
+  canRejectRefund,
+  canRetryRefund,
+} from "./refundRoles";
 import { useDialogFocusTrap } from "@/components/ui/useDialogFocusTrap";
 import { toast } from "sonner";
 
@@ -52,7 +56,9 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
   // branch-scoped POST /refunds/list projection; there is no Firestore
   // subscription for refunds any more (rules deny it to branch staff).
   const [refunds, setRefunds] = useState<RefundDetails[]>(initialRefunds || []);
-  const [streamError, setStreamError] = useState<string | null>(initialStreamError);
+  const [streamError, setStreamError] = useState<string | null>(
+    initialStreamError,
+  );
   // Bumping this re-reads the ledger after a server-confirmed return.
   const [ledgerRefreshKey, setLedgerRefreshKey] = useState(0);
   useEffect(() => {
@@ -67,7 +73,10 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
       } catch (err) {
         if (cancelled) return;
         console.error("Refund ledger request failed:", err);
-        const msg = err instanceof Error ? err.message : "Failed to load the refund ledger.";
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "Failed to load the refund ledger.";
         setStreamError(msg);
         toast.error("Failed to load the refund ledger.");
       }
@@ -82,13 +91,19 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
   const [activeTab, setActiveTab] = useState<RefundTab>("ALL");
 
   // Modal states
-  const [approvingRefund, setApprovingRefund] = useState<RefundDetails | null>(null);
-  const [rejectingRefund, setRejectingRefund] = useState<RefundDetails | null>(null);
+  const [approvingRefund, setApprovingRefund] = useState<RefundDetails | null>(
+    null,
+  );
+  const [rejectingRefund, setRejectingRefund] = useState<RefundDetails | null>(
+    null,
+  );
   const [rejectionReason, setRejectionReason] = useState("");
   // A11Y-07: the reason is required, so its failure must live on the field (and
   // survive a screen reader that never hears the toast). The error text stays
   // mounted so `aria-describedby` always resolves.
-  const [rejectionReasonError, setRejectionReasonError] = useState<string | null>(null);
+  const [rejectionReasonError, setRejectionReasonError] = useState<
+    string | null
+  >(null);
   const rejectionReasonRef = useRef<HTMLTextAreaElement>(null);
   // Loop 5/120: server release in flight — blocks double-submit of the
   // money action (double POST is safe server-side too: idempotent per order).
@@ -98,17 +113,44 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
   // actually handed over, and an optional note. `method` starts empty: the
   // operator must consciously choose UPI or cash before anything is written.
   const [counterReturnDrafts, setCounterReturnDrafts] = useState<
-    Record<string, { amountPaise: string; note: string; method: "" | "upi" | "cash" }>
+    Record<
+      string,
+      { amountPaise: string; note: string; method: "" | "upi" | "cash" }
+    >
   >({});
-  const [submittingCounterReturn, setSubmittingCounterReturn] = useState<string | null>(null);
+  const [submittingCounterReturn, setSubmittingCounterReturn] = useState<
+    string | null
+  >(null);
+
+  // Mirror of the open dialog so an in-flight rejection can tell whether
+  // its late success still belongs to the dialog on screen. Closing or
+  // reopening a different refund during the POST must not let the stale
+  // success wipe the new dialog (or the reason typed into it).
+  const rejectingRefundRef = useRef<RefundDetails | null>(null);
+  useEffect(() => {
+    rejectingRefundRef.current = rejectingRefund;
+  }, [rejectingRefund]);
+
+  const closeRejectDialog = () => {
+    if (isSubmittingRejection) return;
+    rejectingRefundRef.current = null;
+    setRejectingRefund(null);
+    setRejectionReason("");
+    setRejectionReasonError(null);
+  };
+
+  const openRejectDialog = (refund: RefundDetails) => {
+    rejectingRefundRef.current = refund;
+    setRejectionReason("");
+    setRejectionReasonError(null);
+    setRejectingRefund(refund);
+  };
 
   // A11Y-05: the reject-refund dialog is a modal money/decision surface —
   // trap Tab inside it and close on Escape (unless a rejection is in flight).
   const rejectDialogRef = useDialogFocusTrap<HTMLDivElement>({
     active: rejectingRefund !== null,
-    onEscape: () => {
-      if (!isSubmittingRejection) setRejectingRefund(null);
-    },
+    onEscape: closeRejectDialog,
   });
 
   // RBAC checks — canonical Firestore roles only, matching the server gates
@@ -194,11 +236,13 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
 
   const handleRejectRefund = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!rejectingRefund) return;
+    if (!rejectingRefund || isSubmittingRejection) return;
 
     if (!canReject) {
-      toast.error("Access Denied: Your administrative role is unauthorized to reject refunds.");
-      setRejectingRefund(null);
+      toast.error(
+        "Access Denied: Your administrative role is unauthorized to reject refunds.",
+      );
+      closeRejectDialog();
       return;
     }
 
@@ -223,9 +267,16 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
         refundId: target.id,
         reason: rejectionReason.trim(),
       });
-      setRejectingRefund(null);
-      setRejectionReason("");
-      setRejectionReasonError(null);
+      // Ignore the dialog-state half of a late success for a different
+      // refund: the operator may have closed this dialog and opened another
+      // one while the POST was in flight, and that dialog (and its reason)
+      // is theirs. The server record still succeeded, so toast + refresh.
+      if (rejectingRefundRef.current?.id === target.id) {
+        rejectingRefundRef.current = null;
+        setRejectingRefund(null);
+        setRejectionReason("");
+        setRejectionReasonError(null);
+      }
       toast.success(`Refund request ${res.id} rejected and recorded.`);
       // Same one-shot ledger as release: reload so the rejected row stops
       // showing live Approve/Reject controls.
@@ -268,11 +319,20 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
   // only reflects its response, never a guessed local success.
   const handleMarkCounterReturn = async (
     refund: RefundDetails,
-    draft: { amountPaise: string; note: string; method: "" | CounterReturnMethod },
+    draft: {
+      amountPaise: string;
+      note: string;
+      method: "" | CounterReturnMethod;
+    },
     outstandingBeforePaise: number | null,
   ) => {
-    if (refund.status !== "PENDING" || !getRefundRowActions(refund).isManualCounterUpi) {
-      toast.error("This refund is not a counter-return review — nothing was recorded.");
+    if (
+      refund.status !== "PENDING" ||
+      !getRefundRowActions(refund).isManualCounterUpi
+    ) {
+      toast.error(
+        "This refund is not a counter-return review — nothing was recorded.",
+      );
       return;
     }
     if (outstandingBeforePaise == null) {
@@ -289,11 +349,15 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
     }
     const returnedPaise = Number(draft.amountPaise);
     if (!Number.isInteger(returnedPaise) || returnedPaise <= 0) {
-      toast.error("Enter a positive whole amount in paise — nothing was recorded.");
+      toast.error(
+        "Enter a positive whole amount in paise — nothing was recorded.",
+      );
       return;
     }
     if (draft.note.length > 200) {
-      toast.error("Counter return note must be at most 200 characters — nothing was recorded.");
+      toast.error(
+        "Counter return note must be at most 200 characters — nothing was recorded.",
+      );
       return;
     }
 
@@ -342,9 +406,13 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
       if (isCounterReturnMethodConflict(err)) {
         // Cumulative state is unchanged but the tender is contested. The row
         // must come from the server again — never mark it complete locally.
-        toast.error("This refund was already recorded with a different payment method.", {
-          description: "The row changed on the server. Review the refreshed record before retrying.",
-        });
+        toast.error(
+          "This refund was already recorded with a different payment method.",
+          {
+            description:
+              "The row changed on the server. Review the refreshed record before retrying.",
+          },
+        );
         setLedgerRefreshKey((key) => key + 1);
       } else {
         toast.error("Counter return was not recorded — no change was made.", {
@@ -372,7 +440,9 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
       {
         header: "Amount",
         accessor: (r) =>
-          r.amountPaise != null ? `₹${(r.amountPaise / 100).toFixed(2)}` : "Unspecified",
+          r.amountPaise != null
+            ? `₹${(r.amountPaise / 100).toFixed(2)}`
+            : "Unspecified",
       },
       { header: "Reason", accessor: (r) => r.reason },
       { header: "Status", accessor: (r) => r.status },
@@ -396,7 +466,11 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
         />
 
         <div className="flex gap-2 self-start md:self-center">
-          <AdminButton variant="outline" size="sm" onClick={handleDownloadReport}>
+          <AdminButton
+            variant="outline"
+            size="sm"
+            onClick={handleDownloadReport}
+          >
             <Download size={13} className="mr-1" />
             <span>Export Refund Ledger</span>
           </AdminButton>
@@ -413,7 +487,8 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
             <div>
               <p className="font-bold">Live Refund Stream Unavailable</p>
               <p className="text-[11px] text-rose-400/90 mt-0.5">
-                {streamError.includes("permission") || streamError.includes("PERMISSION_DENIED")
+                {streamError.includes("permission") ||
+                streamError.includes("PERMISSION_DENIED")
                   ? "Access restricted: Your account does not have permission to stream live refund data."
                   : streamError}
               </p>
@@ -430,10 +505,14 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
             TOTAL REFUNDS
           </span>
           <span className="block text-2xl font-black font-mono tracking-tight text-gray-900 mt-1 dark:text-white">
-            {streamError ? "—" : `₹${metrics.totalVolume.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
+            {streamError
+              ? "—"
+              : `₹${metrics.totalVolume.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
           </span>
           <span className="block text-[10px] text-gray-400 font-mono mt-1">
-            {streamError ? "Stream Unavailable" : `${metrics.totalCount} overall claims filed`}
+            {streamError
+              ? "Stream Unavailable"
+              : `${metrics.totalCount} overall claims filed`}
           </span>
         </AdminCard>
 
@@ -443,10 +522,14 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
             AWAITING RELEASE
           </span>
           <span className="block text-2xl font-black font-mono tracking-tight text-gray-900 mt-1 dark:text-white">
-            {streamError ? "—" : `₹${metrics.pendingVolume.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
+            {streamError
+              ? "—"
+              : `₹${metrics.pendingVolume.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
           </span>
           <span className="block text-[10px] text-accent dark:text-accent-light font-mono mt-1">
-            {streamError ? "Unavailable" : `${metrics.pendingCount} pending authorization`}
+            {streamError
+              ? "Unavailable"
+              : `${metrics.pendingCount} pending authorization`}
           </span>
         </AdminCard>
 
@@ -456,10 +539,14 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
             GATEWAY ACCEPTED
           </span>
           <span className="block text-2xl font-black font-mono tracking-tight text-gray-900 mt-1 dark:text-white">
-            {streamError ? "—" : `₹${metrics.completedVolume.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
+            {streamError
+              ? "—"
+              : `₹${metrics.completedVolume.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
           </span>
           <span className="block text-[10px] text-gray-400 font-mono mt-1">
-            {streamError ? "Unavailable" : `${metrics.completedCount} accepted by the gateway — bank credit takes 5–7 working days`}
+            {streamError
+              ? "Unavailable"
+              : `${metrics.completedCount} accepted by the gateway — bank credit takes 5–7 working days`}
           </span>
         </AdminCard>
 
@@ -469,10 +556,14 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
             FAILED RE-QUEUES
           </span>
           <span className="block text-2xl font-black font-mono tracking-tight text-gray-900 mt-1 dark:text-white">
-            {streamError ? "—" : `₹${metrics.failedVolume.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
+            {streamError
+              ? "—"
+              : `₹${metrics.failedVolume.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
           </span>
           <span className="block text-[10px] text-gray-400 font-mono mt-1">
-            {streamError ? "Unavailable" : `${metrics.failedCount} failed release attempts`}
+            {streamError
+              ? "Unavailable"
+              : `${metrics.failedCount} failed release attempts`}
           </span>
         </AdminCard>
       </div>
@@ -490,7 +581,16 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
             aria-label="Refund status filters"
             className="flex flex-wrap gap-1.5 p-1 bg-gray-50 dark:bg-gray-900/50 rounded-2xl w-full sm:w-auto"
           >
-            {(["ALL", "PENDING", "COMPLETED", "FAILED", "REJECTED", "WITHDRAWN"] as const).map((tab) => (
+            {(
+              [
+                "ALL",
+                "PENDING",
+                "COMPLETED",
+                "FAILED",
+                "REJECTED",
+                "WITHDRAWN",
+              ] as const
+            ).map((tab) => (
               <button
                 key={tab}
                 role="tab"
@@ -502,7 +602,11 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                     : "text-gray-400 hover:text-gray-900 dark:hover:text-white"
                 }`}
               >
-                {tab === "ALL" ? "All Payouts" : tab === "WITHDRAWN" ? "Withdrawn" : tab}
+                {tab === "ALL"
+                  ? "All Payouts"
+                  : tab === "WITHDRAWN"
+                    ? "Withdrawn"
+                    : tab}
               </button>
             ))}
           </div>
@@ -519,14 +623,19 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
               placeholder="Search customer or order ID"
               className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-100 dark:border-gray-800/80 rounded-xl py-2 px-4 pl-10 text-xs font-semibold focus:outline-none"
             />
-            <Info size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true" />
+            <Info
+              size={14}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
+              aria-hidden="true"
+            />
           </div>
         </div>
 
         {metrics.unknownCount > 0 && (
           <p className="mt-3 text-[10px] font-mono text-amber-600 dark:text-amber-400">
-            {metrics.unknownCount} refund{metrics.unknownCount === 1 ? "" : "s"} quarantined — status
-            missing or unrecognized, no money action available.
+            {metrics.unknownCount} refund{metrics.unknownCount === 1 ? "" : "s"}{" "}
+            quarantined — status missing or unrecognized, no money action
+            available.
           </p>
         )}
       </AdminCard>
@@ -537,7 +646,9 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
           <div className="py-12 text-center text-gray-400">
             <Info size={24} className="mx-auto mb-2 opacity-50" />
             <h5 className="font-bold text-gray-900 dark:text-white text-xs">
-              {streamError ? "Live Refund Stream Unavailable" : "No Refund Escalations Found"}
+              {streamError
+                ? "Live Refund Stream Unavailable"
+                : "No Refund Escalations Found"}
             </h5>
             <p className="text-[10px] text-gray-400 mt-0.5">
               {streamError
@@ -552,11 +663,16 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
               // PENDING and FAILED both obey the same readiness gate.
               const actions = getRefundRowActions(r);
 
-              const counterReturnComplete = r.counterReturn?.fullyReturned === true;
-              let statusStyle: "active" | "pending" | "failed" | "warning" | "neutral" = "pending";
-              if (r.status === "COMPLETED" || counterReturnComplete) statusStyle = "active";
+              const counterReturnComplete =
+                r.counterReturn?.fullyReturned === true;
+              let statusStyle:
+                "active" | "pending" | "failed" | "warning" | "neutral" =
+                "pending";
+              if (r.status === "COMPLETED" || counterReturnComplete)
+                statusStyle = "active";
               else if (r.status === "FAILED") statusStyle = "failed";
-              else if (r.status === "REJECTED" || r.status === "UNKNOWN") statusStyle = "warning";
+              else if (r.status === "REJECTED" || r.status === "UNKNOWN")
+                statusStyle = "warning";
               else if (r.status === "WITHDRAWN") statusStyle = "neutral";
 
               const isPending = r.status === "PENDING";
@@ -564,7 +680,9 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
               const counterDraft = counterReturnDrafts[r.id] ?? {
                 // Server-confirmed outstanding balance takes precedence after
                 // a partial till return; never recompute it locally.
-                amountPaise: String(r.counterReturn?.outstandingPaise ?? r.amountPaise ?? ""),
+                amountPaise: String(
+                  r.counterReturn?.outstandingPaise ?? r.amountPaise ?? "",
+                ),
                 note: "",
                 // No tender is assumed: staff choose UPI or cash every time.
                 method: "" as const,
@@ -592,10 +710,10 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                         counterReturnComplete
                           ? "Counter return complete"
                           : actions.isManualCounterUpi
-                          ? "PENDING · Return at counter (UPI)"
-                          : r.status === "WITHDRAWN"
-                          ? "Withdrawn"
-                          : r.status
+                            ? "PENDING · Return at counter (UPI)"
+                            : r.status === "WITHDRAWN"
+                              ? "Withdrawn"
+                              : r.status
                       }
                     />
                   </div>
@@ -615,7 +733,9 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                         Store
                       </span>
                       <span className="font-bold text-gray-500 block truncate">
-                        {r.storeName ? r.storeName.replace("Burgonomics ", "") : "Unknown Store"}
+                        {r.storeName
+                          ? r.storeName.replace("Burgonomics ", "")
+                          : "Unknown Store"}
                       </span>
                     </div>
                     <div>
@@ -623,7 +743,9 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                         Refund Total
                       </span>
                       <span className="font-black text-gray-900 dark:text-white font-mono block">
-                        {r.amountPaise != null ? `₹${(r.amountPaise / 100).toFixed(2)}` : "Amount unspecified"}
+                        {r.amountPaise != null
+                          ? `₹${(r.amountPaise / 100).toFixed(2)}`
+                          : "Amount unspecified"}
                       </span>
                     </div>
                   </div>
@@ -639,9 +761,17 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
 
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between text-[10px] text-gray-400 font-mono gap-1 pt-1">
                       <span>
-                        Auth Operator: {r.processedBy ? r.processedBy.replace(" (pandejesal@gmail.com)", "") : "Unknown Processor"}
+                        Auth Operator:{" "}
+                        {r.processedBy
+                          ? r.processedBy.replace(" (pandejesal@gmail.com)", "")
+                          : "Unknown Processor"}
                       </span>
-                      <span>Filed: {typeof r.createdAt === 'string' ? r.createdAt : String(r.createdAt || 'Unknown')}</span>
+                      <span>
+                        Filed:{" "}
+                        {typeof r.createdAt === "string"
+                          ? r.createdAt
+                          : String(r.createdAt || "Unknown")}
+                      </span>
                     </div>
                     {r.source && (
                       <span className="block text-[10px] text-gray-400 font-mono">
@@ -674,12 +804,16 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                       <Info size={14} className="shrink-0 mt-0.5" />
                       <div>
                         <span className="font-bold block text-[10px]">
-                          Counter return recorded — {r.counterReturn.fullyReturned ? "fully returned" : "partially returned"}
+                          Counter return recorded —{" "}
+                          {r.counterReturn.fullyReturned
+                            ? "fully returned"
+                            : "partially returned"}
                         </span>
                         <span className="text-[9px] block mt-0.5 leading-normal">
-                          ₹{(r.counterReturn.returnedPaise / 100).toFixed(2)} returned at the counter ·
-                          ₹{(r.counterReturn.outstandingPaise / 100).toFixed(2)} outstanding. No
-                          gateway payout was made.
+                          ₹{(r.counterReturn.returnedPaise / 100).toFixed(2)}{" "}
+                          returned at the counter · ₹
+                          {(r.counterReturn.outstandingPaise / 100).toFixed(2)}{" "}
+                          outstanding. No gateway payout was made.
                         </span>
                         {r.counterReturn.returnMethod && (
                           <span className="text-[9px] block mt-0.5 font-bold">
@@ -701,8 +835,9 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                           Status unverified — refund quarantined
                         </span>
                         <span className="text-[9px] block mt-0.5 leading-normal">
-                          The stored status is missing or unrecognized. No release, retry, or
-                          rejection is available until the backend record is reviewed.
+                          The stored status is missing or unrecognized. No
+                          release, retry, or rejection is available until the
+                          backend record is reviewed.
                         </span>
                       </div>
                     </div>
@@ -711,13 +846,19 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                   {/* Withdrawn status — inactive review, no money action */}
                   {r.status === "WITHDRAWN" && (
                     <div className="p-3 bg-gray-50 dark:bg-gray-900/40 border border-gray-200 dark:border-gray-800 rounded-xl flex gap-2 text-gray-600 dark:text-gray-400">
-                      <Info size={14} className="shrink-0 mt-0.5 text-gray-400" />
+                      <Info
+                        size={14}
+                        className="shrink-0 mt-0.5 text-gray-400"
+                      />
                       <div>
                         <span className="font-bold block text-[10px] text-gray-700 dark:text-gray-300">
                           Inactive review — review withdrawn
                         </span>
                         <span className="text-[9px] block mt-0.5 leading-normal">
-                          {getWithdrawReasonExplanation(r.withdrawReason, r.supersededBy)}
+                          {getWithdrawReasonExplanation(
+                            r.withdrawReason,
+                            r.supersededBy,
+                          )}
                         </span>
                       </div>
                     </div>
@@ -729,12 +870,16 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                       <AlertCircle size={14} className="shrink-0 mt-0.5" />
                       <div>
                         <span className="font-bold block text-[10px]">
-                          Gateway status: {r.gatewayStatus || "Failure reason unavailable — inspect the gateway record"}
+                          Gateway status:{" "}
+                          {r.gatewayStatus ||
+                            "Failure reason unavailable — inspect the gateway record"}
                         </span>
-                        {r.gatewayStatus === "insufficient_merchant_balance" && (
+                        {r.gatewayStatus ===
+                          "insufficient_merchant_balance" && (
                           <span className="text-[9px] block mt-0.5 leading-normal">
-                            The gateway reported insufficient merchant balance. Please refill
-                            your merchant balance before retrying release.
+                            The gateway reported insufficient merchant balance.
+                            Please refill your merchant balance before retrying
+                            release.
                           </span>
                         )}
                       </div>
@@ -766,7 +911,7 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                               );
                               return;
                             }
-                            setRejectingRefund(r);
+                            openRejectDialog(r);
                           }}
                           className="px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-[10px] font-extrabold uppercase transition-all cursor-pointer min-h-[44px]"
                         >
@@ -775,11 +920,15 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                       )}
 
                       {isPending &&
-                        (actions.isManualCounterUpi && !counterReturnComplete ? (
+                        (actions.isManualCounterUpi &&
+                        !counterReturnComplete ? (
                           // No gateway exists for a till UPI transfer: the only
                           // action is recording the money returned at the counter.
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <label className="sr-only" htmlFor={`counter-return-paise-${r.id}`}>
+                            <label
+                              className="sr-only"
+                              htmlFor={`counter-return-paise-${r.id}`}
+                            >
                               Amount to return at counter in paise
                             </label>
                             <input
@@ -830,11 +979,16 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                                     }
                                     className="h-4 w-4 accent-[#0E4825]"
                                   />
-                                  {method === "upi" ? "Returned by UPI" : "Cash at counter"}
+                                  {method === "upi"
+                                    ? "Returned by UPI"
+                                    : "Cash at counter"}
                                 </label>
                               ))}
                             </fieldset>
-                            <label className="sr-only" htmlFor={`counter-return-note-${r.id}`}>
+                            <label
+                              className="sr-only"
+                              htmlFor={`counter-return-note-${r.id}`}
+                            >
                               Counter return note (optional)
                             </label>
                             <input
@@ -861,15 +1015,20 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                                 void handleMarkCounterReturn(
                                   r,
                                   counterDraft,
-                                  r.counterReturn?.outstandingPaise ?? r.amountPaise ?? null,
+                                  r.counterReturn?.outstandingPaise ??
+                                    r.amountPaise ??
+                                    null,
                                 )
                               }
                               className="px-3 py-1.5 rounded-lg bg-primary text-white hover:bg-[#0B3A1D] text-[10px] font-extrabold uppercase transition-all cursor-pointer shadow-sm min-h-[44px] disabled:opacity-70 disabled:cursor-not-allowed"
                             >
-                              {submittingCounterReturn === r.id ? "Recording…" : "Mark returned at counter"}
+                              {submittingCounterReturn === r.id
+                                ? "Recording…"
+                                : "Mark returned at counter"}
                             </button>
                           </div>
-                        ) : actions.isManualCounterUpi && counterReturnComplete ? (
+                        ) : actions.isManualCounterUpi &&
+                          counterReturnComplete ? (
                           <span className="text-[10px] font-black uppercase text-emerald-600 dark:text-emerald-400 font-mono">
                             Counter return complete
                           </span>
@@ -895,7 +1054,8 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                             aria-label={actions.releaseDisabledReason}
                             className="px-3 py-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-400 dark:text-gray-500 border border-gray-200 dark:border-gray-700 text-[10px] font-extrabold uppercase transition-all cursor-not-allowed opacity-80 min-h-[44px]"
                           >
-                            {actions.releaseDisabledLabel ?? "Release Unavailable"}
+                            {actions.releaseDisabledLabel ??
+                              "Release Unavailable"}
                           </button>
                         ))}
 
@@ -916,7 +1076,10 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                             className="px-3 py-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-400 dark:text-gray-500 border border-gray-200 dark:border-gray-700 text-[10px] font-extrabold uppercase transition-all cursor-not-allowed opacity-80 flex items-center gap-1 min-h-[44px]"
                           >
                             <RefreshCw size={10} />
-                            <span>{actions.releaseDisabledLabel ?? "Retry Unavailable"}</span>
+                            <span>
+                              {actions.releaseDisabledLabel ??
+                                "Retry Unavailable"}
+                            </span>
                           </button>
                         ))}
                     </div>
@@ -955,14 +1118,18 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
               className="bg-white dark:bg-[#1A1A1A] w-full max-w-sm rounded-[20px] p-6 shadow-2xl border border-gray-100 dark:border-gray-800"
             >
               <div className="flex items-center justify-between border-b border-gray-50 dark:border-gray-800/60 pb-3 mb-4">
-                <h3 id="reject-refund-title" className="text-xs font-black text-gray-900 dark:text-white uppercase tracking-tight">
+                <h3
+                  id="reject-refund-title"
+                  className="text-xs font-black text-gray-900 dark:text-white uppercase tracking-tight"
+                >
                   Reject Refund Request
                 </h3>
                 <button
                   type="button"
-                  onClick={() => setRejectingRefund(null)}
+                  disabled={isSubmittingRejection}
+                  onClick={closeRejectDialog}
                   aria-label="Close reject refund dialog"
-                  className="h-6 w-6 flex items-center justify-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-400 hover:text-gray-900"
+                  className="h-6 w-6 flex items-center justify-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-400 hover:text-gray-900 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <X size={12} />
                 </button>
@@ -1005,8 +1172,9 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                 <div className="flex gap-2 pt-3 border-t border-gray-50 dark:border-gray-800/60">
                   <button
                     type="button"
-                    onClick={() => setRejectingRefund(null)}
-                    className="flex-1 py-2 text-center font-bold border border-gray-100 dark:border-gray-800 rounded-lg hover:bg-gray-50 text-gray-400"
+                    disabled={isSubmittingRejection}
+                    onClick={closeRejectDialog}
+                    className="flex-1 py-2 text-center font-bold border border-gray-100 dark:border-gray-800 rounded-lg hover:bg-gray-50 text-gray-400 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     Cancel
                   </button>

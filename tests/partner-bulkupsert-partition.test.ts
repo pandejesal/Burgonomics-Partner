@@ -49,8 +49,15 @@ vi.mock("@/config/firebase", () => ({
 vi.mock("@/services/partnerFunctionsApi", () => ({ partnerFunctionsApi: api }));
 
 vi.mock("firebase/firestore", () => ({
-  collection: (_db: unknown, name: string) => ({ kind: "collection", collection: name }),
-  doc: (_db: unknown, collection: string, id: string) => ({ kind: "doc", collection, id }),
+  collection: (_db: unknown, name: string) => ({
+    kind: "collection",
+    collection: name,
+  }),
+  doc: (_db: unknown, collection: string, id: string) => ({
+    kind: "doc",
+    collection,
+    id,
+  }),
   query: (ref: unknown) => ref,
   getDocs: async () => ({ forEach: () => undefined }),
   getDoc: async (ref: { collection: string; id: string }) => {
@@ -101,7 +108,10 @@ const store = (id: string, overrides: Record<string, any> = {}): any => ({
   ...overrides,
 });
 
-const cachedClosed = (id: string, overrides: Record<string, any> = {}): Record<string, any> => ({
+const cachedClosed = (
+  id: string,
+  overrides: Record<string, any> = {},
+): Record<string, any> => ({
   ...store(id),
   isOpen: false,
   status: "CLOSED",
@@ -146,11 +156,20 @@ describe("adminStoresService.bulkUpsert closed-outlet partition", () => {
   it("sends a closed store to the server with a scrubbed, link-pinned doc and commits one open batch", async () => {
     state.docs.set(
       "admin_stores/str_closed",
-      cachedClosed("str_closed", { partnerBranchId: "br_closed", branchId: "br_legacy" }),
+      cachedClosed("str_closed", {
+        partnerBranchId: "br_closed",
+        branchId: "br_legacy",
+      }),
     );
-    state.docs.set("branches/br_closed", { active: true, acceptingOrdersStatus: "open" });
+    state.docs.set("branches/br_closed", {
+      active: true,
+      acceptingOrdersStatus: "open",
+    });
     state.docs.set("admin_stores/str_open", store("str_open"));
-    state.docs.set("branches/br_open", { active: true, acceptingOrdersStatus: "open" });
+    state.docs.set("branches/br_open", {
+      active: true,
+      acceptingOrdersStatus: "open",
+    });
     api.resolveAdminStoreWrite.mockResolvedValueOnce({ ok: true });
 
     const result = await adminStoresService.bulkUpsert([
@@ -162,9 +181,11 @@ describe("adminStoresService.bulkUpsert closed-outlet partition", () => {
         status: "OPEN",
         storeStatusOverride: false,
         storeStatusSource: "caller-supplied",
-        email: "caller@example.test",
       }),
-      store("str_open", { name: "Renamed open", email: "manager@example.test" }),
+      store("str_open", {
+        name: "Renamed open",
+        email: "manager@example.test",
+      }),
     ]);
 
     expect(result.success).toBe(true);
@@ -198,8 +219,14 @@ describe("adminStoresService.bulkUpsert closed-outlet partition", () => {
   it("keeps an all-open directory on zero server calls and one batch commit", async () => {
     state.docs.set("admin_stores/str_a", store("str_a"));
     state.docs.set("admin_stores/str_b", store("str_b"));
-    state.docs.set("branches/br_str_a", { active: true, acceptingOrdersStatus: "open" });
-    state.docs.set("branches/br_str_b", { active: true, acceptingOrdersStatus: "open" });
+    state.docs.set("branches/br_str_a", {
+      active: true,
+      acceptingOrdersStatus: "open",
+    });
+    state.docs.set("branches/br_str_b", {
+      active: true,
+      acceptingOrdersStatus: "open",
+    });
 
     const result = await adminStoresService.bulkUpsert([
       store("str_a", { name: "A saved" }),
@@ -241,10 +268,15 @@ describe("adminStoresService.bulkUpsert closed-outlet partition", () => {
 
   it("detects a branch closed by acceptingOrdersStatus: closed", async () => {
     state.docs.set("admin_stores/str_a", store("str_a"));
-    state.docs.set("branches/br_str_a", { active: true, acceptingOrdersStatus: "closed" });
+    state.docs.set("branches/br_str_a", {
+      active: true,
+      acceptingOrdersStatus: "closed",
+    });
     api.resolveAdminStoreWrite.mockResolvedValueOnce({ ok: true });
 
-    const result = await adminStoresService.bulkUpsert([store("str_a", { name: "Renamed" })]);
+    const result = await adminStoresService.bulkUpsert([
+      store("str_a", { name: "Renamed" }),
+    ]);
 
     expect(result.success).toBe(true);
     expect(api.resolveAdminStoreWrite).toHaveBeenCalledTimes(1);
@@ -256,10 +288,15 @@ describe("adminStoresService.bulkUpsert closed-outlet partition", () => {
 
   it("detects a branch closed by active: false", async () => {
     state.docs.set("admin_stores/str_b", store("str_b"));
-    state.docs.set("branches/br_str_b", { active: false, acceptingOrdersStatus: "open" });
+    state.docs.set("branches/br_str_b", {
+      active: false,
+      acceptingOrdersStatus: "open",
+    });
     api.resolveAdminStoreWrite.mockResolvedValueOnce({ ok: true });
 
-    const result = await adminStoresService.bulkUpsert([store("str_b", { name: "Renamed" })]);
+    const result = await adminStoresService.bulkUpsert([
+      store("str_b", { name: "Renamed" }),
+    ]);
 
     expect(result.success).toBe(true);
     expect(api.resolveAdminStoreWrite).toHaveBeenCalledTimes(1);
@@ -298,7 +335,9 @@ describe("adminStoresService.bulkUpsert closed-outlet partition", () => {
   });
 
   it("still refuses an oversized OPEN set before any write", async () => {
-    const oversized = Array.from({ length: 251 }, (_, index) => store(`str_${index}`));
+    const oversized = Array.from({ length: 251 }, (_, index) =>
+      store(`str_${index}`),
+    );
 
     const result = await adminStoresService.bulkUpsert(oversized);
 
@@ -313,7 +352,9 @@ describe("adminStoresService.bulkUpsert closed-outlet partition", () => {
   });
 
   it("keeps the non-array guard with zero backend effects", async () => {
-    const result = await adminStoresService.bulkUpsert(null as unknown as any[]);
+    const result = await adminStoresService.bulkUpsert(
+      null as unknown as any[],
+    );
 
     expect(result.success).toBe(false);
     if (result.success) throw new Error("unreachable");

@@ -900,8 +900,23 @@ const AdminStoresContent: React.FC<{
       const result = await partnerFunctionsApi.syncPetpoojaMenu(storeId);
       // Immediately after the await, before ANY state/metadata/claim.
       if (isStale(generation)) return;
+      // Re-read the directory FRESH after the vendor await: the `stores`
+      // closure captured at handler entry is a page-load snapshot by now, and
+      // saving it would overwrite queue/revenue/webhook values other writers
+      // committed while the vendor call was in flight. Stamp only the fresh
+      // rows; a failed re-read saves nothing and claims no persisted metadata.
+      const freshStores = await adminStoresService.listStores({
+        mode: readMode,
+      });
+      if (isStale(generation)) return;
+      if (!freshStores.success) {
+        toast.warning(
+          `Petpooja menu synced for ${target?.name ?? storeId} (${result.itemCount} items), but the directory could not be reloaded, so no stale snapshot was saved.`,
+        );
+        return;
+      }
       const updated = markStoresSynced(
-        stores,
+        freshStores.data,
         new Set([storeId]),
         new Date().toISOString(),
       );
@@ -977,12 +992,29 @@ const AdminStoresContent: React.FC<{
       if (isStale(generation)) return;
       let metadataSaved = true;
       if (syncedIds.size > 0) {
-        // saveStores returns false on failure/rejection. The remote menu syncs
-        // above may still have succeeded, so the summary below distinguishes a
-        // confirmed remote sync from a failed local metadata persistence.
-        metadataSaved = await saveStores(
-          markStoresSynced(stores, syncedIds, new Date().toISOString()),
-        );
+        // Re-read the directory FRESH after the vendor loop instead of saving
+        // the `stores` closure captured before the awaits — that snapshot is
+        // stale by now and would overwrite live private values committed in
+        // the meantime. Stamp only the fresh rows.
+        const freshStores = await adminStoresService.listStores({
+          mode: readMode,
+        });
+        if (isStale(generation)) return;
+        if (!freshStores.success) {
+          // The remote menu syncs above may still have succeeded, so the
+          // summary below distinguishes a confirmed remote sync from a failed
+          // local metadata persistence; nothing stale is written.
+          metadataSaved = false;
+        } else {
+          // saveStores returns false on failure/rejection.
+          metadataSaved = await saveStores(
+            markStoresSynced(
+              freshStores.data,
+              syncedIds,
+              new Date().toISOString(),
+            ),
+          );
+        }
       }
       if (isStale(generation)) return;
       setIsSyncingAll(false);

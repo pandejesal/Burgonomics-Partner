@@ -24,6 +24,23 @@ import { useAdmin } from "../hooks/useAdmin";
 import { useStores } from "../dashboard/hooks/useDashboardData";
 import { buildStoreOptions } from "./AdminOrdersPage";
 import { toast } from "sonner";
+import { escapeCsvValue } from "@/utils/exportCsv";
+
+/**
+ * Escape a value for an HTML-table (.xls) cell: HTML-escape it so customer /
+ * store text can never become markup, and neutralise a leading spreadsheet
+ * formula trigger the same way `escapeCsvValue` does for CSV.
+ */
+function escapeExcelCell(value: string): string {
+  const escaped = value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+  // Prefix last so the text-marker apostrophe survives HTML escaping as-is.
+  return /^[=+\-@\t\r]/.test(value) ? `'${escaped}` : escaped;
+}
 
 export interface AdminPaymentsPageProps {
   initialTxns?: TransactionDetails[];
@@ -38,7 +55,9 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
 
   // Real-time state subscription
   const [txns, setTxns] = useState<TransactionDetails[]>(initialTxns || []);
-  const [streamError, setStreamError] = useState<string | null>(initialStreamError);
+  const [streamError, setStreamError] = useState<string | null>(
+    initialStreamError,
+  );
   useEffect(() => {
     if (initialTxns) return;
     const unsubscribe = adminPaymentsService.listenLiveTransactions(
@@ -48,7 +67,10 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
       },
       (err) => {
         console.error("Live transaction listener error:", err);
-        const msg = err instanceof Error ? err.message : "Failed to connect to live payment stream.";
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "Failed to connect to live payment stream.";
         setStreamError(msg);
         toast.error("Failed to connect to live payment stream.");
       },
@@ -141,24 +163,50 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
   // subscribed, so there is no handshake to run — the old "Mocked for UI
   // feel" timer faked one. This reports actual listener state instead.)
   const handleForceSync = () => {
-    toast.success(`Live stream active — ${txns.length} transaction${txns.length === 1 ? "" : "s"} in view.`, {
-      description: "Rows update automatically from Firestore; no manual sync needed.",
-    });
+    toast.success(
+      `Live stream active — ${txns.length} transaction${txns.length === 1 ? "" : "s"} in view.`,
+      {
+        description:
+          "Rows update automatically from Firestore; no manual sync needed.",
+      },
+    );
   };
 
   // Export functions
   const handleExport = (type: "csv" | "excel") => {
-    const header = "Transaction ID,Order Number,Customer,Store,Amount,Status,Gateway,Date";
-    const rows = filteredTxns.map(
-      (t) =>
-        `${t.id},${t.orderId},${t.customer.name},${t.store.name},₹${(t.amountPaise / 100).toFixed(2)},${t.status},${t.gateway},${t.createdAt}`,
-    );
+    const header = [
+      "Transaction ID",
+      "Order Number",
+      "Customer",
+      "Store",
+      "Amount",
+      "Status",
+      "Gateway",
+      "Date",
+    ];
+    // Keep cells as arrays: building rows by joining/splitting on commas
+    // corrupted any customer/store name containing a comma.
+    const rows = filteredTxns.map((t) => [
+      t.id,
+      t.orderId,
+      t.customer.name,
+      t.store.name,
+      `₹${(t.amountPaise / 100).toFixed(2)}`,
+      t.status,
+      t.gateway,
+      t.createdAt,
+    ]);
     // Real files, generated immediately from the live ledger — no fake
-    // "thread dispatch" and no text/plain blob misnamed as PDF.
+    // "thread dispatch" and no text/plain blob misnamed as PDF. CSV cells go
+    // through the shared escaper (quoting + formula-injection prefix); XLS
+    // cells are HTML-escaped individually from the cell arrays.
     const content =
       type === "excel"
-        ? `<table><thead><tr>${header.split(",").map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.split(",").map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`
-        : `${header}\n${rows.join("\n")}`;
+        ? `<table><thead><tr>${header.map((h) => `<th>${escapeExcelCell(h)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${escapeExcelCell(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`
+        : [
+            header.map(escapeCsvValue).join(","),
+            ...rows.map((r) => r.map(escapeCsvValue).join(",")),
+          ].join("\n");
     const file = new Blob([content], {
       type: type === "excel" ? "application/vnd.ms-excel" : "text/csv",
     });
@@ -168,7 +216,9 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
     document.body.appendChild(element);
     element.click();
     document.body.removeChild(element);
-    toast.success(`Downloaded ${filteredTxns.length} transaction${filteredTxns.length === 1 ? "" : "s"} as ${type.toUpperCase()}.`);
+    toast.success(
+      `Downloaded ${filteredTxns.length} transaction${filteredTxns.length === 1 ? "" : "s"} as ${type.toUpperCase()}.`,
+    );
   };
 
   // Filtered Payments list
@@ -201,25 +251,34 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
 
       // Gateway Filter
       if (selectedGateway !== "all") {
-        if (selectedGateway === "UPI" && !t.gateway.includes("UPI")) return false;
-        if (selectedGateway === "Card" && !t.gateway.includes("Card")) return false;
-        if (selectedGateway === "Netbanking" && !t.gateway.includes("Netbanking")) return false;
+        if (selectedGateway === "UPI" && !t.gateway.includes("UPI"))
+          return false;
+        if (selectedGateway === "Card" && !t.gateway.includes("Card"))
+          return false;
+        if (
+          selectedGateway === "Netbanking" &&
+          !t.gateway.includes("Netbanking")
+        )
+          return false;
       }
 
       // Date Filter — normalized rows carry ISO-8601 (`YYYY-MM-DD...`), so the
       // old space split never matched. Compare the same date prefix the KPI
       // cards use.
       if (selectedDate !== "all") {
-        const datePart = typeof t.createdAt === "string" ? t.createdAt.slice(0, 10) : "";
+        const datePart =
+          typeof t.createdAt === "string" ? t.createdAt.slice(0, 10) : "";
         if (selectedDate === "today" && datePart !== todayStr) return false;
-        if (selectedDate === "yesterday" && datePart !== yesterdayStr) return false;
+        if (selectedDate === "yesterday" && datePart !== yesterdayStr)
+          return false;
       }
 
       // Amount Range
       if (amountRange !== "all") {
         const amountRs = t.amountPaise / 100;
         if (amountRange === "under250" && amountRs >= 250) return false;
-        if (amountRange === "250-500" && (amountRs < 250 || amountRs > 500)) return false;
+        if (amountRange === "250-500" && (amountRs < 250 || amountRs > 500))
+          return false;
         if (amountRange === "over500" && amountRs <= 500) return false;
       }
 
@@ -243,12 +302,17 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
 
     const todayRevenue =
       list
-        .filter((t) => t.status === "CAPTURED" && t.createdAt.startsWith(todayStr))
+        .filter(
+          (t) => t.status === "CAPTURED" && t.createdAt.startsWith(todayStr),
+        )
         .reduce((sum, t) => sum + t.amountPaise, 0) / 100;
 
     const yesterdayRevenue =
       list
-        .filter((t) => t.status === "CAPTURED" && t.createdAt.startsWith(yesterdayStr))
+        .filter(
+          (t) =>
+            t.status === "CAPTURED" && t.createdAt.startsWith(yesterdayStr),
+        )
         .reduce((sum, t) => sum + t.amountPaise, 0) / 100;
 
     const successfulCount = list.filter((t) => t.status === "CAPTURED").length;
@@ -259,7 +323,9 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
 
     const refundedAmt =
       list
-        .filter((t) => t.status === "REFUNDED" || t.status === "PARTIALLY_REFUNDED")
+        .filter(
+          (t) => t.status === "REFUNDED" || t.status === "PARTIALLY_REFUNDED",
+        )
         .reduce((sum, t) => {
           const refundTotal = t.refunds.reduce((s, r) => s + r.amountPaise, 0);
           return sum + refundTotal;
@@ -288,7 +354,10 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
     // compare against (no fabricated "+14.2%").
     const revenueDeltaPct =
       yesterdayRevenue > 0
-        ? (((todayRevenue - yesterdayRevenue) / yesterdayRevenue) * 100).toFixed(1)
+        ? (
+            ((todayRevenue - yesterdayRevenue) / yesterdayRevenue) *
+            100
+          ).toFixed(1)
         : null;
 
     return {
@@ -308,9 +377,13 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
   // it opened a different (fabricated) transaction than the one clicked.
   // Rows therefore report the limitation instead of navigating.
   const handleRowClick = () => {
-    toast.info("Row detail is disabled: this screen's detail route renders demo fixtures, not the record above.", {
-      description: "Reconciliation and refunds are handled server-side, not from this board.",
-    });
+    toast.info(
+      "Row detail is disabled: this screen's detail route renders demo fixtures, not the record above.",
+      {
+        description:
+          "Reconciliation and refunds are handled server-side, not from this board.",
+      },
+    );
   };
 
   return (
@@ -369,14 +442,21 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
               <button
                 onClick={() => setIsLiveActive(!isLiveActive)}
                 className="ml-2 text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors"
-                title={isLiveActive ? "Pause auto refresh" : "Resume auto refresh"}
+                title={
+                  isLiveActive ? "Pause auto refresh" : "Resume auto refresh"
+                }
               >
                 {isLiveActive ? <Pause size={12} /> : <Play size={12} />}
               </button>
             </div>
           )}
 
-          <AdminButton variant="outline" size="sm" onClick={handleForceSync} className="h-9">
+          <AdminButton
+            variant="outline"
+            size="sm"
+            onClick={handleForceSync}
+            className="h-9"
+          >
             <RefreshCw size={12} className="mr-1" />
             <span>Force Sync</span>
           </AdminButton>
@@ -393,7 +473,8 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
             <div>
               <p className="font-bold">Live Payment Stream Unavailable</p>
               <p className="text-[11px] text-rose-400/90 mt-0.5">
-                {streamError.includes("permission") || streamError.includes("PERMISSION_DENIED")
+                {streamError.includes("permission") ||
+                streamError.includes("PERMISSION_DENIED")
                   ? "Access restricted: Your account does not have permission to stream live transaction data."
                   : streamError}
               </p>
@@ -409,11 +490,14 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
         >
           <AlertTriangle size={16} className="mt-0.5 shrink-0 text-gray-400" />
           <div className="text-xs font-sans leading-relaxed">
-            <span className="font-extrabold block">No branch assigned to this account</span>
+            <span className="font-extrabold block">
+              No branch assigned to this account
+            </span>
             <span className="text-[11px] block mt-0.5 text-gray-500 dark:text-gray-400">
-              This payments ledger is scoped to your signed-in branch assignment. No branch
-              is assigned to this account, so no transactions are shown — ask a brand owner
-              to assign a branch before payments can appear here.
+              This payments ledger is scoped to your signed-in branch
+              assignment. No branch is assigned to this account, so no
+              transactions are shown — ask a brand owner to assign a branch
+              before payments can appear here.
             </span>
           </div>
         </div>
@@ -428,10 +512,11 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
           </span>
           <span className="text-[11px] block mt-0.5">
             The list above is a live listener on the Firestore{" "}
-            <span className="font-mono font-bold">payments</span> collection, which only a
-            server payment writer can fill. The drill-down route renders local demo fixtures,
-            so it cannot show the row you clicked — it is disabled here. Reconciliation and
-            refunds run server-side (Ticket Resolution autoRefund), not from this screen.
+            <span className="font-mono font-bold">payments</span> collection,
+            which only a server payment writer can fill. The drill-down route
+            renders local demo fixtures, so it cannot show the row you clicked —
+            it is disabled here. Reconciliation and refunds run server-side
+            (Ticket Resolution autoRefund), not from this screen.
           </span>
         </div>
       </div>
@@ -472,7 +557,9 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
             <span className="text-3xl font-black font-mono tracking-tight text-gray-900 dark:text-white">
               {streamError ? "—" : metrics.successfulCount}
             </span>
-            <span className="text-xs font-semibold text-gray-400">{streamError ? "" : "Captured"}</span>
+            <span className="text-xs font-semibold text-gray-400">
+              {streamError ? "" : "Captured"}
+            </span>
           </div>
           <div className="flex items-center gap-3 text-[10px] font-bold text-gray-400 mt-3 font-mono">
             {streamError ? (
@@ -496,10 +583,16 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
             REFUNDS OUTFLOW
           </span>
           <span className="block text-3xl font-black font-mono tracking-tight text-gray-900 dark:text-white mt-1">
-            {streamError ? "—" : `₹${metrics.refundedAmt.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
+            {streamError
+              ? "—"
+              : `₹${metrics.refundedAmt.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
           </span>
           <div className="flex items-center gap-2 text-[10px] font-black text-accent dark:text-accent-light uppercase tracking-wider font-mono mt-3">
-            <span>{streamError ? "● UNAVAILABLE" : `● ${metrics.refundRequestsCount} ACTIVE REQUESTS`}</span>
+            <span>
+              {streamError
+                ? "● UNAVAILABLE"
+                : `● ${metrics.refundRequestsCount} ACTIVE REQUESTS`}
+            </span>
           </div>
         </AdminCard>
 
@@ -512,7 +605,9 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
             {streamError ? "—" : `${metrics.gatewaySuccessRate}%`}
           </span>
           <div className="flex items-center justify-between text-[10px] font-bold text-green-200 uppercase tracking-wider font-sans mt-3">
-            <span>{streamError ? "Stream Unavailable" : "Live from Firestore"}</span>
+            <span>
+              {streamError ? "Stream Unavailable" : "Live from Firestore"}
+            </span>
           </div>
         </AdminCard>
       </div>
@@ -542,7 +637,10 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
                 onClick={() => handleExport("csv")}
                 className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-gray-100 dark:border-gray-800/80 hover:bg-gray-50 dark:hover:bg-gray-900 text-xs font-bold text-gray-500 hover:text-gray-900 dark:hover:text-white transition-all shadow-sm"
               >
-                <FileSpreadsheet size={13} className="text-primary dark:text-emerald-400" />
+                <FileSpreadsheet
+                  size={13}
+                  className="text-primary dark:text-emerald-400"
+                />
                 <span>CSV</span>
               </button>
               <button
@@ -567,7 +665,9 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
                 onChange={(e) => setSelectedStore(e.target.value)}
                 className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-50 dark:border-gray-800/80 rounded-xl px-3 py-2 text-xs font-bold focus:outline-none dark:text-white"
               >
-                <option value="all">{isBranchRole ? "All Assigned Outlets" : "All Outlets"}</option>
+                <option value="all">
+                  {isBranchRole ? "All Assigned Outlets" : "All Outlets"}
+                </option>
                 {scopedStoreOptions.map((opt) => (
                   <option key={opt.id} value={opt.id}>
                     {opt.name}
@@ -715,7 +815,8 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
                     const amountInRs = t.amountPaise / 100;
 
                     // Normalize badges status
-                    let statusType: "active" | "pending" | "failed" | "warning" = "pending";
+                    let statusType:
+                      "active" | "pending" | "failed" | "warning" = "pending";
                     if (t.status === "CAPTURED") statusType = "active";
                     else if (
                       t.status === "FAILED" ||
@@ -723,9 +824,15 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
                       t.status === "EXPIRED"
                     )
                       statusType = "failed";
-                    else if (t.status === "REFUNDED" || t.status === "PARTIALLY_REFUNDED")
+                    else if (
+                      t.status === "REFUNDED" ||
+                      t.status === "PARTIALLY_REFUNDED"
+                    )
                       statusType = "warning";
-                    else if (t.status === "DISPUTED" || t.status === "CHARGEBACK")
+                    else if (
+                      t.status === "DISPUTED" ||
+                      t.status === "CHARGEBACK"
+                    )
                       statusType = "failed";
 
                     return (
@@ -783,7 +890,10 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
 
                         {/* Status */}
                         <td className="py-4 px-4 text-center whitespace-nowrap">
-                          <StatusBadge status={statusType} label={t.status.replace("_", " ")} />
+                          <StatusBadge
+                            status={statusType}
+                            label={t.status.replace("_", " ")}
+                          />
                         </td>
 
                         {/* Verification Check */}

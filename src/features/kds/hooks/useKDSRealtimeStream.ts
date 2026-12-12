@@ -1,40 +1,52 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
-import { logger } from '@/core/logging/logger';
-import { useOrders } from '@/hooks/useOrders';
-import { useAppStore } from '@/stores/appStore';
-import { useAuthStore } from '@/stores/authStore';
-import { db } from '@/config/firebase';
-import { collection, query, where, orderBy, limit, onSnapshot } from 'firebase/firestore';
-import type { QueryConstraint } from 'firebase/firestore';
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { logger } from "@/core/logging/logger";
+import { useOrders } from "@/hooks/useOrders";
+import { useAppStore } from "@/stores/appStore";
+import { useAuthStore } from "@/stores/authStore";
+import { db } from "@/config/firebase";
+import {
+  collection,
+  query,
+  where,
+  orderBy,
+  limit,
+  onSnapshot,
+} from "firebase/firestore";
+import type { QueryConstraint } from "firebase/firestore";
 import {
   fetchAliasedStoreOrders,
   canReadAliasedStoreOrders,
   normalizeOrderDoc,
   orderDocTimeMs,
   createKdsIngestionGate,
-} from '@/utils/orderContract';
-import { deliveryStoreIdsForBranches } from '@/utils/storeBranchRegistry';
+} from "@/utils/orderContract";
+import { deliveryStoreIdsForBranches } from "@/utils/storeBranchRegistry";
 import {
   chunkOrderBranchIds,
   isGlobalRole,
   resolveScopedBranchIds,
-} from '@/utils/branchScope';
+} from "@/utils/branchScope";
 import {
   OPEN_ORDER_PAGE_SIZE,
   orderWindowTruncationNotice,
   pageWasCapped,
-} from '@/utils/orderWindow';
-import { playKDSArrivalCue, stopRepeatingKDSAlarm, resetKDSAlarmState, syncKDSAlarmState } from '@/utils/kdsAudio';
+} from "@/utils/orderWindow";
+import {
+  playKDSArrivalCue,
+  stopRepeatingKDSAlarm,
+  resetKDSAlarmState,
+  syncKDSAlarmState,
+} from "@/utils/kdsAudio";
 import {
   capNewOrderIds,
   type KdsNewOrderAlertState,
-} from '@/features/kds/newOrderAlert';
-import { isStaleOrderConflict } from '@/utils/orderConflict';
-import { orderPaymentChannel } from '@/utils/analyticsMath';
-import { WALK_IN_CUSTOMER_ID } from '@/features/orders/utils/walkInOrder';
-import type { Order, OrderStatus } from '@/types';
+} from "@/features/kds/newOrderAlert";
+import { isStaleOrderConflict } from "@/utils/orderConflict";
+import { orderPaymentChannel } from "@/utils/analyticsMath";
+import { WALK_IN_CUSTOMER_ID } from "@/features/orders/utils/walkInOrder";
+import type { Order, OrderStatus } from "@/types";
 
 export interface RecalledOrderHistory {
   order: Order;
@@ -74,7 +86,7 @@ export interface PendingKdsBump {
  */
 export const KDS_BUMP_TTL_MS = 10 * 60 * 1000;
 
-const PENDING_BUMPS_KEY = 'kds-pending-bumps:v1';
+const PENDING_BUMPS_KEY = "kds-pending-bumps:v1";
 
 /**
  * Shape-validates the persisted outbox and drops entries past the TTL.
@@ -83,7 +95,7 @@ const PENDING_BUMPS_KEY = 'kds-pending-bumps:v1';
  */
 export function readPendingKdsBumps(
   raw: string | null,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
 ): { fresh: PendingKdsBump[]; stale: PendingKdsBump[] } {
   const fresh: PendingKdsBump[] = [];
   const stale: PendingKdsBump[] = [];
@@ -98,14 +110,14 @@ export function readPendingKdsBumps(
   for (const entry of parsed) {
     if (
       !entry ||
-      typeof entry !== 'object' ||
-      typeof (entry as PendingKdsBump).orderId !== 'string' ||
-      typeof (entry as PendingKdsBump).targetStatus !== 'string'
+      typeof entry !== "object" ||
+      typeof (entry as PendingKdsBump).orderId !== "string" ||
+      typeof (entry as PendingKdsBump).targetStatus !== "string"
     ) {
       continue;
     }
     const bump = entry as PendingKdsBump;
-    const queuedAt = typeof bump.queuedAt === 'number' ? bump.queuedAt : null;
+    const queuedAt = typeof bump.queuedAt === "number" ? bump.queuedAt : null;
     if (queuedAt === null || nowMs - queuedAt > KDS_BUMP_TTL_MS) {
       stale.push(bump);
       continue;
@@ -128,7 +140,7 @@ export function writePendingKdsBumps(queue: PendingKdsBump[]): void {
  * index is a deployment gap, not a data failure — but the operator-facing
  * consequence is identical, so the feed is not live either way.
  */
-export type KdsStreamFailureKind = 'missing_index' | 'listener_error';
+export type KdsStreamFailureKind = "missing_index" | "listener_error";
 
 /**
  * One failing listener within a stream generation. A global role reads TWO
@@ -136,10 +148,10 @@ export type KdsStreamFailureKind = 'missing_index' | 'listener_error';
  * live when BOTH are healthy, so failures are tracked per feed rather than as
  * one shared flag that any healthy snapshot could erase.
  */
-export type KdsFeedId = 'primary' | 'delivery';
+export type KdsFeedId = "primary" | "delivery";
 
-export { createKdsIngestionGate } from '@/utils/orderContract';
-export type { KdsIngestionGate } from '@/utils/orderContract';
+export { createKdsIngestionGate } from "@/utils/orderContract";
+export type { KdsIngestionGate } from "@/utils/orderContract";
 
 /**
  * STRESS SWEEP 2026-10-24 (H3): eviction for the chime-dedupe set must not
@@ -150,7 +162,7 @@ export const pruneKdsSeenOrderIds = (
   seen: Set<string>,
   pendingIds: readonly string[],
   cap = 500,
-  slice = 100
+  slice = 100,
 ): void => {
   if (seen.size <= cap) return;
   const pendingSet = new Set(pendingIds);
@@ -171,10 +183,10 @@ export const pruneKdsSeenOrderIds = (
 export function classifyKdsStreamFailure(err: unknown): KdsStreamFailureKind {
   const code = (err as { code?: unknown } | null | undefined)?.code;
   const message = (err as { message?: unknown } | null | undefined)?.message;
-  if (code === 'failed-precondition') return 'missing_index';
-  return /failed[- ]precondition|\bindex\b/i.test(String(message ?? ''))
-    ? 'missing_index'
-    : 'listener_error';
+  if (code === "failed-precondition") return "missing_index";
+  return /failed[- ]precondition|\bindex\b/i.test(String(message ?? ""))
+    ? "missing_index"
+    : "listener_error";
 }
 
 /**
@@ -184,13 +196,13 @@ export function classifyKdsStreamFailure(err: unknown): KdsStreamFailureKind {
  */
 export const KDS_STREAM_INDEX_ERROR: Error = Object.assign(
   new Error(
-    'Live makeline stream unavailable — the Firestore index for this branch view is not deployed. Last good data stays on screen.'
+    "Live makeline stream unavailable — the Firestore index for this branch view is not deployed. Last good data stays on screen.",
   ),
-  { name: 'KdsStreamIndexError' }
+  { name: "KdsStreamIndexError" },
 );
 
 /** What the KDS header may honestly claim about the makeline feed. */
-export type KdsStreamStatus = 'connecting' | 'live' | 'live_unavailable';
+export type KdsStreamStatus = "connecting" | "live" | "live_unavailable";
 
 export interface KdsFeedStateInput {
   /** The branch-scoped onSnapshot listener has delivered ≥1 snapshot. */
@@ -226,15 +238,18 @@ export interface KdsFeedStateInput {
  * the new generation proves itself. With no verified history a cold start plus
  * a failed one-shot is genuinely unavailable.
  */
-export function deriveKdsStreamStatus(input: KdsFeedStateInput): KdsStreamStatus {
+export function deriveKdsStreamStatus(
+  input: KdsFeedStateInput,
+): KdsStreamStatus {
   // Offline the listener cannot deliver, whatever it last proved: claiming
   // "live" would be the frozen-board lie showing the last good read as fresh.
-  if (input.isOnline === false) return 'live_unavailable';
-  if (input.listenerFailed) return 'live_unavailable';
-  if (input.streamHydrated) return 'live';
-  if (input.oneShotError && !input.hasVerifiedLiveData) return 'live_unavailable';
-  if (input.oneShotLoading) return 'connecting';
-  return 'connecting';
+  if (input.isOnline === false) return "live_unavailable";
+  if (input.listenerFailed) return "live_unavailable";
+  if (input.streamHydrated) return "live";
+  if (input.oneShotError && !input.hasVerifiedLiveData)
+    return "live_unavailable";
+  if (input.oneShotLoading) return "connecting";
+  return "connecting";
 }
 
 /**
@@ -255,15 +270,17 @@ export function kdsAuthScopeKey(input: {
   resolvedBranchIds: readonly string[];
   selectedBranchId: string | null | undefined;
 }): string {
-  const branches = [...new Set(input.resolvedBranchIds.map((id) => String(id).trim()))]
+  const branches = [
+    ...new Set(input.resolvedBranchIds.map((id) => String(id).trim())),
+  ]
     .filter((id) => id.length > 0)
     .sort();
   return [
-    input.userId ?? 'anonymous',
-    input.role ?? 'no-role',
-    branches.join(','),
-    input.selectedBranchId ?? 'all',
-  ].join('::');
+    input.userId ?? "anonymous",
+    input.role ?? "no-role",
+    branches.join(","),
+    input.selectedBranchId ?? "all",
+  ].join("::");
 }
 
 /**
@@ -280,7 +297,7 @@ export function kdsDataVerified(input: {
 }
 
 /** Column body state — one source of truth for all three KDS columns. */
-export type KdsColumnState = 'loading' | 'error' | 'empty' | 'orders';
+export type KdsColumnState = "loading" | "error" | "empty" | "orders";
 
 /**
  * Decide what a makeline column renders. `error` requires that NO verified
@@ -293,9 +310,9 @@ export function deriveKdsColumnState(input: {
   dataVerified: boolean;
   itemCount: number;
 }): KdsColumnState {
-  if (input.isLoading) return 'loading';
-  if (!input.dataVerified) return 'error';
-  return input.itemCount === 0 ? 'empty' : 'orders';
+  if (input.isLoading) return "loading";
+  if (!input.dataVerified) return "error";
+  return input.itemCount === 0 ? "empty" : "orders";
 }
 
 /**
@@ -306,7 +323,7 @@ export function deriveKdsColumnState(input: {
 export function formatKdsDataAge(
   nowMs: number,
   lastRefreshAtMs: number,
-  streamLive: boolean
+  streamLive: boolean,
 ): string {
   const ageSec = Math.max(0, Math.round((nowMs - lastRefreshAtMs) / 1000));
   const value = ageSec < 60 ? `${ageSec}s` : `${Math.floor(ageSec / 60)}m`;
@@ -319,7 +336,7 @@ export function formatKdsDataAge(
  * leaves the operator staring at a stale card. Surface the conflict and force
  * a resubscribe so the board catches up.
  */
-export { isStaleOrderConflict } from '@/utils/orderConflict';
+export { isStaleOrderConflict } from "@/utils/orderConflict";
 
 /** Delay before a drain with leftover failures re-runs itself. */
 export const KDS_DRAIN_RETRY_DELAY_MS = 5000;
@@ -384,7 +401,9 @@ export interface DrainOutcomeDescription {
  * warn with the exact count and schedule a retry; dropped stale rows get
  * their own "another terminal already moved this order" notice.
  */
-export function describeDrainOutcome(result: DrainReplayResult): DrainOutcomeDescription {
+export function describeDrainOutcome(
+  result: DrainReplayResult,
+): DrainOutcomeDescription {
   return {
     retry: result.failed > 0,
     failedWarning:
@@ -392,13 +411,14 @@ export function describeDrainOutcome(result: DrainReplayResult): DrainOutcomeDes
         ? {
             title: `${result.failed} offline bump(s) did NOT apply — still queued`,
             description:
-              'They are still queued and will retry automatically in a few seconds. If they keep failing, re-bump the order once you are back online.',
+              "They are still queued and will retry automatically in a few seconds. If they keep failing, re-bump the order once you are back online.",
           }
         : null,
     staleNotice:
       result.staleDropped > 0
         ? {
-            title: 'Another terminal already moved this order — stale bump(s) dropped',
+            title:
+              "Another terminal already moved this order — stale bump(s) dropped",
             description: `${result.staleDropped} queued bump(s) were for a status another till already changed. The board is loading the latest status.`,
           }
         : null,
@@ -422,7 +442,7 @@ export function useKDSRealtimeStream() {
   } = useOrders();
 
   const [isOnline, setIsOnline] = useState<boolean>(
-    typeof navigator !== 'undefined' ? navigator.onLine : true
+    typeof navigator !== "undefined" ? navigator.onLine : true,
   );
 
   // Live makeline source: seeded from the one-shot useOrders query and then
@@ -447,23 +467,27 @@ export function useKDSRealtimeStream() {
   // screen were already verified, so the columns must keep rendering them
   // instead of flipping to an error panel. Tagged with the scope it was earned
   // under and cleared on any authorisation change.
-  const [hasVerifiedLiveData, setHasVerifiedLiveData] = useState<boolean>(false);
+  const [hasVerifiedLiveData, setHasVerifiedLiveData] =
+    useState<boolean>(false);
   const [verifiedScope, setVerifiedScope] = useState<string | null>(null);
 
   // Primitive identity inputs. Depending on the raw `user` object meant a fresh
   // but equivalent object (same uid/role/branches) rebuilt everything below.
   const scopeUserId = user?.id ?? null;
   const scopeRole = user?.role ?? null;
-  const regional = scopeRole === 'regional_manager';
+  const regional = scopeRole === "regional_manager";
   // Only the canonical feed can prove a regional assignment. In particular,
   // session branchIds and the shared global-selection helper grant nothing.
-  const regionalBranchSignature = regional && ordersDataScope
-    && ordersDataScope.userId === scopeUserId
-    && ordersDataScope.role === scopeRole
-    && ordersDataScope.selectedBranchId === (selectedBranchId ?? null)
-    && !ordersError && !isLoading
-    ? JSON.stringify(ordersDataScope.resolvedBranchIds)
-    : '[]';
+  const regionalBranchSignature =
+    regional &&
+    ordersDataScope &&
+    ordersDataScope.userId === scopeUserId &&
+    ordersDataScope.role === scopeRole &&
+    ordersDataScope.selectedBranchId === (selectedBranchId ?? null) &&
+    !ordersError &&
+    !isLoading
+      ? JSON.stringify(ordersDataScope.resolvedBranchIds)
+      : "[]";
   // Normalise BEFORE joining: an equal effective branch set must produce the
   // same signature even when the caller reorders, duplicates or pads ids.
   // A raw join would hash [y,z] and [z,y] differently while they mean the same.
@@ -472,7 +496,7 @@ export function useKDSRealtimeStream() {
     .filter((id) => id.length > 0)
     .filter((id, index, all) => all.indexOf(id) === index)
     .sort()
-    .join('\u0000');
+    .join("\u0000");
 
   // The typed minimal input `resolveScopedBranchIds` needs, rebuilt from the
   // stable signature — never from the raw `user` object, whose identity would
@@ -485,9 +509,11 @@ export function useKDSRealtimeStream() {
         ? null
         : {
             role: scopeRole,
-            branchIds: scopeBranchListSignature ? scopeBranchListSignature.split('\u0000') : [],
+            branchIds: scopeBranchListSignature
+              ? scopeBranchListSignature.split("\u0000")
+              : [],
           },
-    [scopeRole, scopeBranchListSignature]
+    [scopeRole, scopeBranchListSignature],
   );
 
   // F6: the branch scope the stream actually reads — surfaced so the KDS
@@ -498,13 +524,14 @@ export function useKDSRealtimeStream() {
   const scopeBranchIds = useMemo(
     () =>
       (regional
-        ? JSON.parse(regionalBranchSignature) as string[]
-        : resolveScopedBranchIds(scopeIdentity, selectedBranchId))
+        ? (JSON.parse(regionalBranchSignature) as string[])
+        : resolveScopedBranchIds(scopeIdentity, selectedBranchId)
+      )
         .map((id) => String(id).trim())
         .filter((id) => id.length > 0)
         .filter((id, index, all) => all.indexOf(id) === index)
         .sort(),
-    [regional, regionalBranchSignature, scopeIdentity, selectedBranchId]
+    [regional, regionalBranchSignature, scopeIdentity, selectedBranchId],
   );
 
   // Full authorisation identity (uid + role + resolved branches + selection).
@@ -516,7 +543,7 @@ export function useKDSRealtimeStream() {
         resolvedBranchIds: scopeBranchIds,
         selectedBranchId: selectedBranchId ?? null,
       }),
-    [user?.id, user?.role, scopeBranchIds, selectedBranchId]
+    [user?.id, user?.role, scopeBranchIds, selectedBranchId],
   );
 
   /**
@@ -536,7 +563,8 @@ export function useKDSRealtimeStream() {
       }) === authScopeKey
     );
   }, [ordersDataScope, authScopeKey]);
-  const regionalFeedVerified = regional && oneShotOwnedByScope && !isLoading && !ordersError;
+  const regionalFeedVerified =
+    regional && oneShotOwnedByScope && !isLoading && !ordersError;
 
   // Latest scope for async callbacks. A captured local compared against another
   // captured local is a tautology; this ref is what a resolution must check.
@@ -545,30 +573,44 @@ export function useKDSRealtimeStream() {
 
   // Last page per global feed, retained ACROSS same-scope refreshes so a new
   // generation's first primary snapshot cannot drop the Delivery tickets that
-  // were already on screen. Reset whenever the authorised scope changes.
-  const globalPagesRef = useRef<Map<string, Array<{ id: string; data: Record<string, any> }>>>(
-    new Map(),
-  );
+  // were already on screen. Each retained page carries its own cache
+  // provenance (`fromCache` of the snapshot that produced it): the merged
+  // board may be stamped verified/fresh only when EVERY retained page is
+  // server-fresh, never on one feed's server snapshot alone. Reset whenever
+  // the authorised scope changes.
+  const globalPagesRef = useRef<
+    Map<
+      string,
+      {
+        docs: Array<{ id: string; data: Record<string, any> }>;
+        fromCache: boolean;
+      }
+    >
+  >(new Map());
   const pageScopeRef = useRef<string | null>(null);
 
   // Resubscribe + refetch. Declared before bumpOrder so a stale-precondition
   // (409) failure can force the board to catch up with the terminal that won.
   const queryClient = useQueryClient();
   const refresh = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: ['orders'] });
+    queryClient.invalidateQueries({ queryKey: ["orders"] });
     if (regional) void refetchOrders();
     else setListenerEpoch((epoch) => epoch + 1);
   }, [queryClient, regional, refetchOrders]);
 
   // Surface the live-stream error when present, else the one-shot query error.
-  const streamError = regional ? ordersError ?? null : liveError ?? ordersError ?? null;
+  const streamError = regional
+    ? (ordersError ?? null)
+    : (liveError ?? ordersError ?? null);
 
   // Recall stack (each entry active for 60 seconds, max 5 deep): rapid
   // successive bumps used to overwrite a single recall slot, stranding the
   // earlier bump with no undo. Expired entries are pruned on read.
   const [recallStack, setRecallStack] = useState<RecalledOrderHistory[]>([]);
 
-  const pruneRecallStack = (stack: RecalledOrderHistory[]): RecalledOrderHistory[] => {
+  const pruneRecallStack = (
+    stack: RecalledOrderHistory[],
+  ): RecalledOrderHistory[] => {
     const now = Date.now();
     const fresh = stack.filter((e) => now - e.timestamp < 60000);
     return fresh.slice(-5);
@@ -582,10 +624,13 @@ export function useKDSRealtimeStream() {
    * An untagged entry is foreign by definition and never surfaces.
    */
   const scopedRecallStack = pruneRecallStack(recallStack).filter(
-    (entry) => entry.scopeKey === authScopeKey
+    (entry) => entry.scopeKey === authScopeKey,
   );
   const liveRecallStack = scopedRecallStack;
-  const recallHistory = liveRecallStack.length > 0 ? liveRecallStack[liveRecallStack.length - 1] : null;
+  const recallHistory =
+    liveRecallStack.length > 0
+      ? liveRecallStack[liveRecallStack.length - 1]
+      : null;
 
   // Audio deduplication: store order IDs that have already chimed
   const seenOrderIdsRef = useRef<Set<string>>(new Set());
@@ -597,17 +642,21 @@ export function useKDSRealtimeStream() {
   // difference between seeing and missing a ticket. Only a capped tail is
   // retained (the full burst size is kept as `total`) so an ignored banner on
   // a long-lived tab cannot grow one aria-live string without bound.
-  const [newOrderAlert, setNewOrderAlert] = useState<KdsNewOrderAlertState | null>(null);
+  const [newOrderAlert, setNewOrderAlert] =
+    useState<KdsNewOrderAlertState | null>(null);
   // Scope the alert was raised under. A bare `KdsNewOrderAlertState` carries no
   // owner, so the tag is kept beside it rather than widening the exported type.
-  const [newOrderAlertScope, setNewOrderAlertScope] = useState<string | null>(null);
+  const [newOrderAlertScope, setNewOrderAlertScope] = useState<string | null>(
+    null,
+  );
   const dismissNewOrderAlert = useCallback(() => {
     setNewOrderAlert(null);
     setNewOrderAlertScope(null);
   }, []);
 
   /** Arrival banner, render-fenced to the current auth scope. */
-  const scopedNewOrderAlert = newOrderAlertScope === authScopeKey ? newOrderAlert : null;
+  const scopedNewOrderAlert =
+    newOrderAlertScope === authScopeKey ? newOrderAlert : null;
 
   // Online / offline listeners + outbox drain. Queued bumps replay in
   // order when connectivity returns; entries that still fail stay queued.
@@ -639,12 +688,12 @@ export function useKDSRealtimeStream() {
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
 
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
 
     return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
     };
   }, []);
 
@@ -652,7 +701,7 @@ export function useKDSRealtimeStream() {
   // returns a new mutation object every render, so depending on the object made
   // this effect clean up (and cancel its own drain) on every re-render.
   const mutateAsyncFn =
-    updateOrderStatus && typeof updateOrderStatus.mutateAsync === 'function'
+    updateOrderStatus && typeof updateOrderStatus.mutateAsync === "function"
       ? updateOrderStatus.mutateAsync
       : null;
 
@@ -679,7 +728,7 @@ export function useKDSRealtimeStream() {
     }
     if (!Array.isArray(parsed)) return;
     const index = parsed.findIndex((candidate) => {
-      if (!candidate || typeof candidate !== 'object') return false;
+      if (!candidate || typeof candidate !== "object") return false;
       const row = candidate as PendingKdsBump;
       return (
         row.orderId === acked.orderId &&
@@ -713,8 +762,10 @@ export function useKDSRealtimeStream() {
     // an anonymous or no-access session whose key matches a forged persisted
     // row would drain it. Checked BEFORE any storage read/write.
     if (!scopeUserId) return;
-    if (regional && (!regionalFeedVerified || scopeBranchIds.length === 0)) return;
-    if (scopeBranchIds.length === 0 && !isGlobalRole(scopeRole ?? undefined)) return;
+    if (regional && (!regionalFeedVerified || scopeBranchIds.length === 0))
+      return;
+    if (scopeBranchIds.length === 0 && !isGlobalRole(scopeRole ?? undefined))
+      return;
 
     // The operator this drain runs for. Anything else in the queue is foreign.
     const drainScope = authScopeKey;
@@ -745,10 +796,13 @@ export function useKDSRealtimeStream() {
     // Once per drain scope via the ref, so re-renders cannot spam it.
     if (unowned.length > 0 && unownedNoticeRef.current !== drainScope) {
       unownedNoticeRef.current = drainScope;
-      toast.error(`${unowned.length} queued bump(s) belong to another sign-in`, {
-        description:
-          'They are kept, not replayed, because this session cannot prove which operator queued them.',
-      });
+      toast.error(
+        `${unowned.length} queued bump(s) belong to another sign-in`,
+        {
+          description:
+            "They are kept, not replayed, because this session cannot prove which operator queued them.",
+        },
+      );
     }
 
     if (eligible.length === 0) return;
@@ -771,22 +825,26 @@ export function useKDSRealtimeStream() {
           replayMutate({
             orderId: item.orderId,
             status: item.targetStatus,
-            ...(item.expectedStatus ? { expectedStatus: item.expectedStatus } : {}),
+            ...(item.expectedStatus
+              ? { expectedStatus: item.expectedStatus }
+              : {}),
           }),
         retire: retireAcknowledged,
         // Re-checked before EVERY I/O: a scope change or unmount mid-drain
         // must stop new requests (already-issued ones cannot be retracted).
         // The ack path inside `retireAcknowledged` re-reads storage, so an
         // ack still retires its OWN row even after the scope moved.
-        isCurrent: () => !cancelled && latestAuthScopeKeyRef.current === drainScope,
+        isCurrent: () =>
+          !cancelled && latestAuthScopeKeyRef.current === drainScope,
       });
       // Feedback is gated on MOUNTED + SAME OWNER, not on `cancelled`. A flight
       // that already acknowledged rows must still report its count even when
       // its effect was superseded by an equivalent same-scope re-render; but
       // nothing is reported under another scope (N2b) or after unmount (N5).
-      const stillOurs = mountedRef.current && latestAuthScopeKeyRef.current === drainScope;
+      const stillOurs =
+        mountedRef.current && latestAuthScopeKeyRef.current === drainScope;
       if (stillOurs && outcome.acked > 0) {
-        toast.success('Queued bumps applied', {
+        toast.success("Queued bumps applied", {
           description: `${outcome.acked} offline bump(s) synced.`,
         });
       }
@@ -806,7 +864,10 @@ export function useKDSRealtimeStream() {
         // The effect deps never change on their own, so without this the
         // leftovers would sit queued in silence until the next reconnect.
         window.setTimeout(() => {
-          if (mountedRef.current && latestAuthScopeKeyRef.current === drainScope) {
+          if (
+            mountedRef.current &&
+            latestAuthScopeKeyRef.current === drainScope
+          ) {
             setDrainRetry((n) => n + 1);
           }
         }, KDS_DRAIN_RETRY_DELAY_MS);
@@ -827,7 +888,17 @@ export function useKDSRealtimeStream() {
     return () => {
       cancelled = true;
     };
-  }, [isOnline, mutateAsyncFn, authScopeKey, drainRetry, scopeUserId, scopeBranchIds, scopeRole, regional, regionalFeedVerified]);
+  }, [
+    isOnline,
+    mutateAsyncFn,
+    authScopeKey,
+    drainRetry,
+    scopeUserId,
+    scopeBranchIds,
+    scopeRole,
+    regional,
+    regionalFeedVerified,
+  ]);
 
   // Seed the makeline from the one-shot query only until the live stream
   // delivers its first snapshot (never clobber the stream afterward).
@@ -839,7 +910,8 @@ export function useKDSRealtimeStream() {
   useEffect(() => {
     if (regional) return; // Never retain a regional last-good copy outside the authoritative feed.
     if (!scopeUserId) return;
-    if (scopeBranchIds.length === 0 && !isGlobalRole(scopeRole ?? undefined)) return;
+    if (scopeBranchIds.length === 0 && !isGlobalRole(scopeRole ?? undefined))
+      return;
     if (streamHydratedRef.current) return;
     if (orders.length === 0) return;
     if (!oneShotOwnedByScope) return;
@@ -859,10 +931,15 @@ export function useKDSRealtimeStream() {
   // above runs, so the reset alone is too late: every derived value is gated on
   // the dataset/verification actually belonging to the CURRENT scope.
   const datasetOwnedByScope = liveOrdersScope === authScopeKey;
-  const verifiedForScope = datasetOwnedByScope && verifiedScope === authScopeKey;
+  const verifiedForScope =
+    datasetOwnedByScope && verifiedScope === authScopeKey;
   const displayedOrders = regional
-    ? regionalFeedVerified ? orders : []
-    : datasetOwnedByScope ? liveOrders : [];
+    ? regionalFeedVerified
+      ? orders
+      : []
+    : datasetOwnedByScope
+      ? liveOrders
+      : [];
 
   // Filter KDS active orders for current branch. Fail-closed: an order
   // without a branchId is unroutable (normalizeOrderDoc already resolves
@@ -880,34 +957,48 @@ export function useKDSRealtimeStream() {
         // payment has not settled: this is unchanged from cash-pending
         // visibility. The backend refuses ORDER_NOT_PAID at bump/dispatch when
         // that UPI tender is still pending.
-        if (orderPaymentChannel(o) === 'unpaid' && o.customerId !== WALK_IN_CUSTOMER_ID) return false;
+        if (
+          orderPaymentChannel(o) === "unpaid" &&
+          o.customerId !== WALK_IN_CUSTOMER_ID
+        )
+          return false;
         if (selectedBranchId && o.branchId !== selectedBranchId) {
           return false;
         }
         const status = o.status as string;
         return (
-          status === 'pending' ||
-          status === 'placed' ||
-          status === 'preparing' ||
-          status === 'accepted' ||
-          status === 'ready' ||
-          status === 'ready_for_pickup'
+          status === "pending" ||
+          status === "placed" ||
+          status === "preparing" ||
+          status === "accepted" ||
+          status === "ready" ||
+          status === "ready_for_pickup"
         );
       }),
-    [displayedOrders, selectedBranchId]
+    [displayedOrders, selectedBranchId],
   );
 
   const pendingOrders = useMemo(
-    () => activeOrders.filter((o) => o.status === 'pending' || (o.status as string) === 'placed'),
-    [activeOrders]
+    () =>
+      activeOrders.filter(
+        (o) => o.status === "pending" || (o.status as string) === "placed",
+      ),
+    [activeOrders],
   );
   const preparingOrders = useMemo(
-    () => activeOrders.filter((o) => o.status === 'preparing' || (o.status as string) === 'accepted'),
-    [activeOrders]
+    () =>
+      activeOrders.filter(
+        (o) => o.status === "preparing" || (o.status as string) === "accepted",
+      ),
+    [activeOrders],
   );
   const readyOrders = useMemo(
-    () => activeOrders.filter((o) => o.status === 'ready' || (o.status as string) === 'ready_for_pickup'),
-    [activeOrders]
+    () =>
+      activeOrders.filter(
+        (o) =>
+          o.status === "ready" || (o.status as string) === "ready_for_pickup",
+      ),
+    [activeOrders],
   );
 
   /**
@@ -917,7 +1008,7 @@ export function useKDSRealtimeStream() {
    */
   const audiblePendingOrders = useMemo(
     () => pendingOrders.filter((o) => !o.isDemoSeed),
-    [pendingOrders]
+    [pendingOrders],
   );
 
   useEffect(() => {
@@ -935,7 +1026,9 @@ export function useKDSRealtimeStream() {
     // `streamHydratedRef` flips on the first snapshot even when it is empty;
     // a settled one-shot query covers listener startup failures.
     if (!scopeUserId) return;
-    const dataReady = regional ? regionalFeedVerified : streamHydratedRef.current || !isLoading;
+    const dataReady = regional
+      ? regionalFeedVerified
+      : streamHydratedRef.current || !isLoading;
     if (!dataReady) return;
 
     // Demo seeds never sound: arrival detection and the alarm both run on the
@@ -987,8 +1080,18 @@ export function useKDSRealtimeStream() {
     // helper could protect them; once the set passed its cap the next snapshot
     // treated an old ticket as new and re-chimed it (reproduced at the 56th
     // production-sized batch).
-    pruneKdsSeenOrderIds(seenOrderIdsRef.current, audiblePendingOrders.map((o) => o.id));
-  }, [audiblePendingOrders, authScopeKey, scopeUserId, regional, regionalFeedVerified, isLoading]);
+    pruneKdsSeenOrderIds(
+      seenOrderIdsRef.current,
+      audiblePendingOrders.map((o) => o.id),
+    );
+  }, [
+    audiblePendingOrders,
+    authScopeKey,
+    scopeUserId,
+    regional,
+    regionalFeedVerified,
+    isLoading,
+  ]);
 
   // Clean up timer on recall-stack expiration (60s) + 1s tick while any
   // recall is live: canRecall is computed during render, so without a
@@ -998,11 +1101,13 @@ export function useKDSRealtimeStream() {
   useEffect(() => {
     if (liveRecallStack.length === 0) return;
 
-    const oldestExpiryMs =
-      60000 - (Date.now() - liveRecallStack[0].timestamp);
-    const timer = setTimeout(() => {
-      setRecallStack((curr) => pruneRecallStack(curr));
-    }, Math.max(0, oldestExpiryMs));
+    const oldestExpiryMs = 60000 - (Date.now() - liveRecallStack[0].timestamp);
+    const timer = setTimeout(
+      () => {
+        setRecallStack((curr) => pruneRecallStack(curr));
+      },
+      Math.max(0, oldestExpiryMs),
+    );
     const ticker = setInterval(() => setRecallTick((t) => t + 1), 1000);
 
     return () => {
@@ -1046,9 +1151,14 @@ export function useKDSRealtimeStream() {
       // Precondition: the status THIS card is showing. The client sends
       // expectedStatus as containment; transaction-side lost-update
       // enforcement is owned by the backend lane.
-      const currentStatus = displayedOrders.find((o) => o.id === orderId)?.status;
+      const currentStatus = displayedOrders.find(
+        (o) => o.id === orderId,
+      )?.status;
       try {
-        if (updateOrderStatus && typeof updateOrderStatus.mutateAsync === 'function') {
+        if (
+          updateOrderStatus &&
+          typeof updateOrderStatus.mutateAsync === "function"
+        ) {
           await updateOrderStatus.mutateAsync({
             orderId,
             status: targetStatus,
@@ -1066,16 +1176,20 @@ export function useKDSRealtimeStream() {
             timestamp: Date.now(),
             scopeKey: callScope,
           };
-          setRecallStack((curr) => [...pruneRecallStack(curr), entry].slice(-5));
+          setRecallStack((curr) =>
+            [...pruneRecallStack(curr), entry].slice(-5),
+          );
         }
       } catch (err: any) {
         // Everything below is operator feedback/queueing for THIS scope only.
         if (latestAuthScopeKeyRef.current !== callScope) return;
         const offline =
-          (typeof navigator !== 'undefined' && navigator.onLine === false) ||
-          /offline|network|failed to fetch|firestore/i.test(err?.message || '');
+          (typeof navigator !== "undefined" && navigator.onLine === false) ||
+          /offline|network|failed to fetch|firestore/i.test(err?.message || "");
         if (offline) {
-          const { fresh } = readPendingKdsBumps(window.localStorage.getItem(PENDING_BUMPS_KEY));
+          const { fresh } = readPendingKdsBumps(
+            window.localStorage.getItem(PENDING_BUMPS_KEY),
+          );
           // Dedup only against a row THIS scope owns. A foreign or unscoped row
           // for the same order must never block this operator's legitimate
           // enqueue (and must not be overwritten either).
@@ -1093,22 +1207,27 @@ export function useKDSRealtimeStream() {
             });
             writePendingKdsBumps(fresh);
           }
-          logger.warn('kds.bump_queued_offline', { orderId });
-          toast.error('Offline — bump queued', {
-            description: 'It will apply automatically when you are back online.',
+          logger.warn("kds.bump_queued_offline", { orderId });
+          toast.error("Offline — bump queued", {
+            description:
+              "It will apply automatically when you are back online.",
           });
         } else if (isStaleOrderConflict(err)) {
           // F11: the order DID change — another terminal got there first. Do
           // not claim "unchanged"; reload so the card shows the winning state.
-          logger.warn('kds.bump_conflict', { orderId, message: err?.message });
-          toast.error('Another terminal already moved this order — refreshing', {
-            description: 'Your tap was not applied. The board is loading the latest status.',
-          });
+          logger.warn("kds.bump_conflict", { orderId, message: err?.message });
+          toast.error(
+            "Another terminal already moved this order — refreshing",
+            {
+              description:
+                "Your tap was not applied. The board is loading the latest status.",
+            },
+          );
           refresh();
         } else {
-          logger.warn('kds.bump_failed', { orderId, message: err?.message });
-          toast.error('Bump failed — order unchanged', {
-            description: err?.message || 'Check connection and retry.',
+          logger.warn("kds.bump_failed", { orderId, message: err?.message });
+          toast.error("Bump failed — order unchanged", {
+            description: err?.message || "Check connection and retry.",
           });
         }
       } finally {
@@ -1120,7 +1239,7 @@ export function useKDSRealtimeStream() {
         });
       }
     },
-    [activeOrders, displayedOrders, updateOrderStatus, refresh, authScopeKey]
+    [activeOrders, displayedOrders, updateOrderStatus, refresh, authScopeKey],
   );
 
   // Recall the most recent bump within 60s (stack depth 5 — rapid
@@ -1134,7 +1253,9 @@ export function useKDSRealtimeStream() {
     // current scope's recall stack (`setRecallStack([])` here wiped a fresh
     // entry the new operator had legitimately earned).
     if (latestAuthScopeKeyRef.current !== callScope) return false;
-    const live = pruneRecallStack(recallStack).filter((e) => e.scopeKey === callScope);
+    const live = pruneRecallStack(recallStack).filter(
+      (e) => e.scopeKey === callScope,
+    );
     if (live.length === 0) {
       setRecallStack([]);
       return false;
@@ -1145,8 +1266,13 @@ export function useKDSRealtimeStream() {
       const { order, previousStatus } = head;
       // Precondition: what the card shows right now (the status this recall
       // is undoing), not the pre-bump status stored on the stack entry.
-      const currentStatus = displayedOrders.find((o) => o.id === order.id)?.status;
-      if (updateOrderStatus && typeof updateOrderStatus.mutateAsync === 'function') {
+      const currentStatus = displayedOrders.find(
+        (o) => o.id === order.id,
+      )?.status;
+      if (
+        updateOrderStatus &&
+        typeof updateOrderStatus.mutateAsync === "function"
+      ) {
         await updateOrderStatus.mutateAsync({
           orderId: order.id,
           status: previousStatus,
@@ -1159,16 +1285,17 @@ export function useKDSRealtimeStream() {
       setRecallStack(live.slice(0, -1));
       return true;
     } catch (err: any) {
-      logger.warn('kds.recall_failed', { message: err?.message });
+      logger.warn("kds.recall_failed", { message: err?.message });
       if (latestAuthScopeKeyRef.current !== callScope) return false;
       if (isStaleOrderConflict(err)) {
-        toast.error('Another terminal already moved this order — refreshing', {
-          description: 'Your recall was not applied. The board is loading the latest status.',
+        toast.error("Another terminal already moved this order — refreshing", {
+          description:
+            "Your recall was not applied. The board is loading the latest status.",
         });
         refresh();
       } else {
-        toast.error('Recall failed — order unchanged', {
-          description: err?.message || 'Check connection and retry.',
+        toast.error("Recall failed — order unchanged", {
+          description: err?.message || "Check connection and retry.",
         });
       }
       return false;
@@ -1287,12 +1414,12 @@ export function useKDSRealtimeStream() {
     // definitions for a status-filtered read are published on the fix-wave bus
     // (`c11-indexes`); see `@/utils/orderWindow` for why that is not this fix.
     const scopedConstraints = (chunk: string[]): QueryConstraint[] => [
-      where('branchId', 'in', chunk),
-      orderBy('createdAt', 'desc'),
+      where("branchId", "in", chunk),
+      orderBy("createdAt", "desc"),
       limit(OPEN_ORDER_PAGE_SIZE),
     ];
     const globalConstraints: QueryConstraint[] = [
-      orderBy('createdAt', 'desc'),
+      orderBy("createdAt", "desc"),
       limit(OPEN_ORDER_PAGE_SIZE),
     ];
 
@@ -1323,9 +1450,13 @@ export function useKDSRealtimeStream() {
         ? deliveryStoreIdsForBranches(scopeBranchIds).slice(0, 10)
         : [];
     const hasScopedDeliveryFeed = scopedDeliveryStoreIds.length > 0;
-    let scopedDeliveryPage: Array<{ id: string; data: Record<string, any> }> = [];
+    let scopedDeliveryPage: Array<{ id: string; data: Record<string, any> }> =
+      [];
     let scopedDeliveryFromCache = false;
-    let lastScopedPrimaryDocs: Array<{ id: string; data: Record<string, any> }> | null = null;
+    let lastScopedPrimaryDocs: Array<{
+      id: string;
+      data: Record<string, any>;
+    }> | null = null;
     let lastScopedPrimaryFromCache = false;
     let unsubscribeScopedDelivery: (() => void) | null = null;
 
@@ -1335,14 +1466,16 @@ export function useKDSRealtimeStream() {
     // the Delivery feed when one is actually subscribed.
     const requiredFeeds: KdsFeedId[] =
       scopeBranchIds.length === 0
-        ? ['primary', 'delivery']
+        ? ["primary", "delivery"]
         : hasScopedDeliveryFeed
-          ? ['primary', 'delivery']
-          : ['primary'];
+          ? ["primary", "delivery"]
+          : ["primary"];
     const deliveredFeeds = new Set<KdsFeedId>();
     const publishReadiness = (): void => {
       if (!alive) return;
-      setStreamHydrated(requiredFeeds.every((feed) => deliveredFeeds.has(feed)));
+      setStreamHydrated(
+        requiredFeeds.every((feed) => deliveredFeeds.has(feed)),
+      );
     };
     publishReadiness();
 
@@ -1377,25 +1510,33 @@ export function useKDSRealtimeStream() {
       // status/items while the board still reads verified. Drop it (and its
       // server provenance) so primary ingests publish primary rows only and
       // cannot stamp merged freshness on a single feed's behalf.
-      if (feed === 'delivery' && hasScopedDeliveryFeed) {
+      if (feed === "delivery" && hasScopedDeliveryFeed) {
         scopedDeliveryPage = [];
         scopedDeliveryFromCache = true;
-        deliveredFeeds.delete('delivery');
+        deliveredFeeds.delete("delivery");
       }
       const kind = classifyKdsStreamFailure(err);
       const code = (err as { code?: string } | null)?.code;
-      if (kind === 'missing_index') {
-        logger.warn('kds.stream_index_missing', { message: (err as any)?.message, code });
+      if (kind === "missing_index") {
+        logger.warn("kds.stream_index_missing", {
+          message: (err as any)?.message,
+          code,
+        });
         feedFailures.set(feed, KDS_STREAM_INDEX_ERROR);
         publishFeedHealth();
         return;
       }
-      logger.warn('kds.stream_error', { message: (err as any)?.message, code });
+      logger.warn("kds.stream_error", { message: (err as any)?.message, code });
       feedFailures.set(
         feed,
         err instanceof Error
           ? err
-          : new Error(String((err as { message?: unknown } | null)?.message ?? 'Live order stream failed')),
+          : new Error(
+              String(
+                (err as { message?: unknown } | null)?.message ??
+                  "Live order stream failed",
+              ),
+            ),
       );
       publishFeedHealth();
     };
@@ -1420,12 +1561,14 @@ export function useKDSRealtimeStream() {
       if (!alive) return;
       if (feedFailures.has(feed)) return;
       const capped = pageWasCapped(pageSize);
-      setCappedFeeds((prev) => (prev[feed] === capped ? prev : { ...prev, [feed]: capped }));
+      setCappedFeeds((prev) =>
+        prev[feed] === capped ? prev : { ...prev, [feed]: capped },
+      );
     };
 
     const ingest = (
       rawDocs: Array<{ id: string; data: Record<string, any> }>,
-      from: KdsFeedId = 'primary',
+      from: KdsFeedId = "primary",
       options?: { fromCache?: boolean; ownFromCache?: boolean },
     ): void => {
       if (!alive) return;
@@ -1436,7 +1579,7 @@ export function useKDSRealtimeStream() {
       // scoped `in` read server-side would demand a composite index, and
       // orderDocTimeMs compares Timestamps and ISO-string dates alike.
       const sorted = [...rawDocs].sort(
-        (a, b) => orderDocTimeMs(b.data) - orderDocTimeMs(a.data)
+        (a, b) => orderDocTimeMs(b.data) - orderDocTimeMs(a.data),
       );
       setLiveOrders(sorted.map((d) => normalizeOrderDoc(d.id, d.data)));
       // Tag the dataset with the scope it belongs to; the render fence compares
@@ -1502,13 +1645,13 @@ export function useKDSRealtimeStream() {
       if (!hasScopedDeliveryFeed) return;
       unsubscribeScopedDelivery = onSnapshot(
         query(
-          collection(db, 'orders'),
-          where('store.id', 'in', scopedDeliveryStoreIds),
+          collection(db, "orders"),
+          where("store.id", "in", scopedDeliveryStoreIds),
           limit(OPEN_ORDER_PAGE_SIZE),
         ),
         (snap) => {
           if (!alive) return;
-          if (feedFailures.has('delivery')) return;
+          if (feedFailures.has("delivery")) return;
           scopedDeliveryFromCache = snap.metadata?.fromCache === true;
           if (scopedDeliveryFromCache) {
             // A cache snapshot proves nothing and must not be retained: a
@@ -1517,7 +1660,7 @@ export function useKDSRealtimeStream() {
             // retained page, withdraw this feed's delivery credit, and let
             // the ingest below publish the primary page alone (unverified).
             scopedDeliveryPage = [];
-            deliveredFeeds.delete('delivery');
+            deliveredFeeds.delete("delivery");
             publishReadiness();
           } else {
             scopedDeliveryPage = snap.docs.map((d) => ({
@@ -1526,19 +1669,19 @@ export function useKDSRealtimeStream() {
             }));
             // Credit THIS feed on its own server delivery — including when
             // no primary page exists yet to merge into.
-            deliveredFeeds.add('delivery');
+            deliveredFeeds.add("delivery");
             publishReadiness();
           }
-          noteFeedPage('delivery', snap.size);
+          noteFeedPage("delivery", snap.size);
           // No primary page yet: the first primary ingest folds this page
           // in instead of publishing a partial board.
           if (lastScopedPrimaryDocs === null) return;
-          ingest(mergeScopedDeliveryPage(lastScopedPrimaryDocs), 'delivery', {
+          ingest(mergeScopedDeliveryPage(lastScopedPrimaryDocs), "delivery", {
             fromCache: scopedDeliveryFromCache || lastScopedPrimaryFromCache,
             ownFromCache: scopedDeliveryFromCache,
           });
         },
-        (err) => recordFeedFailure('delivery', err),
+        (err) => recordFeedFailure("delivery", err),
       );
     };
 
@@ -1546,21 +1689,50 @@ export function useKDSRealtimeStream() {
     // new generation's first primary snapshot replaces only the primary page
     // and never deletes the Delivery tickets already on screen. A scope change
     // clears the ref above.
-    const ingestGlobalPage = (field: string, page: Array<{ id: string; data: Record<string, any> }>, pageSize: number, fromCache = false) => {
+    const ingestGlobalPage = (
+      field: string,
+      page: Array<{ id: string; data: Record<string, any> }>,
+      pageSize: number,
+      fromCache = false,
+    ) => {
       if (!alive) return;
-      noteFeedPage(field === 'placedAt' ? 'delivery' : 'primary', pageSize);
+      noteFeedPage(field === "placedAt" ? "delivery" : "primary", pageSize);
       // The secondary date feed owns only documents missing createdAt; it
       // must never overwrite the primary feed with a delayed older snapshot.
-      globalPagesRef.current.set(
-        field,
-        field === 'placedAt' ? page.filter((doc) => doc.data.createdAt === undefined) : page,
-      );
+      // Provenance is stored WITH the page it describes, so a retained page
+      // from an earlier generation/snapshot keeps truthfully reporting
+      // whether it was a cache read.
+      globalPagesRef.current.set(field, {
+        docs:
+          field === "placedAt"
+            ? page.filter((doc) => doc.data.createdAt === undefined)
+            : page,
+        fromCache,
+      });
+      const retainedPages = [...globalPagesRef.current.values()];
       const merged = new Map(
-        [...globalPagesRef.current.values()].flat().map((doc) => [doc.id, doc]),
+        retainedPages
+          .flatMap((retained) => retained.docs)
+          .map((doc) => [doc.id, doc]),
       );
-      // Attribute the delivery to the feed that produced it, so only that
-      // feed's own failure is cleared.
-      ingest([...merged.values()], field === 'placedAt' ? 'delivery' : 'primary', { fromCache });
+      // Merged freshness is conjunctive over EVERY retained page: one
+      // server-fresh feed must never stamp the whole board verified/fresh
+      // while another constituent page still sits on a cached read. The
+      // arriving feed's own provenance stays separate (`ownFromCache`) so a
+      // server delivery still credits/clears ONLY its own feed (and can
+      // complete `streamHydrated` readiness) even when the merged stamp is
+      // withheld because a sibling page is cached.
+      const mergedFromCache = retainedPages.some(
+        (retained) => retained.fromCache,
+      );
+      ingest(
+        [...merged.values()],
+        field === "placedAt" ? "delivery" : "primary",
+        {
+          fromCache: mergedFromCache,
+          ownFromCache: fromCache,
+        },
+      );
     };
     const handleStreamError = (feed: KdsFeedId) => (err: any) => {
       // Preserve last-good data on an index deployment gap; a cold query
@@ -1579,25 +1751,32 @@ export function useKDSRealtimeStream() {
     // listener, and every late callback (snapshot or alias merge) is ignored.
     if (chunks.length > 1) {
       const chunkUnsubscribers: Array<() => void> = [];
-      const chunkPages = new Map<number, Array<{ id: string; data: Record<string, any> }>>();
+      const chunkPages = new Map<
+        number,
+        Array<{ id: string; data: Record<string, any> }>
+      >();
       const chunkSizes = new Map<number, number>();
       const chunkFromCache = new Map<number, boolean>();
       const deliveredChunks = new Set<number>();
 
       const refreshChunkedCapped = (): void => {
         if (!alive) return;
-        const capped = [...chunkSizes.values()].some((size) => pageWasCapped(size));
-        setCappedFeeds((prev) => (prev.primary === capped ? prev : { ...prev, primary: capped }));
+        const capped = [...chunkSizes.values()].some((size) =>
+          pageWasCapped(size),
+        );
+        setCappedFeeds((prev) =>
+          prev.primary === capped ? prev : { ...prev, primary: capped },
+        );
       };
 
       const publishChunkedMerge = (
-        aliased: Array<{ id: string; data: Record<string, any> }>
+        aliased: Array<{ id: string; data: Record<string, any> }>,
       ): void => {
         if (!alive) return;
         // A feed that errored in this generation is terminal: a late snapshot
         // or merge must not publish data or advertise recovery (same rule as
         // the single-listener ingest below).
-        if (feedFailures.has('primary')) return;
+        if (feedFailures.has("primary")) return;
         const seen = new Set<string>();
         const merged: Array<{ id: string; data: Record<string, any> }> = [];
         for (const page of chunkPages.values()) {
@@ -1620,7 +1799,7 @@ export function useKDSRealtimeStream() {
         lastScopedPrimaryDocs = merged;
         const anyChunkFromCache = [...chunkFromCache.values()].some(Boolean);
         lastScopedPrimaryFromCache = anyChunkFromCache;
-        ingest(mergeScopedDeliveryPage(merged), 'primary', {
+        ingest(mergeScopedDeliveryPage(merged), "primary", {
           fromCache: anyChunkFromCache || scopedDeliveryFromCache,
           ownFromCache: anyChunkFromCache,
         });
@@ -1629,15 +1808,18 @@ export function useKDSRealtimeStream() {
       chunks.forEach((chunk, index) => {
         chunkUnsubscribers.push(
           onSnapshot(
-            query(collection(db, 'orders'), ...scopedConstraints(chunk)),
+            query(collection(db, "orders"), ...scopedConstraints(chunk)),
             (snap) => {
               if (!alive) return;
-              if (feedFailures.has('primary')) return;
+              if (feedFailures.has("primary")) return;
               chunkSizes.set(index, snap.size);
               refreshChunkedCapped();
               chunkPages.set(
                 index,
-                snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, any> }))
+                snap.docs.map((d) => ({
+                  id: d.id,
+                  data: d.data() as Record<string, any>,
+                })),
               );
               chunkFromCache.set(index, snap.metadata?.fromCache === true);
               deliveredChunks.add(index);
@@ -1656,7 +1838,9 @@ export function useKDSRealtimeStream() {
                   publishChunkedMerge(aliased);
                 })
                 .catch((err) => {
-                  logger.warn('kds.alias_stream_merge_failed', { message: err?.message });
+                  logger.warn("kds.alias_stream_merge_failed", {
+                    message: err?.message,
+                  });
                   if (!alive) return;
                   if (!ingestionGate.isCurrent(mergeToken)) return;
                   if (latestAuthScopeKeyRef.current !== mergeScope) return;
@@ -1666,9 +1850,9 @@ export function useKDSRealtimeStream() {
             (err) => {
               // One dead chunk fails the whole makeline honestly — the same
               // operator consequence as the single-listener PRIMARY failure.
-              recordFeedFailure('primary', err);
-            }
-          )
+              recordFeedFailure("primary", err);
+            },
+          ),
         );
       });
 
@@ -1691,21 +1875,26 @@ export function useKDSRealtimeStream() {
     // either merges the single branch page or feeds the global pages.
     const unsubscribe = onSnapshot(
       query(
-        collection(db, 'orders'),
-        ...(chunks.length === 1 ? scopedConstraints(chunks[0]) : globalConstraints),
+        collection(db, "orders"),
+        ...(chunks.length === 1
+          ? scopedConstraints(chunks[0])
+          : globalConstraints),
       ),
       (snap) => {
-        const direct = snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, any> }));
+        const direct = snap.docs.map((d) => ({
+          id: d.id,
+          data: d.data() as Record<string, any>,
+        }));
         const snapFromCache = snap.metadata?.fromCache === true;
         // A7 #2: was the page full? Decide BEFORE any merge: the alias merge
         // only ADDS rows, and a capped primary page is truncated whether or not
         // the alias read found extra ones.
-        noteFeedPage('primary', snap.size);
+        noteFeedPage("primary", snap.size);
 
         // Branch-scoped reads can't see Delivery docs (they store store.id,
         // not branchId) — merge the aliased store orders like useOrders does.
         if (scopeBranchIds.length === 0) {
-          ingestGlobalPage('createdAt', direct, snap.size, snapFromCache);
+          ingestGlobalPage("createdAt", direct, snap.size, snapFromCache);
           return;
         }
         // Gate the async merge: snapshot #5 must not be overwritten by
@@ -1733,21 +1922,25 @@ export function useKDSRealtimeStream() {
                 merged.push(doc);
               }
             }
-            merged.sort((a, b) => orderDocTimeMs(b.data) - orderDocTimeMs(a.data));
+            merged.sort(
+              (a, b) => orderDocTimeMs(b.data) - orderDocTimeMs(a.data),
+            );
             lastScopedPrimaryDocs = merged;
             lastScopedPrimaryFromCache = snapFromCache;
-            ingest(mergeScopedDeliveryPage(merged), 'primary', {
+            ingest(mergeScopedDeliveryPage(merged), "primary", {
               fromCache: snapFromCache || scopedDeliveryFromCache,
               ownFromCache: snapFromCache,
             });
           })
           .catch((err) => {
-            logger.warn('kds.alias_stream_merge_failed', { message: err?.message });
+            logger.warn("kds.alias_stream_merge_failed", {
+              message: err?.message,
+            });
             if (!ingestionGate.isCurrent(mergeToken)) return;
             if (latestAuthScopeKeyRef.current !== mergeScope) return;
             lastScopedPrimaryDocs = direct;
             lastScopedPrimaryFromCache = snapFromCache;
-            ingest(mergeScopedDeliveryPage(direct), 'primary', {
+            ingest(mergeScopedDeliveryPage(direct), "primary", {
               fromCache: snapFromCache || scopedDeliveryFromCache,
               ownFromCache: snapFromCache,
             });
@@ -1759,19 +1952,32 @@ export function useKDSRealtimeStream() {
         // with the same operator consequence: no new tickets will ever arrive.
         // Both kinds therefore record a PRIMARY failure. A healthy `placedAt`
         // feed cannot clear it — only this listener delivering again can.
-        recordFeedFailure('primary', err);
+        recordFeedFailure("primary", err);
         // lastRefreshAt is deliberately NOT touched here: it tracks the last
         // SUCCESSFUL data delivery, so the age label stays honest about how
         // stale the on-screen (last good) data is.
-      }
+      },
     );
     // The global feed cannot use branch aliases. Listen to the Delivery date
     // field too, otherwise orderBy(createdAt) hides that entire order schema.
-    const unsubscribeDelivery = scopeBranchIds.length === 0 ? onSnapshot(
-      query(collection(db, 'orders'), orderBy('placedAt', 'desc'), limit(OPEN_ORDER_PAGE_SIZE)),
-      (snap) => ingestGlobalPage('placedAt', snap.docs.map((d) => ({ id: d.id, data: d.data() })), snap.size, snap.metadata?.fromCache === true),
-      handleStreamError('delivery')
-    ) : null;
+    const unsubscribeDelivery =
+      scopeBranchIds.length === 0
+        ? onSnapshot(
+            query(
+              collection(db, "orders"),
+              orderBy("placedAt", "desc"),
+              limit(OPEN_ORDER_PAGE_SIZE),
+            ),
+            (snap) =>
+              ingestGlobalPage(
+                "placedAt",
+                snap.docs.map((d) => ({ id: d.id, data: d.data() })),
+                snap.size,
+                snap.metadata?.fromCache === true,
+              ),
+            handleStreamError("delivery"),
+          )
+        : null;
     subscribeScopedDelivery();
 
     return () => {
@@ -1783,14 +1989,23 @@ export function useKDSRealtimeStream() {
       // `user` object, so an equivalent fresh object cannot churn listeners;
       // listenerEpoch lets refresh() force one.
     };
-  }, [authScopeKey, listenerEpoch, scopeBranchIds, scopeUserId, scopeRole, regional]);
+  }, [
+    authScopeKey,
+    listenerEpoch,
+    scopeBranchIds,
+    scopeUserId,
+    scopeRole,
+    regional,
+  ]);
 
   // Derived feed honesty for the header/columns: what the makeline may
   // claim about liveness, and whether the data on screen was ever verified
   // by the stream or by a successful one-shot read. Both are fenced on scope
   // ownership so a pre-effect render of a new identity cannot inherit either.
   const streamStatus = deriveKdsStreamStatus({
-    streamHydrated: regional ? regionalFeedVerified : streamHydrated && datasetOwnedByScope,
+    streamHydrated: regional
+      ? regionalFeedVerified
+      : streamHydrated && datasetOwnedByScope,
     listenerFailed: regional ? !!ordersError : liveError !== null,
     oneShotLoading: isLoading,
     oneShotError: ordersError,
@@ -1804,7 +2019,9 @@ export function useKDSRealtimeStream() {
   // from "orders" to "error" even though the displayed dataset was verified.
   // The one-shot arm is gated on PROVENANCE too: a scope-mismatched fallback
   // must not verify a foreign dataset.
-  const dataVerified = regional ? regionalFeedVerified : verifiedForScope || (!isLoading && !ordersError && oneShotOwnedByScope);
+  const dataVerified = regional
+    ? regionalFeedVerified
+    : verifiedForScope || (!isLoading && !ordersError && oneShotOwnedByScope);
 
   // A7 #2 / r2 finding 1 honesty copy. The regional makeline reads through
   // `useOrders`, whose 500-row page bound this hook does not own — so the
@@ -1845,7 +2062,9 @@ export function useKDSRealtimeStream() {
     // the live scope — otherwise a stale cache time from the previous outlet
     // becomes a "fresh" age chip after a scope switch.
     lastRefreshAt:
-      regional && regionalFeedVerified && dataUpdatedAt > 0 ? dataUpdatedAt : lastRefreshAt,
+      regional && regionalFeedVerified && dataUpdatedAt > 0
+        ? dataUpdatedAt
+        : lastRefreshAt,
     /** Branch scope this stream reads (F6: render truncation honestly). */
     scopeBranchIds,
     /** Regional rows come from useOrders, which queries every ≤10-id chunk. */

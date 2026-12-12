@@ -1,12 +1,25 @@
-import { useQuery } from '@tanstack/react-query';
-import { useAuthStore } from '@/stores/authStore';
-import { useAppStore } from '@/stores/appStore';
-import { db } from '@/config/firebase';
-import { collection, query, getDocs, orderBy, limit, where, Timestamp } from 'firebase/firestore';
-import type { Customer, Order } from '@/types';
-import { chunkOrderBranchIds, isGlobalRole } from '@/utils/branchScope';
-import { summarizeCountedSales } from '@/utils/analyticsMath';
-import { normalizeOrderDoc } from '@/utils/orderContract';
+import { useQuery } from "@tanstack/react-query";
+import { useAuthStore } from "@/stores/authStore";
+import { useAppStore } from "@/stores/appStore";
+import { db } from "@/config/firebase";
+import {
+  collection,
+  doc,
+  getDoc,
+  query,
+  getDocs,
+  orderBy,
+  limit,
+  where,
+  Timestamp,
+} from "firebase/firestore";
+import type { Customer, Order } from "@/types";
+import {
+  chunkOrderBranchIds,
+  resolveOrderReadScope,
+} from "@/utils/branchScope";
+import { summarizeCountedSales } from "@/utils/analyticsMath";
+import { normalizeOrderDoc } from "@/utils/orderContract";
 
 /**
  * Lifetime spend / order count / AOV under the shared counted-sale rule
@@ -15,7 +28,10 @@ import { normalizeOrderDoc } from '@/utils/orderContract';
  * once completed. The stored customer aggregates are not used — nothing
  * maintains them on order events, so they can include void/unpaid orders.
  */
-export function withCountedLifetime(customer: Customer, orders: readonly Order[]): Customer {
+export function withCountedLifetime(
+  customer: Customer,
+  orders: readonly Order[],
+): Customer {
   const lifetime = summarizeCountedSales(orders);
   return {
     ...customer,
@@ -27,7 +43,10 @@ export function withCountedLifetime(customer: Customer, orders: readonly Order[]
 
 // Loop 39/120: seed CRM fills ONLY an empty directory in DEV builds. Pure
 // gate so tests pin it: prod empty stays empty, errors throw in prod.
-export function shouldSeedDirectory(liveCount: number, isDev: boolean): boolean {
+export function shouldSeedDirectory(
+  liveCount: number,
+  isDev: boolean,
+): boolean {
   return liveCount === 0 && isDev;
 }
 
@@ -36,12 +55,13 @@ export const CUSTOMER_DIRECTORY_CAP = 500;
 
 function createdAtMillis(customer: Customer): number {
   const value: unknown = customer.createdAt;
-  if (value && typeof value === 'object' && 'toMillis' in value) {
+  if (value && typeof value === "object" && "toMillis" in value) {
     const toMillis = (value as { toMillis: unknown }).toMillis;
-    if (typeof toMillis === 'function') return (toMillis as () => number).call(value);
+    if (typeof toMillis === "function")
+      return (toMillis as () => number).call(value);
   }
-  if (typeof value === 'number') return value;
-  if (typeof value === 'string') return Date.parse(value) || 0;
+  if (typeof value === "number") return value;
+  if (typeof value === "string") return Date.parse(value) || 0;
   return 0;
 }
 
@@ -50,8 +70,20 @@ export function useCustomers() {
   const { selectedCity, selectedBranchId } = useAppStore();
 
   return useQuery<Customer[]>({
-    queryKey: ['customers', user?.id, user?.role, user?.branchIds, selectedCity, selectedBranchId],
+    queryKey: [
+      "customers",
+      user?.id,
+      user?.role,
+      user?.branchIds,
+      selectedCity,
+      selectedBranchId,
+    ],
     queryFn: async () => {
+      // Outer scope state so the DEV seed fallback below clamps to the same
+      // scope (defaults fail-closed for every non-brand-wide role).
+      let branchScoped =
+        !!user && !["brand_owner", "developer", "support"].includes(user.role);
+      let assignedBranchIds: string[] = [];
       try {
         // Branch-scoped roles must never download the whole collection
         // (names/phones/emails/addresses) and filter PII in memory: the
@@ -61,12 +93,39 @@ export function useCustomers() {
         // chunks are sorted newest-first below (ordering, not scoping).
         // Loop 39/120: bounded — the customers collection grows without
         // bound; dashboard counts stay exact at real scale under this cap.
-        const branchScoped = !isGlobalRole(user?.role);
-        const assignedBranchIds = branchScoped
-          ? [...new Set((user?.branchIds ?? []).filter(
-              (b): b is string => typeof b === 'string' && b.length > 0,
-            ))]
-          : [];
+        // `regional_manager` is global for outlet SELECTION only
+        // (isGlobalRole) — taking the unfiltered path here handed it
+        // brand-wide PII. Its only authority is the server-confirmed
+        // admins/{uid} registry (self read is rules-allowed), resolved
+        // through resolveOrderReadScope like useAnalytics/useOrders:
+        // session branchIds and a forged selection can only narrow,
+        // never widen, and an empty/unconfirmed registry fails closed.
+        const selection =
+          selectedBranchId && selectedBranchId !== "all"
+            ? selectedBranchId
+            : null;
+        let registry: unknown = null;
+        if (user && user.role === "regional_manager") {
+          try {
+            const regSnap = await getDoc(doc(db, "admins", user.id));
+            registry =
+              !regSnap.exists() ||
+              regSnap.metadata?.fromCache ||
+              regSnap.metadata?.hasPendingWrites
+                ? null
+                : regSnap.data();
+          } catch {
+            return []; // unresolved scope grants nothing — never fall through unfiltered
+          }
+        }
+        const scope = resolveOrderReadScope(
+          user?.role,
+          user?.branchIds ?? [],
+          selection,
+          registry,
+        );
+        branchScoped = !scope.global;
+        assignedBranchIds = branchScoped ? scope.branchIds : [];
 
         let list: Customer[];
         if (branchScoped) {
@@ -75,17 +134,18 @@ export function useCustomers() {
             chunkOrderBranchIds(assignedBranchIds).map((chunk) =>
               getDocs(
                 query(
-                  collection(db, 'customers'),
-                  where('favoriteBranchId', 'in', chunk),
-                  limit(CUSTOMER_DIRECTORY_CAP)
-                )
-              )
-            )
+                  collection(db, "customers"),
+                  where("favoriteBranchId", "in", chunk),
+                  limit(CUSTOMER_DIRECTORY_CAP),
+                ),
+              ),
+            ),
           );
           const byId = new Map<string, Customer>();
           for (const snap of snaps) {
             for (const d of snap.docs) {
-              if (!byId.has(d.id)) byId.set(d.id, { id: d.id, ...d.data() } as Customer);
+              if (!byId.has(d.id))
+                byId.set(d.id, { id: d.id, ...d.data() } as Customer);
             }
           }
           list = [...byId.values()]
@@ -93,7 +153,11 @@ export function useCustomers() {
             .slice(0, CUSTOMER_DIRECTORY_CAP);
         } else {
           const customersSnap = await getDocs(
-            query(collection(db, 'customers'), orderBy('createdAt', 'desc'), limit(CUSTOMER_DIRECTORY_CAP))
+            query(
+              collection(db, "customers"),
+              orderBy("createdAt", "desc"),
+              limit(CUSTOMER_DIRECTORY_CAP),
+            ),
           );
           list = customersSnap.docs.map((d) => ({
             id: d.id,
@@ -112,150 +176,159 @@ export function useCustomers() {
         let seeded = false;
         if (list.length === 0) {
           seeded = true;
-          list = import.meta.env.DEV ? [
-            {
-              id: 'cust_01',
-              name: 'Aarav Mehta',
-              phone: '+91 98251 12345',
-              email: 'aarav.mehta@gmail.com',
-              loyaltyPoints: 420,
-              totalOrders: 18,
-              totalSpend: 4890,
-              averageOrderValue: 271,
-              favoriteBranchId: 'branch_surat_01',
-              favoriteBranchName: 'Surat Adajan',
-              favoriteCity: 'Surat',
-              segment: 'VIP',
-              lastOrderDate: '2026-08-23',
-              addresses: [
+          list = import.meta.env.DEV
+            ? [
                 {
-                  id: 'addr_1',
-                  label: 'Home',
-                  full: 'Flat 402, Riverview Apts, Adajan, Surat',
-                  lat: 21.195,
-                  lng: 72.793,
-                  isDefault: true,
+                  id: "cust_01",
+                  name: "Aarav Mehta",
+                  phone: "+91 98251 12345",
+                  email: "aarav.mehta@gmail.com",
+                  loyaltyPoints: 420,
+                  totalOrders: 18,
+                  totalSpend: 4890,
+                  averageOrderValue: 271,
+                  favoriteBranchId: "branch_surat_01",
+                  favoriteBranchName: "Surat Adajan",
+                  favoriteCity: "Surat",
+                  segment: "VIP",
+                  lastOrderDate: "2026-08-23",
+                  addresses: [
+                    {
+                      id: "addr_1",
+                      label: "Home",
+                      full: "Flat 402, Riverview Apts, Adajan, Surat",
+                      lat: 21.195,
+                      lng: 72.793,
+                      isDefault: true,
+                    },
+                  ],
+                  createdAt: Timestamp.now(),
                 },
-              ],
-              createdAt: Timestamp.now(),
-            },
-            {
-              id: 'cust_02',
-              name: 'Pooja Patel',
-              phone: '+91 99099 87654',
-              email: 'pooja.p@outlook.com',
-              loyaltyPoints: 210,
-              totalOrders: 9,
-              totalSpend: 2450,
-              averageOrderValue: 272,
-              favoriteBranchId: 'branch_ahmedabad_01',
-              favoriteBranchName: 'Ahmedabad SG Highway',
-              favoriteCity: 'Ahmedabad',
-              segment: 'Regular',
-              lastOrderDate: '2026-08-21',
-              addresses: [
                 {
-                  id: 'addr_2',
-                  label: 'Office',
-                  full: 'Titanium Square, Thaltej, Ahmedabad',
-                  lat: 23.052,
-                  lng: 72.512,
-                  isDefault: true,
+                  id: "cust_02",
+                  name: "Pooja Patel",
+                  phone: "+91 99099 87654",
+                  email: "pooja.p@outlook.com",
+                  loyaltyPoints: 210,
+                  totalOrders: 9,
+                  totalSpend: 2450,
+                  averageOrderValue: 272,
+                  favoriteBranchId: "branch_ahmedabad_01",
+                  favoriteBranchName: "Ahmedabad SG Highway",
+                  favoriteCity: "Ahmedabad",
+                  segment: "Regular",
+                  lastOrderDate: "2026-08-21",
+                  addresses: [
+                    {
+                      id: "addr_2",
+                      label: "Office",
+                      full: "Titanium Square, Thaltej, Ahmedabad",
+                      lat: 23.052,
+                      lng: 72.512,
+                      isDefault: true,
+                    },
+                  ],
+                  createdAt: Timestamp.now(),
                 },
-              ],
-              createdAt: Timestamp.now(),
-            },
-            {
-              id: 'cust_03',
-              name: 'Rohan Sharma',
-              phone: '+91 98791 23456',
-              email: 'rohan.s@gmail.com',
-              loyaltyPoints: 50,
-              totalOrders: 2,
-              totalSpend: 540,
-              averageOrderValue: 270,
-              favoriteBranchId: 'branch_surat_01',
-              favoriteBranchName: 'Surat Adajan',
-              favoriteCity: 'Surat',
-              segment: 'New',
-              lastOrderDate: '2026-08-24',
-              addresses: [
                 {
-                  id: 'addr_3',
-                  label: 'Home',
-                  full: 'G-12, Green City, Vesu, Surat',
-                  lat: 21.15,
-                  lng: 72.77,
-                  isDefault: true,
+                  id: "cust_03",
+                  name: "Rohan Sharma",
+                  phone: "+91 98791 23456",
+                  email: "rohan.s@gmail.com",
+                  loyaltyPoints: 50,
+                  totalOrders: 2,
+                  totalSpend: 540,
+                  averageOrderValue: 270,
+                  favoriteBranchId: "branch_surat_01",
+                  favoriteBranchName: "Surat Adajan",
+                  favoriteCity: "Surat",
+                  segment: "New",
+                  lastOrderDate: "2026-08-24",
+                  addresses: [
+                    {
+                      id: "addr_3",
+                      label: "Home",
+                      full: "G-12, Green City, Vesu, Surat",
+                      lat: 21.15,
+                      lng: 72.77,
+                      isDefault: true,
+                    },
+                  ],
+                  createdAt: Timestamp.now(),
                 },
-              ],
-              createdAt: Timestamp.now(),
-            },
-            {
-              id: 'cust_04',
-              name: 'Neha Kothari',
-              phone: '+91 98240 55678',
-              email: 'neha.k@gmail.com',
-              loyaltyPoints: 650,
-              totalOrders: 26,
-              totalSpend: 7890,
-              averageOrderValue: 303,
-              favoriteBranchId: 'branch_ahmedabad_01',
-              favoriteBranchName: 'Ahmedabad SG Highway',
-              favoriteCity: 'Ahmedabad',
-              segment: 'VIP',
-              lastOrderDate: '2026-08-22',
-              addresses: [
                 {
-                  id: 'addr_4',
-                  label: 'Home',
-                  full: 'Bodakdev, Ahmedabad',
-                  lat: 23.04,
-                  lng: 72.52,
-                  isDefault: true,
+                  id: "cust_04",
+                  name: "Neha Kothari",
+                  phone: "+91 98240 55678",
+                  email: "neha.k@gmail.com",
+                  loyaltyPoints: 650,
+                  totalOrders: 26,
+                  totalSpend: 7890,
+                  averageOrderValue: 303,
+                  favoriteBranchId: "branch_ahmedabad_01",
+                  favoriteBranchName: "Ahmedabad SG Highway",
+                  favoriteCity: "Ahmedabad",
+                  segment: "VIP",
+                  lastOrderDate: "2026-08-22",
+                  addresses: [
+                    {
+                      id: "addr_4",
+                      label: "Home",
+                      full: "Bodakdev, Ahmedabad",
+                      lat: 23.04,
+                      lng: 72.52,
+                      isDefault: true,
+                    },
+                  ],
+                  createdAt: Timestamp.now(),
                 },
-              ],
-              createdAt: Timestamp.now(),
-            },
-            {
-              id: 'cust_05',
-              name: 'Vikram Joshi',
-              phone: '+91 97234 88990',
-              email: 'vikram.j@yahoo.com',
-              loyaltyPoints: 30,
-              totalOrders: 4,
-              totalSpend: 980,
-              averageOrderValue: 245,
-              favoriteBranchId: 'branch_surat_01',
-              favoriteBranchName: 'Surat Adajan',
-              favoriteCity: 'Surat',
-              segment: 'At-Risk',
-              lastOrderDate: '2026-07-15',
-              addresses: [
                 {
-                  id: 'addr_5',
-                  label: 'Home',
-                  full: 'Citylight, Surat',
-                  lat: 21.17,
-                  lng: 72.8,
-                  isDefault: true,
+                  id: "cust_05",
+                  name: "Vikram Joshi",
+                  phone: "+91 97234 88990",
+                  email: "vikram.j@yahoo.com",
+                  loyaltyPoints: 30,
+                  totalOrders: 4,
+                  totalSpend: 980,
+                  averageOrderValue: 245,
+                  favoriteBranchId: "branch_surat_01",
+                  favoriteBranchName: "Surat Adajan",
+                  favoriteCity: "Surat",
+                  segment: "At-Risk",
+                  lastOrderDate: "2026-07-15",
+                  addresses: [
+                    {
+                      id: "addr_5",
+                      label: "Home",
+                      full: "Citylight, Surat",
+                      lat: 21.17,
+                      lng: 72.8,
+                      isDefault: true,
+                    },
+                  ],
+                  createdAt: Timestamp.now(),
                 },
-              ],
-              createdAt: Timestamp.now(),
-            },
-          ] : [];
+              ]
+            : [];
         }
 
         // Branch-scoped roles were already narrowed server-side above.
         // Global roles keep the city/branch selection filtering here.
         if (!branchScoped) {
           // City & Branch Filtering for Brand Owner / Dev / Support / Regional
-          if (selectedCity && selectedCity !== 'all') {
-            list = list.filter((c) => !c.favoriteCity || c.favoriteCity.toLowerCase() === selectedCity.toLowerCase());
+          if (selectedCity && selectedCity !== "all") {
+            list = list.filter(
+              (c) =>
+                !c.favoriteCity ||
+                c.favoriteCity.toLowerCase() === selectedCity.toLowerCase(),
+            );
           }
 
-          if (selectedBranchId && selectedBranchId !== 'all') {
-            list = list.filter((c) => !c.favoriteBranchId || c.favoriteBranchId === selectedBranchId);
+          if (selectedBranchId && selectedBranchId !== "all") {
+            list = list.filter(
+              (c) =>
+                !c.favoriteBranchId || c.favoriteBranchId === selectedBranchId,
+            );
           }
         }
 
@@ -267,30 +340,64 @@ export function useCustomers() {
         // DEV seed above keeps its fixture aggregates. On failure the
         // stored fields are kept and the failure is logged, not hidden
         // behind zeroes.
+        // Legacy orders carry `userId` instead of `customerId`, so both
+        // fields are queried (normalizeOrderDoc maps userId→customerId);
+        // an order matching both queries is counted once via `seen`.
+        // Branch-scoped callers additionally carry the branch filter so
+        // rules-allowed scoped order reads stay inside their outlets.
         if (!seeded && list.length > 0) {
           try {
             const byCustomer = new Map<string, Order[]>();
             const ids = list.map((c) => c.id);
             const chunks: string[][] = [];
-            for (let i = 0; i < ids.length; i += 10) chunks.push(ids.slice(i, i + 10));
+            for (let i = 0; i < ids.length; i += 10)
+              chunks.push(ids.slice(i, i + 10));
+            const branchChunks: string[][] = branchScoped
+              ? chunkOrderBranchIds(assignedBranchIds)
+              : [[]];
             const snaps = await Promise.all(
-              chunks.map((chunk) =>
-                getDocs(query(collection(db, 'orders'), where('customerId', 'in', chunk)))
-              )
+              chunks.flatMap((chunk) =>
+                (["customerId", "userId"] as const).flatMap((field) =>
+                  branchChunks.map((branchChunk) =>
+                    getDocs(
+                      query(
+                        collection(db, "orders"),
+                        where(field, "in", chunk),
+                        ...(branchChunk.length > 0
+                          ? [where("branchId", "in", branchChunk)]
+                          : []),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             );
+            const seen = new Set<string>();
             for (const snap of snaps) {
               for (const d of snap.docs) {
+                if (d.id) {
+                  if (seen.has(d.id)) continue;
+                  seen.add(d.id);
+                }
                 const raw = d.data() as Record<string, any>;
-                const cid = String(raw.customerId ?? '');
+                const order = normalizeOrderDoc(d.id, raw);
+                const cid =
+                  order.customerId ||
+                  String(raw.customerId ?? raw.userId ?? "");
                 if (!cid) continue;
                 const bucket = byCustomer.get(cid) ?? [];
-                bucket.push(normalizeOrderDoc(d.id, raw));
+                bucket.push(order);
                 byCustomer.set(cid, bucket);
               }
             }
-            list = list.map((c) => withCountedLifetime(c, byCustomer.get(c.id) ?? []));
+            list = list.map((c) =>
+              withCountedLifetime(c, byCustomer.get(c.id) ?? []),
+            );
           } catch (err) {
-            console.warn('Customer lifetime recompute failed, keeping stored aggregates:', err);
+            console.warn(
+              "Customer lifetime recompute failed, keeping stored aggregates:",
+              err,
+            );
           }
         }
 
@@ -299,88 +406,99 @@ export function useCustomers() {
         // Production must surface the error, not mask it with fake customers
         // (Runbook §8). Dev keeps the rich seed CRM for offline work.
         if (!import.meta.env.DEV) throw err;
-        console.warn('Error fetching customers, returning rich seed CRM:', err);
+        console.warn("Error fetching customers, returning rich seed CRM:", err);
         // Build-time DEV gate (round-1 idiom): the ternary folds to `[]` in
         // production so these fixture bytes never reach `dist`. DEV behaviour
         // (rich seed CRM on read failure) is unchanged.
-        let list: Customer[] = import.meta.env.DEV ? [
-          {
-            id: 'cust_01',
-            name: 'Aarav Mehta',
-            phone: '+91 98251 12345',
-            email: 'aarav.mehta@gmail.com',
-            loyaltyPoints: 420,
-            totalOrders: 18,
-            totalSpend: 4890,
-            averageOrderValue: 271,
-            favoriteBranchId: 'branch_surat_01',
-            favoriteBranchName: 'Surat Adajan',
-            favoriteCity: 'Surat',
-            segment: 'VIP',
-            lastOrderDate: '2026-08-23',
-            addresses: [],
-            createdAt: Timestamp.now(),
-          },
-          {
-            id: 'cust_02',
-            name: 'Pooja Patel',
-            phone: '+91 99099 87654',
-            email: 'pooja.p@outlook.com',
-            loyaltyPoints: 210,
-            totalOrders: 9,
-            totalSpend: 2450,
-            averageOrderValue: 272,
-            favoriteBranchId: 'branch_surat_01',
-            favoriteBranchName: 'Surat Adajan',
-            favoriteCity: 'Surat',
-            segment: 'Regular',
-            lastOrderDate: '2026-08-20',
-            addresses: [],
-            createdAt: Timestamp.now(),
-          },
-          {
-            id: 'cust_03',
-            name: 'Rahul Shah',
-            phone: '+91 98980 43210',
-            email: 'rahul.shah@gmail.com',
-            loyaltyPoints: 85,
-            totalOrders: 3,
-            totalSpend: 820,
-            averageOrderValue: 273,
-            favoriteBranchId: 'branch_ahmedabad_01',
-            favoriteBranchName: 'Ahmedabad SG Highway',
-            favoriteCity: 'Ahmedabad',
-            segment: 'New',
-            lastOrderDate: '2026-08-24',
-            addresses: [],
-            createdAt: Timestamp.now(),
-          },
-          {
-            id: 'cust_04',
-            name: 'Neha Kapoor',
-            phone: '+91 91234 56789',
-            email: 'neha.k@gmail.com',
-            loyaltyPoints: 650,
-            totalOrders: 26,
-            totalSpend: 7890,
-            averageOrderValue: 303,
-            favoriteBranchId: 'branch_ahmedabad_01',
-            favoriteBranchName: 'Ahmedabad SG Highway',
-            favoriteCity: 'Ahmedabad',
-            segment: 'VIP',
-            lastOrderDate: '2026-08-22',
-            addresses: [],
-            createdAt: Timestamp.now(),
-          },
-        ] : [];
+        let list: Customer[] = import.meta.env.DEV
+          ? [
+              {
+                id: "cust_01",
+                name: "Aarav Mehta",
+                phone: "+91 98251 12345",
+                email: "aarav.mehta@gmail.com",
+                loyaltyPoints: 420,
+                totalOrders: 18,
+                totalSpend: 4890,
+                averageOrderValue: 271,
+                favoriteBranchId: "branch_surat_01",
+                favoriteBranchName: "Surat Adajan",
+                favoriteCity: "Surat",
+                segment: "VIP",
+                lastOrderDate: "2026-08-23",
+                addresses: [],
+                createdAt: Timestamp.now(),
+              },
+              {
+                id: "cust_02",
+                name: "Pooja Patel",
+                phone: "+91 99099 87654",
+                email: "pooja.p@outlook.com",
+                loyaltyPoints: 210,
+                totalOrders: 9,
+                totalSpend: 2450,
+                averageOrderValue: 272,
+                favoriteBranchId: "branch_surat_01",
+                favoriteBranchName: "Surat Adajan",
+                favoriteCity: "Surat",
+                segment: "Regular",
+                lastOrderDate: "2026-08-20",
+                addresses: [],
+                createdAt: Timestamp.now(),
+              },
+              {
+                id: "cust_03",
+                name: "Rahul Shah",
+                phone: "+91 98980 43210",
+                email: "rahul.shah@gmail.com",
+                loyaltyPoints: 85,
+                totalOrders: 3,
+                totalSpend: 820,
+                averageOrderValue: 273,
+                favoriteBranchId: "branch_ahmedabad_01",
+                favoriteBranchName: "Ahmedabad SG Highway",
+                favoriteCity: "Ahmedabad",
+                segment: "New",
+                lastOrderDate: "2026-08-24",
+                addresses: [],
+                createdAt: Timestamp.now(),
+              },
+              {
+                id: "cust_04",
+                name: "Neha Kapoor",
+                phone: "+91 91234 56789",
+                email: "neha.k@gmail.com",
+                loyaltyPoints: 650,
+                totalOrders: 26,
+                totalSpend: 7890,
+                averageOrderValue: 303,
+                favoriteBranchId: "branch_ahmedabad_01",
+                favoriteBranchName: "Ahmedabad SG Highway",
+                favoriteCity: "Ahmedabad",
+                segment: "VIP",
+                lastOrderDate: "2026-08-22",
+                addresses: [],
+                createdAt: Timestamp.now(),
+              },
+            ]
+          : [];
 
-        if (!isGlobalRole(user?.role) && user?.branchIds?.length) {
-          const mine = user.branchIds;
-          return list.filter((c) => !c.favoriteBranchId || mine.includes(c.favoriteBranchId));
+        if (branchScoped) {
+          // Registry/session scope only — regional session branchIds are
+          // never trusted here, and an empty scope fails closed to [].
+          return list.filter(
+            (c) =>
+              !!c.favoriteBranchId &&
+              assignedBranchIds.includes(c.favoriteBranchId),
+          );
         }
 
-        if (selectedCity && selectedCity !== 'all') {
-          list = list.filter((c) => !c.favoriteCity || c.favoriteCity.toLowerCase() === selectedCity.toLowerCase());
+        if (selectedCity && selectedCity !== "all") {
+          list = list.filter(
+            (c) =>
+              !c.favoriteCity ||
+              c.favoriteCity.toLowerCase() === selectedCity.toLowerCase(),
+          );
         }
 
         return list;
