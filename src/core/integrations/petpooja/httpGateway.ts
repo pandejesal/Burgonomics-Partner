@@ -237,6 +237,16 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
     } catch {
       // unauthenticated — server decides
     }
+    try {
+      // /petpooja/pushOrder and /petpooja/syncMenu are App Check-ENROLLED:
+      // with enforcement on, a request without this header is 403'd before
+      // auth, and the outbox would never drain.
+      const { getAppCheckToken } = await import("@/config/firebase");
+      const appCheckToken = await getAppCheckToken();
+      if (appCheckToken) headers["X-Firebase-AppCheck"] = appCheckToken;
+    } catch {
+      // Attestation unavailable — server runs monitor mode until enforced.
+    }
     return headers;
   }
 
