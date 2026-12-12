@@ -732,7 +732,11 @@ export const partnerFunctionsApi = {
     limit?: number;
   }): Promise<ListAdminStoresResponse> {
     const search = new URLSearchParams();
-    if (params?.cursor) search.set('cursor', params.cursor);
+    // The server pages this route by `startAfter` (functions
+    // outletLinkRoutes.handleAdminStores). Sending `cursor` made page 2
+    // re-serve page 1, so the loop broke and the directory silently stopped
+    // at the first 100 stores.
+    if (params?.cursor) search.set('startAfter', params.cursor);
     if (typeof params?.limit === 'number' && Number.isFinite(params.limit)) {
       search.set('limit', String(params.limit));
     }

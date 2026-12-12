@@ -30,7 +30,9 @@ export const StoreAnalyticsCharts: React.FC<StoreAnalyticsChartsProps> = ({
   const hasAov =
     typeof avgOrderValue === "number"
       ? avgOrderValue > 0
-      : avgOrderValue.trim() !== "" && avgOrderValue.trim() !== "0";
+      : typeof avgOrderValue === "string" &&
+        avgOrderValue.trim() !== "" &&
+        avgOrderValue.trim() !== "0";
   // A11y lane 2: text alternative for the colour-only SVG — series and
   // total derived from the weekly buckets already passed in. A fresh
   // outlet carries seven zero buckets (unmeasured defaults, not a

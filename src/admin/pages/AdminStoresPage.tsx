@@ -2469,8 +2469,8 @@ const AdminStoresContent: React.FC<{
                       <div className="flex items-center gap-2">
                         <Clock size={16} className="text-gray-400" />
                         <span className="text-xs font-mono">
-                          OPERATING HOURS: {activeStore.hours.open} -{" "}
-                          {activeStore.hours.close}
+                          OPERATING HOURS: {activeStore.hours?.open ?? "—"} -{" "}
+                          {activeStore.hours?.close ?? "—"}
                         </span>
                       </div>
                     </div>
