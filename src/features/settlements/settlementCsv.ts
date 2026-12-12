@@ -74,6 +74,9 @@ export async function downloadSettlementCsv(params: {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  // Revoke on a LATER task: browsers read the blob URL asynchronously and a
+  // same-tick revoke aborts the download silently in some engines while the
+  // page still toasts "Exported".
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   return result;
 }
