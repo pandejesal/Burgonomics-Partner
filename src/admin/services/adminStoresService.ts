@@ -5,6 +5,7 @@ import {
   getDoc,
   getDocs,
   runTransaction,
+  setDoc,
   writeBatch,
   query,
   type DocumentReference,
@@ -1182,6 +1183,39 @@ export const adminStoresService = {
         }
       }
       const publicDoc = toPublicStoreDoc({ ...existing, ...publicPatch });
+      // PRE-SPLIT STORES keep their private half on the PUBLIC document. The
+      // resolver REPLACES that document, so carry the legacy private fields
+      // into the private companion first — otherwise a routine directory save
+      // silently destroys the roster, documents, manager contacts, media and
+      // rich hours (the open-outlet path already does this).
+      const hasLegacyPrivate =
+        Boolean(existing.email) ||
+        Boolean(existing.managerName) ||
+        Boolean(existing.managerPhone) ||
+        Boolean(existing.webhookUrl) ||
+        (Array.isArray(existing.staff) && existing.staff.length > 0) ||
+        (Array.isArray(existing.documents) && existing.documents.length > 0) ||
+        (Array.isArray(existing.media) && existing.media.length > 0) ||
+        (isObject(existing.richHours) && Object.keys(existing.richHours).length > 0);
+      if (!freshPrivateRaw && hasLegacyPrivate) {
+        try {
+          const legacyPrivate = toPrivateStoreDoc(
+            joinAdminStoreDocs(storeId, existing, null) as unknown as Record<string, any>,
+          );
+          await runTransaction(db, async (tx) => {
+            await tx.get(doc(db, PRIVATE_STORES_COLLECTION, storeId));
+            tx.set(doc(db, PRIVATE_STORES_COLLECTION, storeId), legacyPrivate, {
+              merge: true,
+            });
+          });
+        } catch (err) {
+          logger.error("adminStoresService.updateStore_private_carry_failed", err);
+          return fail(
+            "UPDATE_FAILED",
+            "Could not preserve this outlet's private details; nothing was saved.",
+          );
+        }
+      }
       try {
         await partnerFunctionsApi.resolveAdminStoreWrite({
           storeId,
