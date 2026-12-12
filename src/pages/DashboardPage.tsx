@@ -12,8 +12,11 @@ import {
 } from '@/features/dashboard';
 import { RecentOrders } from '@/components/dashboard/RecentOrders';
 import { Spinner } from '@/components/ui/Spinner';
-import { summarizeIstDaySales } from '@/utils/analyticsMath';
-import { applyStaffStoreStatus } from '@/features/stores/services/storeOperatingStatus';
+import { summarizeIstDaySales, orderPaymentChannel } from '@/utils/analyticsMath';
+import {
+  applyStaffStoreStatus,
+  refreshBranchCache,
+} from '@/features/stores/services/storeOperatingStatus';
 import { isStoreClosedByStaff } from '@/features/stores/services/operatingGate';
 import { AlertTriangle } from 'lucide-react';
 
@@ -31,6 +34,7 @@ export function DashboardPage() {
     error: ordersError,
     refetch: refetchOrders,
     dataUpdatedAt,
+    windowCapped = false,
   } = useOrders();
   const {
     branches = [],
@@ -92,8 +96,16 @@ export function DashboardPage() {
   }, [branchOrders]);
 
   const pendingKots = useMemo(() => {
-    return branchOrders.filter((o) => o.status === 'pending' || (o.status as string) === 'new')
-      .length;
+    return branchOrders.filter((o) => {
+      const isNew = o.status === 'pending' || (o.status as string) === 'new';
+      if (!isNew) return false;
+      // An unpaid online draft is not kitchen work: the server refuses the
+      // bump and the stepper blocks it, so counting it as an awaiting-KOT
+      // ticket sends staff hunting for a ticket they cannot start.
+      const unpaidOnline =
+        orderPaymentChannel(o) === 'unpaid' && o.paymentStatus !== 'completed';
+      return !unpaidOnline;
+    }).length;
   }, [branchOrders]);
 
   const quarantined = useMemo(() => {
@@ -167,6 +179,9 @@ export function DashboardPage() {
             branchId,
             status: isAccepting ? 'open' : 'closed',
           });
+          // The switch renders from the ['branches'] cache; without this the
+          // button keeps showing the pre-toggle state until a remount.
+          void refreshBranchCache();
         }}
       />
 
@@ -174,6 +189,21 @@ export function DashboardPage() {
       <p className="text-[11px] text-zinc-500 font-mono" title="Last successful orders fetch">
         Data {dataUpdatedAt ? ageLabel(dataUpdatedAt) : 'not yet loaded'}
       </p>
+
+      {/* The orders feed hit its page bound: only the newest orders are loaded,
+          so today's revenue/counts below are a window, not the full day. */}
+      {windowCapped && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-amber-800/60 bg-amber-950/30 p-4 text-xs text-amber-200 space-y-1"
+        >
+          <p className="font-bold">Order window truncated</p>
+          <p className="text-amber-200/80">
+            Only the newest orders are loaded — older orders sit outside this window, so
+            today&apos;s totals below may be incomplete.
+          </p>
+        </div>
+      )}
 
       {quarantined.length > 0 && (
         <div

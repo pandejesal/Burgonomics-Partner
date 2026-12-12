@@ -10,10 +10,12 @@ import { collection, query, where, orderBy, limit, onSnapshot } from 'firebase/f
 import type { QueryConstraint } from 'firebase/firestore';
 import {
   fetchAliasedStoreOrders,
+  canReadAliasedStoreOrders,
   normalizeOrderDoc,
   orderDocTimeMs,
   createKdsIngestionGate,
 } from '@/utils/orderContract';
+import { deliveryStoreIdsForBranches } from '@/utils/storeBranchRegistry';
 import {
   chunkOrderBranchIds,
   isGlobalRole,
@@ -205,6 +207,12 @@ export interface KdsFeedStateInput {
    * preserves the cold-start controls below.
    */
   hasVerifiedLiveData?: boolean;
+  /**
+   * Browser connectivity (`navigator.onLine` mirror). Optional so existing
+   * callers/tests that do not model connectivity keep their behaviour; when
+   * explicitly false the feed can never claim to be live.
+   */
+  isOnline?: boolean;
 }
 
 /**
@@ -219,6 +227,9 @@ export interface KdsFeedStateInput {
  * a failed one-shot is genuinely unavailable.
  */
 export function deriveKdsStreamStatus(input: KdsFeedStateInput): KdsStreamStatus {
+  // Offline the listener cannot deliver, whatever it last proved: claiming
+  // "live" would be the frozen-board lie showing the last good read as fresh.
+  if (input.isOnline === false) return 'live_unavailable';
   if (input.listenerFailed) return 'live_unavailable';
   if (input.streamHydrated) return 'live';
   if (input.oneShotError && !input.hasVerifiedLiveData) return 'live_unavailable';
@@ -1299,11 +1310,36 @@ export function useKDSRealtimeStream() {
     // never flashes an empty kitchen or erases verified history.
     setLiveError(null);
 
+    // Scoped Delivery-schema feed: Delivery docs carry `store.id`, not
+    // `branchId`, and may lack `createdAt`, so the primary scoped query never
+    // sees them realtime — previously they merged only via the one-shot
+    // alias fetch riding on a primary snapshot. When the captured role may
+    // issue the store.id read and linked stores exist, a dedicated listener
+    // (no orderBy → no composite index) makes them realtime; other roles
+    // keep the exact single-feed behaviour (the alias helper still refuses
+    // for them, and rules remain the authority).
+    const scopedDeliveryStoreIds =
+      scopeBranchIds.length > 0 && canReadAliasedStoreOrders(scopeRole)
+        ? deliveryStoreIdsForBranches(scopeBranchIds).slice(0, 10)
+        : [];
+    const hasScopedDeliveryFeed = scopedDeliveryStoreIds.length > 0;
+    let scopedDeliveryPage: Array<{ id: string; data: Record<string, any> }> = [];
+    let scopedDeliveryFromCache = false;
+    let scopedDeliveryFromServer = false;
+    let lastScopedPrimaryDocs: Array<{ id: string; data: Record<string, any> }> | null = null;
+    let lastScopedPrimaryFromCache = false;
+    let unsubscribeScopedDelivery: (() => void) | null = null;
+
     // Readiness is per generation and per feed. A global role reads TWO feeds;
     // claiming "live" on one delivery would advertise a feed that has never
-    // proven it can deliver. Scoped reads need only their single feed.
+    // proven it can deliver. Scoped reads need only their single feed — plus
+    // the Delivery feed when one is actually subscribed.
     const requiredFeeds: KdsFeedId[] =
-      scopeBranchIds.length === 0 ? ['primary', 'delivery'] : ['primary'];
+      scopeBranchIds.length === 0
+        ? ['primary', 'delivery']
+        : hasScopedDeliveryFeed
+          ? ['primary', 'delivery']
+          : ['primary'];
     const deliveredFeeds = new Set<KdsFeedId>();
     const publishReadiness = (): void => {
       if (!alive) return;
@@ -1381,18 +1417,12 @@ export function useKDSRealtimeStream() {
     const ingest = (
       rawDocs: Array<{ id: string; data: Record<string, any> }>,
       from: KdsFeedId = 'primary',
+      options?: { fromCache?: boolean },
     ): void => {
       if (!alive) return;
       // A feed that errored in this generation is terminal: a late snapshot or
       // merge from it must not publish data or advertise recovery.
       if (feedFailures.has(from)) return;
-      streamHydratedRef.current = true;
-      setHasVerifiedLiveData(true);
-      setVerifiedScope(authScopeKey);
-      // Any snapshot — including an EMPTY one — proves this feed delivers.
-      // Readiness is only published once every REQUIRED feed has done so.
-      deliveredFeeds.add(from);
-      publishReadiness();
       // Latest-first is restored here, never in Firestore: ordering the
       // scoped `in` read server-side would demand a composite index, and
       // orderDocTimeMs compares Timestamps and ISO-string dates alike.
@@ -1403,17 +1433,95 @@ export function useKDSRealtimeStream() {
       // Tag the dataset with the scope it belongs to; the render fence compares
       // this against the live scope.
       setLiveOrdersScope(authScopeKey);
+      // A fromCache snapshot may RENDER (above) but proves nothing about the
+      // live feed: it must never verify the data, hydrate the stream,
+      // refresh the age chip, or clear a feed failure — cached rows
+      // advertising "Live" is exactly the frozen-board lie above.
+      if (options?.fromCache) return;
+      streamHydratedRef.current = true;
+      setHasVerifiedLiveData(true);
+      setVerifiedScope(authScopeKey);
+      // Any snapshot — including an EMPTY one — proves this feed delivers.
+      // Readiness is only published once every REQUIRED feed has done so.
+      deliveredFeeds.add(from);
+      // A primary merge that already folded in a server-delivered scoped
+      // Delivery page also proves that feed (its own listener may have
+      // fired before any primary page existed to merge into).
+      if (from === 'primary' && scopedDeliveryFromServer) deliveredFeeds.add('delivery');
+      publishReadiness();
       // Only THIS feed recovered; a still-dead sibling keeps the makeline
       // honestly unavailable.
       clearFeedFailure(from);
       setLastRefreshAt(Date.now());
     };
 
+    /**
+     * Merge a scoped Delivery page into a primary page, deduped by id. A
+     * Delivery doc that is ALSO in the primary page is refreshed in place
+     * with the Delivery listener's copy: that listener is the realtime
+     * source for these docs, so its update (new status/items) must win
+     * instead of being discarded in favour of the primary snapshot's
+     * possibly stale copy.
+     */
+    const mergeScopedDeliveryPage = (
+      docs: Array<{ id: string; data: Record<string, any> }>,
+    ): Array<{ id: string; data: Record<string, any> }> => {
+      if (scopedDeliveryPage.length === 0) return docs;
+      const indexById = new Map(docs.map((d, index) => [d.id, index]));
+      const merged = [...docs];
+      for (const doc of scopedDeliveryPage) {
+        const existingIndex = indexById.get(doc.id);
+        if (existingIndex !== undefined) {
+          merged[existingIndex] = doc;
+        } else {
+          indexById.set(doc.id, merged.length);
+          merged.push(doc);
+        }
+      }
+      return merged;
+    };
+
+    /**
+     * Subscribe the scoped Delivery listener (if any). Its page is retained
+     * in this generation and folded into every primary ingest so Delivery
+     * tickets cannot flicker out when the primary feed fires; when the
+     * Delivery feed itself fires after a primary page exists, it re-ingests
+     * the union immediately — that is what makes them realtime standalone.
+     */
+    const subscribeScopedDelivery = (): void => {
+      if (!hasScopedDeliveryFeed) return;
+      unsubscribeScopedDelivery = onSnapshot(
+        query(
+          collection(db, 'orders'),
+          where('store.id', 'in', scopedDeliveryStoreIds),
+          limit(OPEN_ORDER_PAGE_SIZE),
+        ),
+        (snap) => {
+          if (!alive) return;
+          if (feedFailures.has('delivery')) return;
+          scopedDeliveryPage = snap.docs.map((d) => ({
+            id: d.id,
+            data: d.data() as Record<string, any>,
+          }));
+          scopedDeliveryFromCache = snap.metadata?.fromCache === true;
+          if (!scopedDeliveryFromCache) scopedDeliveryFromServer = true;
+          noteFeedPage('delivery', snap.size);
+          // No primary page yet: the first primary ingest folds this page
+          // in (and credits the feed) instead of publishing a partial board.
+          if (lastScopedPrimaryDocs === null) return;
+          ingest(mergeScopedDeliveryPage(lastScopedPrimaryDocs), 'delivery', {
+            fromCache: scopedDeliveryFromCache || lastScopedPrimaryFromCache,
+          });
+        },
+        (err) => recordFeedFailure('delivery', err),
+      );
+    };
+
     // Retained ACROSS same-scope refreshes (the ref outlives this effect), so a
     // new generation's first primary snapshot replaces only the primary page
     // and never deletes the Delivery tickets already on screen. A scope change
     // clears the ref above.
-    const ingestGlobalPage = (field: string, page: Array<{ id: string; data: Record<string, any> }>, pageSize: number) => {
+    const ingestGlobalPage = (field: string, page: Array<{ id: string; data: Record<string, any> }>, pageSize: number, fromCache = false) => {
       if (!alive) return;
       noteFeedPage(field === 'placedAt' ? 'delivery' : 'primary', pageSize);
       // The secondary date feed owns only documents missing createdAt; it
@@ -1427,7 +1535,7 @@ export function useKDSRealtimeStream() {
       );
       // Attribute the delivery to the feed that produced it, so only that
       // feed's own failure is cleared.
-      ingest([...merged.values()], field === 'placedAt' ? 'delivery' : 'primary');
+      ingest([...merged.values()], field === 'placedAt' ? 'delivery' : 'primary', { fromCache });
     };
     const handleStreamError = (feed: KdsFeedId) => (err: any) => {
       // Preserve last-good data on an index deployment gap; a cold query
@@ -1448,6 +1556,7 @@ export function useKDSRealtimeStream() {
       const chunkUnsubscribers: Array<() => void> = [];
       const chunkPages = new Map<number, Array<{ id: string; data: Record<string, any> }>>();
       const chunkSizes = new Map<number, number>();
+      const chunkFromCache = new Map<number, boolean>();
       const deliveredChunks = new Set<number>();
 
       const refreshChunkedCapped = (): void => {
@@ -1483,7 +1592,12 @@ export function useKDSRealtimeStream() {
         // chunk has delivered, mirroring useOrders' `complete` gate: a partial
         // merge would briefly hide the outlets whose chunk is still in flight.
         if (deliveredChunks.size !== chunks.length) return;
-        ingest(merged, 'primary');
+        lastScopedPrimaryDocs = merged;
+        const anyChunkFromCache = [...chunkFromCache.values()].some(Boolean);
+        lastScopedPrimaryFromCache = anyChunkFromCache;
+        ingest(mergeScopedDeliveryPage(merged), 'primary', {
+          fromCache: anyChunkFromCache || scopedDeliveryFromCache,
+        });
       };
 
       chunks.forEach((chunk, index) => {
@@ -1499,6 +1613,7 @@ export function useKDSRealtimeStream() {
                 index,
                 snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, any> }))
               );
+              chunkFromCache.set(index, snap.metadata?.fromCache === true);
               deliveredChunks.add(index);
               // Gate the async merge: snapshot #5 must not be overwritten by
               // snapshot #1's slower fetch resolving later.
@@ -1531,10 +1646,13 @@ export function useKDSRealtimeStream() {
         );
       });
 
+      subscribeScopedDelivery();
+
       return () => {
         // Generation fence: unsubscribe ALL chunk listeners and ignore late
         // callbacks from this generation (every snapshot/merge checks `alive`).
         alive = false;
+        unsubscribeScopedDelivery?.();
         for (const unsubscribeChunk of chunkUnsubscribers) unsubscribeChunk();
         // Resubscribing is keyed by the primitive authorisation key, not the raw
         // `user` object, so an equivalent fresh object cannot churn listeners;
@@ -1552,6 +1670,7 @@ export function useKDSRealtimeStream() {
       ),
       (snap) => {
         const direct = snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, any> }));
+        const snapFromCache = snap.metadata?.fromCache === true;
         // A7 #2: was the page full? Decide BEFORE any merge: the alias merge
         // only ADDS rows, and a capped primary page is truncated whether or not
         // the alias read found extra ones.
@@ -1560,7 +1679,7 @@ export function useKDSRealtimeStream() {
         // Branch-scoped reads can't see Delivery docs (they store store.id,
         // not branchId) — merge the aliased store orders like useOrders does.
         if (scopeBranchIds.length === 0) {
-          ingestGlobalPage('createdAt', direct, snap.size);
+          ingestGlobalPage('createdAt', direct, snap.size, snapFromCache);
           return;
         }
         // Gate the async merge: snapshot #5 must not be overwritten by
@@ -1589,13 +1708,21 @@ export function useKDSRealtimeStream() {
               }
             }
             merged.sort((a, b) => orderDocTimeMs(b.data) - orderDocTimeMs(a.data));
-            ingest(merged, 'primary');
+            lastScopedPrimaryDocs = merged;
+            lastScopedPrimaryFromCache = snapFromCache;
+            ingest(mergeScopedDeliveryPage(merged), 'primary', {
+              fromCache: snapFromCache || scopedDeliveryFromCache,
+            });
           })
           .catch((err) => {
             logger.warn('kds.alias_stream_merge_failed', { message: err?.message });
             if (!ingestionGate.isCurrent(mergeToken)) return;
             if (latestAuthScopeKeyRef.current !== mergeScope) return;
-            ingest(direct, 'primary');
+            lastScopedPrimaryDocs = direct;
+            lastScopedPrimaryFromCache = snapFromCache;
+            ingest(mergeScopedDeliveryPage(direct), 'primary', {
+              fromCache: snapFromCache || scopedDeliveryFromCache,
+            });
           });
       },
       (err) => {
@@ -1614,14 +1741,16 @@ export function useKDSRealtimeStream() {
     // field too, otherwise orderBy(createdAt) hides that entire order schema.
     const unsubscribeDelivery = scopeBranchIds.length === 0 ? onSnapshot(
       query(collection(db, 'orders'), orderBy('placedAt', 'desc'), limit(OPEN_ORDER_PAGE_SIZE)),
-      (snap) => ingestGlobalPage('placedAt', snap.docs.map((d) => ({ id: d.id, data: d.data() })), snap.size),
+      (snap) => ingestGlobalPage('placedAt', snap.docs.map((d) => ({ id: d.id, data: d.data() })), snap.size, snap.metadata?.fromCache === true),
       handleStreamError('delivery')
     ) : null;
+    subscribeScopedDelivery();
 
     return () => {
       alive = false;
       unsubscribe();
       unsubscribeDelivery?.();
+      unsubscribeScopedDelivery?.();
       // Resubscribing is keyed by the primitive authorisation key, not the raw
       // `user` object, so an equivalent fresh object cannot churn listeners;
       // listenerEpoch lets refresh() force one.
@@ -1640,6 +1769,7 @@ export function useKDSRealtimeStream() {
     // Verified orders still on screen mean a failed one-shot is a fallback
     // problem, not an unreadable makeline.
     hasVerifiedLiveData: regional ? regionalFeedVerified : verifiedForScope,
+    isOnline,
   });
   // Column state uses HISTORICAL verification plus a successful one-shot read.
   // Using per-generation `streamHydrated` here would flip a same-scope refresh

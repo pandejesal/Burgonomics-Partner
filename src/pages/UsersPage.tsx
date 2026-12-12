@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
 import { toast } from 'sonner';
-import { useUsers, type TeamUser } from '@/hooks/useUsers';
+import {
+  useUsers,
+  isPartialProfileUpdateError,
+  type PartialProfileUpdateError,
+  type TeamUser,
+} from '@/hooks/useUsers';
 import { useBranches } from '@/hooks/useBranches';
 import { useAuthStore } from '@/stores/authStore';
 import { CreateStaffModal } from '@/features/users/components/CreateStaffModal';
@@ -113,13 +118,44 @@ export function UsersPage() {
     }
   };
 
+  // Partial failure: claims were applied server-side but the profile write
+  // failed. Distinct message + a Retry that re-sends ONLY the profile patch
+  // (claim fields stripped) — never the generic "Edit NOT saved", which would
+  // wrongly claim the role/access change did not land.
+  const reportPartialEdit = (partialErr: PartialProfileUpdateError) => {
+    const retryProfileSave = async () => {
+      try {
+        await updateUser.mutateAsync({
+          userId: partialErr.userId,
+          updates: partialErr.profileUpdates,
+        });
+        toast.success('Profile details saved.');
+        setEditingUser(null);
+      } catch (retryErr) {
+        toast.error('Partial save — role/access updated, but profile details NOT saved.', {
+          description: `Retry failed: ${retryErr instanceof Error ? retryErr.message : String(retryErr)} The role/access change is still applied; retry again to save the profile details.`,
+        });
+      }
+    };
+    toast.error('Partial save — role/access updated, but profile details NOT saved.', {
+      description:
+        'The role/access (claims) change was applied, but the profile write failed. ' +
+        'Use Retry to save only the profile details — do not resubmit the role change.',
+      action: { label: 'Retry profile save', onClick: retryProfileSave },
+    });
+  };
+
   const handleEditSave = async (userId: string, updates: Partial<TeamUser>) => {
     try {
       await updateUser.mutateAsync({ userId, updates });
     } catch (err) {
-      toast.error('Edit NOT saved — check role permissions.', {
-        description: err instanceof Error ? err.message : String(err),
-      });
+      if (isPartialProfileUpdateError(err)) {
+        reportPartialEdit(err);
+      } else {
+        toast.error('Edit NOT saved — check role permissions.', {
+          description: err instanceof Error ? err.message : String(err),
+        });
+      }
       throw err;
     }
   };
@@ -284,6 +320,7 @@ export function UsersPage() {
         <StaffMemberTable
           users={filteredUsers}
           branches={branches}
+          currentUserId={currentUser?.id}
           canManage={canManageStaff}
           onEdit={(user) => setEditingUser(user)}
           onToggleStatus={(userId, active) =>

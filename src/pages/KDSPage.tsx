@@ -193,8 +193,11 @@ export function KDSPage() {
   // Feed honesty: a failed listener must never read as "Makeline Live", and
   // the data-age chip must say the numbers on screen are the LAST GOOD read
   // whenever the live stream is not delivering.
-  const liveUnavailable = streamStatus === 'live_unavailable';
-  const streamLive = streamStatus === 'live';
+  // Offline the header must never say Live, even if the last stream status
+  // was 'live' (a mocked/stale status, or the moment connectivity drops
+  // before any listener error lands): the data on screen is a last-good read.
+  const liveUnavailable = !isOnline || streamStatus === 'live_unavailable';
+  const streamLive = isOnline && streamStatus === 'live';
   // A scope switch clears the stamp (see useKDSRealtimeStream). While it is
   // clear there is NO age to report: showing "0s old" or the prior scope's age
   // would claim freshness for a makeline that has not delivered yet.
@@ -225,6 +228,25 @@ export function KDSPage() {
 
   // MT-12: 1-tap 86 quick-toggle drawer visibility
   const [is86DrawerOpen, setIs86DrawerOpen] = useState(false);
+
+  // Multi-outlet operators otherwise have NO outlet picker on this screen:
+  // the board shows every assigned outlet and the 86 drawer refuses to write
+  // (no single target). This explicit selector provides that target; it also
+  // drives the app-wide branch selection so board and drawer agree.
+  const assignedBranchIds = Array.from(
+    new Set((user?.branchIds ?? []).map((id) => String(id).trim()).filter(Boolean)),
+  );
+  const [selectedOutletId, setSelectedOutletId] = useState<string | null>(null);
+  const resolveBranchName = (branchId: string): string | null =>
+    kds86BranchName(branchId, activeOrders);
+  const handleOutletChange = (branchId: string | null) => {
+    setSelectedOutletId(branchId);
+    setSelectedBranchId(branchId);
+  };
+  // The outlet the 86 drawer writes to: toolbar pick first, then the app-wide
+  // selection / single-assignment fallback — never a guessed first branch.
+  const drawerBranchId =
+    selectedOutletId ?? resolveKds86BranchId(selectedBranchId, user?.branchIds);
 
   // Item bump checklist state: key = `${orderId}_${itemIndex}`.
   // Persisted per order in this device's localStorage so a refresh or a
@@ -414,6 +436,12 @@ export function KDSPage() {
     for (const id of announcedSlaBreachesRef.current) {
       if (!live.has(id)) announcedSlaBreachesRef.current.delete(id);
     }
+    // Prune the queued announcements with them, so a ticket that returns and
+    // re-breaches queues a fresh announcement instead of a stale duplicate.
+    setSlaBreachQueue((prev) => {
+      const next = prev.filter((entry) => live.has(entry.orderId));
+      return next.length === prev.length ? prev : next;
+    });
     setCheckedItems((prev) => {
       const keys = Object.keys(prev).filter((k) => {
         const orderId = k.split(CHECKLIST_SEP).slice(0, -1).join(CHECKLIST_SEP);
@@ -436,13 +464,22 @@ export function KDSPage() {
   // guards per mount); the page announces each breached order exactly once
   // through this single polite live region.
   const announcedSlaBreachesRef = useRef<Set<string>>(new Set());
-  const [slaBreachAnnouncement, setSlaBreachAnnouncement] = useState('');
+  // Queue, not a single string: when several cards breach in the same tick
+  // the old single-state announcement was overwritten by each call, so every
+  // order latched as "announced" but only the LAST was ever heard. Every
+  // breached order is queued here (functional updates preserve all of them)
+  // and the live region renders the whole queue, so each addition changes
+  // the region's text and is announced in turn.
+  const [slaBreachQueue, setSlaBreachQueue] = useState<Array<{ orderId: string; text: string }>>([]);
   const handleSlaBreach = (orderId: string) => {
     if (announcedSlaBreachesRef.current.has(orderId)) return;
     announcedSlaBreachesRef.current.add(orderId);
     const breached = activeOrders.find((o: Order) => o.id === orderId);
     const ref = breached ? orderRef(breached) : orderId.slice(0, 6);
-    setSlaBreachAnnouncement(`Order #${ref} is overdue, over 10 minutes`);
+    const text = `Order #${ref} is overdue, over 10 minutes`;
+    setSlaBreachQueue((prev) =>
+      prev.some((entry) => entry.orderId === orderId) ? prev : [...prev, { orderId, text }]
+    );
   };
 
   // Filter column orders by selected channel
@@ -626,7 +663,7 @@ export function KDSPage() {
           the red pulsing timer; screen-reader staff hear each breached order
           announced once here. */}
       <div role="status" aria-live="polite" data-testid="kds-sla-breach-live-region" className="sr-only">
-        {slaBreachAnnouncement}
+        {slaBreachQueue.map((entry) => entry.text).join(' ')}
       </div>
 
       {/* Non-audio new-order signal (A11Y-14): visible OVERLAY + persistent
@@ -683,16 +720,27 @@ export function KDSPage() {
             <span
               aria-hidden="true"
               className={`w-3 h-3 rounded-full shrink-0 ${
-                liveUnavailable
-                  ? 'bg-amber-500'
-                  : streamLive
-                    ? 'bg-emerald-500 animate-ping'
-                    : 'bg-neutral-600'
+                !isOnline
+                  ? 'bg-red-500'
+                  : liveUnavailable
+                    ? 'bg-amber-500'
+                    : streamLive
+                      ? 'bg-emerald-500 animate-ping'
+                      : 'bg-neutral-600'
               }`}
             />
             <h1 className="text-base sm:text-xl font-black tracking-tight text-white flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
               <span className="whitespace-nowrap">Burgonomics KDS</span>
-              {liveUnavailable ? (
+              {!isOnline ? (
+                <span
+                  role="status"
+                  className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-red-950 border border-red-500/40 text-red-300 font-bold whitespace-nowrap"
+                  title="Offline. Data on screen is the last good read and is not updating."
+                >
+                  <WifiOff className="w-3 h-3 stroke-[2.5]" aria-hidden="true" />
+                  Offline
+                </span>
+              ) : liveUnavailable ? (
                 <span
                   role="status"
                   className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-amber-950 border border-amber-500/40 text-amber-300 font-bold whitespace-nowrap"
@@ -823,6 +871,34 @@ export function KDSPage() {
             alarmAcknowledged={alarmAcknowledged}
             onAcknowledge={acknowledgeKDSAlarm}
           />
+
+          {/* Multi-outlet only: one explicit target for the 86 drawer (and
+              the board filter). Single-outlet users have nothing to pick. */}
+          {assignedBranchIds.length > 1 && (
+            <div className="flex items-center gap-1.5">
+              <label
+                htmlFor="kds-outlet-select"
+                className="text-xs font-bold text-neutral-400 whitespace-nowrap"
+              >
+                Outlet
+              </label>
+              <select
+                id="kds-outlet-select"
+                aria-label="Outlet"
+                data-testid="kds-outlet-select"
+                value={drawerBranchId ?? ''}
+                onChange={(e) => handleOutletChange(e.target.value || null)}
+                className="min-h-11 px-2 py-1.5 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-200 text-xs font-bold cursor-pointer"
+              >
+                <option value="">Select outlet</option>
+                {assignedBranchIds.map((branchId) => (
+                  <option key={branchId} value={branchId}>
+                    {resolveBranchName(branchId) ?? branchId}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <button
             type="button"
@@ -1038,11 +1114,17 @@ export function KDSPage() {
       <KDSQuick86Drawer
         isOpen={is86DrawerOpen}
         onClose={() => setIs86DrawerOpen(false)}
-        branchId={resolveKds86BranchId(selectedBranchId, user?.branchIds)}
-        branchName={kds86BranchName(
-          resolveKds86BranchId(selectedBranchId, user?.branchIds),
-          activeOrders,
-        )}
+        branchId={drawerBranchId}
+        branchName={kds86BranchName(drawerBranchId, activeOrders)}
+        branchOptions={
+          assignedBranchIds.length > 1
+            ? assignedBranchIds.map((branchId) => ({
+                id: branchId,
+                name: resolveBranchName(branchId),
+              }))
+            : undefined
+        }
+        onBranchChange={handleOutletChange}
       />
     </div>
   );

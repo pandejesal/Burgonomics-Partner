@@ -27,6 +27,8 @@ interface StaffMemberTableProps {
    * The page passes false for those roles and the actions are not rendered.
    */
   canManage?: boolean;
+  /** The signed-in user's uid: their own row offers no self-suspend/revoke. */
+  currentUserId?: string;
 }
 
 export function StaffMemberTable({
@@ -36,6 +38,7 @@ export function StaffMemberTable({
   onToggleStatus,
   onRevoke,
   canManage = true,
+  currentUserId,
 }: StaffMemberTableProps) {
   const getBranchName = (branchId: string) => {
     const branch = branches.find((b) => b.id === branchId);
@@ -46,6 +49,9 @@ export function StaffMemberTable({
     <div className="grid grid-cols-1 gap-3.5">
       {users.map((member) => {
         const isActive = member.active !== false;
+        // The server refuses self-suspension and any self role change. Offer
+        // no control the tap cannot honour.
+        const isSelf = Boolean(currentUserId) && member.id === currentUserId;
 
         return (
           <div
@@ -145,7 +151,7 @@ export function StaffMemberTable({
             </div>
 
             {/* Actions */}
-            {canManage && (
+            {canManage && !isSelf && (
               <div className="flex items-center gap-2.5 w-full lg:w-auto justify-between lg:justify-end pt-2 lg:pt-0 border-t lg:border-t-0 border-[#1E3A24]">
                 <button
                   type="button"

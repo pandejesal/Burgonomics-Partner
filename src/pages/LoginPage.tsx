@@ -2,6 +2,10 @@ import { LegalLinks } from '@/components/LegalLinks';
 import { useState, useRef, useEffect, type FormEvent } from 'react';
 import { useAuthContext } from '@/core/auth/AuthContext';
 import { useAuthStore } from '@/stores/authStore';
+import {
+  clearSessionScopedState,
+  failClosedStaleSession,
+} from '@/features/auth/sessionSafety';
 import { useNavigate } from 'react-router-dom';
 import {
   ShieldCheck,
@@ -44,9 +48,27 @@ export function LoginPage() {
   const passwordRef = useRef<HTMLInputElement>(null);
   const LOGIN_ERROR_ID = 'operator-login-error';
 
-  const { signIn, loading } = useAuthContext();
+  const { signIn, loading, user, firebaseUser, signOut } = useAuthContext();
   const offlineNotice = useAuthStore((s) => s.offlineNotice);
   const navigate = useNavigate();
+
+  // Shared-terminal hygiene, once on mount:
+  //  - a stale/unverified session (cached offline grace, or a profile with
+  //    no live Firebase user) fails CLOSED to a re-login — sign out and
+  //    wipe caches instead of letting cached privileged UI stand;
+  //  - otherwise (the normal post-sign-out landing) still clear the
+  //    previous operator's outlet selection and cached order data, which
+  //    authStore.signOut does not persistently clear.
+  const mountSessionRef = useRef({ user, firebaseUser, offlineNotice, signOut });
+  useEffect(() => {
+    const snapshot = mountSessionRef.current;
+    void (async () => {
+      const forced = await failClosedStaleSession(snapshot, snapshot.signOut);
+      if (!forced) await clearSessionScopedState();
+    })();
+    // Mount only: the snapshot is the session we arrived with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const lockedRemainingSec =
     lockedUntil != null ? Math.max(0, Math.ceil((lockedUntil - Date.now()) / 1000)) : 0;

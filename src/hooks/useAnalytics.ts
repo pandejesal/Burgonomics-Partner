@@ -31,6 +31,7 @@ import {
   summarizeOrderRevenue,
 } from '@/utils/analyticsMath';
 import {
+  chunkOrderBranchIds,
   isGlobalRole,
   resolveOrderReadScope,
   resolveScopedBranchIds,
@@ -346,12 +347,46 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
           );
           rawDocs = scopedWindow.docs;
           windowCapped = scopedWindow.windowCapped;
+          if (windowCapped) {
+            // The chunk helper pages oldest-first, so a saturated page kept
+            // the period's OLDEST orders and silently dropped the newest —
+            // current-month revenue could read as near-zero on a busy outlet.
+            // An uncapped page is complete either way, so only a capped window
+            // is re-read, newest-first per chunk (same `in` chunking). The
+            // window stays flagged `windowCapped`: still truncated, but now
+            // it truncates the oldest orders instead of the newest.
+            const newestById = new Map<string, { id: string; data: Record<string, any> }>();
+            const newestPages = await Promise.all(
+              chunkOrderBranchIds(branchIds).map((chunk) =>
+                getDocs(
+                  query(
+                    collection(db, 'orders'),
+                    where('branchId', 'in', chunk),
+                    where('createdAt', '>=', startTimestamp),
+                    orderBy('createdAt', 'desc'),
+                    limit(ORDER_CAP)
+                  )
+                )
+              )
+            );
+            for (const snap of newestPages) {
+              for (const d of snap.docs) {
+                if (!newestById.has(d.id)) {
+                  newestById.set(d.id, { id: d.id, data: d.data() as Record<string, any> });
+                }
+              }
+            }
+            rawDocs = [...newestById.values()];
+          }
         } else {
+          // Newest-first: an oldest-first page that hits ORDER_CAP drops the
+          // most recent orders — the ones this period's totals are about.
+          // A capped page is still disclosed via `windowCapped` below.
           const ordersSnap = await getDocs(
             query(
               collection(db, 'orders'),
               where('createdAt', '>=', startTimestamp),
-              orderBy('createdAt', 'asc'),
+              orderBy('createdAt', 'desc'),
               limit(ORDER_CAP)
             )
           );
@@ -486,7 +521,7 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
       // hourly rush, channel split, delivery fees).
       if (windowCapped) {
         warnings.push(
-          'Some outlets returned a full order page — figures below may be incomplete.'
+          'Order window truncated: an outlet returned a full page of orders, so only the newest orders are counted and figures below may be incomplete.'
         );
       }
 

@@ -50,6 +50,9 @@ export function CustomersPage() {
     });
   }, [customers, segmentFilter, searchQuery]);
 
+  // useCustomers recomputes each customer's lifetime from their orders under
+  // the counted-sale rule, so this sum already excludes unpaid, cancelled
+  // and refunded orders — it is not the stored (unmaintained) aggregate.
   const totalRevenue = customers.reduce((sum, c) => sum + (c.totalSpend || 0), 0);
   const vipCount = customers.filter((c) => c.segment === 'VIP').length;
 
@@ -62,7 +65,13 @@ export function CustomersPage() {
       { header: 'Segment', accessor: (c) => c.segment || 'Regular' },
       { header: 'Total Orders', accessor: (c) => c.totalOrders || 0 },
       { header: 'Total Spend (INR)', accessor: (c) => c.totalSpend || 0 },
-      { header: 'Average Order Value (INR)', accessor: (c) => c.averageOrderValue || 0 },
+      {
+        header: 'Average Order Value (INR)',
+        accessor: (c) =>
+          c.totalOrders && c.totalOrders > 0
+            ? Math.round((c.totalSpend || 0) / c.totalOrders)
+            : 0,
+      },
       { header: 'Favorite Branch', accessor: (c) => c.favoriteBranchName || c.favoriteBranchId || 'N/A' },
       { header: 'Last Order Date', accessor: (c) => String(c.lastOrderDate || 'N/A') },
     ]);

@@ -18,6 +18,13 @@ export interface KDSQuick86DrawerProps {
   branchId?: string | null;
   /** Outlet name stamped in the header so staff can see what they are writing. */
   branchName?: string | null;
+  /**
+   * When the operator owns >1 outlet, pass every assignable outlet plus
+   * `onBranchChange` and the drawer renders its own outlet selector — picking
+   * one is the explicit target instead of a dead-ended refusal.
+   */
+  branchOptions?: ReadonlyArray<{ id: string; name?: string | null }>;
+  onBranchChange?: (branchId: string | null) => void;
 }
 
 /** Single source of truth for "sellable": every flag defaults to true. */
@@ -45,7 +52,7 @@ export function get86ToggleArgs(item: MenuItem): { itemId: string; available: bo
   return { itemId: item.id, available: !isItemInStock(item) };
 }
 
-export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName }: KDSQuick86DrawerProps) {
+export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName, branchOptions, onBranchChange }: KDSQuick86DrawerProps) {
   const [query, setQuery] = useState('');
   const { items, toggleAvailability, markItem86 } = useBranchMenu(branchId);
   void markItem86;
@@ -156,8 +163,31 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName }: KDSQ
             className="mx-4 mt-3 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-[11px] font-bold text-rose-200"
           >
             86 and stock toggles are disabled: the makeline is showing more than one outlet, so
-            there is no single branch to mark. Pick one outlet in the filter above, then reopen
-            this drawer.
+            there is no single branch to mark. Pick one outlet in the toolbar outlet selector
+            above (or below), then these toggles target it.
+          </div>
+        )}
+
+        {branchOptions && branchOptions.length > 1 && onBranchChange && (
+          <div className="mx-4 mt-3 flex items-center gap-2">
+            <label htmlFor="kds-86-outlet-select" className="text-[11px] font-bold text-neutral-400">
+              Outlet
+            </label>
+            <select
+              id="kds-86-outlet-select"
+              aria-label="Outlet"
+              data-testid="86-drawer-outlet-select"
+              value={branchId ?? ''}
+              onChange={(e) => onBranchChange(e.target.value || null)}
+              className="min-h-11 flex-1 px-2 py-1.5 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-200 text-xs font-bold cursor-pointer"
+            >
+              <option value="">Select outlet</option>
+              {branchOptions.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.name ?? option.id}
+                </option>
+              ))}
+            </select>
           </div>
         )}
 

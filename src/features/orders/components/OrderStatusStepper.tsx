@@ -162,7 +162,10 @@ export function OrderStatusStepper({
           const isPrevious = idx === effectiveIndex - 1;
           const isNext = idx === effectiveIndex + 1;
           const actionable =
-            !isCancelled && !isUnmapped && !isSubmitting && (isPrevious || (isNext && riderReady));
+            !isCancelled &&
+            !isUnmapped &&
+            !isSubmitting &&
+            (isPrevious || (isNext && riderReady && !paymentBlocksAdvance));
           const stepName = isUnmapped
             ? `${step.label} (unavailable — status not in this workflow)`
             : isCurrent
@@ -180,7 +183,7 @@ export function OrderStatusStepper({
                 title={stepName}
                 disabled={!actionable}
                 onClick={() => {
-                  if (actionable) void onUpdateStatus(step.key);
+                  if (actionable) void requestUpdate(step.key);
                 }}
                 className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center border transition-all cursor-pointer ${
                   isCurrent

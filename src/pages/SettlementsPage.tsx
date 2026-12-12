@@ -200,6 +200,7 @@ export function SettlementsPage({
   }
 
   const totals = settlementTotals(statements);
+  const hasBlockedStatement = statements.some((s) => settlementOutstanding(s) === null);
 
   const handleExport = async () => {
     setIsExporting(true);
@@ -228,7 +229,29 @@ export function SettlementsPage({
   };
 
   const handleMarkPaid = async () => {
-    if (!paidTarget || !canMarkPaid || !statements.some(s => s.id === paidTarget.id && settlementOutstanding(s) === settlementOutstanding(paidTarget) && !!settlementOutstanding(s))) return;
+    if (!paidTarget || !canMarkPaid) return;
+    // A stale form must never no-op silently: if the outstanding balance
+    // changed (or the statement became blocked/settled) since the form was
+    // opened, say so clearly, record nothing, and refresh the form target
+    // so a retry uses the current balance.
+    const current = statements.find((s) => s.id === paidTarget.id);
+    const currentOutstanding = current ? settlementOutstanding(current) : null;
+    const targetOutstanding = settlementOutstanding(paidTarget);
+    if (
+      !current ||
+      currentOutstanding === null ||
+      currentOutstanding === 0 ||
+      currentOutstanding !== targetOutstanding
+    ) {
+      toast.error('Payment NOT recorded — the outstanding amount changed.', {
+        description:
+          'The balance changed since you opened this form. Review the updated amount and try again — nothing was recorded.',
+      });
+      if (current && currentOutstanding !== null && currentOutstanding !== 0) {
+        setPaidTarget(current);
+      }
+      return;
+    }
     const trimmed = reference.trim();
     if (!trimmed) {
       toast.error('A payment reference is required (bank UTR, cheque or voucher number).');
@@ -623,7 +646,12 @@ export function SettlementsPage({
                                     {outstanding === null ? 'Blocked' : settlementMoney(outstanding)}
                                   </span>
                                 </li>
-                                {owesBrand && (
+                                {outstanding === null ? (
+                                  <li className="flex justify-between gap-3 text-amber-300">
+                                    <span>Balance owed</span>
+                                    <span className="font-bold">Blocked — amount unknown</span>
+                                  </li>
+                                ) : owesBrand && (
                                   <li className="flex justify-between gap-3 text-rose-300">
                                     <span>Branch owes brand</span>
                                     <span className="font-bold">{settlementMoney(settlementAmountDue(statement))}</span>
@@ -676,6 +704,9 @@ export function SettlementsPage({
                                     <span>
                                       {settlementDateLabel(payment.paidAtMs)} · {payment.reference}
                                     </span>
+                                    <span className="font-semibold" data-testid="recorded-payment-amount">
+                                      {settlementMoney(payment.settledNetPaise)}
+                                    </span>
                                     <span className="text-zinc-500">
                                       {payment.recordedByEmail || payment.recordedBy}
                                       {payment.note ? ` · ${payment.note}` : ''}
@@ -712,7 +743,9 @@ export function SettlementsPage({
                   <td className="px-4 py-3 text-right">
                     {settlementMoney(totals.payableToBranchesPaise)}
                     <div className="text-[11px] font-normal text-rose-300">
-                      Owes brand {settlementMoney(totals.owesBrandPaise)}
+                      {hasBlockedStatement && totals.owesBrandPaise === 0
+                        ? 'Owes brand — blocked / unknown'
+                        : `Owes brand ${settlementMoney(totals.owesBrandPaise)}`}
                     </div>
                   </td>
                   <td className="px-4 py-3"></td>

@@ -10,19 +10,25 @@ import {
   addDoc,
   setDoc,
   updateDoc,
+  getDoc,
   Timestamp,
   type CollectionReference,
   type DocumentReference,
   type Unsubscribe,
 } from 'firebase/firestore';
 import type { ChatMessage, ChatThread, UserRole } from '@/types';
-import { chunkOrderBranchIds, resolveOrderReadScope } from '@/utils/branchScope';
+import { chunkOrderBranchIds, resolveOrderReadScope, resolveScopedBranchIds } from '@/utils/branchScope';
 import { resolveChatDisplayName } from '@/utils/chatSenderName';
 
 export interface SendMessageParams {
   chatId: string;
   senderId: string;
   senderName: string;
+  /**
+   * Retained for caller compatibility only — NEVER trusted. The written
+   * `senderRole` is resolved from the verified signed-in user record
+   * (see `resolveVerifiedUserRecord`); a forged value here has no effect.
+   */
   senderRole: UserRole;
   text: string;
   imageUrl?: string;
@@ -108,16 +114,112 @@ function isMissingDocumentRejection(error: unknown): boolean {
   return false;
 }
 
+const VALID_USER_ROLES = new Set<UserRole>([
+  'brand_owner',
+  'developer',
+  'support',
+  'regional_manager',
+  'branch_owner',
+  'branch_staff',
+  'customer',
+]);
+
+interface VerifiedUserRecord {
+  readonly id: string;
+  readonly role: UserRole;
+  readonly branchIds: string[];
+}
+
+function parseVerifiedRecord(value: unknown, expectedId: string): VerifiedUserRecord | null {
+  if (!value || typeof value !== 'object') return null;
+  const record = value as Record<string, unknown>;
+  if (record.id !== expectedId) return null;
+  if (typeof record.role !== 'string' || !VALID_USER_ROLES.has(record.role as UserRole)) return null;
+  const branchIds = Array.isArray(record.branchIds)
+    ? record.branchIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+    : [];
+  return { id: expectedId, role: record.role as UserRole, branchIds };
+}
+
+let authStoreModulePromise: Promise<unknown> | null = null;
+
 /**
- * Chat listeners deliberately have no Firestore `orderBy`: the membership
- * filters would need an undeployed composite index, and a missing index fails
- * the listener to empty. Sorting the bounded snapshot client-side is safe and
- * keeps every role's feed on the same newest-first contract.
+ * The signed-in user record, read from the auth store without a static import
+ * (authStore transitively imports the app shell, so a static edge from this
+ * service would close an init-time cycle). Store access outside React uses
+ * `getState`; the hook-call fallback only ever fires for a plain-function
+ * store double, never for the real zustand store. Any failure reads as "no
+ * signed-in record", never as a guessed identity.
+ */
+async function signedInUserRecord(): Promise<Record<string, unknown> | null> {
+  try {
+    authStoreModulePromise ??= import('@/stores/authStore');
+    const storeModule = (await authStoreModulePromise) as { useAuthStore?: unknown };
+    const store = storeModule.useAuthStore as
+      | { getState?: () => { user?: unknown } }
+      | (() => { user?: unknown })
+      | undefined;
+    if (!store) return null;
+    let user: unknown;
+    if (typeof (store as { getState?: unknown }).getState === 'function') {
+      user = (store as { getState: () => { user?: unknown } }).getState().user;
+    } else if (typeof store === 'function') {
+      try {
+        user = (store as () => { user?: unknown })().user;
+      } catch {
+        return null;
+      }
+    }
+    if (!user || typeof user !== 'object') return null;
+    const record = user as Record<string, unknown>;
+    return typeof record.id === 'string' && record.id.length > 0 ? record : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The ONLY source of a sender's role and branch assignment: the verified
+ * user record, never caller input. Resolution order: (1) the signed-in user
+ * record — a signed-in user sending as a DIFFERENT id is refused outright;
+ * (2) the server-owned `admins/{uid}` registry document. No record means no
+ * verified role: callers must refuse (fail closed) rather than trust a
+ * caller-supplied `senderRole`/`branchIds`.
+ */
+async function resolveVerifiedUserRecord(userId: string): Promise<VerifiedUserRecord | null> {
+  const signedIn = await signedInUserRecord();
+  if (signedIn) {
+    if (signedIn.id !== userId) {
+      throw new Error(
+        `permission-denied: user '${userId}' does not match the signed-in user '${String(signedIn.id)}'`
+      );
+    }
+    const parsed = parseVerifiedRecord(signedIn, userId);
+    if (parsed) return parsed;
+  }
+  try {
+    const snapshot = await getDoc(doc(db, 'admins', userId));
+    if (snapshot.exists()) {
+      return parseVerifiedRecord({ id: userId, ...snapshot.data() }, userId);
+    }
+  } catch {
+    // A denied/unavailable registry read proves nothing: fail closed below.
+  }
+  return null;
+}
+
+/**
+ * Chat listeners keep their seed (membership/scope) query but order by
+ * `updatedAt` desc BEFORE the limit, so the cap returns the most recently
+ * active rooms instead of an arbitrary first page. The bounded snapshot is
+ * still sorted client-side (regional chunks merge server-side pages).
  */
 function sortThreadsByRecency(threads: readonly ChatThread[]): ChatThread[] {
+  const updatedAtOf = (thread: ChatThread): number =>
+    (thread as ChatThread & { updatedAt?: Timestamp }).updatedAt?.toMillis?.() || 0;
   return [...threads].sort((a, b) => {
-    const timeA = a.lastMessageAt?.toMillis?.() || a.createdAt?.toMillis?.() || 0;
-    const timeB = b.lastMessageAt?.toMillis?.() || b.createdAt?.toMillis?.() || 0;
+    const timeA = updatedAtOf(a) || a.lastMessageAt?.toMillis?.() || a.createdAt?.toMillis?.() || 0;
+    const timeB = updatedAtOf(b) || b.lastMessageAt?.toMillis?.() || b.createdAt?.toMillis?.() || 0;
     return timeB - timeA;
   });
 }
@@ -173,7 +275,7 @@ function subscribeToRegionalThreads(
     const pages = new Map<number, ChatThread[]>();
     chunkOrderBranchIds(branchIds).forEach((chunk, index) => {
       const unsubscribe = onSnapshot(
-        query(chatsRef, where('branchId', 'in', chunk), limit(50)),
+        query(chatsRef, where('branchId', 'in', chunk), orderBy('updatedAt', 'desc'), limit(50)),
         (snapshot) => {
           if (disposed) return;
           pages.set(
@@ -282,6 +384,9 @@ function threadCreatePayload(
     lastMessageText: reply.lastMessageText,
     lastMessageSender: reply.lastMessageSender,
     lastMessageAt: reply.lastMessageAt,
+    // Room listeners order by `updatedAt` desc; a created room must carry the
+    // field or the ordered query would exclude it until its first reply.
+    updatedAt: reply.updatedAt,
     createdAt: reply.lastMessageAt,
   };
 }
@@ -463,17 +568,26 @@ export const chatService = {
 
     // Brand Owner and Developer see all threads; Support sees threads that
     // admit the support team; Branch Owner/Staff see their own DMs.
-    // Bounded: the old code subscribed with no limit (and client-sorted) —
-    // history grew the listener, bandwidth, and bill without bound. Scoped
-    // roles keep client-side sort deliberately: array-contains + orderBy on
-    // another field needs a composite index that is not deployed, and a
-    // missing index fails the listener to empty (worse than sorting 50).
+    // Bounded AND ordered: every branch keeps its seed membership/scope
+    // filter, but `orderBy('updatedAt', 'desc')` runs BEFORE `limit`, so the
+    // cap returns the most recently active rooms. ChatPage discloses it when
+    // the cap is hit — older rooms are simply not in the returned page.
     const q =
       userRole === 'brand_owner' || userRole === 'developer'
-        ? query(chatsRef, orderBy('lastMessageAt', 'desc'), limit(30))
+        ? query(chatsRef, orderBy('updatedAt', 'desc'), limit(30))
         : userRole === 'support'
-          ? query(chatsRef, where('participantIds', 'array-contains', 'support_team'), limit(30))
-          : query(chatsRef, where('participantIds', 'array-contains', userId), limit(50));
+          ? query(
+              chatsRef,
+              where('participantIds', 'array-contains', 'support_team'),
+              orderBy('updatedAt', 'desc'),
+              limit(30)
+            )
+          : query(
+              chatsRef,
+              where('participantIds', 'array-contains', userId),
+              orderBy('updatedAt', 'desc'),
+              limit(50)
+            );
 
     return onSnapshot(
       q,
@@ -534,12 +648,22 @@ export const chatService = {
    * Send a message to a chat thread and update thread metadata
    */
   async sendMessage(params: SendMessageParams): Promise<string> {
+    // The role is resolved from the verified signed-in user record — the
+    // caller-supplied `senderRole` is never read, so a forged role cannot be
+    // written. No verified record means no send (fail closed).
+    const verifiedSender = await resolveVerifiedUserRecord(params.senderId);
+    if (!verifiedSender) {
+      throw new Error(
+        'permission-denied: no verified user record for the sender; refusing to trust caller-supplied senderRole'
+      );
+    }
+    const senderRole = verifiedSender.role;
     const now = Timestamp.now();
     const chatDocRef = doc(db, 'chats', params.chatId);
     // One boundary-resolved value feeds BOTH the thread reply metadata and
     // the message. Empty, email/uid-shaped or malformed values degrade to the
     // exact role label, never free text.
-    const senderName = resolveBoundaryName(params.senderName, params.senderRole);
+    const senderName = resolveBoundaryName(params.senderName, senderRole);
     const reply: ThreadReplyMetadata = {
       lastMessageText: params.text,
       lastMessageSender: senderName,
@@ -563,7 +687,7 @@ export const chatService = {
       // surfaces the original failure.
       const identity: ThreadIdentity | null =
         params.threadInfo ??
-        fallbackThreadFields(params.chatId, params.senderId, senderName, params.senderRole);
+        fallbackThreadFields(params.chatId, params.senderId, senderName, senderRole);
       if (!identity) throw updateError;
       try {
         await setDoc(chatDocRef, threadCreatePayload(params.chatId, identity, reply));
@@ -580,7 +704,7 @@ export const chatService = {
       chatId: params.chatId,
       senderId: params.senderId,
       senderName,
-      senderRole: params.senderRole,
+      senderRole,
       text: params.text,
       imageUrl: params.imageUrl || null,
       orderReference: params.orderReference || null,
@@ -598,15 +722,39 @@ export const chatService = {
   async getOrCreateBranchChannel(
     branchId: string,
     branchName: string,
-    currentUser: { id: string; name: string; role?: UserRole }
+    currentUser: { id: string; name: string; role?: UserRole; branchIds?: string[] }
   ): Promise<string> {
+    // Verify assignment BEFORE any write: the caller's role + branches come
+    // from the verified user record (signed-in profile, then the server-owned
+    // `admins/{uid}` registry), never from caller input alone. The session
+    // profile carried on `currentUser` is consulted ONLY when no verified
+    // record exists (e.g. token-claim sessions with no admins document) —
+    // and even then it must pass the same scoped-resolution check.
+    let verifiedCaller = await resolveVerifiedUserRecord(currentUser.id);
+    if (!verifiedCaller && Array.isArray(currentUser.branchIds)) {
+      verifiedCaller = parseVerifiedRecord(
+        { id: currentUser.id, role: currentUser.role, branchIds: currentUser.branchIds },
+        currentUser.id
+      );
+    }
+    if (!verifiedCaller) {
+      throw new Error(
+        'permission-denied: no verified user record for the caller; cannot verify branch assignment'
+      );
+    }
+    const assignedBranchIds = resolveScopedBranchIds(
+      { role: verifiedCaller.role, branchIds: verifiedCaller.branchIds },
+      branchId
+    );
+    if (!assignedBranchIds.includes(branchId)) {
+      throw new Error(
+        `permission-denied: caller is not assigned to branch '${branchId}'; refusing to open its channel`
+      );
+    }
     const chatId = `channel_${branchId}`;
     const chatDocRef = doc(db, 'chats', chatId);
     const now = Timestamp.now();
-    const currentUserName = resolveBoundaryName(
-      currentUser.name,
-      currentUser.role ?? 'branch_staff'
-    );
+    const currentUserName = resolveBoundaryName(currentUser.name, verifiedCaller.role);
     const branchLabel = safeBranchName(branchName, branchId);
 
     await refreshThreadOrCreate(

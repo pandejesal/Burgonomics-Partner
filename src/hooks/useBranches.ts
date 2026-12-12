@@ -2,10 +2,12 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { db } from '@/config/firebase';
 import {
   collection,
+  getDoc,
   getDocs,
   doc,
   addDoc,
   deleteDoc,
+  setDoc,
   updateDoc,
   Timestamp,
 } from 'firebase/firestore';
@@ -48,9 +50,31 @@ function takeBranchSecrets(
 ): Record<string, any> | null {
   const patch: Record<string, any> = {};
   let touched = false;
+  // Clearing a POS link is a deliberate act, never the meaning of an empty
+  // input. A transient `branch_secrets` read fault or an untouched blank form
+  // field used to merge-write '' (and restIDs: []) over a live link, silently
+  // unlinking the outlet. Callers that truly unlink send this flag.
+  if (settings.clearPetpoojaStoreId === true) {
+    delete settings.clearPetpoojaStoreId;
+    patch.petpoojaStoreId = null;
+    patch.restIDs = [];
+    touched = true;
+  }
   for (const key of BRANCH_SECRET_KEYS) {
     if (!(key in settings)) continue;
-    patch[key] = settings[key] ?? null;
+    const value = settings[key];
+    if (
+      key === 'petpoojaStoreId' &&
+      (value === '' || value === null || value === undefined)
+    ) {
+      delete settings[key];
+      continue;
+    }
+    if (key === 'restIDs' && Array.isArray(value) && value.length === 0) {
+      delete settings[key];
+      continue;
+    }
+    patch[key] = value ?? null;
     delete settings[key];
     touched = true;
   }
@@ -106,6 +130,189 @@ export interface CreateBranchInput {
   operatingHours?: { open: string; close: string };
   coordinates?: { lat: number; lng: number };
   allowComingSoonSubscribers?: boolean;
+  /**
+   * Resume token from a {@link BranchCreationIncompleteError}: when the branch
+   * document already exists but a later `branch_secrets`/POS-link write failed,
+   * resubmitting with this id completes THAT branch instead of creating a
+   * duplicate. Omit for a genuinely new outlet.
+   */
+  branchId?: string;
+}
+
+export type BranchCreationStage = 'branch_secrets' | 'petpooja_link' | 'resume_check';
+
+/**
+ * Partial-create state, surfaced instead of hidden: the `branches/{branchId}`
+ * document IS created, but the stage that failed was not saved. The branch is
+ * deliberately kept (never deleted) so a retry can complete it — resubmit the
+ * same form, or pass `branchId: err.branchId`, and only the missing writes run.
+ */
+export class BranchCreationIncompleteError extends Error {
+  readonly branchId: string;
+  readonly stage: BranchCreationStage;
+  readonly resumable = true as const;
+
+  constructor(branchId: string, stage: BranchCreationStage, message: string) {
+    super(message);
+    this.name = 'BranchCreationIncompleteError';
+    this.branchId = branchId;
+    this.stage = stage;
+  }
+}
+
+export function isBranchCreationIncompleteError(
+  err: unknown,
+): err is BranchCreationIncompleteError {
+  return err instanceof BranchCreationIncompleteError;
+}
+
+/**
+ * In-session resume registry: fingerprint of the create payload → branch id
+ * whose document landed but whose follow-up writes did not. Lets an operator
+ * resubmitting the unchanged form complete the same branch even though
+ * `addDoc` minted its id. Entries are cleared on success and on launch
+ * compensation (which removes the doc), so a genuinely new create is unaffected.
+ */
+const pendingBranchCreations = new Map<string, string>();
+
+function stableFingerprint(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${value.map(stableFingerprint).join(',')}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([key]) => key !== 'branchId' && key !== 'resumeBranchId')
+    .sort(([a], [b]) => a.localeCompare(b));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableFingerprint(v)}`).join(',')}}`;
+}
+
+function errorReason(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * Duplicate guard for a resumed id: an existing doc whose identity fields
+ * differ from this payload is a DIFFERENT outlet — refuse fail-closed rather
+ * than overwrite it or attach this payload's secrets to it. Fields absent on
+ * the stored doc are not compared (partial docs from older shapes).
+ */
+function assertExistingBranchMatches(
+  branchId: string,
+  data: Record<string, unknown>,
+  input: CreateBranchInput,
+): void {
+  const mismatch = (field: string): never => {
+    throw new Error(
+      `createBranch refused: branch ${branchId} already exists with a different ${field} — it was not overwritten and no secrets were written to it. Start a new outlet without a resume branchId.`,
+    );
+  };
+  const text = (field: 'name' | 'city' | 'address' | 'phone') => {
+    const existing = data[field];
+    if (typeof existing === 'string' && existing.trim() && existing.trim() !== input[field]?.trim()) {
+      mismatch(field);
+    }
+  };
+  text('name');
+  text('city');
+  text('address');
+  text('phone');
+  const coords = data.coordinates as { lat?: unknown; lng?: unknown } | undefined;
+  if (coords && input.coordinates) {
+    if (typeof coords.lat === 'number' && coords.lat !== input.coordinates.lat) mismatch('latitude');
+    if (typeof coords.lng === 'number' && coords.lng !== input.coordinates.lng) mismatch('longitude');
+  }
+}
+
+/**
+ * Cross-branch uniqueness guard for `petpoojaStoreId`. The backend reverse
+ * lookup addresses Petpooja events by store ID, so one ID linked to two
+ * branches makes routing ambiguous (and, before the deterministic-lookup
+ * fix, arbitrary). Every path that writes the ID — create, activate,
+ * settings save — must clear this BEFORE any write lands.
+ *
+ * The targeted query orders by `branchId` and caps at 2 (enough to prove a
+ * second owner exists). Documents are re-filtered client-side so a snapshot
+ * double that ignores constraints cannot invent or hide a match, and a
+ * plain collection read is the fallback when the query builders are
+ * unavailable or the composite index is missing. Fails closed: if neither
+ * read succeeds, the save is refused rather than written unverified.
+ */
+export async function assertPetpoojaStoreIdAvailableForBranch(
+  branchId: string,
+  petpoojaStoreId: string | null | undefined,
+): Promise<void> {
+  const wanted = typeof petpoojaStoreId === 'string' ? petpoojaStoreId.trim() : '';
+  if (!wanted) return;
+  let docs: any[] | null = null;
+  let lastError: unknown = null;
+  // The query builders are read off a dynamic import, never a static named
+  // import: several Firestore doubles in this repo's tests omit
+  // query/where/orderBy/limit entirely, and accessing a missing static
+  // binding throws instead of yielding `undefined`. A missing builder (or a
+  // missing composite index in production) falls through to the plain
+  // collection read below, which the client-side filter then narrows.
+  try {
+    const firestore: any = await import('firebase/firestore');
+    const queryFn = firestore?.query;
+    const whereFn = firestore?.where;
+    if (typeof queryFn === 'function' && typeof whereFn === 'function' && typeof getDocs === 'function') {
+      const constraints: any[] = [whereFn('petpoojaStoreId', '==', wanted)];
+      try {
+        if (typeof firestore?.orderBy === 'function') constraints.push(firestore.orderBy('branchId'));
+      } catch {
+        // No orderBy on this double: the client-side sort below still
+        // makes the reported owner deterministic.
+      }
+      try {
+        if (typeof firestore?.limit === 'function') constraints.push(firestore.limit(2));
+      } catch {
+        // No limit on this double: the full filter below still applies.
+      }
+      const q: any = queryFn(collection(db, 'branch_secrets'), ...constraints);
+      if (q != null) {
+        const snap: any = await getDocs(q);
+        if (Array.isArray(snap?.docs)) docs = snap.docs;
+      }
+    }
+  } catch (err) {
+    lastError = err;
+  }
+  if (!docs && typeof getDocs === 'function') {
+    try {
+      const snap: any = await getDocs(collection(db, 'branch_secrets'));
+      if (Array.isArray(snap?.docs)) docs = snap.docs;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  if (!docs) {
+    throw new Error(
+      `Cannot verify that Petpooja store ID "${wanted}" is not already linked to another branch (${errorReason(lastError)}) — refusing to save until the uniqueness check succeeds.`,
+    );
+  }
+  const others = new Set<string>();
+  for (const snapDoc of docs) {
+    let data: any = null;
+    try {
+      data = typeof snapDoc?.data === 'function' ? snapDoc.data() : null;
+    } catch {
+      data = null;
+    }
+    if (data && typeof data.petpoojaStoreId === 'string' && data.petpoojaStoreId.trim() !== wanted) {
+      continue;
+    }
+    const ownerId =
+      typeof snapDoc?.id === 'string' && snapDoc.id
+        ? snapDoc.id
+        : typeof data?.branchId === 'string'
+          ? data.branchId
+          : '';
+    if (ownerId && ownerId !== branchId) others.add(ownerId);
+  }
+  const other = [...others].sort((a, b) => a.localeCompare(b))[0];
+  if (other) {
+    throw new Error(
+      `Petpooja store ID "${wanted}" is already linked to another branch (${other}) — each Petpooja store ID must belong to exactly one branch, so this save was refused. Unlink it from branch ${other} or choose a different store ID.`,
+    );
+  }
 }
 
 export function useBranches() {
@@ -202,8 +409,21 @@ export function useBranches() {
       // gate moves through POST /stores/setOperatingStatus after creation,
       // the same route `activateStore` uses. Never a client write of the gate.
       const wantsLaunch = branchInput.status === 'active';
-      const branchRef = collection(db, 'branches');
-      const created = await addDoc(branchRef, {
+      const fingerprint = stableFingerprint(branchInput);
+      // Uniqueness BEFORE the branch doc is born: a duplicate store ID is a
+      // refusal, not a partial create to resume. A resumed branch keeps its
+      // own ID excluded; a fresh outlet has no ID yet, so any existing
+      // `branch_secrets` holder is another branch.
+      const guardStoreId = branchInput.petpoojaStoreId?.trim() || '';
+      if (guardStoreId) {
+        const prospectiveResumeId =
+          branchInput.branchId?.trim() ||
+          ((branchInput as unknown as Record<string, unknown>).resumeBranchId as string | undefined)?.trim() ||
+          pendingBranchCreations.get(fingerprint) ||
+          '';
+        await assertPetpoojaStoreIdAvailableForBranch(prospectiveResumeId, guardStoreId);
+      }
+      const branchPayload = {
         name: branchInput.name,
         city: branchInput.city,
         address: branchInput.address,
@@ -228,7 +448,68 @@ export function useBranches() {
         coordinates: branchInput.coordinates,
         createdAt: Timestamp.now(),
         updatedAt: Timestamp.now(),
-      });
+      };
+      // Resumable create: a retry (same form in this session, or an explicit
+      // `branchId` from a BranchCreationIncompleteError) reuses the branch doc
+      // that already landed instead of minting a duplicate. An explicit id
+      // whose doc never landed is created at that exact id; a doc that landed
+      // under a different identity is refused fail-closed, never overwritten.
+      const explicitResumeId =
+        branchInput.branchId?.trim() ||
+        ((branchInput as unknown as Record<string, unknown>).resumeBranchId as string | undefined)?.trim() ||
+        '';
+      const resumeId = explicitResumeId || pendingBranchCreations.get(fingerprint) || '';
+      let created: { id: string };
+      let resumed = false;
+      if (resumeId) {
+        if (typeof getDoc === 'function') {
+          let snap: Awaited<ReturnType<typeof getDoc>>;
+          try {
+            snap = await getDoc(doc(db, 'branches', resumeId));
+          } catch (err) {
+            // Cannot prove whether the doc exists — fail closed, no duplicate.
+            throw new BranchCreationIncompleteError(
+              resumeId,
+              'resume_check',
+              `Branch ${resumeId} may already exist, but it could not be verified (${errorReason(err)}), so no duplicate was created. Retry to complete branch ${resumeId}.`,
+            );
+          }
+          if (snap.exists()) {
+            assertExistingBranchMatches(
+              resumeId,
+              (snap.data() ?? {}) as Record<string, unknown>,
+              branchInput,
+            );
+            resumed = true;
+          } else if (explicitResumeId) {
+            if (typeof setDoc !== 'function') {
+              throw new BranchCreationIncompleteError(
+                resumeId,
+                'resume_check',
+                `Branch ${resumeId} does not exist yet and cannot be created at that id here. Retry to complete branch ${resumeId}.`,
+              );
+            }
+            await setDoc(doc(db, 'branches', resumeId), branchPayload);
+            resumed = true;
+          } else {
+            // In-session doc vanished (e.g. launch compensation) — fresh create.
+            pendingBranchCreations.delete(fingerprint);
+          }
+        } else {
+          // No read available: the id came from this session's own addDoc (or
+          // the caller's incomplete-error), so reuse it rather than duplicate.
+          resumed = true;
+        }
+      }
+      if (resumed) {
+        created = doc(db, 'branches', resumeId);
+        pendingBranchCreations.set(fingerprint, resumeId);
+      } else {
+        created = await addDoc(collection(db, 'branches'), branchPayload);
+        // Registered BEFORE the follow-up writes: if either fails, the retry
+        // finds this branch and completes it instead of recreating it.
+        pendingBranchCreations.set(fingerprint, created.id);
+      }
       // Brand-only commercial terms go to `branch_secrets/{branchId}` (merge),
       // never to the branch directory. A refused secrets write rejects loudly:
       // the branch exists but the fee was NOT saved, and the operator must see
@@ -242,10 +523,12 @@ export function useBranches() {
         try {
           await writeBranchSecrets(created.id, commercial);
         } catch (err) {
-          throw new Error(
-            `Branch created, but the commercial terms were NOT saved: ${
-              err instanceof Error ? err.message : String(err)
-            }`,
+          // Partial state, kept on purpose: the branch doc stays (never
+          // deleted) and the retry completes it via the resume path above.
+          throw new BranchCreationIncompleteError(
+            created.id,
+            'branch_secrets',
+            `Branch created (${created.id}), but the commercial terms were NOT saved: ${errorReason(err)}. The branch was kept — resubmit the same form or retry with branchId "${created.id}" to complete it; it will not be recreated or deleted.`,
           );
         }
       }
@@ -253,10 +536,18 @@ export function useBranches() {
       // is not "linked", it is noise the ops tooling would have to ignore.
       const petpoojaStoreId = branchInput.petpoojaStoreId?.trim();
       if (petpoojaStoreId) {
-        await writeBranchSecrets(created.id, {
-          petpoojaStoreId,
-          restIDs: restIDsForStoreId(petpoojaStoreId),
-        });
+        try {
+          await writeBranchSecrets(created.id, {
+            petpoojaStoreId,
+            restIDs: restIDsForStoreId(petpoojaStoreId),
+          });
+        } catch (err) {
+          throw new BranchCreationIncompleteError(
+            created.id,
+            'petpooja_link',
+            `Branch created (${created.id}), but the Petpooja link was NOT saved: ${errorReason(err)}. The branch was kept — resubmit the same form or retry with branchId "${created.id}" to complete it; it will not be recreated or deleted.`,
+          );
+        }
       }
       // Launch request: move the customer gate through the server route. A
       // refused launch rejects loudly — and the just-created coming_soon doc
@@ -270,6 +561,7 @@ export function useBranches() {
           await applyStaffStoreStatus({ branchId: created.id, status: 'open' });
         } catch (err) {
           const reason = err instanceof Error ? err.message : String(err);
+          pendingBranchCreations.delete(fingerprint);
           // Best-effort compensation: a delete can itself be refused (rules,
           // offline), but it must never mask the launch failure.
           try {
@@ -291,9 +583,15 @@ export function useBranches() {
           );
         }
       }
+      pendingBranchCreations.delete(fingerprint);
       return created;
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['branches'] });
+    },
+    onError: () => {
+      // Surface partial state: a kept, incomplete branch must appear in the
+      // list (as coming_soon) instead of staying invisible until a refetch.
       queryClient.invalidateQueries({ queryKey: ['branches'] });
     },
   });
@@ -374,6 +672,13 @@ export function useBranches() {
       branchId: string;
       petpoojaStoreId?: string;
     }): Promise<StoreOperatingStatusResult> => {
+      // Uniqueness first: a store ID another branch already carries refuses
+      // the launch BEFORE the customer gate moves, so a duplicate can never
+      // open an outlet live with someone else's POS binding.
+      const id = petpoojaStoreId?.trim();
+      if (id) {
+        await assertPetpoojaStoreIdAvailableForBranch(branchId, id);
+      }
       // Server-first: the gate moves on the route, and only the route may
       // write the `active` / gate-`status` mirrors (client writes are refused
       // by the hardened rules). A refusal throws, and nothing else is written.
@@ -384,7 +689,6 @@ export function useBranches() {
       // SEC-11: the POS id is a secret, not a directory field. `razorpayAccountId`
       // is RETIRED and is not accepted at all (a caller still passing it is
       // deliberately ignored rather than silently persisted).
-      const id = petpoojaStoreId?.trim();
       if (id) {
         await writeBranchSecrets(branchId, {
           petpoojaStoreId: id,
@@ -414,6 +718,12 @@ export function useBranches() {
       // `razorpayAccountId` is retired: never written anywhere, by anyone.
       delete writable.razorpayAccountId;
       const secretsPatch = takeBranchSecrets(branchId, writable, user?.role);
+      // Uniqueness BEFORE the gate, the branch patch and the secrets write:
+      // a store ID another branch already carries refuses the whole save,
+      // rather than landing the branch fields and failing on the link.
+      if (secretsPatch && typeof secretsPatch.petpoojaStoreId === 'string') {
+        await assertPetpoojaStoreIdAvailableForBranch(branchId, secretsPatch.petpoojaStoreId);
+      }
       // Commercial terms are brand-only: NEVER on the branch directory, for
       // ANY role. `takeBranchSecrets` already pulled them out (brand roles get
       // them on `branch_secrets`); this is the second lock so a future key

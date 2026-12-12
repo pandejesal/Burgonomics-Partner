@@ -13,6 +13,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { partnerFunctionsApi } from '@/services/partnerFunctionsApi';
 import { orderPaymentChannel } from '@/utils/analyticsMath';
+import { orderWindowTruncationNotice } from '@/utils/orderWindow';
 import type { PaymentFilter } from '@/features/orders/components/OrderFiltersBar';
 import {
   ChefHat,
@@ -36,7 +37,7 @@ export function OrdersPage() {
   const [dispatchingId, setDispatchingId] = useState<string | null>(null);
   const queryClient = useQueryClient();
 
-  const { orders = [], isLoading, error: ordersError, refetch: refetchOrders } = useOrders({
+  const { orders = [], isLoading, error: ordersError, refetch: refetchOrders, windowCapped } = useOrders({
     status: statusFilter,
     dateRange,
   });
@@ -181,6 +182,16 @@ export function OrdersPage() {
         totalCount={orders.length}
         filteredCount={filteredOrders.length}
       />
+
+      {/* A capped page is not "all tickets": disclose it like KDS/Admin do. */}
+      {orderWindowTruncationNotice(windowCapped) && (
+        <p
+          role="status"
+          className="rounded-2xl border border-amber-500/40 bg-amber-950/40 px-4 py-2.5 text-[11px] font-semibold text-amber-200"
+        >
+          {orderWindowTruncationNotice(windowCapped)}
+        </p>
+      )}
 
       {/* Stream error is NOT an empty shift: distinct panel with Retry */}
       {ordersError && !isLoading && (

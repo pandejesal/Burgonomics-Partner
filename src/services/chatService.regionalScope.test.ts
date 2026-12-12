@@ -114,7 +114,7 @@ beforeEach(() => {
 describe('subscribeToThreads regional_manager registry scope', () => {
   const branches = Array.from({ length: 12 }, (_, index) => `branch_${index + 1}`);
 
-  it('reads admins/{uid}, queries branchId in chunks of 10, and never filters by participant or orders', () => {
+  it('reads admins/{uid}, queries branchId in chunks of 10 ordered by updatedAt, and never filters by participant', () => {
     const onThreads = vi.fn<(threads: ChatThread[]) => void>();
     const onError = vi.fn<(message: string, code?: string) => void>();
 
@@ -142,7 +142,9 @@ describe('subscribeToThreads regional_manager registry scope', () => {
       'in',
       expect.arrayContaining(['forged_session_branch'])
     );
-    expect(firestore.orderBy).not.toHaveBeenCalled();
+    expect(firestore.orderBy).toHaveBeenCalledWith('updatedAt', 'desc');
+    expect(firestore.orderBy).not.toHaveBeenCalledWith('lastMessageAt', expect.anything());
+    expect(firestore.orderBy).toHaveBeenCalledTimes(2);
     expect(firestore.limit).toHaveBeenCalledWith(50);
     expect(firestore.query).toHaveBeenCalledTimes(2);
     expect(branchListeners()).toHaveLength(2);
@@ -260,22 +262,24 @@ describe('subscribeToThreads regional_manager registry scope', () => {
   it.each([
     { role: 'brand_owner' as UserRole, limit: 30 },
     { role: 'developer' as UserRole, limit: 30 },
-  ])('keeps the global $role query unchanged', ({ role, limit: expectedLimit }) => {
+  ])('keeps the global $role query ordered by updatedAt', ({ role, limit: expectedLimit }) => {
     chatService.subscribeToThreads('usr_global', role, [], vi.fn(), vi.fn());
 
     expect(firestore.doc).not.toHaveBeenCalled();
-    expect(firestore.orderBy).toHaveBeenCalledWith('lastMessageAt', 'desc');
+    expect(firestore.orderBy).toHaveBeenCalledWith('updatedAt', 'desc');
+    expect(firestore.orderBy).not.toHaveBeenCalledWith('lastMessageAt', expect.anything());
     expect(firestore.limit).toHaveBeenCalledWith(expectedLimit);
     expect(firestore.where).not.toHaveBeenCalled();
   });
 
-  it('keeps the support query unchanged', () => {
+  it('keeps the support query ordered by updatedAt', () => {
     chatService.subscribeToThreads('usr_support', 'support' as UserRole, [], vi.fn(), vi.fn());
 
     expect(firestore.doc).not.toHaveBeenCalled();
     expect(firestore.where).toHaveBeenCalledWith('participantIds', 'array-contains', 'support_team');
     expect(firestore.limit).toHaveBeenCalledWith(30);
-    expect(firestore.orderBy).not.toHaveBeenCalled();
+    expect(firestore.orderBy).toHaveBeenCalledWith('updatedAt', 'desc');
+    expect(firestore.orderBy).not.toHaveBeenCalledWith('lastMessageAt', expect.anything());
   });
 
   it.each(['branch_owner', 'branch_staff'] as UserRole[])(
@@ -286,7 +290,8 @@ describe('subscribeToThreads regional_manager registry scope', () => {
       expect(firestore.doc).not.toHaveBeenCalled();
       expect(firestore.where).toHaveBeenCalledWith('participantIds', 'array-contains', 'usr_branch');
       expect(firestore.limit).toHaveBeenCalledWith(50);
-      expect(firestore.orderBy).not.toHaveBeenCalled();
+      expect(firestore.orderBy).toHaveBeenCalledWith('updatedAt', 'desc');
+      expect(firestore.orderBy).not.toHaveBeenCalledWith('lastMessageAt', expect.anything());
     }
   );
 });

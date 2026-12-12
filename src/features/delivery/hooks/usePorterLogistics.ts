@@ -260,6 +260,11 @@ export function usePorterLogistics() {
           q && q.serviceable !== false && typeof q.estimatedFare === 'number'
             ? q.estimatedFare
             : undefined;
+        if (q && quotedFare === undefined) {
+          // A quote was fetched but carries no fare: nothing to confirm.
+          toast.error('Refresh the courier quote before dispatching.');
+          return;
+        }
         const res = await partnerFunctionsApi.dispatchBook({
           orderId: order.id,
           staffName,

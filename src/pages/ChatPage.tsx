@@ -589,6 +589,16 @@ export const ChatPage: React.FC = () => {
     }
   };
 
+  // Room listeners are capped (30 for brand-wide/support roles, 50 otherwise)
+  // ordered by `updatedAt` desc, so a full page means older rooms may exist
+  // beyond the cap. Disclose it instead of silently presenting a partial list
+  // as complete.
+  const roomListCap =
+    user?.role === 'brand_owner' || user?.role === 'developer' || user?.role === 'support'
+      ? 30
+      : 50;
+  const roomListTruncated = threads.length >= roomListCap;
+
   const filteredThreads = threads.filter((t) => {
     const matchesTab =
       activeTab === 'channels' ? t.type === 'branch_channel' : t.type === 'direct_dm';
@@ -680,6 +690,13 @@ export const ChatPage: React.FC = () => {
                 className="min-h-11 w-full pl-9 pr-3 py-1.5 text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
               />
             </div>
+
+            {roomListTruncated && (
+              <p role="status" className="text-[11px] text-zinc-400 leading-relaxed">
+                Showing the most recent {roomListCap} rooms (list capped) — older rooms are not
+                shown. Activity in a room brings it back into this list.
+              </p>
+            )}
           </div>
 
           {/* Threads List */}

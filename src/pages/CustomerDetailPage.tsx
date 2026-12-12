@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useCustomer } from '@/hooks/useCustomer';
+import { summarizeCountedSales } from '@/utils/analyticsMath';
 import { CustomerOrderHistoryCard } from '@/features/customers';
 import { ArrowLeft, Phone, ShoppingBag } from 'lucide-react';
 
@@ -48,11 +49,16 @@ export function CustomerDetailPage() {
     );
   }
 
-  const totalSpend = customer.totalSpend || customerOrders.reduce((sum, o) => sum + (o.total || 0), 0);
-  const totalOrdersCount = customer.totalOrders || customerOrders.length;
-  const aov =
-    customer.averageOrderValue ||
-    (totalOrdersCount > 0 ? Math.round(totalSpend / totalOrdersCount) : 0);
+  // Lifetime figures are recomputed from the order stream under the shared
+  // counted-sale rule (Dashboard/Analytics): unpaid online orders, cancelled
+  // orders and fully refunded orders never count, partial refunds are netted,
+  // and cash counts only once completed. The stored customer aggregates are
+  // deliberately NOT preferred — nothing maintains them on order events, so
+  // they can include void/unpaid orders the stream has since excluded.
+  const lifetime = summarizeCountedSales(customerOrders);
+  const totalSpend = lifetime.revenue;
+  const totalOrdersCount = lifetime.orderCount;
+  const aov = lifetime.averageOrderValue;
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-16 select-none">
@@ -84,13 +90,13 @@ export function CustomerDetailPage() {
         <div className="p-4 rounded-3xl bg-[#090909] border border-neutral-800 space-y-1">
           <span className="text-[10px] font-bold text-neutral-400 uppercase block">Lifetime Spend</span>
           <p className="font-mono text-xl font-black text-emerald-400">₹{totalSpend.toLocaleString('en-IN')}</p>
-          <span className="text-[10px] text-neutral-500">Gross revenue</span>
+          <span className="text-[10px] text-neutral-500">Counted paid orders only</span>
         </div>
 
         <div className="p-4 rounded-3xl bg-[#090909] border border-neutral-800 space-y-1">
           <span className="text-[10px] font-bold text-neutral-400 uppercase block">Total Orders</span>
           <p className="font-mono text-xl font-black text-white">{totalOrdersCount}</p>
-          <span className="text-[10px] text-neutral-500">Lifetime orders placed</span>
+          <span className="text-[10px] text-neutral-500">Excl. unpaid, cancelled &amp; refunded</span>
         </div>
 
         <div className="p-4 rounded-3xl bg-[#090909] border border-neutral-800 space-y-1">

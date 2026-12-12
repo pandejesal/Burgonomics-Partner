@@ -46,6 +46,8 @@ vi.mock('@/utils/orderContract', () => ({
   normalizeOrderDoc: vi.fn((id: string) => ({ id })),
   orderDocTimeMs: () => 0,
   createKdsIngestionGate: () => ({ next: () => 1, isCurrent: () => true }),
+  canReadAliasedStoreOrders: () => false,
+  deliveryStoreIdsForBranches: () => [],
 }));
 vi.mock('firebase/firestore', () => ({
   collection: () => ({}),

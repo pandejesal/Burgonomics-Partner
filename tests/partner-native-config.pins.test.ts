@@ -143,24 +143,28 @@ describe('partner association documents agree with the claim', () => {
       relation: string[];
       target: { namespace: string; package_name: string; sha256_cert_fingerprints: string[] };
     }>;
-    expect(statements).toHaveLength(1);
+    // Shared hosts need BOTH app entries, so the partner statement is one of
+    // two; find it by package id rather than assuming position.
+    const statement = statements.find(
+      (entry) => entry.target.package_name === capacitorConfig.appId,
+    );
+    expect(statement).toBeTruthy();
 
-    const [statement] = statements;
-    expect(statement.relation).toEqual(['delegate_permission/common.handle_all_urls']);
-    expect(statement.target.namespace).toBe('android_app');
-    expect(statement.target.package_name).toBe(capacitorConfig.appId);
+    expect(statement!.relation).toEqual(['delegate_permission/common.handle_all_urls']);
+    expect(statement!.target.namespace).toBe('android_app');
     // A fingerprint is either a real SHA-256 (32 hex pairs) or nothing at all:
     // a placeholder grants verification to no build.
-    expect(statement.target.sha256_cert_fingerprints).toHaveLength(1);
-    expect(statement.target.sha256_cert_fingerprints[0]).toMatch(
+    expect(statement!.target.sha256_cert_fingerprints).toHaveLength(1);
+    expect(statement!.target.sha256_cert_fingerprints[0]).toMatch(
       /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/,
     );
   });
 
   it('keys the Apple association to the same bundle and paths', () => {
     const generator = read(AASA_GENERATOR);
-    const appIdSuffix = /appID:\s*`\$\{teamId\}\.([^`]+)`/.exec(generator)?.[1];
-    expect(appIdSuffix).toBe(capacitorConfig.appId);
+    // Both app ids are emitted (shared hosts); the partner one must be present
+    // with its own paths.
+    expect(generator).toContain('${teamId}.' + capacitorConfig.appId);
     expect(generator).toContain('["/orders/*", "/tickets/*"]');
   });
 

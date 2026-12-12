@@ -375,11 +375,18 @@ export function OrderDetailPage() {
         orderId: order.id,
         staffName: user?.name || user?.email || 'Branch Staff',
         quotedFare: porterQuote.estimatedFare,
-        confirmFare: true,
       });
       if (result.needsFareConfirm) {
+        // The fare moved since the quote. Show the new number on the card and
+        // make staff tap again: the retry sends it as quotedFare, so the
+        // confirmation is against the fare actually displayed.
+        if (typeof result.newFare === 'number') {
+          setPorterQuote((prev) =>
+            prev ? { ...prev, estimatedFare: result.newFare as number } : prev,
+          );
+        }
         toast.warning(
-          `Fare changed to ₹${result.newFare ?? '—'} (was ₹${result.quotedFare ?? porterQuote.estimatedFare}). Re-confirm before booking.`,
+          `Fare changed to ₹${result.newFare ?? '—'} (was ₹${result.quotedFare ?? porterQuote.estimatedFare}). Review the new fare and tap Dispatch again.`,
         );
         return;
       }

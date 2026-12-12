@@ -150,6 +150,55 @@ export interface PersistUserUpdateArgs {
 }
 
 /**
+ * Claims succeeded but the follow-up profile write failed — the edit is
+ * PARTIALLY applied, which is neither "saved" nor "NOT saved". Carries the
+ * exact profile patch so the caller can retry ONLY that write (re-running
+ * assignRole would revoke the target's tokens again for no benefit). The
+ * underlying profile-write failure is preserved as `cause`.
+ */
+export class PartialProfileUpdateError extends Error {
+  readonly code = 'partial-user-update' as const;
+  readonly partial = true as const;
+  readonly claimsApplied = true as const;
+  readonly userId: string;
+  /** Profile-only patch (claim fields already stripped) safe to retry as-is. */
+  readonly profileUpdates: Partial<TeamUser>;
+  readonly retryUpdates: Partial<TeamUser>;
+  readonly profileWriteError: unknown;
+
+  constructor(userId: string, profileUpdates: Partial<TeamUser>, cause: unknown) {
+    super(
+      'Partial failure: role/access claims were saved, but the profile write failed and the ' +
+        'profile details were not saved. Retry to save only the profile details — the ' +
+        `role/access change is already applied. (${cause instanceof Error ? cause.message : String(cause)})`
+    );
+    this.name = 'PartialUserUpdateError';
+    Object.setPrototypeOf(this, new.target.prototype);
+    this.userId = userId;
+    this.profileUpdates = profileUpdates;
+    this.retryUpdates = profileUpdates;
+    this.profileWriteError = cause;
+    (this as { cause?: unknown }).cause = cause;
+  }
+}
+
+/** Alias matching the error's runtime `name`. */
+export const PartialUserUpdateError = PartialProfileUpdateError;
+
+export function isPartialProfileUpdateError(err: unknown): err is PartialProfileUpdateError {
+  if (err instanceof PartialProfileUpdateError) return true;
+  // Duck-typed fallback: a mutation-layer wrap must not lose the distinction.
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    (err as { claimsApplied?: unknown }).claimsApplied === true &&
+    (err as { partial?: unknown }).partial === true
+  );
+}
+
+export const isPartialUserUpdateError = isPartialProfileUpdateError;
+
+/**
  * Applies a staff edit. Role / branch / city changes are AUTHORIZATION
  * changes: they go through POST /auth/assignRole, which sets the target's
  * custom claims, revokes refresh tokens and mirrors users/{uid} + admins/{uid}.
@@ -212,10 +261,21 @@ export async function persistUserUpdate({
   // aimed at a member deleted since the roster loaded — into a fresh
   // `users/{uid}` profile document with no role and no claims, i.e. a ghost
   // account. A refused profile write now rejects and writes nothing.
-  await updateDoc(userRef, {
-    ...profileUpdates,
-    updatedAt: Timestamp.now(),
-  });
+  try {
+    await updateDoc(userRef, {
+      ...profileUpdates,
+      updatedAt: Timestamp.now(),
+    });
+  } catch (err) {
+    // Claims already applied (server-side, irreversible from here): reporting
+    // a plain failure would lie — the role/access change DID land. Surface a
+    // distinct partial failure carrying the unsaved profile patch for retry.
+    // With no claims change, the original error propagates untouched.
+    if (changesClaims) {
+      throw new PartialProfileUpdateError(userId, profileUpdates, err);
+    }
+    throw err;
+  }
 }
 
 /** Text fields arrive from Firestore as unknown — null/numbers must not reach
@@ -394,11 +454,20 @@ export function useUsers() {
       userId: string;
       updates: Partial<TeamUser>;
     }) => {
-      await persistUserUpdate({
-        userId,
-        updates,
-        current: users.find((member) => member.id === userId),
-      });
+      try {
+        await persistUserUpdate({
+          userId,
+          updates,
+          current: users.find((member) => member.id === userId),
+        });
+      } catch (err) {
+        // Partial failure: the claims change DID land server-side, so refetch
+        // the roster to show the applied role/access instead of the stale row.
+        if (isPartialProfileUpdateError(err)) {
+          queryClient.invalidateQueries({ queryKey: ['team-users'] });
+        }
+        throw err;
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['team-users'] });

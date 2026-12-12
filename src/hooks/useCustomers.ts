@@ -2,9 +2,28 @@ import { useQuery } from '@tanstack/react-query';
 import { useAuthStore } from '@/stores/authStore';
 import { useAppStore } from '@/stores/appStore';
 import { db } from '@/config/firebase';
-import { collection, query, getDocs, orderBy, limit, Timestamp } from 'firebase/firestore';
-import type { Customer } from '@/types';
+import { collection, query, getDocs, orderBy, limit, where, Timestamp } from 'firebase/firestore';
+import type { Customer, Order } from '@/types';
 import { isGlobalRole } from '@/utils/branchScope';
+import { summarizeCountedSales } from '@/utils/analyticsMath';
+import { normalizeOrderDoc } from '@/utils/orderContract';
+
+/**
+ * Lifetime spend / order count / AOV under the shared counted-sale rule
+ * (Dashboard/Analytics): unpaid online orders, cancelled orders and fully
+ * refunded orders never count; partial refunds are netted; cash counts only
+ * once completed. The stored customer aggregates are not used — nothing
+ * maintains them on order events, so they can include void/unpaid orders.
+ */
+export function withCountedLifetime(customer: Customer, orders: readonly Order[]): Customer {
+  const lifetime = summarizeCountedSales(orders);
+  return {
+    ...customer,
+    totalSpend: lifetime.revenue,
+    totalOrders: lifetime.orderCount,
+    averageOrderValue: lifetime.averageOrderValue,
+  };
+}
 
 // Loop 39/120: seed CRM fills ONLY an empty directory in DEV builds. Pure
 // gate so tests pin it: prod empty stays empty, errors throw in prod.
@@ -39,7 +58,9 @@ export function useCustomers() {
         // argument, which the bundler cannot fold, so these fixture bytes
         // shipped inside the production chunk. The inline ternary below
         // folds to `[]` in production; DEV seeds exactly as before.
+        let seeded = false;
         if (list.length === 0) {
+          seeded = true;
           list = import.meta.env.DEV ? [
             {
               id: 'cust_01',
@@ -179,18 +200,53 @@ export function useCustomers() {
         // regular is silently dropped from the outlet's view.
         if (!isGlobalRole(user?.role) && user?.branchIds?.length) {
           const mine = user.branchIds;
-          return list.filter(
+          list = list.filter(
             (c) => !c.favoriteBranchId || mine.includes(c.favoriteBranchId)
           );
+        } else {
+          // City & Branch Filtering for Brand Owner / Dev / Support / Regional
+          if (selectedCity && selectedCity !== 'all') {
+            list = list.filter((c) => !c.favoriteCity || c.favoriteCity.toLowerCase() === selectedCity.toLowerCase());
+          }
+
+          if (selectedBranchId && selectedBranchId !== 'all') {
+            list = list.filter((c) => !c.favoriteBranchId || c.favoriteBranchId === selectedBranchId);
+          }
         }
 
-        // City & Branch Filtering for Brand Owner / Dev / Support / Regional
-        if (selectedCity && selectedCity !== 'all') {
-          list = list.filter((c) => !c.favoriteCity || c.favoriteCity.toLowerCase() === selectedCity.toLowerCase());
-        }
-
-        if (selectedBranchId && selectedBranchId !== 'all') {
-          list = list.filter((c) => !c.favoriteBranchId || c.favoriteBranchId === selectedBranchId);
+        // Recompute lifetime from each listed customer's orders under the
+        // counted-sale rule (see withCountedLifetime) — never the stored
+        // aggregates, which nothing maintains on order events. One `in`
+        // query per ten customers (Firestore's per-query cap), no page
+        // limit: a capped window would silently understate lifetime. The
+        // DEV seed above keeps its fixture aggregates. On failure the
+        // stored fields are kept and the failure is logged, not hidden
+        // behind zeroes.
+        if (!seeded && list.length > 0) {
+          try {
+            const byCustomer = new Map<string, Order[]>();
+            const ids = list.map((c) => c.id);
+            const chunks: string[][] = [];
+            for (let i = 0; i < ids.length; i += 10) chunks.push(ids.slice(i, i + 10));
+            const snaps = await Promise.all(
+              chunks.map((chunk) =>
+                getDocs(query(collection(db, 'orders'), where('customerId', 'in', chunk)))
+              )
+            );
+            for (const snap of snaps) {
+              for (const d of snap.docs) {
+                const raw = d.data() as Record<string, any>;
+                const cid = String(raw.customerId ?? '');
+                if (!cid) continue;
+                const bucket = byCustomer.get(cid) ?? [];
+                bucket.push(normalizeOrderDoc(d.id, raw));
+                byCustomer.set(cid, bucket);
+              }
+            }
+            list = list.map((c) => withCountedLifetime(c, byCustomer.get(c.id) ?? []));
+          } catch (err) {
+            console.warn('Customer lifetime recompute failed, keeping stored aggregates:', err);
+          }
         }
 
         return list;

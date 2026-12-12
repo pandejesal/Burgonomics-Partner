@@ -3,7 +3,8 @@ import { pathToFileURL } from 'node:url';
 export function generateAasa(teamId) {
   if (!teamId) return null;
   if (!/^[A-Z0-9]{10}$/.test(teamId) || /TEAMID|PLACEHOLDER/.test(teamId)) throw new Error('TEAM_ID must be the real 10-character Apple application-identifier prefix');
-  return { applinks: { apps: [], details: [{ appID: `${teamId}.com.burgonomics.partner`, paths: ["/orders/*", "/tickets/*"] }] } };
+  // Shared hosts serve one document, so authorize both app IDs.
+  return { applinks: { apps: [], details: [{ appID: `${teamId}.com.burgonomics`, paths: ["/orders/*", "/menu/*", "/profile/*"] }, { appID: `${teamId}.com.burgonomics.partner`, paths: ["/orders/*", "/tickets/*"] }] } };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const target = 'public/.well-known/apple-app-site-association';

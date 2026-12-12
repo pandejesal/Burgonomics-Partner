@@ -359,7 +359,8 @@ describe('partner authenticity copy — third pass', () => {
     const kdsCard = read('src/features/kds/components/KDSOrderCard.tsx');
     expect(kdsCard).toContain('Mark out for delivery');
     expect(kdsCard).toContain('Assign a rider in Delivery Queue');
-    expect(read('src/pages/SettingsPage.tsx')).toContain('text-emerald-400">Signed in</p>');
+    expect(read('src/pages/SettingsPage.tsx')).toContain('Signed in as');
+    expect(read('src/pages/SettingsPage.tsx')).toContain("'Session unavailable'");
     expect(read('src/pages/DeliveryQueuePage.tsx')).toContain("'Reachable (this session)'");
     expect(read('src/features/orders/components/OrderTableList.tsx')).toContain("? 'Paid'");
     expect(read('src/admin/pages/AdminReconciliationPage.tsx')).toContain(
@@ -410,7 +411,7 @@ describe('partner authenticity copy — third pass', () => {
       "'Customer profiles and spend history across all outlets'"
     );
     expect(read('src/pages/TicketsPage.tsx')).toContain(
-      "'Support tickets with 3-tier SLA escalation'"
+      "'Support tickets with 3-tier SLA escalation — branch 60m, brand +120m, developer +240m'"
     );
 
     const stores = read('src/admin/pages/AdminStoresPage.tsx');

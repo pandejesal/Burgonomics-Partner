@@ -1,31 +1,65 @@
 import type { UserRole } from '@/types';
+import { REFUND_RELEASE_ROLES } from '@/admin/pages/refundRoles';
+import {
+  isStalePrivilegedSession,
+  type SessionSnapshot,
+} from '@/features/auth/sessionSafety';
 
 /**
  * Canonical order-CANCELLATION role matrix — single source for the order
  * detail action and the cancel/refund modal.
  *
- * Mirrors the server gate (functions `requireRole` on the order status/cancel
- * route): brand_owner, developer, branch_owner, branch_staff. support and
+ * Mirrors the server gate exactly (functions `requireRole` on
+ * POST /orders/bumpStatus, the route a cancel posts through):
+ * brand_owner, developer, branch_owner, branch_staff. support and
  * regional_manager have /orders READ access (routePolicy) but the server
  * refuses their writes — offering them a Cancel button only opened a
- * dead-end "Manager Authorization Required" wall.
+ * dead-end "Manager Authorization Required" wall. No client-only role
+ * (superadmin/manager/…) is ever privileged here: the server never admits
+ * it, so the UI must never offer the action.
  *
- * DELIBERATELY DISTINCT from `@/admin/pages/refundRoles`: money movement
- * (canReleaseRefund: brand_owner/developer/support) is a SEPARATE, stricter
- * gate — branch_staff may cancel but never release a refund, support may
- * release a refund but never cancel. Do not merge the two lists.
+ * DELIBERATELY DISTINCT from the refund-release matrix: money movement
+ * (POST /payments/refund: brand_owner/developer/support) is a SEPARATE,
+ * stricter gate — branch_staff may cancel but never release a refund,
+ * support may release a refund but never cancel. Do not merge the two
+ * lists. The refund list itself stays canonically defined in
+ * `@/admin/pages/refundRoles` and is re-exported below so order surfaces
+ * cannot drift onto a client-invented privileged role.
  *
- * Fails CLOSED: absent, unknown, or unlisted roles are never granted.
+ * Fails CLOSED: absent, unknown, unlisted, or stale-session roles are
+ * never granted.
  */
-export const CANCEL_ORDER_ROLES: readonly UserRole[] = [
+export const CANCEL_ORDER_ROLES: readonly UserRole[] = Object.freeze([
   'brand_owner',
   'developer',
   'branch_owner',
   'branch_staff',
-];
+]);
 
-/** May this role cancel an order? Fails closed. */
-export function canCancelOrder(role: string | null | undefined): boolean {
+/** Server refund-release roles (POST /payments/refund), canonical source: refundRoles. */
+export { REFUND_RELEASE_ROLES };
+
+/**
+ * May this role cancel an order? Fails closed. When a session snapshot is
+ * supplied, a stale/unverified session (cached offline grace or a profile
+ * with no live Firebase user) denies even an otherwise-privileged role —
+ * the operator must re-login rather than act from cached privileged UI.
+ */
+export function canCancelOrder(
+  role: string | null | undefined,
+  session?: SessionSnapshot,
+): boolean {
   if (!role) return false;
+  if (session && isStalePrivilegedSession(session)) return false;
   return (CANCEL_ORDER_ROLES as readonly string[]).includes(role);
+}
+
+/** May this role release the refund leg of a cancellation? Fails closed, stale sessions denied. */
+export function canReleaseOrderRefund(
+  role: string | null | undefined,
+  session?: SessionSnapshot,
+): boolean {
+  if (!role) return false;
+  if (session && isStalePrivilegedSession(session)) return false;
+  return (REFUND_RELEASE_ROLES as readonly string[]).includes(role);
 }

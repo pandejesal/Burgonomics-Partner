@@ -163,13 +163,15 @@ describe('chatService.subscribeToThreads error-code forwarding', () => {
 
     expect(firestore.where).toHaveBeenCalledWith('participantIds', 'array-contains', 'usr_branch_op');
     expect(firestore.limit).toHaveBeenCalledWith(50);
-    expect(firestore.orderBy).not.toHaveBeenCalled();
+    expect(firestore.orderBy).toHaveBeenCalledWith('updatedAt', 'desc');
+    expect(firestore.orderBy).not.toHaveBeenCalledWith('lastMessageAt', expect.anything());
   });
 
-  it('keeps the brand-role query ordered and bounded', () => {
+  it('keeps the brand-role query ordered by updatedAt and bounded', () => {
     chatService.subscribeToThreads('usr_brand', 'brand_owner' as UserRole, [], vi.fn(), vi.fn());
 
-    expect(firestore.orderBy).toHaveBeenCalledWith('lastMessageAt', 'desc');
+    expect(firestore.orderBy).toHaveBeenCalledWith('updatedAt', 'desc');
+    expect(firestore.orderBy).not.toHaveBeenCalledWith('lastMessageAt', expect.anything());
     expect(firestore.limit).toHaveBeenCalledWith(30);
     expect(firestore.where).not.toHaveBeenCalled();
   });

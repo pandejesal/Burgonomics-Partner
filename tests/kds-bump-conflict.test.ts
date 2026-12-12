@@ -119,6 +119,8 @@ vi.mock('@/utils/orderContract', () => ({
   normalizeOrderDoc: (id: string, data: Record<string, any>) => ({ id, ...data }),
   orderDocTimeMs: () => 0,
   createKdsIngestionGate: () => ({ next: () => 1, isCurrent: () => true }),
+  canReadAliasedStoreOrders: () => false,
+  deliveryStoreIdsForBranches: () => [],
 }));
 vi.mock('@/capacitor/haptics', () => ({
   Haptics: { notification: vi.fn(async () => undefined) },

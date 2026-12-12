@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, CheckCircle2, AlertCircle, CreditCard, UtensilsCrossed, MessageSquare, type LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
+import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
 import type { Ticket } from '@/types';
 
 /**
@@ -42,9 +43,11 @@ const ACTION_OPTIONS: { code: ResolutionActionCode; label: string; icon: LucideI
   },
   {
     code: 'REMAKE_BURGER',
-    label: 'Kitchen Remake / Fresh Re-dispatch',
+    // Honest log only: resolving records that staff handled a remake manually
+    // in-store. No kitchen ticket is dispatched automatically by this action.
+    label: 'Manual remake — logged only',
     icon: UtensilsCrossed,
-    description: 'Send replacement order ticket to KDS for priority grilling',
+    description: 'Record a remake handled manually in-store; no kitchen ticket is sent automatically',
   },
   {
     code: 'EXPLAINED_TO_CUSTOMER',
@@ -73,6 +76,18 @@ export function TicketResolutionModal({
     setNotes('');
     setSubmitError(null);
   }, [isOpen, ticket?.id]);
+
+  // Do not abandon a money-moving submission mid-flight: unmounting would
+  // lose the outcome of the refund request.
+  const requestClose = () => {
+    if (isSubmitting) return;
+    onClose();
+  };
+
+  const dialogRef = useDialogFocusTrap<HTMLDivElement>({
+    active: isOpen && !!ticket,
+    onEscape: requestClose,
+  });
 
   if (!isOpen || !ticket) return null;
 
@@ -107,7 +122,14 @@ export function TicketResolutionModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-[#0F0F0F] border border-neutral-800 rounded-3xl w-full max-w-lg shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ticket-resolution-title"
+        tabIndex={-1}
+        className="bg-[#0F0F0F] border border-neutral-800 rounded-3xl w-full max-w-lg shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+      >
         {/* Header */}
         <div className="p-4 bg-neutral-900 border-b border-neutral-800 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -115,7 +137,7 @@ export function TicketResolutionModal({
               <CheckCircle2 className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-black text-white">Resolve Support Ticket</h2>
+              <h2 id="ticket-resolution-title" className="text-base font-black text-white">Resolve Support Ticket</h2>
               <p className="text-[11px] text-neutral-400">
                 Ticket #{shortCode} • {ticket.title || (ticket as any).subject || 'Customer Issue'}
               </p>
@@ -124,8 +146,9 @@ export function TicketResolutionModal({
 
           <button
             type="button"
-            onClick={onClose}
-            className="p-1.5 text-neutral-400 hover:text-white rounded-lg hover:bg-neutral-800 cursor-pointer"
+            onClick={requestClose}
+            disabled={isSubmitting}
+            className="p-1.5 text-neutral-400 hover:text-white rounded-lg hover:bg-neutral-800 cursor-pointer disabled:opacity-50"
            aria-label="Close">
             <X className="w-5 h-5" />
           </button>
@@ -135,14 +158,15 @@ export function TicketResolutionModal({
         <form onSubmit={handleSubmit} className="p-5 space-y-4 text-xs">
           {/* Action Code Selector */}
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold uppercase text-neutral-400">
+            <span id="ticket-resolution-action-label" className="block text-xs font-bold uppercase text-neutral-400">
               Resolution Action Code
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            </span>
+            <div role="group" aria-labelledby="ticket-resolution-action-label" className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {ACTION_OPTIONS.map((opt) => (
                 <button
                   key={opt.code}
                   type="button"
+                  aria-pressed={action === opt.code}
                   onClick={() => setAction(opt.code)}
                   className={`p-3 rounded-2xl border text-left transition-colors cursor-pointer ${
                     action === opt.code
@@ -162,10 +186,11 @@ export function TicketResolutionModal({
 
           {/* Resolution Notes */}
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold uppercase text-neutral-400">
+            <label htmlFor="ticket-resolution-notes" className="block text-xs font-bold uppercase text-neutral-400">
               Resolution Note & Customer Reply
             </label>
             <textarea
+              id="ticket-resolution-notes"
               rows={3}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
@@ -189,8 +214,9 @@ export function TicketResolutionModal({
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-neutral-800">
             <button
               type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-xl bg-neutral-900 text-neutral-300 hover:text-white font-bold cursor-pointer"
+              onClick={requestClose}
+              disabled={isSubmitting}
+              className="px-4 py-2 rounded-xl bg-neutral-900 text-neutral-300 hover:text-white font-bold cursor-pointer disabled:opacity-50"
              aria-label="Close">
               Cancel
             </button>

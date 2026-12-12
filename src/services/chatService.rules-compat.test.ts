@@ -56,8 +56,25 @@ const firestore = vi.hoisted(() => ({
   },
 }));
 
+/**
+ * The verified signed-in record is the ONLY source of `senderRole` (and of
+ * branch assignment for `getOrCreateBranchChannel`); the caller-supplied
+ * `senderRole` is never trusted. Tests sign in through this mutable store —
+ * `signInAs(id, role, branchIds)` — instead of forging the param.
+ */
+const signedInState = vi.hoisted(() => ({
+  user: null as { id: string; role: string; branchIds: string[] } | null,
+}));
+
 vi.mock('firebase/firestore', () => firestore);
 vi.mock('@/config/firebase', () => ({ db: { __ref: 'db' } }));
+vi.mock('@/stores/authStore', () => ({
+  useAuthStore: { getState: () => ({ user: signedInState.user }) },
+}));
+
+function signInAs(id: string, role: UserRole, branchIds: string[] = ['branch_01']): void {
+  signedInState.user = { id, role, branchIds };
+}
 
 const { chatService } = await import('./chatService');
 
@@ -94,6 +111,7 @@ function firestoreError(code: string | number): Error & { code: string | number 
 }
 
 beforeEach(() => {
+  signInAs('usr_a', 'branch_owner', ['branch_01']);
   vi.clearAllMocks();
   // `mockReset` (not `mockClear`) so a one-shot rejection queued by a test
   // cannot leak into the next one and make a failure look like a different bug.
@@ -107,32 +125,35 @@ beforeEach(() => {
 });
 
 describe('subscribeToThreads role scoping', () => {
-  it('scopes support to support_team threads and keeps the listener bounded without a cross-field orderBy', () => {
+  it('scopes support to support_team threads and keeps the listener bounded, ordered by updatedAt', () => {
     chatService.subscribeToThreads('usr_support', 'support' as UserRole, [], vi.fn(), vi.fn());
 
     expect(firestore.where).toHaveBeenCalledWith('participantIds', 'array-contains', 'support_team');
     expect(firestore.limit).toHaveBeenCalledWith(30);
-    expect(firestore.orderBy).not.toHaveBeenCalled();
+    expect(firestore.orderBy).toHaveBeenCalledWith('updatedAt', 'desc');
+    expect(firestore.orderBy).not.toHaveBeenCalledWith('lastMessageAt', expect.anything());
     expect(firestore.where).not.toHaveBeenCalledWith('participantIds', 'array-contains', 'usr_support');
   });
 
   it.each(['brand_owner', 'developer'] as UserRole[])(
-    'keeps the global %s query unchanged (ordered, 30, unfiltered)',
+    'keeps the global %s query ordered by updatedAt (30, unfiltered)',
     (role) => {
       chatService.subscribeToThreads('usr_global', role, [], vi.fn(), vi.fn());
 
-      expect(firestore.orderBy).toHaveBeenCalledWith('lastMessageAt', 'desc');
+      expect(firestore.orderBy).toHaveBeenCalledWith('updatedAt', 'desc');
+      expect(firestore.orderBy).not.toHaveBeenCalledWith('lastMessageAt', expect.anything());
       expect(firestore.limit).toHaveBeenCalledWith(30);
       expect(firestore.where).not.toHaveBeenCalled();
     }
   );
 
-  it('keeps the branch-role query unchanged (uid array-contains, 50, no orderBy)', () => {
+  it('keeps the branch-role query on uid array-contains, ordered by updatedAt (50)', () => {
     chatService.subscribeToThreads('usr_branch', 'branch_owner', [], vi.fn(), vi.fn());
 
     expect(firestore.where).toHaveBeenCalledWith('participantIds', 'array-contains', 'usr_branch');
     expect(firestore.limit).toHaveBeenCalledWith(50);
-    expect(firestore.orderBy).not.toHaveBeenCalled();
+    expect(firestore.orderBy).toHaveBeenCalledWith('updatedAt', 'desc');
+    expect(firestore.orderBy).not.toHaveBeenCalledWith('lastMessageAt', expect.anything());
   });
 });
 
@@ -319,6 +340,8 @@ describe('sendMessage thread write contract', () => {
   it('lets a support agent reply through the membership update path with reply-metadata keys only', async () => {
     // The support uid is NOT in participantIds (the room carries the literal
     // 'support_team'); the rule admits the update through the support arm.
+    // The written senderRole comes from this signed-in record, not the param.
+    signInAs('usr_support', 'support', []);
     const messageId = await chatService.sendMessage({
       chatId: 'channel_branch_01',
       senderId: 'usr_support',
@@ -378,6 +401,7 @@ describe('chat sender name identity contract', () => {
     ['uid_raw_value', 'Support'],
     ['   ', 'Support'],
   ])('rejects %s in both the message and the thread reply', async (senderName, fallback) => {
+    signInAs('usr_a', 'support', []);
     await chatService.sendMessage({
       chatId: 'dm_usr_a_usr_b',
       senderId: 'usr_a',
@@ -397,6 +421,7 @@ describe('chat sender name identity contract', () => {
   });
 
   it('caps the shared sender identity at 120 characters', async () => {
+    signInAs('usr_a', 'developer', []);
     const longName = 'Z'.repeat(200);
     await chatService.sendMessage({
       chatId: 'dm_usr_a_usr_b',
@@ -419,8 +444,11 @@ describe('chat sender name identity contract', () => {
     ['regional_manager', 'Staff Member'],
     ['customer', 'Customer'],
   ] as Array<[UserRole, string]>)(
+    // The fallback label is derived from the VERIFIED role: the signed-in
+    // record carries `senderRole`, and the param value is ignored (new contract).
     'uses the exact %s fallback for a blank senderName in both writes',
     async (senderRole, fallback) => {
+      signInAs('usr_a', senderRole, []);
       await chatService.sendMessage({
         chatId: 'dm_usr_a_usr_b',
         senderId: 'usr_a',
@@ -453,6 +481,7 @@ describe('chat sender name identity contract', () => {
   });
 
   it('labels an unknown DM peer by role, never by raw uid, when the thread is missing', async () => {
+    signInAs('usr_a', 'support', []);
     firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
 
     await chatService.sendMessage({
@@ -479,6 +508,7 @@ describe('chat sender name identity contract', () => {
     ['   ', '   '],
     ['uid_raw_value', 'uid_raw_value'],
   ])('rejects an email/uid senderName (%s) in the forced fallback path', async (senderName, raw) => {
+    signInAs('usr_a', 'support', []);
     firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
 
     await chatService.sendMessage({
@@ -507,6 +537,7 @@ describe('chat sender name identity contract', () => {
   });
 
   it('labels the system participants by role, never free text or raw ids', async () => {
+    signInAs('usr_a', 'branch_staff', ['branch_01']);
     firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
 
     await chatService.sendMessage({
@@ -611,6 +642,8 @@ describe('getOrCreate thread write contract', () => {
       lastMessageText: 'Operational channel initialized',
       lastMessageSender: 'System',
       lastMessageAt: expect.anything(),
+      // Room listeners order by updatedAt; a created room must carry it.
+      updatedAt: expect.anything(),
       createdAt: expect.anything(),
     });
   });
@@ -637,6 +670,7 @@ describe('getOrCreate thread write contract', () => {
       lastMessageText: 'Direct conversation initialized',
       lastMessageSender: 'System',
       lastMessageAt: expect.anything(),
+      updatedAt: expect.anything(),
       createdAt: expect.anything(),
     });
   });
@@ -941,4 +975,59 @@ describe('thread create is gated on a missing-document signal', () => {
       expect(firestore.setDoc).not.toHaveBeenCalled();
     }
   );
+});
+
+/**
+ * New verified-identity contract: `senderRole` comes from the signed-in
+ * record (never the caller param), unverified senders fail closed, and a
+ * branch channel may only be opened for an assigned branch.
+ */
+describe('verified sender identity (new contract)', () => {
+  it('ignores a forged caller senderRole and writes the signed-in role', async () => {
+    signInAs('usr_a', 'branch_owner', ['branch_01']);
+
+    await chatService.sendMessage({
+      chatId: 'dm_usr_a_usr_b',
+      senderId: 'usr_a',
+      senderName: '   ',
+      senderRole: 'brand_owner',
+      text: 'hello',
+    });
+
+    const message = callPayload(firestore.addDoc.mock.calls);
+    expect(message.senderRole).toBe('branch_owner');
+    // Blank-name fallback follows the verified role, not the forged param.
+    expect(message.senderName).toBe('Staff Member');
+    expect(callPayload(firestore.updateDoc.mock.calls).lastMessageSender).toBe('Staff Member');
+  });
+
+  it('fails closed with no verified record instead of trusting caller senderRole', async () => {
+    signedInState.user = null;
+    // getDoc default (exists: false) means no admins/{uid} record either.
+
+    await expect(
+      chatService.sendMessage({
+        chatId: 'dm_usr_a_usr_b',
+        senderId: 'usr_a',
+        senderName: 'Agent A',
+        senderRole: 'brand_owner',
+        text: 'hello',
+      })
+    ).rejects.toThrow('no verified user record');
+
+    expect(firestore.updateDoc).not.toHaveBeenCalled();
+    expect(firestore.setDoc).not.toHaveBeenCalled();
+    expect(firestore.addDoc).not.toHaveBeenCalled();
+  });
+
+  it('refuses getOrCreateBranchChannel for a branch the signed-in user is not assigned to', async () => {
+    signInAs('usr_a', 'branch_owner', ['branch_02']);
+
+    await expect(
+      chatService.getOrCreateBranchChannel('branch_01', 'Surat', { id: 'usr_a', name: 'Agent A' })
+    ).rejects.toThrow("caller is not assigned to branch 'branch_01'");
+
+    expect(firestore.updateDoc).not.toHaveBeenCalled();
+    expect(firestore.setDoc).not.toHaveBeenCalled();
+  });
 });

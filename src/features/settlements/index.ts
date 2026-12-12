@@ -273,9 +273,14 @@ export function settlementPaidLabel(statement: SettlementStatement): string {
   return reference ? `Paid · ${reference}` : 'Paid';
 }
 
-/** The amount the branch owes, as a positive figure, or 0 when it is owed money. */
-export function settlementAmountDue(statement: SettlementStatement): number {
-  const net = settlementOutstanding(statement) ?? 0;
+/**
+ * The amount the branch owes, as a positive figure, or 0 when it is owed
+ * money. `null` when the statement is blocked/unknown — never a fake ₹0,
+ * which would read as "branch owes brand ₹0" for a month that cannot be paid.
+ */
+export function settlementAmountDue(statement: SettlementStatement): number | null {
+  const net = settlementOutstanding(statement);
+  if (net === null) return null;
   return net < 0 ? Math.abs(net) : 0;
 }
 

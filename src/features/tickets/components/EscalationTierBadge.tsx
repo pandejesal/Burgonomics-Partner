@@ -1,6 +1,9 @@
 import React from 'react';
 import { ShieldCheck, AlertTriangle, Flame, Clock } from 'lucide-react';
 
+/** Server escalation ladder: branch 60m, brand +120m, developer +240m. */
+export const BRANCH_SLA_MINUTES = 60;
+
 export type EscalationLevel =
   | 'L1_STORE'
   | 'L2_REGIONAL'
@@ -80,7 +83,9 @@ export function EscalationTierBadge({
         <span>L1 Store Queue</span>
         {showTimer && (
           <span className="font-mono text-emerald-400 bg-emerald-950 px-1.5 py-0.5 rounded-md text-[9px]">
-            {elapsedMins < 15 ? `${15 - elapsedMins}m SLA` : `${elapsedMins}m elapsed`}
+            {elapsedMins < BRANCH_SLA_MINUTES
+              ? `${BRANCH_SLA_MINUTES - elapsedMins}m SLA`
+              : `${elapsedMins}m elapsed`}
           </span>
         )}
       </div>

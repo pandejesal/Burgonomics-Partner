@@ -35,6 +35,9 @@ const LIVE_COURIER = {
   deliveryStatus: 'dispatched',
   dispatchProvider: 'borzo',
   borzoOrderId: 'BZ-42',
+  // Paid: this fixture isolates the RIDER gate, not the kitchen payment gate.
+  paymentStatus: 'completed',
+  paymentMethod: 'cash',
 };
 /** Nothing assigned: the real gate refuses to hand this order to a rider. */
 const NO_RIDER = {};

@@ -45,25 +45,57 @@ export function AnalyticsPage() {
   }
 
   const handleExportCsv = () => {
-    const rows = analytics.branchStats.map((b) => ({
-      branchName: b.branchName,
-      city: b.city,
-      grossRevenue: b.revenue,
-      razorpayRevenue: b.razorpayRevenue,
-      razorpayOrders: b.razorpayOrders,
-      cashCounterRevenue: b.cashRevenue,
-      cashCounterOrders: b.cashOrders,
-      counterUpiRevenue: b.counterUpiRevenue,
-      counterUpiOrders: b.counterUpiOrders,
-      unpaidOrders: b.unpaidOrders,
-      totalOrders: b.orders,
-      averageOrderValue: b.averageOrderValue,
-      deliveryOrders: b.deliveryOrders,
-      takeawayOrders: b.takeawayOrders,
-      dineinOrders: b.dineinOrders,
-      linkedAccountId: b.linkedAccountId,
-      status: b.linkedStatus,
-    }));
+    // The CSV must not present a partial window as complete: repeat the same
+    // screen disclosure (warnings + windowCapped) on every exported row.
+    const reportWarnings = analytics.warnings ?? [];
+    const windowCappedDisclosure = analytics.windowCapped
+      ? (reportWarnings.find((warning) => /truncat|window/i.test(warning)) ??
+        'Order window truncated: an outlet returned a full page of orders, so only the newest orders are counted and figures below may be incomplete.')
+      : '';
+    const warningsText = [
+      ...reportWarnings,
+      ...(analytics.windowCapped && windowCappedDisclosure && !reportWarnings.includes(windowCappedDisclosure)
+        ? [windowCappedDisclosure]
+        : []),
+    ].join('; ');
+    const reportCashPendingOrders = analytics.cashPendingOrders ?? 0;
+    const reportCounterUpiPendingOrders =
+      (analytics as { counterUpiPendingOrders?: number }).counterUpiPendingOrders ?? 0;
+
+    const rows = analytics.branchStats.map((b) => {
+      const cashPendingOrders = b.cashPendingOrders ?? reportCashPendingOrders;
+      const counterUpiPendingOrders =
+        (b as { counterUpiPendingOrders?: number }).counterUpiPendingOrders ??
+        reportCounterUpiPendingOrders;
+      return {
+        branchName: b.branchName,
+        city: b.city,
+        grossRevenue: b.revenue,
+        razorpayRevenue: b.razorpayRevenue,
+        razorpayOrders: b.razorpayOrders,
+        cashCounterRevenue: b.cashRevenue,
+        cashCounterOrders: b.cashOrders,
+        cashPendingOrders,
+        counterUpiRevenue: b.counterUpiRevenue,
+        counterUpiOrders: b.counterUpiOrders,
+        counterUpiPendingOrders,
+        pendingCashUpiOrders: cashPendingOrders + counterUpiPendingOrders,
+        reportCashPendingOrders,
+        reportCounterUpiPendingOrders,
+        reportPendingCashUpiOrders: reportCashPendingOrders + reportCounterUpiPendingOrders,
+        unpaidOrders: b.unpaidOrders,
+        totalOrders: b.orders,
+        averageOrderValue: b.averageOrderValue,
+        deliveryOrders: b.deliveryOrders,
+        takeawayOrders: b.takeawayOrders,
+        dineinOrders: b.dineinOrders,
+        linkedAccountId: b.linkedAccountId,
+        status: b.linkedStatus,
+        warnings: warningsText,
+        windowCapped: analytics.windowCapped ?? false,
+        windowCappedDisclosure,
+      };
+    });
 
     exportToCsv(
       `Burgonomics_Financial_Reconciliation_${period.toUpperCase()}_${new Date().toISOString().slice(0, 10)}`,
@@ -76,8 +108,14 @@ export function AnalyticsPage() {
         { header: 'Razorpay Orders', accessor: (r: any) => r.razorpayOrders },
         { header: 'Cash & Counter (INR)', accessor: (r: any) => r.cashCounterRevenue },
         { header: 'Cash & Counter Orders', accessor: (r: any) => r.cashCounterOrders },
+        { header: 'Pending Cash Orders (in progress, not earned)', accessor: (r: any) => r.cashPendingOrders },
         { header: 'Counter UPI (INR)', accessor: (r: any) => r.counterUpiRevenue },
         { header: 'Counter UPI Orders', accessor: (r: any) => r.counterUpiOrders },
+        { header: 'Pending Counter UPI Orders (in progress, not earned)', accessor: (r: any) => r.counterUpiPendingOrders },
+        { header: 'Pending Cash/UPI Orders (in progress, not earned)', accessor: (r: any) => r.pendingCashUpiOrders },
+        { header: 'Report Pending Cash Orders (as shown on screen)', accessor: (r: any) => r.reportCashPendingOrders },
+        { header: 'Report Pending Counter UPI Orders (as shown on screen)', accessor: (r: any) => r.reportCounterUpiPendingOrders },
+        { header: 'Report Pending Cash/UPI Orders (as shown on screen)', accessor: (r: any) => r.reportPendingCashUpiOrders },
         { header: 'Unpaid Online Orders', accessor: (r: any) => r.unpaidOrders },
         { header: 'Total Orders', accessor: (r: any) => r.totalOrders },
         { header: 'AOV (INR)', accessor: (r: any) => r.averageOrderValue },
@@ -86,6 +124,9 @@ export function AnalyticsPage() {
         { header: 'Dine-In Orders', accessor: (r: any) => r.dineinOrders },
         { header: 'Route Account (retired)', accessor: (r: any) => r.linkedAccountId },
         { header: 'Reconciliation Status', accessor: (r: any) => r.status },
+        { header: 'Window Capped', accessor: (r: any) => r.windowCapped },
+        { header: 'Data Warnings', accessor: (r: any) => r.warnings },
+        { header: 'Window Capped Disclosure', accessor: (r: any) => r.windowCappedDisclosure },
       ]
     );
   };

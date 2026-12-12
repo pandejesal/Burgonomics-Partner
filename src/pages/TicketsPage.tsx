@@ -116,12 +116,20 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
     // refuses it with `LOYALTY_RETIRED` (409).
     try {
       if (payload.action === "REFUND_ORDER") {
+        // Fail closed: a missing/zero amount used to fall through to a FULL
+        // refund of the captured total. The operator must state the amount.
+        if (
+          typeof payload.refundAmount !== "number" ||
+          !Number.isFinite(payload.refundAmount) ||
+          payload.refundAmount <= 0
+        ) {
+          toast.error("Enter the refund amount before resolving with a refund.");
+          return;
+        }
         await partnerFunctionsApi.resolveTicket({
           ticketId: payload.ticketId,
-          action: "full_refund",
-          ...(payload.refundAmount && payload.refundAmount > 0
-            ? { action: "partial_refund" as const, amount: Math.round(payload.refundAmount) }
-            : {}),
+          action: "partial_refund",
+          amount: Math.round(payload.refundAmount),
           notes: payload.notes,
         });
         toast.success("Refund executed server-side. Ticket resolved.");
@@ -136,7 +144,7 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
       await queryClient.invalidateQueries({ queryKey: ['tickets'] });
       setResolvingTicket(null);
     } catch (err) {
-      toast.error("Resolution failed server-side — ticket left open, nothing applied.", {
+      toast.error("Refund outcome is unknown — check the Payments screen before retrying.", {
         description: err instanceof Error ? err.message : String(err),
       });
       throw err;
@@ -173,7 +181,7 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
           <p className="text-xs text-neutral-400">
             {user?.role === 'branch_owner'
               ? 'Customer complaints & store-level ticket SLA management'
-              : 'Support tickets with 3-tier SLA escalation'}
+              : 'Support tickets with 3-tier SLA escalation — branch 60m, brand +120m, developer +240m'}
           </p>
         </div>
 
@@ -204,7 +212,7 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
             <AlertTriangle className="w-4 h-4 text-amber-400" />
           </div>
           <p className="text-2xl font-black text-amber-400">{l2Count}</p>
-          <p className="text-[11px] text-neutral-500">&gt;15m store SLA breach</p>
+          <p className="text-[11px] text-neutral-500">Brand tier · branch 60m breached, next +120m</p>
         </div>
 
         <div className="bg-[#090909] border border-neutral-800 rounded-3xl p-4 space-y-1">
@@ -213,7 +221,7 @@ export function TicketsPage({ initialTickets }: { initialTickets?: Ticket[] } = 
             <Flame className="w-4 h-4 text-rose-400" />
           </div>
           <p className="text-2xl font-black text-rose-400">{l3Count}</p>
-          <p className="text-[11px] text-neutral-500">&gt;60m critical breach</p>
+          <p className="text-[11px] text-neutral-500">Developer tier · brand +120m breached, final +240m rung</p>
         </div>
 
         <div className="bg-[#090909] border border-neutral-800 rounded-3xl p-4 space-y-1">

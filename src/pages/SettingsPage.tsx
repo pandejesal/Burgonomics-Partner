@@ -8,6 +8,7 @@ import {
   AudioNotificationTester,
   StoreOperatingToggle,
 } from '@/features/settings';
+import { resolveSettingsBranch } from '@/features/settings/branchSelection';
 import { DevDiagnosticsModal } from '@/components/admin/DevDiagnosticsModal';
 import {
   LogOut,
@@ -31,13 +32,11 @@ export function SettingsPage() {
   const canViewDiagnostics = user?.role === 'developer' || user?.role === 'brand_owner';
 
   // Bind the store controls to the outlet the operator is actually looking at.
-  // The old `find(first assigned)` silently acted on an arbitrary outlet for a
-  // multi-outlet owner; only a single-outlet account can default.
-  const myBranch =
-    branches.find((b) => b.id === selectedBranchId) ??
-    (user?.branchIds?.length === 1
-      ? branches.find((b) => b.id === user.branchIds[0]) ?? null
-      : null);
+  // `selectedBranchId` is persisted (localStorage-forgeable), so it is clamped
+  // to the assigned branches via resolveScopedBranchIds — a stale/forged id
+  // must never bind the toggle to an unassigned outlet. Only a single-outlet
+  // account can default; a multi-outlet owner gets no arbitrary outlet.
+  const myBranch = resolveSettingsBranch(branches, user, selectedBranchId);
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto pb-16 select-none">
@@ -105,7 +104,9 @@ export function SettingsPage() {
 
           <div className="p-3 rounded-2xl bg-neutral-950 border border-neutral-850 space-y-1">
             <span className="text-neutral-500 font-bold uppercase text-[10px] block">RBAC Security</span>
-            <p className="font-semibold text-emerald-400">Signed in</p>
+            <p className={user ? 'font-semibold text-emerald-400' : 'font-semibold text-neutral-300'}>
+              {user ? `Signed in as ${roleLabels[user.role] || user.role}` : 'Session unavailable'}
+            </p>
           </div>
         </div>
       </div>

@@ -169,7 +169,17 @@ export function BranchConfigModal({
       return;
     }
 
-    await onSubmit(formData);
+    // A refused save (e.g. the Petpooja store ID is already linked to
+    // another branch) stays in the modal with the reason inline, so the
+    // operator can correct the ID instead of reopening a blanked form.
+    try {
+      await onSubmit(formData);
+    } catch (err) {
+      setValidationError(
+        err instanceof Error ? err.message : 'Could not save this outlet — nothing was written. Please try again.',
+      );
+      return;
+    }
     onClose();
   };
 
@@ -438,6 +448,10 @@ export function BranchConfigModal({
               onChange={(e) => setFormData({ ...formData, petpoojaStoreId: e.target.value })}
               className="min-h-11 w-full px-3 py-2 text-xs bg-[#112415] border border-[#1E3A24] rounded-xl text-white font-mono placeholder-zinc-600 focus:outline-none focus:border-[#4ADE80]"
             />
+            <p className="text-[10px] text-zinc-400">
+              One Petpooja store ID can be linked to only one branch — saving is refused if it
+              is already linked elsewhere.
+            </p>
           </div>
 
           {/* Footer */}
