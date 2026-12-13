@@ -230,7 +230,8 @@ describe('useStrictWalkInMenu seam hook contract', () => {
     await vi.waitFor(() => expect(standardHookResult?.items).toHaveLength(1));
 
     expect(standardHookResult?.items).toHaveLength(1);
-    // Standard useMenu mapper treats missing inStock as available
-    expect(standardHookResult?.items[0].available).toBe(true);
+    // Standard useMenu mapper is strict too: missing inStock is unavailable
+    // (canonical inStock === true gate, as in useMenu.test.ts).
+    expect(standardHookResult?.items[0].available).toBe(false);
   });
 });

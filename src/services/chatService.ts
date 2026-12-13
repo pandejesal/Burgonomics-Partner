@@ -209,19 +209,170 @@ async function resolveVerifiedUserRecord(userId: string): Promise<VerifiedUserRe
 }
 
 /**
+ * Read-time sanitisation. Firestore rules pin only participant identity on
+ * chat writes, so any participant can store non-string `text`/`createdAt`/
+ * `title`, malformed attachments, etc. Casting `docSnap.data()` straight to
+ * `ChatMessage`/`ChatThread` let such a doc crash `/chat` for every viewer
+ * (`.slice()`/`.toDate()`/object-as-child). Every field is therefore
+ * type-checked here: non-strings become safe fallbacks, attachments without a
+ * string id are dropped, numeric fields are coerced to finite numbers, and
+ * invalid timestamps become an epoch `Timestamp` (sortable, formattable).
+ */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+function asString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+function asFiniteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+function asStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+}
+function asStringRecord(value: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (isRecord(value)) {
+    for (const [k, v] of Object.entries(value)) if (typeof v === 'string') out[k] = v;
+  }
+  return out;
+}
+/** Millis for a duck-typed Timestamp-like value; 0 for anything unusable/throwing. */
+export function chatTimestampMillis(value: unknown): number {
+  if (!isRecord(value) && typeof value !== 'object') return 0;
+  try {
+    const v = value as { toMillis?: unknown; toDate?: unknown };
+    if (typeof v.toMillis === 'function') {
+      const ms = (v.toMillis as () => unknown).call(value);
+      if (typeof ms === 'number' && Number.isFinite(ms)) return ms;
+    }
+    if (typeof v.toDate === 'function') {
+      const d = (v.toDate as () => unknown).call(value);
+      if (d instanceof Date && Number.isFinite(d.getTime())) return d.getTime();
+    }
+  } catch {
+    return 0;
+  }
+  return 0;
+}
+/** A Timestamp for `ms` that never assumes `Timestamp.fromMillis` exists. */
+function timestampAt(ms: number): Timestamp {
+  try {
+    if (typeof Timestamp.fromMillis === 'function') return Timestamp.fromMillis(ms);
+  } catch {
+    // fall through to the duck-typed shape below
+  }
+  return {
+    toMillis: () => ms,
+    toDate: () => new Date(ms),
+  } as unknown as Timestamp;
+}
+/**
+ * Keep a fully valid Timestamp as-is; normalise partially-valid ones (only
+ * `toMillis`, or only `toDate`, as some fixtures/fakes provide) to the same
+ * instant so sorting still works; anything else becomes epoch.
+ */
+function sanitizeTimestamp(value: unknown): Timestamp {
+  if (typeof value === 'object' && value !== null) {
+    const v = value as { toDate?: unknown; toMillis?: unknown };
+    let ms: number | undefined;
+    let dateValid = false;
+    try {
+      if (typeof v.toMillis === 'function') {
+        const m = (v.toMillis as () => unknown).call(value);
+        if (typeof m === 'number' && Number.isFinite(m)) ms = m;
+      }
+    } catch { /* try toDate below */ }
+    try {
+      if (typeof v.toDate === 'function') {
+        const d = (v.toDate as () => unknown).call(value);
+        if (d instanceof Date && Number.isFinite(d.getTime())) {
+          dateValid = true;
+          ms ??= d.getTime();
+        }
+      }
+    } catch { /* ms from toMillis may still stand */ }
+    if (ms !== undefined) {
+      return typeof v.toDate === 'function' && typeof v.toMillis === 'function' && dateValid
+        ? (value as Timestamp)
+        : timestampAt(ms);
+    }
+  }
+  return timestampAt(0);
+}
+function sanitizeOrderReference(value: unknown): ChatMessage['orderReference'] {
+  if (!isRecord(value)) return undefined;
+  const orderId = asString(value.orderId);
+  if (!orderId) return undefined;
+  return {
+    orderId,
+    customerName: asString(value.customerName) ?? '',
+    total: asFiniteNumber(value.total) ?? 0,
+    status: asString(value.status) ?? '',
+  };
+}
+function sanitizeTicketReference(value: unknown): ChatMessage['ticketReference'] {
+  if (!isRecord(value)) return undefined;
+  const ticketId = asString(value.ticketId);
+  if (!ticketId) return undefined;
+  return { ticketId, title: asString(value.title) ?? '', priority: asString(value.priority) ?? '' };
+}
+
+export function sanitizeChatMessage(id: string, data: unknown, fallbackChatId = ''): ChatMessage {
+  const r = isRecord(data) ? data : {};
+  const imageUrl = asString(r.imageUrl);
+  return {
+    id,
+    chatId: asString(r.chatId) ?? fallbackChatId,
+    senderId: asString(r.senderId) ?? '',
+    senderName: asString(r.senderName) ?? '',
+    senderRole:
+      typeof r.senderRole === 'string' && VALID_USER_ROLES.has(r.senderRole as UserRole)
+        ? (r.senderRole as UserRole)
+        : 'branch_staff',
+    ...(typeof r.senderAvatar === 'string' ? { senderAvatar: r.senderAvatar } : {}),
+    text: asString(r.text) ?? '',
+    ...(imageUrl ? { imageUrl } : {}),
+    orderReference: sanitizeOrderReference(r.orderReference),
+    ticketReference: sanitizeTicketReference(r.ticketReference),
+    createdAt: sanitizeTimestamp(r.createdAt),
+    readBy: asStringArray(r.readBy),
+  };
+}
+
+export function sanitizeChatThread(id: string, data: unknown): ChatThread {
+  const r = isRecord(data) ? data : {};
+  const thread = {
+    id,
+    type: (r.type === 'branch_channel' || r.type === 'direct_dm' ? r.type : 'direct_dm') as ChatThread['type'],
+    title: asString(r.title) ?? '',
+    branchId: asString(r.branchId),
+    branchName: asString(r.branchName),
+    participantIds: asStringArray(r.participantIds),
+    participantNames: asStringRecord(r.participantNames),
+    lastMessageText: asString(r.lastMessageText),
+    lastMessageSender: asString(r.lastMessageSender),
+    lastMessageAt: r.lastMessageAt === undefined ? undefined : sanitizeTimestamp(r.lastMessageAt),
+    unreadCount: asFiniteNumber(r.unreadCount),
+    createdAt: sanitizeTimestamp(r.createdAt),
+  } as ChatThread;
+  // `updatedAt` drives recency ordering but is not on ChatThread; keep a sanitised copy.
+  const updatedAt = r.updatedAt === undefined ? undefined : sanitizeTimestamp(r.updatedAt);
+  return Object.assign(thread, updatedAt ? { updatedAt } : {});
+}
+
+/**
  * Chat listeners keep their seed (membership/scope) query but order by
  * `updatedAt` desc BEFORE the limit, so the cap returns the most recently
  * active rooms instead of an arbitrary first page. The bounded snapshot is
  * still sorted client-side (regional chunks merge server-side pages).
  */
 function sortThreadsByRecency(threads: readonly ChatThread[]): ChatThread[] {
-  const updatedAtOf = (thread: ChatThread): number =>
-    (thread as ChatThread & { updatedAt?: Timestamp }).updatedAt?.toMillis?.() || 0;
-  return [...threads].sort((a, b) => {
-    const timeA = updatedAtOf(a) || a.lastMessageAt?.toMillis?.() || a.createdAt?.toMillis?.() || 0;
-    const timeB = updatedAtOf(b) || b.lastMessageAt?.toMillis?.() || b.createdAt?.toMillis?.() || 0;
-    return timeB - timeA;
-  });
+  const recencyOf = (thread: ChatThread): number =>
+    chatTimestampMillis((thread as ChatThread & { updatedAt?: unknown }).updatedAt) ||
+    chatTimestampMillis(thread.lastMessageAt) ||
+    chatTimestampMillis(thread.createdAt);
+  return [...threads].sort((a, b) => recencyOf(b) - recencyOf(a));
 }
 
 /**
@@ -280,10 +431,7 @@ function subscribeToRegionalThreads(
           if (disposed) return;
           pages.set(
             index,
-            snapshot.docs.map((docSnap) => ({
-              id: docSnap.id,
-              ...docSnap.data(),
-            })) as ChatThread[]
+            snapshot.docs.map((docSnap) => sanitizeChatThread(docSnap.id, docSnap.data()))
           );
           const merged = new Map<string, ChatThread>();
           for (const page of pages.values()) {
@@ -356,9 +504,9 @@ type ThreadReplyMetadata = {
  * caller is in `participantIds`, so this shape is never built for an existing
  * document — create and update are separate paths, never a merge.
  *
- * Note on the missing-document signal: Firestore does NOT report an update
- * against a missing document as `not-found`. The update rule is evaluated with
- * `resource == null`, the rule reads `resource.data`, and the whole update
+ * Note on the missing-document signal: Firestore does NOT report a read (or
+ * update) against a missing document as `not-found`. The rule is evaluated with
+ * `resource == null`, the rule reads `resource.data`, and the operation
  * fails as `permission-denied`. The create is therefore armed by
  * `permission-denied`/`not-found`/`failed-precondition` (and numeric 7/5/9) —
  * see `isMissingDocumentRejection` — and NOT by a transient failure, which
@@ -367,10 +515,53 @@ type ThreadReplyMetadata = {
  * into an update, which the hasOnly mask denies for membership fields — the
  * correct refusal for a caller who is not a member.
  */
+/**
+ * Reserved role-fallback labels (mirrors `profileNameIsReserved` in
+ * firestore.rules). The create rule rejects a thread when the CALLER's own
+ * `participantNames` entry is one of these exact labels, so a caller whose
+ * resolved name fell back to a role label is written as plain 'Staff'
+ * instead. Peer/system entries are not rule-checked for reserved labels and
+ * keep their role label. Message `senderName`/`lastMessageSender` are
+ * unaffected: the rules admit the exact fallback there via
+ * `chatSenderNameIsOwn`.
+ */
+const RESERVED_PARTICIPANT_LABELS = new Set([
+  'support',
+  'administrator',
+  'staff member',
+  'customer',
+  'burgonomics support',
+]);
+
+function isReservedParticipantLabel(value: unknown): boolean {
+  return (
+    typeof value === 'string' &&
+    RESERVED_PARTICIPANT_LABELS.has(value.trim().toLowerCase().replace(/\s+/g, ' '))
+  );
+}
+
+/** The caller's own create-time participant label: never a reserved label. */
+function createSafeCallerParticipantName(value: string): string {
+  return isReservedParticipantLabel(value) ? 'Staff' : value;
+}
+
+function sanitizeParticipantNamesForCreate(
+  participantNames: Record<string, string>,
+  callerId: string
+): Record<string, string> {
+  const callerName = participantNames[callerId];
+  if (callerName === undefined) return participantNames;
+  const safeName = createSafeCallerParticipantName(callerName);
+  return safeName === callerName
+    ? participantNames
+    : { ...participantNames, [callerId]: safeName };
+}
+
 function threadCreatePayload(
   chatId: string,
   identity: ThreadIdentity,
-  reply: ThreadReplyMetadata
+  reply: ThreadReplyMetadata,
+  callerId: string
 ): Record<string, unknown> {
   return {
     id: chatId,
@@ -380,7 +571,7 @@ function threadCreatePayload(
       ? { branchId: identity.branchId ?? null, branchName: identity.branchName ?? null }
       : {}),
     participantIds: identity.participantIds,
-    participantNames: identity.participantNames,
+    participantNames: sanitizeParticipantNamesForCreate(identity.participantNames, callerId),
     lastMessageText: reply.lastMessageText,
     lastMessageSender: reply.lastMessageSender,
     lastMessageAt: reply.lastMessageAt,
@@ -392,44 +583,46 @@ function threadCreatePayload(
 }
 
 /**
- * Refresh a thread's reply metadata, creating the document when the narrow
- * update is rejected in a way that means the document may be missing.
+ * Create-if-missing for `getOrCreate*`: the init reply metadata is written
+ * ONLY when the thread is actually created. Opening an existing thread must
+ * never touch `lastMessage*`/`updatedAt` — otherwise every open rewrites the
+ * preview to the init text and bumps the thread to the top of the list.
  *
- * A read is never issued first: reading a room the caller has not joined is
- * denied by rules (`resource` is null for a missing document), so a
- * getDoc-first create probe made it impossible for a non-brand user to ever
- * create a thread. The narrow update is the existence probe; the create is
- * armed ONLY by `permission-denied`/`not-found`/`failed-precondition` (and the
- * numeric 7/5/9 forms) — see `isMissingDocumentRejection`.
+ * Existence is probed with a read: an existing thread returns untouched (no
+ * update, no create). A missing document reads back as not-exists — or, for
+ * non-brand callers, as `permission-denied` because the read rule touches
+ * `resource.data` on a null resource — and ONLY that missing-document signal
+ * arms the create (see `isMissingDocumentRejection`). If the document in fact
+ * exists but is unreadable to this caller, the create is evaluated as an
+ * update and the membership mask denies it, so nothing is overwritten.
  *
- * A transient or unknown update failure (`unavailable`, `deadline-exceeded`,
- * `aborted`, …) is re-thrown WITHOUT creating: the document may well exist, and
- * an unmerged setDoc would reset `createdAt` and clobber membership.
- *
- * A failed create re-throws the ORIGINAL update error so the caller sees the
- * real cause (the update is the first and most informative failure), and
- * membership is never merged onto an existing document.
+ * A transient probe failure (`unavailable`, `deadline-exceeded`, `aborted`, …)
+ * is re-thrown WITHOUT creating: the document may well exist. When the probe
+ * itself reported a possibly-missing document and the create is then refused,
+ * the ORIGINAL probe error is re-thrown (it is the first, most informative
+ * failure); membership is never merged onto an existing document.
  */
-async function refreshThreadOrCreate(
+async function createThreadIfMissing(
   chatDocRef: DocumentReference,
   chatId: string,
   identity: ThreadIdentity,
-  reply: ThreadReplyMetadata
+  reply: ThreadReplyMetadata,
+  callerId: string
 ): Promise<void> {
+  let snapshot: Awaited<ReturnType<typeof getDoc>>;
   try {
-    await updateDoc(chatDocRef, reply);
-    return;
-  } catch (updateError) {
-    if (!isMissingDocumentRejection(updateError)) throw updateError;
+    snapshot = await getDoc(chatDocRef);
+  } catch (probeError) {
+    if (!isMissingDocumentRejection(probeError)) throw probeError;
     try {
-      await setDoc(chatDocRef, threadCreatePayload(chatId, identity, reply));
+      await setDoc(chatDocRef, threadCreatePayload(chatId, identity, reply, callerId));
     } catch {
-      // Deliberately the update's error: when the document exists, the create
-      // attempt is a denied update and the caller's first failure is the one
-      // worth reporting.
-      throw updateError;
+      throw probeError;
     }
+    return;
   }
+  if (snapshot.exists()) return;
+  await setDoc(chatDocRef, threadCreatePayload(chatId, identity, reply, callerId));
 }
 
 /**
@@ -448,7 +641,7 @@ function fallbackThreadFields(
   // The refresh/fallback path can be the FIRST write for a thread, so a
   // caller-supplied email/uid must be rejected here too, not only in the
   // getOrCreate entry points.
-  const selfName = resolveBoundaryName(senderName, senderRole);
+  const selfName = createSafeCallerParticipantName(resolveBoundaryName(senderName, senderRole));
   if (chatId.startsWith('dm_')) {
     // User ids may themselves contain `_`, so the pair cannot be split on the
     // separator. The known sender is the anchor for locating the other id.
@@ -546,6 +739,56 @@ function safeBranchName(branchName: string, branchId: string): string {
   return branchId;
 }
 
+/** Both DM participant ids must be real, distinct user ids — never blank/self. */
+function validateDirectDmParticipantIds(
+  userA: { id: string },
+  userB: { id: string }
+): readonly [string, string] {
+  const ids: unknown[] = [userA?.id, userB?.id];
+  if (ids.some((id) => typeof id !== 'string' || id.trim().length === 0)) {
+    throw new Error('Invalid DM participant id: both participant ids must be non-empty strings');
+  }
+  const [a, b] = ids as [string, string];
+  if (a === b) {
+    throw new Error('Invalid DM participant ids: a direct DM requires two distinct participants');
+  }
+  return [a, b];
+}
+
+/**
+ * The DM caller must be one of the two participants, verified exactly like
+ * `getOrCreateBranchChannel` verifies its caller: the signed-in user record
+ * (then the server-owned `admins/{uid}` registry) via
+ * `resolveVerifiedUserRecord` — never a caller-asserted participant list. A
+ * signed-in user opening a DM between two other people, or a caller with no
+ * verified record at all, is refused before any write.
+ */
+async function resolveVerifiedDmCaller(
+  participantIds: readonly string[]
+): Promise<VerifiedUserRecord> {
+  const signedIn = await signedInUserRecord();
+  let verified: VerifiedUserRecord | null = null;
+  if (signedIn && typeof signedIn.id === 'string' && signedIn.id.length > 0) {
+    verified = await resolveVerifiedUserRecord(signedIn.id);
+  } else {
+    for (const id of participantIds) {
+      verified = await resolveVerifiedUserRecord(id);
+      if (verified) break;
+    }
+  }
+  if (!verified) {
+    throw new Error(
+      'permission-denied: no verified user record for the caller; cannot verify DM participant identity'
+    );
+  }
+  if (!participantIds.includes(verified.id)) {
+    throw new Error(
+      `permission-denied: caller '${verified.id}' is not a participant of this direct DM; refusing to open it`
+    );
+  }
+  return verified;
+}
+
 export const chatService = {
   /**
    * Subscribe to chat threads for a user (either by participation or branch scoping)
@@ -592,10 +835,9 @@ export const chatService = {
     return onSnapshot(
       q,
       (snapshot) => {
-        const threads: ChatThread[] = snapshot.docs.map((docSnap) => ({
-          id: docSnap.id,
-          ...docSnap.data(),
-        })) as ChatThread[];
+        const threads: ChatThread[] = snapshot.docs.map((docSnap) =>
+          sanitizeChatThread(docSnap.id, docSnap.data())
+        );
 
         callback(sortThreadsByRecency(threads));
       },
@@ -627,11 +869,9 @@ export const chatService = {
     return onSnapshot(
       q,
       (snapshot) => {
-        const messages: ChatMessage[] = snapshot.docs
-          .map((docSnap) => ({
-            id: docSnap.id,
-            ...docSnap.data(),
-          })) as ChatMessage[];
+        const messages: ChatMessage[] = snapshot.docs.map((docSnap) =>
+          sanitizeChatMessage(docSnap.id, docSnap.data(), chatId)
+        );
         messages.reverse();
         callback(messages);
       },
@@ -671,16 +911,27 @@ export const chatService = {
       updatedAt: now,
     };
 
-    // ALWAYS the narrow reply update first. Membership and identity are frozen
-    // on an existing thread, so any create-shaped field (type/title/branchId/
-    // participantIds) in an update is denied — the old `setDoc({ merge: true })`
-    // carried exactly those and could never reply to a live thread.
+    // Thread metadata lands FIRST, the message only after it commits. The
+    // old message-first order delivered the message and then reported
+    // failure when the thread update rejected, so a retry duplicated the
+    // message. Thread-first inverts that: a failed update/create rejects
+    // before anything is delivered and the caller can safely retry. The
+    // trade-off is accepted deliberately — if the message write then fails,
+    // the thread preview is ahead of delivery (roll-forward), which a retry
+    // repairs, unlike a silently duplicated message.
+    //
+    // ALWAYS the narrow reply update on an existing thread. Membership and
+    // identity are frozen there, so any create-shaped field
+    // (type/title/branchId/participantIds) in an update is denied — the old
+    // `setDoc({ merge: true })` carried exactly those and could never reply
+    // to a live thread.
     try {
       await updateDoc(chatDocRef, reply);
     } catch (updateError) {
       // Only a missing-document signal may arm the create. A transient failure
-      // (unavailable/deadline/aborted) or an unknown error is re-thrown: the
-      // thread may exist, and an unmerged setDoc would overwrite it.
+      // (unavailable/deadline/aborted) or an unknown error is re-thrown before
+      // any message is written: the thread may exist, and an unmerged setDoc
+      // would overwrite it.
       if (!isMissingDocumentRejection(updateError)) throw updateError;
       // `threadInfo` is the listener's view of the thread; otherwise the room
       // id convention is the only identity available, and an unusable id
@@ -690,7 +941,10 @@ export const chatService = {
         fallbackThreadFields(params.chatId, params.senderId, senderName, senderRole);
       if (!identity) throw updateError;
       try {
-        await setDoc(chatDocRef, threadCreatePayload(params.chatId, identity, reply));
+        await setDoc(
+          chatDocRef,
+          threadCreatePayload(params.chatId, identity, reply, params.senderId)
+        );
       } catch {
         // The create is also refused (an existing thread denies membership
         // fields): report the update's error, the real cause.
@@ -698,7 +952,6 @@ export const chatService = {
       }
     }
 
-    // Add message to messages subcollection
     const messagesRef = collection(db, 'chats', params.chatId, 'messages');
     const newMsg = await addDoc(messagesRef, {
       chatId: params.chatId,
@@ -754,10 +1007,12 @@ export const chatService = {
     const chatId = `channel_${branchId}`;
     const chatDocRef = doc(db, 'chats', chatId);
     const now = Timestamp.now();
-    const currentUserName = resolveBoundaryName(currentUser.name, verifiedCaller.role);
+    const currentUserName = createSafeCallerParticipantName(
+      resolveBoundaryName(currentUser.name, verifiedCaller.role)
+    );
     const branchLabel = safeBranchName(branchName, branchId);
 
-    await refreshThreadOrCreate(
+    await createThreadIfMissing(
       chatDocRef,
       chatId,
       {
@@ -779,7 +1034,8 @@ export const chatService = {
         lastMessageSender: 'System',
         lastMessageAt: now,
         updatedAt: now,
-      }
+      },
+      currentUser.id
     );
 
     return chatId;
@@ -792,17 +1048,31 @@ export const chatService = {
     userA: { id: string; name: string; role?: UserRole },
     userB: { id: string; name: string; role?: UserRole }
   ): Promise<string> {
+    // Validate the participant pair, then verify the caller is one of them
+    // against the resolved user record — BEFORE any thread read or write.
+    const participantIds = validateDirectDmParticipantIds(userA, userB);
+    const verifiedCaller = await resolveVerifiedDmCaller(participantIds);
     const sortedIds = [userA.id, userB.id].sort();
     const chatId = `dm_${sortedIds[0]}_${sortedIds[1]}`;
     const chatDocRef = doc(db, 'chats', chatId);
     const now = Timestamp.now();
     // The initiator is a staff operator by default; the peer is a customer
     // unless the caller supplies a role. Neither default is ever written when
-    // a valid stored name is supplied.
-    const nameA = resolveBoundaryName(userA.name, userA.role ?? 'branch_staff');
-    const nameB = resolveBoundaryName(userB.name, userB.role ?? 'customer');
+    // a valid stored name is supplied. Only the CALLER's entry is made
+    // create-safe (a reserved role label there is rejected by the create
+    // rule); the peer label is rule-legal as resolved.
+    const resolvedNameA = resolveBoundaryName(userA.name, userA.role ?? 'branch_staff');
+    const resolvedNameB = resolveBoundaryName(userB.name, userB.role ?? 'customer');
+    const nameA =
+      verifiedCaller.id === userA.id
+        ? createSafeCallerParticipantName(resolvedNameA)
+        : resolvedNameA;
+    const nameB =
+      verifiedCaller.id === userB.id
+        ? createSafeCallerParticipantName(resolvedNameB)
+        : resolvedNameB;
 
-    await refreshThreadOrCreate(
+    await createThreadIfMissing(
       chatDocRef,
       chatId,
       {
@@ -819,7 +1089,8 @@ export const chatService = {
         lastMessageSender: 'System',
         lastMessageAt: now,
         updatedAt: now,
-      }
+      },
+      verifiedCaller.id
     );
 
     return chatId;

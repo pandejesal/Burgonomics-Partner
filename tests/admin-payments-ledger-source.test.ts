@@ -47,7 +47,10 @@ vi.mock("@/stores/authStore", () => ({
   useAuthStore: { getState: () => ({ user: { role: "brand_owner" } }) },
 }));
 
-import { adminPaymentsService } from "@/admin/services/adminPaymentsService";
+import {
+  adminPaymentsService,
+  describePaymentLedgerCoverage,
+} from "@/admin/services/adminPaymentsService";
 
 const capturedOrder = (id: string, over: Record<string, any> = {}) => ({
   id,
@@ -176,6 +179,65 @@ describe("admin payments ledger reads real capture truth", () => {
     });
     const rows = await unwrap();
     expect(rows[0].status).toBe("PARTIALLY_REFUNDED");
+    expect(rows[0].refunds[0]).toMatchObject({
+      amountPaise: 10000,
+      status: "COMPLETED",
+    });
+  });
+
+  it("does not report a gateway-pending refund as money returned", async () => {
+    h.docs.push({
+      id: "ord_rpending",
+      data: capturedOrder("ord_rpending", {
+        refundStatus: "refund_pending",
+        refundPendingGatewayId: "rfnd_pending_1",
+        refundedTotalPaise: 26000,
+        payment: {
+          status: "completed",
+          razorpayPaymentId: "pay_live_1",
+          capturedAmountPaise: 26000,
+          refundStatus: "pending",
+        },
+      }),
+    });
+    const rows = await unwrap();
+    expect(rows[0].status).toBe("CAPTURED");
+    expect(rows[0].refunds[0]).toMatchObject({
+      amountPaise: 26000,
+      status: "PENDING",
+    });
+    expect(rows[0].refunds[0].reason).toMatch(/pending/);
+  });
+
+  it("does not report a gateway-failed refund as money returned", async () => {
+    h.docs.push({
+      id: "ord_rfailed",
+      data: capturedOrder("ord_rfailed", {
+        gatewayRefundStatus: "failed",
+        refundedTotalPaise: 26000,
+      }),
+    });
+    const rows = await unwrap();
+    expect(rows[0].status).toBe("CAPTURED");
+    expect(rows[0].refunds[0]).toMatchObject({
+      amountPaise: 26000,
+      status: "FAILED",
+    });
+  });
+
+  it("labels a refund total with no settlement status UNKNOWN, not settled", async () => {
+    h.docs.push({
+      id: "ord_runknown",
+      data: capturedOrder("ord_runknown", {
+        refundedTotalPaise: 10000,
+      }),
+    });
+    const rows = await unwrap();
+    expect(rows[0].status).toBe("CAPTURED");
+    expect(rows[0].refunds[0]).toMatchObject({
+      amountPaise: 10000,
+      status: "UNKNOWN",
+    });
   });
 
   it("reports its own read coverage so the UI need not imply a complete ledger", () => {
@@ -185,6 +247,17 @@ describe("admin payments ledger reads real capture truth", () => {
     expect(coverage.bounded).toBe(true);
     expect(coverage.limit).toBeGreaterThan(0);
     expect(coverage.statement.length).toBeGreaterThan(0);
+    expect(coverage.capped).toBe(false);
+  });
+
+  it("coverage is honest when a read chunk hit the cap", () => {
+    const capped = describePaymentLedgerCoverage(200, true);
+    expect(capped.capped).toBe(true);
+    expect(capped.bounded).toBe(true);
+    expect(capped.statement).toMatch(/Read cap reached/);
+    expect(capped.statement).toMatch(/not loaded and may\s+be missing|may be missing/);
+    expect(adminPaymentsService.ledgerCoverage(200, true)).toEqual(capped);
+    expect(describePaymentLedgerCoverage(200).statement).not.toMatch(/Read cap reached/);
   });
 
   it("drops a malformed order rather than throwing away the whole ledger", async () => {

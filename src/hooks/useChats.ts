@@ -571,8 +571,12 @@ export function useChats() {
   };
 
   const createOrOpenBranchChannel = async (branchId: string, branchName: string) => {
+    if (typeof branchId !== 'string' || branchId.trim().length === 0) return;
     const chatId = `channel_${branchId}`;
     setActiveThreadId(chatId);
+    // Already-known thread: opening it must not re-run setup (which would
+    // rewrite its last-message preview / bump it in the list).
+    if (threads.some((t) => t.id === chatId)) return chatId;
     if (user) {
       chatService
         .getOrCreateBranchChannel(branchId, branchName, {
@@ -586,9 +590,20 @@ export function useChats() {
 
   const createOrOpenDirectDm = async (targetUser: { id: string; name: string }) => {
     if (!user) return;
+    // The caller (signed-in user, passed first below) must be a participant:
+    // reject blank/self targets before selecting anything or calling setup.
+    if (
+      typeof targetUser?.id !== 'string' ||
+      targetUser.id.trim().length === 0 ||
+      targetUser.id === user.id
+    ) {
+      return;
+    }
     const sortedIds = [user.id, targetUser.id].sort();
     const chatId = `dm_${sortedIds[0]}_${sortedIds[1]}`;
     setActiveThreadId(chatId);
+    // Already-known thread: opening it must not re-run setup (see above).
+    if (threads.some((t) => t.id === chatId)) return chatId;
     chatService
       .getOrCreateDirectDm(
         { id: user.id, name: resolveChatDisplayName({ role: user.role, name: user.name }) },

@@ -12,6 +12,45 @@ import { AdminButton } from "../components/Buttons";
 import { customerStorage, CustomerProfile, SavedSegment } from "./customersData";
 import { toast } from "sonner";
 
+const MS_PER_DAY = 1000 * 60 * 60 * 24;
+
+/**
+ * Whole elapsed days since `lastOrderDate`, or null when the value is
+ * missing/unparseable. Uses floor (not ceil) and no absolute value, so a future
+ * date yields a negative elapsed value instead of counting as inactive.
+ */
+export function elapsedDaysSince(
+  lastOrderDate: string | undefined | null,
+  nowMs: number = Date.now(),
+): number | null {
+  if (!lastOrderDate) return null;
+  const lastMs = new Date(lastOrderDate).getTime();
+  if (!Number.isFinite(lastMs) || !Number.isFinite(nowMs)) return null;
+  return Math.floor((nowMs - lastMs) / MS_PER_DAY);
+}
+
+/** True only for a valid last-order date at least `minDays` whole days ago. */
+export function isInactiveForAtLeast(
+  lastOrderDate: string | undefined | null,
+  minDays: number,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!Number.isFinite(minDays)) return false;
+  const elapsedDays = elapsedDaysSince(lastOrderDate, nowMs);
+  return elapsedDays !== null && elapsedDays >= minDays;
+}
+
+let segmentIdFallbackCounter = 0;
+
+/** Collision-resistant segment id (crypto.randomUUID, with a unique fallback). */
+export function createSegmentId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `SEG-${crypto.randomUUID()}`;
+  }
+  segmentIdFallbackCounter += 1;
+  return `SEG-${Date.now().toString(36)}-${segmentIdFallbackCounter.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export const AdminSegmentsPage: React.FC = () => {
   const [customers, setCustomers] = useState<CustomerProfile[]>(customerStorage.getCustomers());
   const [segments, setSegments] = useState<SavedSegment[]>(customerStorage.getSegments());
@@ -51,10 +90,8 @@ export const AdminSegmentsPage: React.FC = () => {
         if (minOrders && c.ordersCount < minOrders) return false;
 
         if (lastOrderDays) {
-          const lastDate = new Date(c.lastOrderDate);
-          const diffTime = Math.abs(new Date().getTime() - lastDate.getTime());
-          const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-          if (diffDays < lastOrderDays) return false;
+          if (!isInactiveForAtLeast(c.lastOrderDate, lastOrderDays))
+            return false;
         }
         return true;
       }).length;
@@ -74,10 +111,8 @@ export const AdminSegmentsPage: React.FC = () => {
       if (filterMinOrders !== "" && c.ordersCount < (filterMinOrders as number)) return false;
 
       if (filterLastOrderDays !== "") {
-        const lastDate = new Date(c.lastOrderDate);
-        const diffTime = Math.abs(new Date().getTime() - lastDate.getTime());
-        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-        if (diffDays < (filterLastOrderDays as number)) return false;
+        if (!isInactiveForAtLeast(c.lastOrderDate, filterLastOrderDays as number))
+          return false;
       }
       return true;
     }).length;
@@ -91,7 +126,7 @@ export const AdminSegmentsPage: React.FC = () => {
     }
 
     const newSeg: SavedSegment = {
-      id: `SEG-${Date.now().toString().slice(-4)}`,
+      id: createSegmentId(),
       name: segmentName.trim(),
       description: segmentDesc.trim(),
       filters: {

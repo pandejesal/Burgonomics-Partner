@@ -38,6 +38,10 @@ const h = vi.hoisted(() => {
       cleared: true,
     })),
     updateDoc: vi.fn(async (_ref: unknown, _data: unknown) => undefined),
+    categoryDocs: [] as any[],
+    batches: [] as any[],
+    batchEvents: [] as string[],
+    getDocs: vi.fn(async () => ({ docs: h.categoryDocs })),
   };
 });
 
@@ -98,10 +102,30 @@ vi.mock('firebase/firestore', () => ({
   where: (field: string, op: string, value: unknown) => ({ field, op, value }),
   orderBy: (field: string, direction: string) => ({ field, direction }),
   onSnapshot: vi.fn(() => () => undefined),
-  getDocs: vi.fn(async () => ({ docs: [] })),
+  getDocs: h.getDocs,
+  // retryPosSync re-reads the product before pushing; prod_paneer's current
+  // doc matches SERVER_ROW (pp_paneer, out of stock at branch_1).
+  getDoc: vi.fn(async () => ({
+    exists: () => true,
+    data: () => ({ branchId: 'branch_1', petpoojaItemId: 'pp_paneer', inStock: false }),
+  })),
   setDoc: vi.fn(async () => undefined),
   updateDoc: h.updateDoc,
-  writeBatch: () => ({ set: vi.fn(), commit: vi.fn(async () => undefined) }),
+  writeBatch: () => {
+    const label = `batch_${h.batches.length}`;
+    const batch: any = { sets: [] as any[] };
+    batch.set = vi.fn((ref: unknown, data: unknown, opts: unknown) => {
+      batch.sets.push({ ref, data, opts });
+    });
+    batch.commit = vi.fn(async () => {
+      h.batchEvents.push(`${label}:commit:start`);
+      await Promise.resolve();
+      h.batchEvents.push(`${label}:commit:end`);
+    });
+    h.batches.push(batch);
+    h.batchEvents.push(`${label}:created`);
+    return batch;
+  },
   Timestamp: { now: () => ({ seconds: 1 }), fromDate: (d: Date) => ({ seconds: d.getTime() / 1000 }) },
 }));
 
@@ -165,6 +189,10 @@ beforeEach(() => {
   h.toggle86Item.mockReset().mockResolvedValue({ success: true });
   h.reportPosStockDivergence.mockClear();
   h.resolvePosStockDivergence.mockClear();
+  h.categoryDocs = [];
+  h.batches.length = 0;
+  h.batchEvents.length = 0;
+  h.getDocs.mockClear();
 });
 
 describe('a failed POS push is recorded server-side (outlet-wide)', () => {
@@ -348,6 +376,47 @@ describe('the retry control re-pushes the exact POS item and clears the row ever
         lastError: 'petpooja still down',
       }),
     ]);
+  });
+});
+
+describe('category availability chunks large categories under the Firestore batch limit', () => {
+  it('commits 600 products as sequential 400+200 batches and still runs the per-item POS loop', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      h.categoryDocs = Array.from({ length: 600 }, (_, i) => ({
+        id: `prod_${i}`,
+        ref: { id: `prod_${i}` },
+      }));
+      const { mutations } = menuHook();
+
+      // Declaration order: 3 is `toggleCategoryAvailability`.
+      const result = await mutations[3].mutationFn({ categoryId: 'burgers', isAvailable: false });
+
+      // No doc has a petpoojaItemId in MENU_ITEMS, so every per-item push is
+      // 'skipped' — 600 of them proves the POS loop still traversed all docs.
+      expect(result).toEqual({ itemCount: 600, posFailed: 0, posSkipped: 600, deviceOnly: 0 });
+      expect(h.batches).toHaveLength(2);
+      expect(h.batches.map((b: any) => b.sets.length)).toEqual([400, 200]);
+      expect(h.batches.every((b: any) => b.commit.mock.calls.length === 1)).toBe(true);
+      // Sequential: the second batch is only created after the first commits.
+      expect(h.batchEvents).toEqual([
+        'batch_0:created',
+        'batch_0:commit:start',
+        'batch_0:commit:end',
+        'batch_1:created',
+        'batch_1:commit:start',
+        'batch_1:commit:end',
+      ]);
+      expect(h.batches[0].sets[0].data).toMatchObject({
+        inStock: false,
+        isAvailable: false,
+        available: false,
+      });
+      expect(h.batches[0].sets[0].opts).toEqual({ merge: true });
+      expect(h.batches[1].sets[199].ref).toEqual({ id: 'prod_599' });
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

@@ -51,7 +51,7 @@ export interface TransactionDetails {
     id: string;
     amountPaise: number;
     reason: string;
-    status: "PENDING" | "COMPLETED" | "FAILED";
+    status: "PENDING" | "COMPLETED" | "FAILED" | "UNKNOWN";
     createdAt: string;
   }>;
   auditLogs: Array<{

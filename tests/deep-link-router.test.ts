@@ -14,6 +14,7 @@ vi.mock('@capacitor/core', () => ({
 
 import {
   inAppRouteHref,
+  isSafeInAppPath,
   navigateInApp,
   clampPushBranchSelection,
 } from '../src/shared/platform/deepLinkRouter';
@@ -60,6 +61,44 @@ describe('F9 — in-app deep-link routing', () => {
   it('is a no-op when there is no window (SSR / non-DOM context)', () => {
     delete (globalThis as unknown as Record<string, unknown>).window;
     expect(() => navigateInApp('/orders/ord_1')).not.toThrow();
+  });
+
+  it.each([
+    '//evil.com',
+    '//evil%2ecom',
+    '///evil.com',
+    '/\\evil.com',
+    '\\evil.com',
+    '\\/evil.com',
+    '/%2fevil.com',
+    '/%5cevil.com',
+    '/orders//ord_1',
+    '/orders/../tickets',
+    '/orders/./ord_1',
+    '/%2e%2e/tickets',
+    '/orders/%2e%2e/tickets',
+    '/orders/%2e/tickets',
+    '/../tickets',
+    '/./tickets',
+    '',
+    ' /orders/ord_1',
+  ])('rejects unsafe in-app path %j (no href/hash assignment)', (path) => {
+    native.mockReturnValue(false);
+    expect(isSafeInAppPath(path)).toBe(false);
+    navigateInApp(path);
+    expect(win.location.href).toBeUndefined();
+    expect(win.location.hash).toBeUndefined();
+    expect(inAppRouteHref(path, false)).toBe('/');
+    expect(inAppRouteHref(path, true)).toBe('#/');
+  });
+
+  it('accepts safe in-app paths including query/fragment', () => {
+    for (const path of ['/', '/orders/ord_1', '/tickets/t-1_2?tab=items', '/menu/offers#top']) {
+      expect(isSafeInAppPath(path)).toBe(true);
+    }
+    native.mockReturnValue(false);
+    navigateInApp('/orders/ord_1?tab=items');
+    expect(win.location.href).toBe('/orders/ord_1?tab=items');
   });
 });
 

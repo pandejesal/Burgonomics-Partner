@@ -58,7 +58,10 @@ export function mapServerDiscrepancy(id: string, d: any): DiscrepancyDetails {
     reason,
     internalAmountPaise: Number(d?.expectedPaise || 0),
     gatewayAmountPaise: Number(d?.actualPaise || 0),
-    status: d?.status === "needs_review" ? "UNRESOLVED" : "RESOLVED",
+    // Fail closed: only the resolver's exact "resolved" is RESOLVED. Every
+    // other status (needs_review, unknown, missing) stays UNRESOLVED so an
+    // open money discrepancy can never render as cleared.
+    status: d?.status === "resolved" ? "RESOLVED" : "UNRESOLVED",
     resolvedAt: typeof d?.resolution?.decidedAt === "string" ? d.resolution.decidedAt : undefined,
     resolvedBy: typeof d?.resolution?.decidedBy === "string" ? d.resolution.decidedBy : undefined,
   };
@@ -95,6 +98,28 @@ export function resolveDiscrepancyListView(input: {
   if (input.total === 0) return "queue-empty";
   if (input.filteredCount === 0) return "filtered-empty";
   return "list";
+}
+
+export type ScanLedgerOutcome =
+  | { kind: "not-measured"; reason: "loading" | "error" }
+  | { kind: "clean" }
+  | { kind: "open"; openCount: number };
+
+/**
+ * A Scan Ledger result is only "clean" from a delivered, error-free queue.
+ * A listener that errored or has not delivered yet measured nothing, so the
+ * scan reports not-measured instead of a clean (zero-open) result.
+ */
+export function resolveScanLedgerOutcome(input: {
+  isLoading: boolean;
+  hasError: boolean;
+  openCount: number;
+}): ScanLedgerOutcome {
+  if (input.hasError) return { kind: "not-measured", reason: "error" };
+  if (input.isLoading) return { kind: "not-measured", reason: "loading" };
+  return input.openCount === 0
+    ? { kind: "clean" }
+    : { kind: "open", openCount: input.openCount };
 }
 
 /** Null unless a live, non-empty queue was actually measured. */
@@ -275,11 +300,22 @@ export const AdminReconciliationPage: React.FC = () => {
     setTimeout(() => {
       setIsSyncingLedger(false);
       toast.dismiss();
-      const open = discrepancies.filter((d) => d.status === "UNRESOLVED").length;
-      if (open === 0) {
+      const outcome = resolveScanLedgerOutcome({
+        isLoading: isLoadingDiscrepancies,
+        hasError: discrepancyLoadError,
+        openCount: discrepancies.filter((d) => d.status === "UNRESOLVED").length,
+      });
+      if (outcome.kind === "not-measured") {
+        toast.error("Not measured: ledger coherence cannot be asserted.", {
+          description:
+            outcome.reason === "error"
+              ? "The live discrepancy listener failed, so the queue was never measured — this is not a clean result."
+              : "The live discrepancy queue has not delivered yet, so the queue was never measured — this is not a clean result.",
+        });
+      } else if (outcome.kind === "clean") {
         toast.success("Recomputed: no unresolved discrepancies in the live queue.");
       } else {
-        toast.warning(`Recomputed: ${open} unresolved discrepanc${open === 1 ? "y" : "ies"} in the live queue.`, {
+        toast.warning(`Recomputed: ${outcome.openCount} unresolved discrepanc${outcome.openCount === 1 ? "y" : "ies"} in the live queue.`, {
           description: "Resolve each above or refund via Refunds.",
         });
       }

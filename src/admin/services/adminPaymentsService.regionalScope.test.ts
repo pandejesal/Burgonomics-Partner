@@ -54,8 +54,9 @@ type FakeConstraint = { kind: string; field?: string; op?: string; value?: unkno
 type FakeQuery = { source: unknown; constraints: FakeConstraint[] };
 type SnapshotDoc = { id: string; data: () => Record<string, unknown> };
 
-function snapshotFor(docs: SnapshotDoc[]) {
+function snapshotFor(docs: SnapshotDoc[], size = docs.length) {
   return {
+    size,
     forEach: (callback: (doc: SnapshotDoc) => void) => {
       docs.forEach((doc) => callback(doc));
     },
@@ -151,9 +152,19 @@ describe('adminPaymentsService.listenLiveTransactions regional scoping', () => {
     expect(fake.onSnapshot).toHaveBeenCalledTimes(2);
     expect(fake.doc).toHaveBeenCalledWith(fake.db, 'admins', 'admin_regional');
     expectAllBranchScoped(queries, ['b1', 'b2']);
-    // No orderBy: no (branchId, createdAt) composite index exists, newest-first
-    // is restored client-side instead.
-    expect(fake.orderBy).toHaveBeenCalledTimes(0);
+    // Recency BEFORE the cap: orderBy(createdAt desc) must precede limit(),
+    // served by the (branchId ASC, createdAt DESC) composite index — otherwise
+    // limit() can return arbitrary older orders and drop the newest money.
+    expect(fake.orderBy).toHaveBeenCalledWith('createdAt', 'desc');
+    for (const q of queries) {
+      const kinds = q.constraints.map((c) => c.kind);
+      expect(kinds.indexOf('orderBy')).toBeGreaterThan(kinds.indexOf('where'));
+      expect(kinds.indexOf('orderBy')).toBeLessThan(kinds.indexOf('limit'));
+      const order = q.constraints.find((c) => c.kind === 'orderBy');
+      expect(order).toMatchObject({ field: 'createdAt', direction: 'desc' });
+      const lim = q.constraints.find((c) => c.kind === 'limit');
+      expect(lim?.count).toBe(200);
+    }
     expect(received).toEqual([[]]);
   });
 
@@ -207,6 +218,64 @@ describe('adminPaymentsService.listenLiveTransactions regional scoping', () => {
     expect(queries).toHaveLength(2);
     expectAllBranchScoped([queries[0]], twelve.slice(0, 10));
     expectAllBranchScoped([queries[1]], twelve.slice(10));
+    for (const q of queries) {
+      const kinds = q.constraints.map((c) => c.kind);
+      expect(kinds.indexOf('orderBy')).toBeLessThan(kinds.indexOf('limit'));
+    }
+  });
+
+  it('capped chunk: coverage says the cap was reached and older orders may be missing', () => {
+    asRegional(['b1', 'b2']);
+    const updates: Array<{ rows: Array<{ orderId: string }>; capped: boolean; statement: string }> = [];
+
+    adminPaymentsService.listenLiveTransactions(
+      (txns, coverage) =>
+        updates.push({
+          rows: txns as Array<{ orderId: string }>,
+          capped: coverage.capped,
+          statement: coverage.statement,
+        }),
+      () => {},
+      2,
+    );
+
+    // Raw snapshot hits the per-chunk cap (size === limitCount).
+    snapshotCallbacks()[0](
+      snapshotFor(
+        [
+          capturedOrder('ord_new', 'b1', '2026-01-03T00:00:00.000Z'),
+          capturedOrder('ord_old', 'b1', '2026-01-01T00:00:00.000Z'),
+        ],
+        2,
+      ),
+    );
+
+    const last = updates[updates.length - 1];
+    expect(last.rows.map((t) => t.orderId)).toEqual(['ord_new', 'ord_old']);
+    expect(last.capped).toBe(true);
+    expect(last.statement).toMatch(/Read cap reached/);
+    expect(last.statement).toMatch(/older orders in that chunk were not loaded/);
+    expect(last.statement).not.toMatch(/Derived from up to the 2 most recent/);
+  });
+
+  it('uncapped chunk: coverage stays on the bounded newest-loaded wording', () => {
+    asRegional(['b1']);
+    const updates: Array<{ capped: boolean; statement: string }> = [];
+
+    adminPaymentsService.listenLiveTransactions(
+      (_txns, coverage) => updates.push({ capped: coverage.capped, statement: coverage.statement }),
+      () => {},
+      200,
+    );
+
+    snapshotCallbacks()[0](
+      snapshotFor([capturedOrder('ord_b1', 'b1', '2026-01-02T00:00:00.000Z')]),
+    );
+
+    const last = updates[updates.length - 1];
+    expect(last.capped).toBe(false);
+    expect(last.statement).toMatch(/most recent orders loaded/);
+    expect(last.statement).not.toMatch(/Read cap reached/);
   });
 
   it('brand_owner: keeps the single newest-first unfiltered subscription', () => {

@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { SkeletonTable } from "./FeedbackStates";
+import { escapeCsvValue } from "../../utils/exportCsv";
 
 export interface TableColumn<T> {
   header: string;
@@ -189,21 +190,32 @@ export function ResponsiveTable<T extends { id: string | number; [key: string]: 
   const handleExportCSV = () => {
     const visibleColsList = columns.filter((col) => visibleColumns.has(col.accessorKey));
 
-    // Headers Row
-    const headers = visibleColsList.map((col) => `"${col.header.replace(/"/g, '""')}"`).join(",");
+    // Headers Row — shared escaper quotes and neutralizes formula injection.
+    const headers = visibleColsList.map((col) => escapeCsvValue(col.header)).join(",");
 
-    // Data Rows
+    // Data Rows — pass primitives through untouched so escapeCsvValue keeps
+    // finite numbers numeric (no apostrophe on negatives); other values are
+    // stringified first, then neutralized/quoted by the shared escaper.
     const rows = processedData.map((row) => {
       return visibleColsList
         .map((col) => {
-          const val = getNestedValue(row, col.accessorKey);
-          const valStr = val !== null && val !== undefined ? String(val) : "";
-          return `"${valStr.replace(/"/g, '""')}"`;
+          const val: unknown = getNestedValue(row, col.accessorKey);
+          if (
+            val === null ||
+            val === undefined ||
+            typeof val === "string" ||
+            typeof val === "number" ||
+            typeof val === "boolean"
+          ) {
+            return escapeCsvValue(val);
+          }
+          return escapeCsvValue(String(val));
         })
         .join(",");
     });
 
-    const csvContent = [headers, ...rows].join("\n");
+    // UTF-8 BOM so Excel/Sheets decode non-ASCII names correctly.
+    const csvContent = "\uFEFF" + [headers, ...rows].join("\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -215,6 +227,7 @@ export function ResponsiveTable<T extends { id: string | number; [key: string]: 
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   if (isLoading) {

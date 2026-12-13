@@ -207,16 +207,21 @@ function defaultWeek(): RichStore["richHours"] {
   };
 }
 
-function finiteCoord(...candidates: unknown[]): number {
+function finiteCoord(...candidates: unknown[]): number | null {
   for (const candidate of candidates) {
+    // Only a real number or a non-blank numeric string is a pin. null/absent
+    // (an unpinned outlet), blank strings and NaN must stay null: collapsing
+    // them to 0 (Number(null) / Number("") are both 0) would publish a fake
+    // (0, 0) pin in the anonymous doc on the next save.
     const numeric =
-      typeof candidate === "number" ? candidate : Number(candidate);
-    // A blank map pin used to persist NaN (parseFloat of an empty string).
-    // NaN must never reach `.toFixed()` in the render, so it is collapsed to 0
-    // and the UI shows "not pinned" instead of the string "NaN".
+      typeof candidate === "number"
+        ? candidate
+        : typeof candidate === "string" && candidate.trim() !== ""
+          ? Number(candidate)
+          : Number.NaN;
     if (Number.isFinite(numeric)) return numeric;
   }
-  return 0;
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -598,6 +603,34 @@ export function toPrivateStoreDoc(
 }
 
 /**
+ * Legacy private fields still living ONLY in the public document, projected
+ * through `toPrivateStoreDoc` and filtered to keys the private document does
+ * NOT already carry. A present-but-empty private value (e.g. `staff: []`)
+ * wins and is never resurrected from legacy data — the `in` check, not
+ * truthiness, decides. Used by every write path that replaces the public
+ * document (which would otherwise destroy these fields): the closed-outlet
+ * resolver carry, the open transaction, and bulk open staging.
+ */
+function missingLegacyPrivateDoc(
+  publicRaw: Record<string, any>,
+  privateRaw: Record<string, any> | null,
+): Record<string, any> {
+  const legacySource: Record<string, any> = {};
+  for (const key of PRIVATE_STORE_KEYS) {
+    if (key in publicRaw) legacySource[key] = publicRaw[key];
+  }
+  // `features`/`location` project to `legacyMetadata` in the private half.
+  if ("features" in publicRaw) legacySource.features = publicRaw.features;
+  if ("location" in publicRaw) legacySource.location = publicRaw.location;
+  const legacyPrivateDoc = toPrivateStoreDoc(legacySource);
+  const missing: Record<string, any> = {};
+  for (const [key, value] of Object.entries(legacyPrivateDoc)) {
+    if (!privateRaw || !(key in privateRaw)) missing[key] = value;
+  }
+  return missing;
+}
+
+/**
  * Normalizes ONE raw `admin_stores` document into a render-safe RichStore.
  *
  * `listStores` used to cast `doc.data() as RichStore` straight through, so a
@@ -608,7 +641,8 @@ export function toPrivateStoreDoc(
  *
  * Follows the same boundary discipline as the order and ticket contracts:
  * collections become arrays, richHours becomes a full week, coordinates become
- * finite numbers, and identity fields keep whatever the writer stored.
+ * finite numbers or null ("not pinned yet"), and identity fields keep
+ * whatever the writer stored.
  */
 export function normalizeAdminStoreDoc(
   id: string,
@@ -654,11 +688,12 @@ export function normalizeAdminStoreDoc(
 /**
  * Joins one public discovery document with its brand-only companion.
  *
- * The private document is authoritative for private keys — including an EMPTY
- * roster, which must not be resurrected from a legacy public document. A
- * pre-split store (no private document yet) may still fall back to legacy
- * fields in the public document so authorized admins keep seeing their roster
- * until the next save moves it.
+ * The private document is authoritative for the private keys it CARRIES —
+ * including an EMPTY roster, which must not be resurrected from a legacy
+ * public document. Keys it does not carry fall back per-key to legacy fields
+ * in the public document: a partial private document (e.g. an ids-only shell)
+ * must not shadow the legacy roster, and authorized admins keep seeing it
+ * until the next save moves it into the private document.
  */
 export function joinAdminStoreDocs(
   id: string,
@@ -684,15 +719,15 @@ export function joinAdminStoreDocs(
   ) {
     merged.partnerBranchId = publicData.partnerBranchId;
   }
-  if (isObject(privateRaw)) {
-    for (const key of PRIVATE_KEY_SET) {
-      if (key in privateRaw) merged[key] = privateRaw[key];
-    }
-  } else {
-    // No private document exists yet: legacy public fields are the only
-    // source of truth for the private half.
-    for (const key of PRIVATE_KEY_SET) {
-      if (key in publicData) merged[key] = publicData[key];
+  for (const key of PRIVATE_KEY_SET) {
+    if (isObject(privateRaw) && key in privateRaw) {
+      merged[key] = privateRaw[key];
+    } else if (key in publicData) {
+      // The private document does not carry this key (or does not exist
+      // yet): legacy public fields are the only source for it. A key the
+      // private document carries — even as an empty roster — never falls
+      // through to this branch.
+      merged[key] = publicData[key];
     }
   }
   return normalizeAdminStoreDoc(id, merged);
@@ -768,7 +803,12 @@ function stageStoreWrite(
   },
   store: RichStore | Record<string, any>,
   id: string,
-  options?: { omitServerOwnedPrivate?: boolean },
+  options?: {
+    omitServerOwnedPrivate?: boolean;
+    // Server-owned keys whose value came from a FRESH legacy read (not the
+    // page-load snapshot) and must survive the bulk omission below.
+    preserveServerOwnedPrivateKeys?: readonly string[];
+  },
 ): void {
   target.set(
     doc(db, STORES_COLLECTION, id) as DocumentReference,
@@ -779,7 +819,10 @@ function stageStoreWrite(
     // Patch-only private write for the bulk directory save: the snapshot's
     // queue/revenue/webhook values are dropped, so the merged companion write
     // cannot overwrite live server-owned fields that changed since page load.
-    for (const key of SERVER_OWNED_PRIVATE_KEYS) delete privateDoc[key];
+    const preserved = new Set(options.preserveServerOwnedPrivateKeys ?? []);
+    for (const key of SERVER_OWNED_PRIVATE_KEYS) {
+      if (!preserved.has(key)) delete privateDoc[key];
+    }
   }
   target.set(
     doc(db, PRIVATE_STORES_COLLECTION, id) as DocumentReference,
@@ -938,6 +981,13 @@ export const adminStoresService = {
     // with zero backend effects.
     const closedStores: RichStore[] = [];
     const openStores: RichStore[] = [];
+    // Legacy private keys that exist only in the public doc and are missing
+    // from the private doc, per open store. The batch replaces the public
+    // doc, so without this carry a partial private doc would silently
+    // destroy them. Only keys the caller's snapshot does not carry at all
+    // are added — a snapshot-present value (even `[]`/`null`, an explicit
+    // clear) always wins.
+    const openLegacyCarryById = new Map<string, Record<string, any>>();
     try {
       for (const store of stores) {
         let closed = false;
@@ -955,6 +1005,23 @@ export const adminStoresService = {
             }
           }
           closed = isClosedByStaffCanonical(existing, branch);
+          if (!closed) {
+            const privateSnap = await getDoc(
+              doc(db, PRIVATE_STORES_COLLECTION, store.id),
+            );
+            const privateRaw = privateSnap.exists()
+              ? ((privateSnap.data() ?? {}) as Record<string, any>)
+              : null;
+            const carry: Record<string, any> = {};
+            for (const [key, value] of Object.entries(
+              missingLegacyPrivateDoc(existing, privateRaw),
+            )) {
+              if (!(key in store)) carry[key] = value;
+            }
+            if (Object.keys(carry).length > 0) {
+              openLegacyCarryById.set(store.id, carry);
+            }
+          }
         }
         (closed ? closedStores : openStores).push(store);
       }
@@ -1020,9 +1087,18 @@ export const adminStoresService = {
         for (const store of openStores) {
           // One atomic batch commit, but patch-only for server-owned private
           // keys: live queue/revenue/webhook values survive even though the
-          // caller's array is a page-load snapshot.
-          stageStoreWrite(batch, store, store.id, {
+          // caller's array is a page-load snapshot. Legacy private keys the
+          // private doc does not carry yet are staged from the fresh public
+          // read above (server-owned ones preserved explicitly), so the
+          // public replacement cannot destroy them.
+          const carry = openLegacyCarryById.get(store.id) ?? {};
+          const stagedStore =
+            Object.keys(carry).length > 0 ? { ...store, ...carry } : store;
+          stageStoreWrite(batch, stagedStore, store.id, {
             omitServerOwnedPrivate: true,
+            preserveServerOwnedPrivateKeys: Object.keys(carry).filter((key) =>
+              SERVER_OWNED_PRIVATE_KEY_SET.has(key),
+            ),
           });
         }
         await batch.commit();
@@ -1187,28 +1263,16 @@ export const adminStoresService = {
       // resolver REPLACES that document, so carry the legacy private fields
       // into the private companion first — otherwise a routine directory save
       // silently destroys the roster, documents, manager contacts, media and
-      // rich hours (the open-outlet path already does this). The carry must
-      // also run when an ids-only private document exists: its mere presence
-      // shadows the legacy roster (joinAdminStoreDocs falls back only when
-      // NO private document exists), so gating on absence alone lost it.
-      // Merge ONLY legacy keys the private document does not already carry —
-      // a value the private document has is never overwritten. Built from
-      // the legacy public keys directly (not a normalized join) so absent
-      // fields do not synthesize defaults that would trigger a write.
-      const legacySource: Record<string, any> = {};
-      for (const key of PRIVATE_STORE_KEYS) {
-        if (key in existing) legacySource[key] = existing[key];
-      }
-      // `features`/`location` project to `legacyMetadata` in the private half.
-      if ("features" in existing) legacySource.features = existing.features;
-      if ("location" in existing) legacySource.location = existing.location;
-      const legacyPrivateDoc = toPrivateStoreDoc(legacySource);
-      const missingLegacyPrivate: Record<string, any> = {};
-      for (const [key, value] of Object.entries(legacyPrivateDoc)) {
-        if (!freshPrivateRaw || !(key in freshPrivateRaw)) {
-          missingLegacyPrivate[key] = value;
-        }
-      }
+      // rich hours. The carry must also run when a partial private document
+      // exists: merge ONLY legacy keys the private document does not already
+      // carry — a value the private document has is never overwritten. Built
+      // from the legacy public keys directly (not a normalized join) so
+      // absent fields do not synthesize defaults that would trigger a write.
+      // The open transaction and bulk open staging carry the same way.
+      const missingLegacyPrivate = missingLegacyPrivateDoc(
+        existing,
+        freshPrivateRaw,
+      );
       if (Object.keys(missingLegacyPrivate).length > 0) {
         try {
           await runTransaction(db, async (tx) => {
@@ -1281,6 +1345,17 @@ export const adminStoresService = {
         const merged: Record<string, any> = {
           ...joinAdminStoreDocs(storeId, publicRaw, privateRaw),
         };
+        // Carry legacy private keys the (possibly partial) private document
+        // does not carry — same rule as the closed-outlet path. The public
+        // replacement below would otherwise destroy them, and the private
+        // merge cannot resurrect what only ever lived in the public doc.
+        // Applied BEFORE the caller's patch, so an explicit patch value wins;
+        // server-owned patch keys are still excluded by the loop below, so a
+        // stale snapshot cannot overwrite a live or carried value.
+        Object.assign(
+          merged,
+          missingLegacyPrivateDoc(publicRaw, privateRaw),
+        );
         for (const key of Object.keys(patch)) {
           if (PUBLIC_KEY_SET.has(key) || PRIVATE_KEY_SET.has(key)) {
             // Server-owned private fields are patch-excluded here too: the

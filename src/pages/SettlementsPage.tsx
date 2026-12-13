@@ -111,11 +111,27 @@ export function SettlementsPage({
   const paymentFormRef = useRef<HTMLDivElement | null>(null);
   const referenceInputRef = useRef<HTMLInputElement | null>(null);
   const paymentTriggerRef = useRef<HTMLButtonElement | null>(null);
+  // A row clicked while the open form is dirty: held until the discard
+  // confirmation (the same one Cancel uses) is answered.
+  const pendingPaymentRef = useRef<{
+    statement: SettlementStatement;
+    trigger: HTMLButtonElement | null;
+  } | null>(null);
 
-  const openPaymentForm = (
+  const formDirty =
+    reference.trim() !== '' ||
+    note.trim() !== '' ||
+    amount.trim() !== '' ||
+    paidOn !== todayIso();
+
+  const openPaymentFormNow = (
     statement: SettlementStatement,
     trigger?: HTMLButtonElement | null,
   ) => {
+    // A fresh open supersedes any deferred target held from an earlier
+    // dirty-form row click; leaving it would reopen that stale row on the
+    // next discard confirmation (see confirmDiscard).
+    pendingPaymentRef.current = null;
     paymentTriggerRef.current = trigger ?? null;
     setPaidTarget(statement);
     setReference('');
@@ -123,6 +139,18 @@ export function SettlementsPage({
     setNote('');
     setAmount('');
     setCancelArmed(false);
+  };
+
+  const openPaymentForm = (
+    statement: SettlementStatement,
+    trigger?: HTMLButtonElement | null,
+  ) => {
+    if (paidTarget && formDirty) {
+      pendingPaymentRef.current = { statement, trigger: trigger ?? null };
+      setCancelArmed(true);
+      return;
+    }
+    openPaymentFormNow(statement, trigger);
   };
 
   // Opening the form must actually bring it into view and put the cursor in the
@@ -139,13 +167,8 @@ export function SettlementsPage({
     referenceInputRef.current?.focus({ preventScroll: true });
   }, [paidTarget?.id]);
 
-  const formDirty =
-    reference.trim() !== '' ||
-    note.trim() !== '' ||
-    amount.trim() !== '' ||
-    paidOn !== todayIso();
-
   const closePaymentForm = () => {
+    pendingPaymentRef.current = null;
     setPaidTarget(null);
     setCancelArmed(false);
     const trigger = paymentTriggerRef.current;
@@ -160,6 +183,20 @@ export function SettlementsPage({
       return;
     }
     setCancelArmed(true);
+  };
+
+  // The one discard confirmation serves both leaving the form (Cancel) and
+  // opening another row's form over a dirty one (openPaymentForm above).
+  const confirmDiscard = () => {
+    const pending = pendingPaymentRef.current;
+    pendingPaymentRef.current = null;
+    if (pending) openPaymentFormNow(pending.statement, pending.trigger);
+    else closePaymentForm();
+  };
+
+  const keepEditing = () => {
+    pendingPaymentRef.current = null;
+    setCancelArmed(false);
   };
 
   const hook = useSettlements({
@@ -179,7 +216,10 @@ export function SettlementsPage({
     (s) => s.id === paidTarget.id && settlementOutstanding(s) !== null
   );
   useEffect(() => {
-    if (targetId && !targetStillActionable) setPaidTarget(null);
+    if (targetId && !targetStillActionable) {
+      pendingPaymentRef.current = null;
+      setPaidTarget(null);
+    }
   }, [targetId, targetStillActionable]);
   if (hook.forbidden) {
     return (
@@ -200,7 +240,15 @@ export function SettlementsPage({
   }
 
   const totals = settlementTotals(statements);
-  const hasBlockedStatement = statements.some((s) => settlementOutstanding(s) === null);
+  const hasBlockedStatement = totals.blockedCount > 0;
+  const blockedWarningParts = [
+    totals.blockedPayablePaise > 0
+      ? `${settlementMoney(totals.blockedPayablePaise)} blocked / unknown`
+      : null,
+    totals.blockedOwesBrandPaise > 0
+      ? `${settlementMoney(totals.blockedOwesBrandPaise)} blocked / unknown`
+      : null,
+  ].filter((part): part is string => part !== null);
 
   const handleExport = async () => {
     setIsExporting(true);
@@ -275,6 +323,8 @@ export function SettlementsPage({
         ...(note.trim() ? { note: note.trim() } : {}),
       });
       toast.success('Payment recorded. No money was moved by this app.');
+      pendingPaymentRef.current = null;
+      setCancelArmed(false);
       setPaidTarget(null);
       setReference('');
       setNote('');
@@ -335,7 +385,10 @@ export function SettlementsPage({
         </div>
       </div>
 
-      {hook.error && (
+      {/* A failed load is exclusive: !error && !loading gate every branch
+          below, so the empty state (with Generate buttons) can never mask
+          a load failure as "no statements". */}
+      {hook.error ? (
         <div
           role="alert"
           className="rounded-2xl border border-amber-500/40 bg-amber-950/30 p-4 text-amber-200 text-xs space-y-2"
@@ -350,9 +403,7 @@ export function SettlementsPage({
             <RefreshCw className="w-3.5 h-3.5" /> Retry
           </button>
         </div>
-      )}
-
-      {hook.isLoading ? (
+      ) : hook.isLoading ? (
         <div className="flex justify-center py-16">
           <Spinner size="lg" />
         </div>
@@ -743,9 +794,12 @@ export function SettlementsPage({
                   <td className="px-4 py-3 text-right">
                     {settlementMoney(totals.payableToBranchesPaise)}
                     <div className="text-[11px] font-normal text-rose-300">
-                      {hasBlockedStatement && totals.owesBrandPaise === 0
-                        ? 'Owes brand — blocked / unknown'
-                        : `Owes brand ${settlementMoney(totals.owesBrandPaise)}`}
+                      {`Owes brand ${settlementMoney(totals.owesBrandPaise)}`}
+                      {hasBlockedStatement && (
+                        <div>
+                          {blockedWarningParts.join(' · ') || 'blocked / unknown'}
+                        </div>
+                      )}
                     </div>
                   </td>
                   <td className="px-4 py-3"></td>
@@ -856,14 +910,14 @@ export function SettlementsPage({
                 </p>
                 <button
                   type="button"
-                  onClick={closePaymentForm}
+                  onClick={confirmDiscard}
                   className="min-h-11 px-4 py-2 rounded-xl bg-rose-700 text-white font-bold text-xs"
                 >
                   Discard entry
                 </button>
                 <button
                   type="button"
-                  onClick={() => setCancelArmed(false)}
+                  onClick={keepEditing}
                   className="min-h-11 px-4 py-2 rounded-xl bg-neutral-800 text-zinc-200 font-bold text-xs"
                 >
                   Keep editing
@@ -882,7 +936,7 @@ export function SettlementsPage({
         </div>
       )}
 
-      {canGenerate && statements.length > 0 && (
+      {canGenerate && !hook.error && statements.length > 0 && (
         <div className="rounded-2xl border border-neutral-800 bg-neutral-900/60 p-4">
           <p className="text-xs font-bold text-zinc-300">
             Generate a new version

@@ -320,9 +320,15 @@ describe('Admin payments — raw snapshot rows are normalized or dropped', () =>
 
 describe('Delivery Queue heading — dark-native page and admin canvas', () => {
   it('keeps a white heading for the dark partner console and wraps the admin mount', () => {
+    // DeliveryQueuePage → useOrders → useQueryClient: SSR needs a provider.
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     const html = renderToStaticMarkup(
       <MemoryRouter>
-        <DeliveryQueuePage />
+        <QueryClientProvider client={queryClient}>
+          <DeliveryQueuePage />
+        </QueryClientProvider>
       </MemoryRouter>,
     );
     const adminRoutes = readFileSync(

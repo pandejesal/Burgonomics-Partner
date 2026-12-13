@@ -156,7 +156,9 @@ export function TicketsPage({
       setResolvingTicket(null);
     } catch (err) {
       toast.error(
-        "Refund outcome is unknown — check the Payments screen before retrying.",
+        payload.action === "REFUND_ORDER"
+          ? "Refund outcome is unknown — check the Payments screen before retrying."
+          : "Ticket NOT resolved — nothing was recorded.",
         {
           description: err instanceof Error ? err.message : String(err),
         },
@@ -194,7 +196,7 @@ export function TicketsPage({
   ).length;
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto pb-16 select-none">
+    <div className="space-y-6 max-w-6xl mx-auto pb-16">
       <DataWarningBanner warnings={warnings} />
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">

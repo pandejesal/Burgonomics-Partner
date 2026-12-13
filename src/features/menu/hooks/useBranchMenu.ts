@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { useMenu } from "@/hooks/useMenu";
+import { useMenu, comboIsVegFromRawProducts } from "@/hooks/useMenu";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { db } from "@/config/firebase";
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   query,
   setDoc,
@@ -32,6 +33,13 @@ import type { MenuItem } from "@/types";
 type StockPushStatus = "synced" | "skipped" | "failed";
 
 /**
+ * Firestore `writeBatch` accepts at most 500 writes. A category can hold
+ * more products than that, so the category toggle commits sequential
+ * batches capped well under the limit instead of one uncapped batch.
+ */
+const CATEGORY_BATCH_SIZE = 400;
+
+/**
  * What one best-effort POS push achieved. A 'failed' outcome carries the POS
  * item id and the vendor error so the caller can persist the divergence and
  * offer a retry that re-pushes EXACTLY this item.
@@ -49,6 +57,52 @@ interface StockPushOutcome {
    * preserves the staff 86 instead of re-listing the item.
    */
   stockVersion?: number;
+}
+
+export type RetryPosDecision =
+  | {
+      kind: "push";
+      /** ALWAYS the product's current inStock — never the row's stored want. */
+      inStock: boolean;
+      petpoojaItemId: string;
+      stockVersion?: number;
+      /** True when current state/POS id differed from the recorded row. */
+      refreshed: boolean;
+    }
+  | { kind: "drop" };
+
+/**
+ * Decide a POS retry from the product's CURRENT raw doc (re-read at retry
+ * time), never from the divergence row alone. The row's `wantInStock` is a
+ * snapshot of a past attempt: staff may have re-listed/re-86'd the item since,
+ * and re-pushing the snapshot would drive the POS to the OPPOSITE of the app
+ * truth and then clear the only evidence. So:
+ *  - product gone, wrong outlet, or no current POS identity -> `drop`
+ *    (caller clears the stale row and pushes nothing);
+ *  - otherwise push the CURRENT `inStock === true` (canonical strict gate)
+ *    to the CURRENT `petpoojaItemId`, refreshing a stale want/link.
+ */
+export function resolveRetryPosPush(
+  entry: { branchId: string; itemId: string; wantInStock: boolean },
+  raw: Record<string, unknown> | null | undefined,
+): RetryPosDecision {
+  if (!raw || typeof raw !== "object") return { kind: "drop" };
+  if (typeof raw.branchId === "string" && raw.branchId !== entry.branchId) {
+    return { kind: "drop" };
+  }
+  const petpoojaItemId = raw.petpoojaItemId;
+  if (typeof petpoojaItemId !== "string" || petpoojaItemId.length === 0) {
+    return { kind: "drop" };
+  }
+  const inStock = raw.inStock === true;
+  const stockVersion = stockVersionFromAck(raw);
+  return {
+    kind: "push",
+    inStock,
+    petpoojaItemId,
+    ...(stockVersion !== undefined ? { stockVersion } : {}),
+    refreshed: inStock !== entry.wantInStock || petpoojaItemId !== entry.itemId,
+  };
 }
 
 /** Defensively read an optional numeric `stockVersion` off an ACK payload. */
@@ -248,7 +302,11 @@ export function useBranchMenu(branchIdOverride?: string | null) {
         eightSixDuration: null,
         eightSixReason: null,
         updatedAt: Timestamp.now(),
-        lastSyncedAt: Timestamp.now(),
+        // Deliberately NOT stamping lastSyncedAt: that field records a verified
+        // POS catalog sync (petpoojaSync) and drives its staleness check plus
+        // the menu's "last synced" display. An availability toggle is not a
+        // catalog sync — stamping it here would suppress the sync trigger and
+        // misstate when the menu last synced.
       };
       // F16: no create-on-fail fallback. The old `.catch(() => setDoc(…,
       // { merge: true }))` turned ANY update failure — a rules denial, or a
@@ -427,24 +485,72 @@ export function useBranchMenu(branchIdOverride?: string | null) {
   });
 
   /**
-   * Retry a listed POS divergence: re-calls the vendor push with the exact POS
-   * item id and wanted state the failed attempt carried, then clears the SERVER
-   * row so it disappears on every device at the outlet. A second failure keeps
-   * it (attempts + 1, newest reason) so the row never disappears just because
-   * someone pressed retry.
-   *
-   * The app truth is NOT re-written: Firestore already holds the state the
-   * first attempt committed, so a retry can only converge the POS toward it.
+   * Retry a listed POS divergence — but the row is only a SNAPSHOT of a past
+   * failed attempt. Before pushing anything, re-read the product's current
+   * raw doc (inStock / petpoojaItemId / stockVersion): staff may have flipped
+   * the item since, and re-pushing the stored `wantInStock` would drive the
+   * POS to the opposite of the app truth and then clear the evidence.
+   *  - Current state differs -> push the CURRENT state (refresh the row);
+   *    a failure re-reports the current want, never the stale one.
+   *  - Product gone / wrong outlet / unlinked -> drop the stale row, push
+   *    nothing.
+   *  - Re-read itself fails -> fail closed: no push, no clear, row kept.
+   * The app truth is NOT re-written: a retry only converges the POS toward
+   * the product doc as it stands now.
    */
   const retryPosSync = useMutation({
     mutationFn: async (entry: PosSyncDivergence) => {
       if (!branchId) throw new Error("No branch selected");
+      // --- Re-read current product before any push (fail closed) ---
+      let decision: RetryPosDecision;
+      let resolvedProductId = entry.productId;
+      try {
+        let raw: Record<string, unknown> | null = null;
+        if (entry.productId) {
+          const snap = await getDoc(doc(db, "products", entry.productId));
+          if (snap.exists()) raw = snap.data() as Record<string, unknown>;
+        } else {
+          // Row recorded by another device without a productId: resolve the
+          // product by its CURRENT POS identity within this outlet.
+          const snap = await getDocs(
+            query(
+              collection(db, "products"),
+              where("branchId", "==", branchId),
+              where("petpoojaItemId", "==", entry.itemId),
+            ),
+          );
+          const first = snap.docs[0];
+          if (first) {
+            raw = first.data() as Record<string, unknown>;
+            resolvedProductId = first.id;
+          }
+        }
+        decision = resolveRetryPosPush(entry, raw);
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Could not read the product.";
+        throw new Error(
+          `Could not verify the item's current stock before POS retry — row kept. ${message}`,
+          { cause: err },
+        );
+      }
+      if (decision.kind === "drop") {
+        const cleared = await clearPosStockDivergenceEverywhere({
+          branchId,
+          itemId: entry.itemId,
+          ...(entry.productId ? { productId: entry.productId } : {}),
+        });
+        setLedgerVersion((v) => v + 1);
+        return { entry, cleared, stale: true, refreshed: false };
+      }
+      const pushItemId = decision.petpoojaItemId;
+      const pushInStock = decision.inStock;
       let ack: unknown;
       try {
         ack = await partnerFunctionsApi.toggle86Item({
           branchId,
-          itemId: entry.itemId,
-          inStock: entry.wantInStock,
+          itemId: pushItemId,
+          inStock: pushInStock,
         });
       } catch (err) {
         const message =
@@ -453,13 +559,12 @@ export function useBranchMenu(branchIdOverride?: string | null) {
             : "Petpooja POS refused the stock push.";
         // Counted server-side: a retry that failed is still a divergence, and
         // `attemptedAtMs` is what stops a replayed report double-counting it.
+        // Reports the REFRESHED want/id, so the row now describes current truth.
         const target = await reportPosStockDivergence({
           branchId,
-          itemId: entry.itemId,
-          // A row recorded by another device may carry no productId; never
-          // invent one from the POS id (the panel would look up a wrong name).
-          ...(entry.productId ? { productId: entry.productId } : {}),
-          wantInStock: entry.wantInStock,
+          itemId: pushItemId,
+          ...(resolvedProductId ? { productId: resolvedProductId } : {}),
+          wantInStock: pushInStock,
           lastError: message,
           attemptedAtMs: Date.now(),
         });
@@ -468,17 +573,25 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       }
       const cleared = await clearPosStockDivergenceEverywhere({
         branchId,
-        itemId: entry.itemId,
-        ...(entry.productId ? { productId: entry.productId } : {}),
+        itemId: pushItemId,
+        ...(resolvedProductId ? { productId: resolvedProductId } : {}),
       });
+      if (pushItemId !== entry.itemId) {
+        // Relinked product: also retire the row keyed by the old POS id.
+        await clearPosStockDivergenceEverywhere({
+          branchId,
+          itemId: entry.itemId,
+          ...(resolvedProductId ? { productId: resolvedProductId } : {}),
+        });
+      }
       // Successful retry: reflect the SERVER's stockVersion locally (ACK
       // payload first, else a post-ACK re-read) — never written by the client.
-      if (entry.productId) {
+      if (resolvedProductId) {
         let appliedStockVersion = stockVersionFromAck(ack);
         if (appliedStockVersion === undefined) {
           try {
             appliedStockVersion = await fetchAppliedStockVersion(
-              entry.productId,
+              resolvedProductId,
             );
           } catch {
             appliedStockVersion = undefined;
@@ -486,7 +599,7 @@ export function useBranchMenu(branchIdOverride?: string | null) {
         }
         if (appliedStockVersion !== undefined) {
           const stockVersion = appliedStockVersion;
-          const productId = entry.productId;
+          const productId = resolvedProductId;
           queryClient.setQueryData<MenuItem[]>(
             ["menuItems", branchId],
             (prev) =>
@@ -501,10 +614,24 @@ export function useBranchMenu(branchIdOverride?: string | null) {
         }
       }
       setLedgerVersion((v) => v + 1);
-      return { entry, cleared };
+      return { entry, cleared, stale: false, refreshed: decision.refreshed };
     },
-    onSuccess: ({ cleared }) => {
-      toast.success("Petpooja POS stock synced.");
+    onSuccess: ({ cleared, stale, refreshed }) => {
+      if (stale) {
+        toast.info(
+          "POS sync row dropped — the item's stock has changed since it was recorded.",
+          {
+            description:
+              "The product was re-checked before retrying, so nothing stale was pushed to Petpooja.",
+          },
+        );
+        return;
+      }
+      toast.success("Petpooja POS stock synced.", {
+        description: refreshed
+          ? "The recorded row was stale — the item's current stock state was pushed instead."
+          : undefined,
+      });
       if (cleared === "server-error") {
         // The POS took the toggle but the shared ledger row survived: say so
         // rather than let other tills keep showing a stale retry row in silence.
@@ -542,31 +669,42 @@ export function useBranchMenu(branchIdOverride?: string | null) {
           where("categoryId", "==", categoryId),
         ),
       );
-      const batch = writeBatch(db);
-      snap.docs.forEach((d) => {
-        batch.set(
-          d.ref,
-          {
-            inStock: isAvailable,
-            // F4: keep every flag the readers consume in sync (legacy docs
-            // carried stale `available`/`isAvailable` values).
-            isAvailable,
-            available: isAvailable,
-            // Re-enabling clears stale 86 metadata (see toggleAvailability).
-            ...(isAvailable
-              ? {
-                  disabledUntil: null,
-                  eightSixDuration: null,
-                  eightSixReason: null,
-                }
-              : {}),
-            updatedAt: Timestamp.now(),
-            lastSyncedAt: Timestamp.now(),
-          },
-          { merge: true },
-        );
-      });
-      await batch.commit();
+      // Commit sequential <=400-write batches: one uncapped batch throws
+      // past Firestore's 500-write limit and fails the whole toggle.
+      for (
+        let offset = 0;
+        offset < snap.docs.length;
+        offset += CATEGORY_BATCH_SIZE
+      ) {
+        const batch = writeBatch(db);
+        snap.docs
+          .slice(offset, offset + CATEGORY_BATCH_SIZE)
+          .forEach((d) => {
+            batch.set(
+              d.ref,
+              {
+                inStock: isAvailable,
+                // F4: keep every flag the readers consume in sync (legacy docs
+                // carried stale `available`/`isAvailable` values).
+                isAvailable,
+                available: isAvailable,
+                // Re-enabling clears stale 86 metadata (see toggleAvailability).
+                ...(isAvailable
+                  ? {
+                      disabledUntil: null,
+                      eightSixDuration: null,
+                      eightSixReason: null,
+                    }
+                  : {}),
+                updatedAt: Timestamp.now(),
+                // No lastSyncedAt: a category availability toggle is not a POS
+                // catalog sync (see toggleAvailability).
+              },
+              { merge: true },
+            );
+          });
+        await batch.commit();
+      }
       // The app truth for every item in the category just landed. The POS push
       // is per item and best-effort, so a partial fan-out is a real outcome:
       // each failure is persisted as its own divergence (same ledger the
@@ -637,25 +775,28 @@ export function useBranchMenu(branchIdOverride?: string | null) {
         ...(comboData.sideIds ?? []),
         ...(comboData.drinkIds ?? []),
       ];
-      // A combo is veg only when EVERY selected component is known-veg.
-      // Unknown ids (stale/foreign catalogue) fail safe to non-veg rather
-      // than inheriting the old hardcoded `isVeg: true`.
-      const catalogById = new Map<string, MenuItem>();
-      for (const item of queryClient.getQueryData<MenuItem[]>([
-        "menuItems",
-        branchId,
-      ]) ?? []) {
-        catalogById.set(item.id, item);
-      }
-      for (const item of baseMenu.items ?? []) {
-        catalogById.set(item.id, item);
-      }
-      const isVeg =
-        componentIds.length > 0 &&
-        componentIds.every((id) => {
-          const item = catalogById.get(id);
-          return item !== undefined && (item.isVeg ?? item.veg) === true;
-        });
+      // A combo is veg only when EVERY component's RAW product doc is
+      // known-veg. Display-mapped MenuItem.isVeg defaults unknown diet to
+      // true (badge fallback), so deriving from the cache labelled
+      // unknown-diet combos VEG. Re-read the raw docs instead; a missing
+      // doc, unreadable doc, or unknown/non-boolean diet field fails safe
+      // to non-veg.
+      const uniqueComponentIds = [...new Set(componentIds)];
+      const rawById = new Map<string, unknown>();
+      await Promise.all(
+        uniqueComponentIds.map(async (id) => {
+          try {
+            const snap = await getDoc(doc(db, "products", id));
+            if (snap.exists()) rawById.set(id, snap.data());
+          } catch (err) {
+            console.warn(
+              `[useBranchMenu] Could not read component ${id} for combo veg check — treating diet as unknown (non-veg):`,
+              err,
+            );
+          }
+        }),
+      );
+      const isVeg = comboIsVegFromRawProducts(uniqueComponentIds, rawById);
       await setDoc(itemRef, {
         id: comboId,
         // Loop 6: NO fabricated petpoojaItemId — combos don't exist in

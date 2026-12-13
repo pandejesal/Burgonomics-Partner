@@ -14,10 +14,7 @@ import {
   Timestamp,
 } from "firebase/firestore";
 import type { Customer, Order } from "@/types";
-import {
-  chunkOrderBranchIds,
-  resolveOrderReadScope,
-} from "@/utils/branchScope";
+import { resolveOrderReadScope } from "@/utils/branchScope";
 import { summarizeCountedSales } from "@/utils/analyticsMath";
 import { normalizeOrderDoc } from "@/utils/orderContract";
 
@@ -53,20 +50,28 @@ export function shouldSeedDirectory(
 /**
  * Directory page size. The UI discloses this cap (CustomersPage).
  *
- * Honesty note: the brand-wide read orders by createdAt desc before the
- * limit, so it returns the newest 500. The branch-scoped read cannot:
- * firestore.indexes.json has no favoriteBranchId+createdAt composite index,
- * so its per-chunk limit applies in document-id order before the fetched
- * rows are sorted newest-first in memory. Scoped results are therefore the
- * newest among the fetched window, NOT guaranteed newest overall.
+ * Honesty note — what the cap actually windows, per path:
+ * - Unfiltered brand-wide: `orderBy("createdAt", "desc")` runs server-side
+ *   BEFORE the limit, so this is genuinely the newest 500 overall.
+ * - Outlet/city-filtered (global roles) and branch-scoped roles: the query
+ *   is per-outlet (`favoriteBranchId ==`, one query each) or per-city
+ *   (`favoriteCity ==`), so a quiet outlet is never crowded out of a
+ *   brand-wide newest-500 window. firestore.indexes.json has no
+ *   favoriteBranchId/favoriteCity + createdAt composite index, so each
+ *   per-outlet/per-city limit applies in document-id order BEFORE the
+ *   fetched rows are sorted newest-first in memory: the slice is
+ *   newest-first among the fetched window, NOT guaranteed newest overall
+ *   for that outlet/city. Rows with no favoriteBranchId/favoriteCity are
+ *   excluded by the server-side equality when that filter is active.
  */
 export const CUSTOMER_DIRECTORY_CAP = 500;
 
 /** Disclosure copy for the cap above; CustomersPage should render this. */
 export const CUSTOMER_DIRECTORY_CAP_NOTICE =
-  "Shows up to 500 profiles. Brand-wide: the newest 500 by createdAt. " +
-  "Branch-scoped: capped per outlet chunk in document-id order, then sorted " +
-  "newest-first — not guaranteed to be the newest profiles overall.";
+  "Shows up to 500 profiles. No outlet/city filter: the newest 500 by " +
+  "createdAt. Outlet/city filter: queried per outlet/city server-side " +
+  "(500 cap per query, in document-id order), then sorted newest-first — " +
+  "newest among that window, not guaranteed newest overall.";
 
 function createdAtMillis(customer: Customer): number {
   const value: unknown = customer.createdAt;
@@ -78,6 +83,14 @@ function createdAtMillis(customer: Customer): number {
   if (typeof value === "number") return value;
   if (typeof value === "string") return Date.parse(value) || 0;
   return 0;
+}
+
+/** Newest-first among an already-fetched (possibly document-id-ordered)
+ * window, capped — see the honesty note on CUSTOMER_DIRECTORY_CAP. */
+function newestFirstCapped(customers: Customer[]): Customer[] {
+  return [...customers]
+    .sort((a, b) => createdAtMillis(b) - createdAtMillis(a))
+    .slice(0, CUSTOMER_DIRECTORY_CAP);
 }
 
 export function useCustomers() {
@@ -102,14 +115,17 @@ export function useCustomers() {
       try {
         // Branch-scoped roles must never download the whole collection
         // (names/phones/emails/addresses) and filter PII in memory: the
-        // scope is a server-side `where` on favoriteBranchId. No orderBy
-        // here — firestore.indexes.json has no favoriteBranchId+createdAt
-        // composite index, and a single-field `in` needs none. HONEST CAP:
-        // the per-chunk limit below applies in document-id order (Firestore's
-        // default) BEFORE the in-memory newest-first sort, so the slice is
-        // newest-first among fetched rows only, not newest overall. See
-        // CUSTOMER_DIRECTORY_CAP_NOTICE. (Brand-wide path below does order by
-        // createdAt desc server-side, so its cap is genuinely newest-500.)
+        // scope is a server-side `where` on favoriteBranchId, queried
+        // PER OUTLET below (one equality query each) so a quiet outlet
+        // sharing a window with busier ones is not starved out. No
+        // orderBy here — firestore.indexes.json has no
+        // favoriteBranchId+createdAt composite index. HONEST CAP: each
+        // per-outlet limit applies in document-id order (Firestore's
+        // default) BEFORE the in-memory newest-first sort, so the slice
+        // is newest-first among fetched rows only, not newest overall.
+        // See CUSTOMER_DIRECTORY_CAP_NOTICE. (The unfiltered brand-wide
+        // path below does order by createdAt desc server-side, so its
+        // cap is genuinely newest-500.)
         // Loop 39/120: bounded — the customers collection grows without
         // bound; dashboard counts stay exact at real scale under this cap.
         // `regional_manager` is global for outlet SELECTION only
@@ -150,11 +166,11 @@ export function useCustomers() {
         if (branchScoped) {
           if (assignedBranchIds.length === 0) return []; // fail closed, no fetch
           const snaps = await Promise.all(
-            chunkOrderBranchIds(assignedBranchIds).map((chunk) =>
+            assignedBranchIds.map((branchId) =>
               getDocs(
                 query(
                   collection(db, "customers"),
-                  where("favoriteBranchId", "in", chunk),
+                  where("favoriteBranchId", "==", branchId),
                   limit(CUSTOMER_DIRECTORY_CAP),
                 ),
               ),
@@ -167,9 +183,37 @@ export function useCustomers() {
                 byId.set(d.id, { id: d.id, ...d.data() } as Customer);
             }
           }
-          list = [...byId.values()]
-            .sort((a, b) => createdAtMillis(b) - createdAtMillis(a))
-            .slice(0, CUSTOMER_DIRECTORY_CAP);
+          list = newestFirstCapped([...byId.values()]);
+        } else if (selection || (selectedCity && selectedCity !== "all")) {
+          // Filtered brand-wide read: query server-side per selected
+          // outlet (preferred — most specific) or per city, BEFORE any
+          // cap. Taking the newest 500 brand-wide first and filtering in
+          // memory let a quiet/older outlet appear empty whenever other
+          // outlets filled the window. No orderBy: no composite
+          // favoriteBranchId/favoriteCity+createdAt index exists, so the
+          // per-query limit applies in document-id order and rows are
+          // sorted newest-first in memory (see CUSTOMER_DIRECTORY_CAP).
+          // The legacy in-memory city/branch filter below still runs as
+          // a re-check.
+          const customersSnap = await getDocs(
+            selection
+              ? query(
+                  collection(db, "customers"),
+                  where("favoriteBranchId", "==", selection),
+                  limit(CUSTOMER_DIRECTORY_CAP),
+                )
+              : query(
+                  collection(db, "customers"),
+                  where("favoriteCity", "==", selectedCity),
+                  limit(CUSTOMER_DIRECTORY_CAP),
+                ),
+          );
+          list = newestFirstCapped(
+            customersSnap.docs.map((d) => ({
+              id: d.id,
+              ...d.data(),
+            })) as Customer[],
+          );
         } else {
           const customersSnap = await getDocs(
             query(
@@ -332,7 +376,9 @@ export function useCustomers() {
         }
 
         // Branch-scoped roles were already narrowed server-side above.
-        // Global roles keep the city/branch selection filtering here.
+        // Global roles with an outlet/city selection were narrowed
+        // server-side per outlet/city above; this in-memory pass is now
+        // only a re-check (and a no-op with no filter active).
         if (!branchScoped) {
           // City & Branch Filtering for Brand Owner / Dev / Support / Regional
           if (selectedCity && selectedCity !== "all") {

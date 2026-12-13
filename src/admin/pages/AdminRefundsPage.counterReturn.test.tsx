@@ -130,7 +130,7 @@ afterEach(async () => {
 });
 
 describe("AdminRefundsPage — closing a counter-UPI review", () => {
-  it("submits the entered paise with a note and shows the server result", async () => {
+  it("submits the entered rupees converted to paise with a note and shows the server result", async () => {
     const mark = vi.spyOn(partnerFunctionsApi, "markCounterReturn").mockResolvedValue({
       success: true,
       refundId: "refund_cancel_BUR_UPI_9001",
@@ -146,12 +146,15 @@ describe("AdminRefundsPage — closing a counter-UPI review", () => {
     const amount = container.querySelector('input[type="number"]') as HTMLInputElement;
     const note = container.querySelector('input[id^="counter-return-note-"]') as HTMLInputElement;
     expect(amount).toBeTruthy();
-    expect(amount.value).toBe("35000");
+    // Prefilled in rupees like every other figure: ₹350.00, not 35000 paise.
+    expect(amount.value).toBe("350.00");
+    expect(container.textContent).toContain("₹ amount in rupees");
+    expect(container.textContent).toContain("Enter rupees, not paise");
     expect(
       container.querySelector<HTMLInputElement>('input[type="radio"]:checked'),
     ).toBeNull();
 
-    await typeInto(amount, "12500");
+    await typeInto(amount, "125.00");
     await typeInto(note, "UPI handed at till");
     await chooseMethod("upi");
     await click(actionButton("Mark returned at counter"));
@@ -170,7 +173,7 @@ describe("AdminRefundsPage — closing a counter-UPI review", () => {
     expect(container.textContent).not.toContain("Approve Payout");
   });
 
-  it("uses the refreshed server balance for a second equal-paise return", async () => {
+  it("uses the refreshed server balance for a second equal-rupees return", async () => {
     const mark = vi
       .spyOn(partnerFunctionsApi, "markCounterReturn")
       .mockResolvedValueOnce({
@@ -199,8 +202,8 @@ describe("AdminRefundsPage — closing a counter-UPI review", () => {
     await click(actionButton("Mark returned at counter"));
 
     const amount = container.querySelector('input[type="number"]') as HTMLInputElement;
-    expect(amount.value).toBe("22500");
-    await typeInto(amount, "12500");
+    expect(amount.value).toBe("225.00");
+    await typeInto(amount, "125");
     await chooseMethod("cash");
     await click(actionButton("Mark returned at counter"));
 
@@ -319,5 +322,86 @@ describe("AdminRefundsPage — closing a counter-UPI review", () => {
     expect(container.textContent).not.toContain("Counter return recorded");
     expect(container.textContent).not.toContain("Counter return complete");
     expect(container.textContent).not.toContain("Returned as cash");
+  });
+
+  it("records 500 typed in the rupees field as ₹500.00 (50000 paise)", async () => {
+    const mark = vi.spyOn(partnerFunctionsApi, "markCounterReturn").mockResolvedValue({
+      success: true,
+      refundId: "refund_cancel_BUR_UPI_9001",
+      orderId: "BUR_UPI_9001",
+      returnedPaise: 50000,
+      outstandingBeforePaise: 60000,
+      outstandingPaise: 10000,
+      fullyReturned: false,
+      returnMethod: "upi",
+    });
+
+    await render([{ ...counterRow(), amountPaise: 60000 }]);
+    const amount = container.querySelector('input[type="number"]') as HTMLInputElement;
+    expect(amount.value).toBe("600.00");
+    await typeInto(amount, "500");
+    await chooseMethod("upi");
+    await click(actionButton("Mark returned at counter"));
+
+    expect(mark).toHaveBeenCalledWith(
+      expect.objectContaining({ outstandingBeforePaise: 60000, returnedPaise: 50000 }),
+    );
+  });
+
+  it("keeps the till form open on a COMPLETED row with a partial counter return", async () => {
+    const mark = vi.spyOn(partnerFunctionsApi, "markCounterReturn").mockResolvedValue({
+      success: true,
+      refundId: "refund_cancel_BUR_UPI_9001",
+      orderId: "BUR_UPI_9001",
+      returnedPaise: 22500,
+      outstandingBeforePaise: 22500,
+      outstandingPaise: 0,
+      fullyReturned: true,
+      returnMethod: "cash",
+    });
+    const partialCompleted: RefundDetails = {
+      ...counterRow(),
+      status: "COMPLETED",
+      counterReturn: {
+        returnedPaise: 12500,
+        outstandingBeforePaise: 35000,
+        outstandingPaise: 22500,
+        fullyReturned: false,
+        returnMethod: "upi",
+      },
+    };
+
+    await render([partialCompleted]);
+    const amount = container.querySelector('input[type="number"]') as HTMLInputElement;
+    expect(amount).toBeTruthy();
+    expect(amount.value).toBe("225.00");
+    expect(container.textContent).toContain("Partially returned · Return at counter (UPI)");
+    expect(container.textContent).not.toContain("Counter return complete");
+    expect(container.textContent).not.toContain("Approve Payout");
+
+    await chooseMethod("cash");
+    await click(actionButton("Mark returned at counter"));
+    expect(mark).toHaveBeenCalledWith({
+      refundId: "refund_cancel_BUR_UPI_9001",
+      outstandingBeforePaise: 22500,
+      returnedPaise: 22500,
+      method: "cash",
+    });
+  });
+
+  it("rejects a sub-paise rupees entry without recording anything", async () => {
+    const errorSpy = vi.spyOn(toast, "error");
+    const mark = vi.spyOn(partnerFunctionsApi, "markCounterReturn");
+
+    await render([counterRow()]);
+    const amount = container.querySelector('input[type="number"]') as HTMLInputElement;
+    await typeInto(amount, "12.345");
+    await chooseMethod("upi");
+    await click(actionButton("Mark returned at counter"));
+
+    expect(mark).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledWith(
+      "Enter a positive amount in rupees (for example 500 or 500.50) — nothing was recorded.",
+    );
   });
 });

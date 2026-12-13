@@ -250,6 +250,86 @@ describe('SettlementsPage', () => {
     }
   });
 
+  it('does not reopen a stale pending row after a fresh open supersedes it', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const markPaidButtons = () =>
+      [...container.querySelectorAll('button')].filter((b) => b.textContent?.includes('Mark as paid'));
+    const clickText = (text: string) =>
+      [...container.querySelectorAll('button')].find((b) => b.textContent?.includes(text))?.click();
+    const change = (input: HTMLInputElement, value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const referenceInput = () => container.querySelector('input[maxlength="120"]') as HTMLInputElement;
+    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      const ahmedabad = statement({
+        id: 'br_ahm_2026-11_v001',
+        branchId: 'br_ahm',
+        branchName: 'Burgonomics - Ahmedabad',
+      });
+      await act(async () => root.render(<QueryClientProvider client={queryClient}><MemoryRouter>
+        <SettlementsPage initialStatements={[statement(), ahmedabad]} initialMonthKey="2026-11" />
+      </MemoryRouter></QueryClientProvider>));
+      // Rows sort Ahmedabad first. Open it, dirty it, then click Surat:
+      // deferred as pending.
+      await act(async () => { markPaidButtons()[0]?.click(); });
+      await act(async () => { change(referenceInput(), 'UTR-1'); });
+      await act(async () => { markPaidButtons()[1]?.click(); });
+      expect(container.textContent).toContain('will be discarded');
+      expect(container.textContent).toContain('Record payment · Burgonomics - Ahmedabad');
+      // Clear back to pristine and open Ahmedabad again: this fresh open
+      // must drop the stale pending Surat target.
+      await act(async () => { change(referenceInput(), ''); });
+      await act(async () => { markPaidButtons()[0]?.click(); });
+      expect(container.textContent).toContain('Record payment · Burgonomics - Ahmedabad');
+      expect(container.textContent).not.toContain('will be discarded');
+      // Dirty again and discard: the form closes, Surat does not reopen.
+      await act(async () => { change(referenceInput(), 'UTR-2'); });
+      await act(async () => { clickText('Cancel'); });
+      await act(async () => { clickText('Discard entry'); });
+      expect(container.textContent).not.toContain('Record payment');
+      expect(container.textContent).not.toContain('will be discarded');
+    } finally {
+      await act(async () => root.unmount());
+      env.IS_REACT_ACT_ENVIRONMENT = false;
+      container.remove();
+      queryClient.clear();
+    }
+  });
+
+  it('shows only the load error, not the empty state, when listing fails', async () => {
+    apiMocks.listSettlements.mockRejectedValueOnce(new Error('list boom'));
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => root.render(<QueryClientProvider client={queryClient}><MemoryRouter>
+        <SettlementsPage initialMonthKey="2026-11" />
+      </MemoryRouter></QueryClientProvider>));
+      for (let i = 0; i < 20 && !container.textContent?.includes('could not be loaded'); i += 1) {
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+      }
+      const text = container.textContent ?? '';
+      expect(text).toContain('Settlements could not be loaded');
+      expect(text).toContain('list boom');
+      expect(text).not.toContain('No settlement statements');
+      expect(text).not.toContain('Generate statement');
+    } finally {
+      await act(async () => root.unmount());
+      env.IS_REACT_ACT_ENVIRONMENT = false;
+      container.remove();
+      queryClient.clear();
+    }
+  });
+
   it('expands to the stored commission split and recovered cash courier, never double-deducting', async () => {
     const container = document.createElement('div');
     document.body.append(container);

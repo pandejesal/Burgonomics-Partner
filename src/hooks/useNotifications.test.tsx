@@ -89,6 +89,14 @@ vi.mock('firebase/firestore', () => {
     updateDoc: async (ref: { path: string[] }, data: Record<string, unknown>) => {
       h.updates.push({ path: [...ref.path], data });
     },
+    // markAllRead writes chunked batches now; record each staged update at
+    // .update() time and resolve .commit() so the batch path is exercised.
+    writeBatch: (_db: unknown) => ({
+      update: (ref: { path: string[] }, data: Record<string, unknown>) => {
+        h.updates.push({ path: [...ref.path], data });
+      },
+      commit: async () => {},
+    }),
     Timestamp: { now: () => ({ __mockTimestamp: 'now' }) },
   };
 });

@@ -29,6 +29,8 @@ import {
   getRefundRowActions,
   calculateRefundMetrics,
   getWithdrawReasonExplanation,
+  paiseToRupeesInputValue,
+  rupeesInputToPaise,
   type RefundTab,
 } from "./refundsView";
 import { checkRefundReleaseReadiness } from "../services/adminRefundContract";
@@ -137,13 +139,14 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
   // money action (double POST is safe server-side too: idempotent per order).
   const [isReleasing, setIsReleasing] = useState(false);
   const [isSubmittingRejection, setIsSubmittingRejection] = useState(false);
-  // Counter-return drafts are per row: amount in integer paise, the tender
-  // actually handed over, and an optional note. `method` starts empty: the
-  // operator must consciously choose UPI or cash before anything is written.
+  // Counter-return drafts are per row: amount typed in rupees (converted to
+  // integer paise exactly once on submit, like every other figure here), the
+  // tender actually handed over, and an optional note. `method` starts empty:
+  // the operator must consciously choose UPI or cash before anything is written.
   const [counterReturnDrafts, setCounterReturnDrafts] = useState<
     Record<
       string,
-      { amountPaise: string; note: string; method: "" | "upi" | "cash" }
+      { amountRupees: string; note: string; method: "" | "upi" | "cash" }
     >
   >({});
   const [submittingCounterReturn, setSubmittingCounterReturn] = useState<
@@ -348,16 +351,13 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
   const handleMarkCounterReturn = async (
     refund: RefundDetails,
     draft: {
-      amountPaise: string;
+      amountRupees: string;
       note: string;
       method: "" | CounterReturnMethod;
     },
     outstandingBeforePaise: number | null,
   ) => {
-    if (
-      refund.status !== "PENDING" ||
-      !getRefundRowActions(refund).isManualCounterUpi
-    ) {
+    if (!getRefundRowActions(refund).isOpenCounterReturn) {
       toast.error(
         "This refund is not a counter-return review — nothing was recorded.",
       );
@@ -375,10 +375,11 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
       toast.error("Choose how the money was returned — nothing was recorded.");
       return;
     }
-    const returnedPaise = Number(draft.amountPaise);
-    if (!Number.isInteger(returnedPaise) || returnedPaise <= 0) {
+    // The operator types rupees; convert to paise here, once, exactly.
+    const returnedPaise = rupeesInputToPaise(draft.amountRupees);
+    if (returnedPaise == null) {
       toast.error(
-        "Enter a positive whole amount in paise — nothing was recorded.",
+        "Enter a positive amount in rupees (for example 500 or 500.50) — nothing was recorded.",
       );
       return;
     }
@@ -719,11 +720,15 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
 
               const counterReturnComplete =
                 r.counterReturn?.fullyReturned === true;
+              // A COMPLETED row with a partial counter return is still open:
+              // money remains outstanding, so it never reads as complete.
+              const isOpenCounterReturn = actions.isOpenCounterReturn;
               let statusStyle:
                 "active" | "pending" | "failed" | "warning" | "neutral" =
                 "pending";
-              if (r.status === "COMPLETED" || counterReturnComplete)
-                statusStyle = "active";
+              if (counterReturnComplete) statusStyle = "active";
+              else if (isOpenCounterReturn) statusStyle = "pending";
+              else if (r.status === "COMPLETED") statusStyle = "active";
               else if (r.status === "FAILED") statusStyle = "failed";
               else if (r.status === "REJECTED" || r.status === "UNKNOWN")
                 statusStyle = "warning";
@@ -733,9 +738,10 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
               const isFailed = r.status === "FAILED";
               const counterDraft = counterReturnDrafts[r.id] ?? {
                 // Server-confirmed outstanding balance takes precedence after
-                // a partial till return; never recompute it locally.
-                amountPaise: String(
-                  r.counterReturn?.outstandingPaise ?? r.amountPaise ?? "",
+                // a partial till return; never recompute it locally. Shown
+                // in rupees like every other figure on the page.
+                amountRupees: paiseToRupeesInputValue(
+                  r.counterReturn?.outstandingPaise ?? r.amountPaise ?? null,
                 ),
                 note: "",
                 // No tender is assumed: staff choose UPI or cash every time.
@@ -763,11 +769,15 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                       label={
                         counterReturnComplete
                           ? "Counter return complete"
-                          : actions.isManualCounterUpi
-                            ? "PENDING · Return at counter (UPI)"
-                            : r.status === "WITHDRAWN"
-                              ? "Withdrawn"
-                              : r.status
+                          : isOpenCounterReturn
+                            ? r.status === "COMPLETED"
+                              ? "Partially returned · Return at counter (UPI)"
+                              : "PENDING · Return at counter (UPI)"
+                            : actions.isManualCounterUpi
+                              ? "PENDING · Return at counter (UPI)"
+                              : r.status === "WITHDRAWN"
+                                ? "Withdrawn"
+                                : r.status
                       }
                     />
                   </div>
@@ -973,36 +983,47 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                         </button>
                       )}
 
-                      {isPending &&
-                        (actions.isManualCounterUpi &&
+                      {(isPending || actions.isOpenCounterReturn) &&
+                        (actions.isOpenCounterReturn &&
                         !counterReturnComplete ? (
                           // No gateway exists for a till UPI transfer: the only
                           // action is recording the money returned at the counter.
+                          // Also shown for a COMPLETED row whose counter return
+                          // was only partial — the remainder is still owed.
                           <div className="flex flex-wrap items-center gap-1.5">
                             <label
-                              className="sr-only"
-                              htmlFor={`counter-return-paise-${r.id}`}
+                              htmlFor={`counter-return-rupees-${r.id}`}
+                              className="text-[10px] font-bold whitespace-nowrap"
                             >
-                              Amount to return at counter in paise
+                              ₹ amount in rupees
                             </label>
                             <input
-                              id={`counter-return-paise-${r.id}`}
+                              id={`counter-return-rupees-${r.id}`}
                               type="number"
-                              min={1}
-                              step={1}
-                              inputMode="numeric"
-                              value={counterDraft.amountPaise}
+                              min={0.01}
+                              step={0.01}
+                              inputMode="decimal"
+                              placeholder="0.00"
+                              aria-describedby={`counter-return-rupees-hint-${r.id}`}
+                              value={counterDraft.amountRupees}
                               onChange={(event) =>
                                 setCounterReturnDrafts((current) => ({
                                   ...current,
                                   [r.id]: {
                                     ...(current[r.id] ?? counterDraft),
-                                    amountPaise: event.target.value,
+                                    amountRupees: event.target.value,
                                   },
                                 }))
                               }
                               className="w-24 px-2 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-[10px] font-mono min-h-[44px]"
                             />
+                            <span
+                              id={`counter-return-rupees-hint-${r.id}`}
+                              className="sr-only"
+                            >
+                              Enter rupees, not paise — for example 500 means
+                              ₹500.00
+                            </span>
                             {/* The customer's tender choice is required. A
                                 native radio group gives it one accessible name
                                 and keyboard behaviour; nothing is preselected. */}

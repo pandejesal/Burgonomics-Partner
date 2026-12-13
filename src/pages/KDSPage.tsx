@@ -196,8 +196,20 @@ export function KDSPage() {
   // Offline the header must never say Live, even if the last stream status
   // was 'live' (a mocked/stale status, or the moment connectivity drops
   // before any listener error lands): the data on screen is a last-good read.
-  const liveUnavailable = !isOnline || streamStatus === 'live_unavailable';
-  const streamLive = isOnline && streamStatus === 'live';
+  // One honesty derivation drives the header badge, status dot, freshness
+  // chip and degradation banner — and, via `dataVerified`, every column:
+  // "Live" requires BOTH a live stream status AND verified data. A stream
+  // claiming live over cache-only/unverified data, or a settled read that
+  // never verified, is unavailable: columns show loading/error and the
+  // banner says no order data could be read, never a false "Live".
+  // A stream that is still CONNECTING has not failed: claiming "unavailable
+  // and no order data could be read" during the first snapshot is a false
+  // failure banner (and hides the honest "Connecting…" header). Only a
+  // settled-but-unverified read counts here; a dead listener reports
+  // 'live_unavailable' instead.
+  const feedUnverified = streamStatus !== 'connecting' && !isLoading && !dataVerified;
+  const streamLive = isOnline && streamStatus === 'live' && dataVerified;
+  const liveUnavailable = !isOnline || streamStatus === 'live_unavailable' || feedUnverified;
   // A scope switch clears the stamp (see useKDSRealtimeStream). While it is
   // clear there is NO age to report: showing "0s old" or the prior scope's age
   // would claim freshness for a makeline that has not delivered yet.
@@ -670,6 +682,25 @@ export function KDSPage() {
           polite live region. Sound is best-effort; this is not. UX #15: it used
           to be a flow row above the makeline, so every arrival shoved the whole
           grid down. It is now out of flow (see KDSNewOrderAlert). */}
+      {/* Page-owned persistent arrival live region (same pattern as the SLA
+          announcer above): always mounted, so arrivals are announced even
+          though the visible banner pill mounts/unmounts conditionally.
+          Wording mirrors KDSNewOrderAlert's announcement. */}
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="kds-new-order-arrival-live-region"
+        className="sr-only"
+      >
+        {newOrderIds.length === 0
+          ? ''
+          : newOrderTotal <= 1
+            ? `New order ${orderRef({ id: newOrderIds[0] ?? '' })} arrived on the makeline.`
+            : `${newOrderTotal} new orders arrived on the makeline: ${newOrderIds
+                .map((id) => orderRef({ id }))
+                .join(', ')}${newOrderTotal > newOrderIds.length ? ` (${newOrderTotal - newOrderIds.length} more)` : ''}.`}
+      </div>
       <KDSNewOrderAlert
         orderIds={newOrderIds}
         totalCount={newOrderTotal}
@@ -749,12 +780,18 @@ export function KDSPage() {
                   <AlertTriangle className="w-3 h-3 stroke-[2.5]" aria-hidden="true" />
                   Live Unavailable
                 </span>
-              ) : streamStatus === 'connecting' ? (
-                <span className="text-xs px-2 py-0.5 rounded-full bg-neutral-800 border border-neutral-700 text-neutral-400 font-bold whitespace-nowrap">
+              ) : !streamLive ? (
+                <span
+                  role="status"
+                  className="text-xs px-2 py-0.5 rounded-full bg-neutral-800 border border-neutral-700 text-neutral-400 font-bold whitespace-nowrap"
+                >
                   Connecting…
                 </span>
               ) : (
-                <span className="text-xs px-2 py-0.5 rounded-full bg-[#0E4825] border border-emerald-500/40 text-emerald-300 font-bold whitespace-nowrap">
+                <span
+                  role="status"
+                  className="text-xs px-2 py-0.5 rounded-full bg-[#0E4825] border border-emerald-500/40 text-emerald-300 font-bold whitespace-nowrap"
+                >
                   Makeline Live
                 </span>
               )}

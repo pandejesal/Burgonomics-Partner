@@ -38,6 +38,34 @@ export function actorLabelFor(
   return fullName && role ? `${fullName} (${role})` : role || "Staff";
 }
 
+const MS_PER_DAY = 1000 * 60 * 60 * 24;
+
+/**
+ * Whole elapsed days since `lastOrderDate`, or null when the value is
+ * missing/unparseable. Uses floor (not ceil) and no absolute value, so a future
+ * date yields a negative elapsed value instead of counting as inactive.
+ */
+export function elapsedDaysSince(
+  lastOrderDate: string | undefined | null,
+  nowMs: number = Date.now(),
+): number | null {
+  if (!lastOrderDate) return null;
+  const lastMs = new Date(lastOrderDate).getTime();
+  if (!Number.isFinite(lastMs) || !Number.isFinite(nowMs)) return null;
+  return Math.floor((nowMs - lastMs) / MS_PER_DAY);
+}
+
+/** True only for a valid last-order date at least `minDays` whole days ago. */
+export function isInactiveForAtLeast(
+  lastOrderDate: string | undefined | null,
+  minDays: number,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!Number.isFinite(minDays)) return false;
+  const elapsedDays = elapsedDaysSince(lastOrderDate, nowMs);
+  return elapsedDays !== null && elapsedDays >= minDays;
+}
+
 export const AdminCustomersPage: React.FC = () => {
   const { role, admin } = useAdmin();
   // Loop 9/120: audit attribution must name the ACTING admin. The hardcoded
@@ -180,12 +208,8 @@ export const AdminCustomersPage: React.FC = () => {
           if (loyaltyTier && c.loyaltyTier !== loyaltyTier) return false;
 
           if (lastOrderDays) {
-            const lastDate = new Date(c.lastOrderDate);
-            const diffTime = Math.abs(
-              new Date().getTime() - lastDate.getTime(),
-            );
-            const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-            if (diffDays < lastOrderDays) return false;
+            if (!isInactiveForAtLeast(c.lastOrderDate, lastOrderDays))
+              return false;
           }
         }
       }
@@ -270,12 +294,8 @@ export const AdminCustomersPage: React.FC = () => {
             // campaign builder used to drop this silently, so an inactivity
             // segment broadcast to recently active customers.
             if (lastOrderDays) {
-              const lastDate = new Date(c.lastOrderDate);
-              const diffDays = Math.ceil(
-                Math.abs(Date.now() - lastDate.getTime()) /
-                  (1000 * 60 * 60 * 24),
-              );
-              if (diffDays < lastOrderDays) return false;
+              if (!isInactiveForAtLeast(c.lastOrderDate, lastOrderDays))
+                return false;
             }
             return true;
           })

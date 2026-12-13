@@ -227,6 +227,53 @@ const RETRY_BACKOFF_MS = 500;
 const RETRYABLE_STATUSES = new Set([502, 503, 504]);
 
 /**
+ * Session-expired signal. A server-side role change/revocation revokes the
+ * staff member's refresh tokens, so their held ID token 401s until it ages
+ * out. `apiRequest` first retries ONCE with a forced token refresh
+ * (`getIdToken(true)`); if that fails or still 401s it dispatches this event
+ * (once per uid) so `authStore` can clear the session + caches and the
+ * protected routes bounce to /login with `SESSION_EXPIRED_MESSAGE` — instead
+ * of every action failing with a bare "Server error 401".
+ */
+export const SESSION_EXPIRED_EVENT = 'partner:session-expired';
+export const SESSION_EXPIRED_MESSAGE = 'Session expired — please sign in again.';
+
+let sessionExpiredNotifiedForUid: string | null = null;
+
+/** Emit the session-expired signal once per uid (concurrent 401s dedupe). */
+export function notifySessionExpired(uid?: string | null): void {
+  const key = uid ?? auth.currentUser?.uid ?? '';
+  if (sessionExpiredNotifiedForUid === key) return;
+  sessionExpiredNotifiedForUid = key;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(SESSION_EXPIRED_EVENT, { detail: { message: SESSION_EXPIRED_MESSAGE } }),
+    );
+  }
+}
+
+/** A 200 proves the session is alive again — allow a future expiry to emit. */
+function clearSessionExpiredSignal(): void {
+  sessionExpiredNotifiedForUid = null;
+}
+
+/** Test seam: forget the dedupe key so a fresh expiry can emit again. */
+export function __resetSessionExpiredSignalForTests(): void {
+  sessionExpiredNotifiedForUid = null;
+}
+
+type TokenRefresher = { getIdToken: (forceRefresh?: boolean) => Promise<string> };
+
+async function forceRefreshIdToken(user: TokenRefresher): Promise<string | null> {
+  try {
+    const token = await user.getIdToken(true);
+    return token || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * A typed server refusal. `sendDispatchError` (functions/src/index.ts:902-917)
  * carries machine-readable `code`, and for an unconfirmed courier cancellation
  * also `staffActionRequired` and the `pendingCancel` record — the Partner UI
@@ -469,7 +516,10 @@ async function apiRequest<T>(
   // ── idempotency key (stable across retries) ──────────────────
   const idempotencyKey = options?.idempotencyKey ?? generateIdempotencyKey();
   // Default: one retry (total 2 attempts) on transient failures.
-  const maxAttempts = (options?.retries ?? 1) + 1;
+  // `let`: the one forced-refresh 401 retry below is EXTRA — it must work
+  // even when the caller opted out of transient retries (`retries: 0`).
+  let maxAttempts = (options?.retries ?? 1) + 1;
+  let forcedAuthRetryAttempted = false;
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -518,9 +568,27 @@ async function apiRequest<T>(
       });
 
       if (!res.ok) {
+        // ── 401: one forced-refresh retry, then expire the session ──
+        // A revoked/downgraded role leaves a stale-but-unexpired ID token
+        // that 401s. Refresh exactly once with the fresh claims; only a
+        // second 401 (or a failed refresh) means the session is dead.
+        if (res.status === 401) {
+          if (!forcedAuthRetryAttempted) {
+            forcedAuthRetryAttempted = true;
+            const user = auth.currentUser;
+            const freshToken = user ? await forceRefreshIdToken(user) : null;
+            if (freshToken && auth.currentUser === user) {
+              headers.Authorization = `Bearer ${freshToken}`;
+              maxAttempts += 1;
+              continue;
+            }
+          }
+          notifySessionExpired(auth.currentUser?.uid);
+        }
         // ── non-retryable server error (4xx etc.) ──
         if (!RETRYABLE_STATUSES.has(res.status)) {
-          const errorMsg = `Server error ${res.status}`;
+          const errorMsg =
+            res.status === 401 ? SESSION_EXPIRED_MESSAGE : `Server error ${res.status}`;
           let errBody: Record<string, any> = {};
           try {
             const parsed: unknown = await res.json();
@@ -534,7 +602,10 @@ async function apiRequest<T>(
             }
           }
           // A typed refusal keeps its code + dispatch extras (see
-          // ApiRequestError); a plain message still reads the same.
+          // ApiRequestError); a plain message still reads the same. A
+          // terminal 401 always reads "Session expired" — the server's bare
+          // "Unauthorized" would send staff retrying a dead session.
+          if (res.status === 401) errBody = { ...errBody, error: SESSION_EXPIRED_MESSAGE };
           throw new ApiRequestError(res.status, errBody, errorMsg);
         }
         // retryable status — fall through to retry loop, but keep the
@@ -557,9 +628,11 @@ async function apiRequest<T>(
         const text = await res.text();
         const disposition = res.headers?.get?.('content-disposition') ?? null;
         const filenameMatch = disposition ? /filename="?([^";]+)"?/i.exec(disposition) : null;
+        clearSessionExpiredSignal();
         return { text, filename: filenameMatch?.[1] ?? null } as T;
       }
 
+      clearSessionExpiredSignal();
       return (await res.json()) as T;
     } catch (err: unknown) {
       lastError = err;
@@ -679,25 +752,43 @@ async function apiGet<T>(endpoint: string): Promise<T> {
       // A missing token surfaces as a 401 from the server, not a silent success.
     }
   }
-  const res = await fetch(targetUrl, { method: 'GET', headers });
-  const text = await res.text().catch(() => '');
-  let payload: any = null;
-  if (text) {
-    try {
-      payload = JSON.parse(text);
-    } catch {
-      payload = null;
+  // At most two sends: the first, plus the single forced-refresh 401 retry
+  // (same recovery as apiRequest — a revoked role must not 401 forever).
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await fetch(targetUrl, { method: 'GET', headers });
+    if (res.status === 401 && attempt === 0) {
+      const user = auth.currentUser;
+      const freshToken = user ? await forceRefreshIdToken(user) : null;
+      if (freshToken && auth.currentUser === user) {
+        headers.Authorization = `Bearer ${freshToken}`;
+        continue;
+      }
+      notifySessionExpired(auth.currentUser?.uid);
     }
+    const text = await res.text().catch(() => '');
+    let payload: any = null;
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = null;
+      }
+    }
+    if (!res.ok) {
+      const message =
+        res.status === 401
+          ? SESSION_EXPIRED_MESSAGE
+          : payload?.error || `Request failed (${res.status}). Please try again.`;
+      const err: any = new Error(message);
+      err.status = res.status;
+      err.code = payload?.code;
+      throw err;
+    }
+    clearSessionExpiredSignal();
+    return payload as T;
   }
-  if (!res.ok) {
-    const message =
-      payload?.error || `Request failed (${res.status}). Please try again.`;
-    const err: any = new Error(message);
-    err.status = res.status;
-    err.code = payload?.code;
-    throw err;
-  }
-  return payload as T;
+  // Unreachable: attempt 1 always returns or throws above.
+  throw new Error(SESSION_EXPIRED_MESSAGE);
 }
 
 /**

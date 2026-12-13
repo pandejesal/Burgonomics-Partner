@@ -38,16 +38,7 @@ export const COUNTER_UPI_MANUAL_INSTRUCTION =
 
 const COUNTER_UPI_MARKER = /counter[\s_-]*upi|upi[\s_-]*counter/i;
 
-/**
- * Presentation-only classification. A refund with no gateway id can never be
- * released; when its own record names the counter-UPI channel we show the
- * manual till-return instruction instead of a gateway payout control.
- */
-export function isManualCounterUpiRefund(refund: RefundDetails): boolean {
-  // Channel is authoritative: a till-UPI return has no gateway even when a
-  // malformed document carries a stray payment id. Only an explicit PENDING
-  // review gets a disposition control; UNKNOWN stays in the quarantine state.
-  if (refund.status !== "PENDING") return false;
+function hasCounterUpiMarker(refund: RefundDetails): boolean {
   return [
     refund.channel,
     refund.settlementMethod,
@@ -58,6 +49,59 @@ export function isManualCounterUpiRefund(refund: RefundDetails): boolean {
   ].some((value) => typeof value === "string" && COUNTER_UPI_MARKER.test(value));
 }
 
+/**
+ * A till return is still open when the server says money remains outstanding:
+ * either a PENDING counter-UPI review, or a COMPLETED row carrying a partial
+ * `counterReturn` (`fullyReturned === false`). The server stores the row
+ * COMPLETED after every segment, so a partial return must not hide the form
+ * for the remainder. UNKNOWN stays quarantined; a fully returned row is closed.
+ */
+export function isOpenCounterReturn(refund: RefundDetails): boolean {
+  const counterReturn = refund.counterReturn;
+  if (counterReturn?.fullyReturned === false) {
+    if (refund.status === "PENDING") return true;
+    if (refund.status === "COMPLETED") return counterReturn.outstandingPaise > 0;
+    return false;
+  }
+  if (counterReturn?.fullyReturned === true) return false;
+  // Channel is authoritative: a till-UPI return has no gateway even when a
+  // malformed document carries a stray payment id. Only an explicit PENDING
+  // review gets a disposition control; UNKNOWN stays in the quarantine state.
+  return refund.status === "PENDING" && hasCounterUpiMarker(refund);
+}
+
+/**
+ * Presentation-only classification. A refund with no gateway id can never be
+ * released; when its own record names the counter-UPI channel we show the
+ * manual till-return instruction instead of a gateway payout control.
+ */
+export function isManualCounterUpiRefund(refund: RefundDetails): boolean {
+  // A fully returned PENDING row stays manual (never a gateway release);
+  // a COMPLETED row is manual only while its counter return is partial.
+  return (
+    isOpenCounterReturn(refund) ||
+    (refund.status === "PENDING" && hasCounterUpiMarker(refund))
+  );
+}
+
+/** Format paise for a rupees amount input (e.g. 35000 -> "350.00"). */
+export function paiseToRupeesInputValue(paise: number | null | undefined): string {
+  return paise == null || !Number.isFinite(paise) ? "" : (paise / 100).toFixed(2);
+}
+
+/**
+ * Convert a rupees input value to integer paise exactly once, without float
+ * drift: "500" -> 50000, "500.5" -> 50050. Returns null for anything that is
+ * not a positive amount with at most two decimal places.
+ */
+export function rupeesInputToPaise(value: string): number | null {
+  const trimmed = value.trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return null;
+  const [rupeesPart, paisePart = ""] = trimmed.split(".");
+  const paise = Number(rupeesPart) * 100 + Number(paisePart.padEnd(2, "0"));
+  return Number.isSafeInteger(paise) && paise > 0 ? paise : null;
+}
+
 export interface RefundRowActions {
   /** Quarantined: raw status was missing/unrecognized, so no money action exists. */
   isQuarantined: boolean;
@@ -65,6 +109,8 @@ export interface RefundRowActions {
   isWithdrawn: boolean;
   /** Manual till return: no gateway id, so no gateway release control is offered. */
   isManualCounterUpi: boolean;
+  /** Till return still open (PENDING, or COMPLETED with a partial return). */
+  isOpenCounterReturn: boolean;
   manualInstruction?: string;
   canApprove: boolean;
   canReject: boolean;
@@ -89,6 +135,7 @@ export function getRefundRowActions(refund: RefundDetails): RefundRowActions {
   const isQuarantined = refund.status === "UNKNOWN";
   const isWithdrawn = refund.status === "WITHDRAWN";
   const isManualCounterUpi = isManualCounterUpiRefund(refund);
+  const openCounterReturn = isOpenCounterReturn(refund);
 
   const disabledLabel = !refund.paymentId ? "No Gateway ID" : "Amount Unspecified";
 
@@ -96,6 +143,7 @@ export function getRefundRowActions(refund: RefundDetails): RefundRowActions {
     isQuarantined,
     isWithdrawn,
     isManualCounterUpi,
+    isOpenCounterReturn: openCounterReturn,
     manualInstruction: isManualCounterUpi ? COUNTER_UPI_MANUAL_INSTRUCTION : undefined,
     // Hard suppression: even if a malformed row passes readiness, a
     // counter-UPI return must never reach the gateway release path.

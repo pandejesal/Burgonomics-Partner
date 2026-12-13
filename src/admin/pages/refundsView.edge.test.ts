@@ -12,7 +12,14 @@
  * WITHDRAWN and the PENDING/FAILED controls; this file pins the pure contract.
  */
 import { describe, expect, it } from "vitest";
-import { calculateRefundMetrics, getRefundRowActions } from "./refundsView";
+import {
+  calculateRefundMetrics,
+  getRefundRowActions,
+  isManualCounterUpiRefund,
+  isOpenCounterReturn,
+  paiseToRupeesInputValue,
+  rupeesInputToPaise,
+} from "./refundsView";
 import { normalizeRefundDoc, normalizeRefundStatus } from "../services/adminRefundContract";
 
 const base = {
@@ -132,6 +139,68 @@ describe("getRefundRowActions exposes no money control for terminal/quarantined 
   it("still exposes the controls for an actionable PENDING row (guard against a vacuous assertion)", () => {
     const actions = getRefundRowActions(refund("rfnd_guard_pending", "PENDING", 42000));
     expect(actions).toMatchObject({ canApprove: true, canReject: true, canRetry: false, isQuarantined: false, isWithdrawn: false });
+  });
+});
+
+describe("COMPLETED partial counter return stays an open till return", () => {
+  const partialCompleted = () =>
+    ({
+      ...refund("rfnd_partial_completed", "COMPLETED", 12500),
+      counterReturn: {
+        returnedPaise: 12500,
+        outstandingBeforePaise: 35000,
+        outstandingPaise: 22500,
+        fullyReturned: false,
+        returnMethod: "upi" as const,
+      },
+    });
+
+  it("is open/manual with only the counter-return action, no gateway controls", () => {
+    const row = partialCompleted();
+    const actions = getRefundRowActions(row);
+    expect(isOpenCounterReturn(row)).toBe(true);
+    expect(isManualCounterUpiRefund(row)).toBe(true);
+    expect(actions).toMatchObject({
+      isOpenCounterReturn: true,
+      isManualCounterUpi: true,
+      canApprove: false,
+      canReject: false,
+      canRetry: false,
+    });
+  });
+
+  it("is closed once fully returned, and a generic COMPLETED row stays closed", () => {
+    const fully = {
+      ...partialCompleted(),
+      counterReturn: { ...partialCompleted().counterReturn!, outstandingPaise: 0, fullyReturned: true },
+    };
+    expect(isOpenCounterReturn(fully)).toBe(false);
+    expect(isOpenCounterReturn(refund("rfnd_completed_generic", "COMPLETED", 15000))).toBe(false);
+    expect(getRefundRowActions(fully).canApprove).toBe(false);
+  });
+});
+
+describe("rupees input conversion (typed amount is rupees, converted once)", () => {
+  it("converts whole and decimal rupees to exact paise", () => {
+    expect(rupeesInputToPaise("500")).toBe(50000);
+    expect(rupeesInputToPaise("500.50")).toBe(50050);
+    expect(rupeesInputToPaise("500.5")).toBe(50050);
+    expect(rupeesInputToPaise("0.01")).toBe(1);
+    expect(rupeesInputToPaise(" 12.05 ")).toBe(1205);
+  });
+
+  it("rejects empty, zero, negative, non-numeric and sub-paise values", () => {
+    for (const value of ["", "0", "0.00", "-5", "abc", "12.345", "1,000", ".5"]) {
+      expect(rupeesInputToPaise(value), value).toBeNull();
+    }
+  });
+
+  it("prefills the input in rupees from paise", () => {
+    expect(paiseToRupeesInputValue(35000)).toBe("350.00");
+    expect(paiseToRupeesInputValue(22500)).toBe("225.00");
+    expect(paiseToRupeesInputValue(1)).toBe("0.01");
+    expect(paiseToRupeesInputValue(null)).toBe("");
+    expect(paiseToRupeesInputValue(undefined)).toBe("");
   });
 });
 

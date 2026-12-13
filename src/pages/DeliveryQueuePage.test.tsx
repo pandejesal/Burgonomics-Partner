@@ -1,6 +1,43 @@
 import { describe, it, expect } from 'vitest';
 import { getRiderStatusMeta } from '../features/delivery/components/PorterDispatchCard';
+import { filterActiveDeliveryOrders, resolveDeliveryBranchSelection } from './DeliveryQueuePage';
 import type { Order } from '@/types';
+
+function deliveryOrder(overrides: Partial<Order> = {}): Order {
+  return {
+    id: 'ord_1',
+    branchId: 'demo',
+    orderType: 'delivery',
+    status: 'ready',
+    paymentMethod: 'razorpay',
+    paymentStatus: 'completed',
+    ...overrides,
+  } as Order;
+}
+
+describe('branch selection normalisation', () => {
+  it("treats persisted 'all' as no selection, matching useOrders/branchScope", () => {
+    expect(resolveDeliveryBranchSelection('all')).toBeNull();
+    expect(resolveDeliveryBranchSelection(null)).toBeNull();
+    expect(resolveDeliveryBranchSelection('demo')).toBe('demo');
+
+    const orders = [
+      deliveryOrder({ id: 'ord_demo', branchId: 'demo' }),
+      deliveryOrder({ id: 'ord_other', branchId: 'other' }),
+      deliveryOrder({ id: 'ord_takeaway', branchId: 'demo', orderType: 'takeaway' }),
+    ];
+    // 'all' must not filter every order out (branchId !== 'all').
+    expect(filterActiveDeliveryOrders(orders, 'all').map((o) => o.id)).toEqual([
+      'ord_demo',
+      'ord_other',
+    ]);
+    expect(filterActiveDeliveryOrders(orders, 'demo').map((o) => o.id)).toEqual(['ord_demo']);
+    expect(filterActiveDeliveryOrders(orders, null).map((o) => o.id)).toEqual([
+      'ord_demo',
+      'ord_other',
+    ]);
+  });
+});
 
 describe('Prompt 25: Delivery Queue & Porter Courier Dispatch Suite', () => {
   describe('1. Rider Status Pill State Mapping', () => {

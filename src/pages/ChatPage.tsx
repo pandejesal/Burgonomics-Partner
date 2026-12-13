@@ -75,6 +75,33 @@ const SEND_FAILURE_COPY =
 const SEND_REFUSED_COPY =
   'Message could not be sent: this room is no longer open for this account. Your draft is still here.';
 
+/**
+ * Malformed-doc guards: rules pin identity only, so a stored doc can carry
+ * non-string text/timestamps/attachment ids (service also sanitises on read;
+ * these guards keep the page from crashing even if a hook hands it raw data).
+ */
+const safeString = (value: unknown): string | undefined =>
+  typeof value === 'string' ? value : undefined;
+const safeIdTail = (value: unknown): string => {
+  const s = safeString(value);
+  return s ? s.slice(-6) : '';
+};
+const safeShortId = (value: unknown): string => safeIdTail(value).toUpperCase() || '??????';
+const safeTimeLabel = (value: unknown): string | null => {
+  try {
+    if (typeof value !== 'object' || value === null) return null;
+    const toDate = (value as { toDate?: unknown }).toDate;
+    if (typeof toDate !== 'function') return null;
+    const date = (toDate as () => unknown).call(value);
+    if (!(date instanceof Date) || !Number.isFinite(date.getTime())) return null;
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return null;
+  }
+};
+const safeFiniteNumber = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) ? value : 0;
+
 /** A single in-flight send, identified for the life of the page. */
 interface SendAttempt {
   id: number;
@@ -117,8 +144,10 @@ export const ChatPage: React.FC = () => {
    */
   const isReadOnlyOversight = user?.role === 'regional_manager';
 
-  const threadLabel = (t: ChatThread) =>
-    t.title || (t.type === 'branch_channel' ? 'Branch channel' : 'Direct message');
+  const threadLabel = (t: ChatThread) => {
+    const title = safeString((t as ChatThread | null)?.title);
+    return title || (t?.type === 'branch_channel' ? 'Branch channel' : 'Direct message');
+  };
 
   const [activeTab, setActiveTab] = useState<'channels' | 'direct'>('channels');
   const [searchQuery, setSearchQuery] = useState('');
@@ -481,7 +510,11 @@ export const ChatPage: React.FC = () => {
     const inFlight = pendingSendRef.current;
     if (inFlight && sameOwner(inFlight.owner, committed)) return;
 
-    const text = inputMessage.trim() || (attachedOrder ? `Referencing Order #${attachedOrder.id.slice(-6)}` : `Referencing Ticket #${attachedTicket?.id.slice(-6)}`);
+    const text =
+      inputMessage.trim() ||
+      (attachedOrder
+        ? `Referencing Order #${safeIdTail(attachedOrder.id)}`
+        : `Referencing Ticket #${safeIdTail(attachedTicket?.id)}`);
     const orderRef = attachedOrder
       ? {
           orderId: attachedOrder.id,
@@ -580,10 +613,22 @@ export const ChatPage: React.FC = () => {
             Branch Owner
           </span>
         );
-      default:
+      case 'branch_staff':
         return (
           <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-accent/20 text-accent-light border border-accent/40 uppercase">
             Kitchen Staff
+          </span>
+        );
+      case 'customer':
+        return (
+          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-950/80 text-amber-200 border border-amber-700/60 uppercase">
+            Customer
+          </span>
+        );
+      default:
+        return (
+          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-accent/20 text-accent-light border border-accent/40 uppercase">
+            Staff
           </span>
         );
     }
@@ -599,17 +644,19 @@ export const ChatPage: React.FC = () => {
       : 50;
   const roomListTruncated = threads.length >= roomListCap;
 
-  const filteredThreads = threads.filter((t) => {
+  const filteredThreads = (Array.isArray(threads) ? threads : []).filter((t) => {
+    if (!t || typeof t !== 'object') return false;
     const matchesTab =
       activeTab === 'channels' ? t.type === 'branch_channel' : t.type === 'direct_dm';
+    const branchName = safeString((t as ChatThread).branchName);
     const matchesSearch =
       threadLabel(t).toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (t.branchName && t.branchName.toLowerCase().includes(searchQuery.toLowerCase()));
+      (!!branchName && branchName.toLowerCase().includes(searchQuery.toLowerCase()));
     return matchesTab && matchesSearch;
   });
 
   return (
-    <div className="h-[calc(100vh-8.5rem)] flex flex-col bg-[#0A0A0A] rounded-2xl border border-border overflow-hidden shadow-2xl select-none">
+    <div className="h-[calc(100vh-8.5rem)] flex flex-col bg-[#0A0A0A] rounded-2xl border border-border overflow-hidden shadow-2xl">
       {/* Top Banner / Header */}
       <div className="bg-surface px-6 py-4 border-b border-border flex items-center justify-between">
         <div className="flex items-center space-x-3">
@@ -655,6 +702,8 @@ export const ChatPage: React.FC = () => {
           <div className="p-3 border-b border-border space-y-3">
             <div className="grid grid-cols-2 p-1 bg-bg rounded-xl border border-border text-xs font-bold">
               <button
+                type="button"
+                aria-pressed={activeTab === 'channels'}
                 onClick={() => setActiveTab('channels')}
                 className={`min-h-11 py-1.5 rounded-lg transition-colors flex items-center justify-center space-x-1.5 cursor-pointer ${
                   activeTab === 'channels'
@@ -666,6 +715,8 @@ export const ChatPage: React.FC = () => {
                 <span>Branch Rooms</span>
               </button>
               <button
+                type="button"
+                aria-pressed={activeTab === 'direct'}
                 onClick={() => setActiveTab('direct')}
                 className={`min-h-11 py-1.5 rounded-lg transition-colors flex items-center justify-center space-x-1.5 cursor-pointer ${
                   activeTab === 'direct'
@@ -687,7 +738,7 @@ export const ChatPage: React.FC = () => {
                 placeholder="Search rooms or team members..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="min-h-11 w-full pl-9 pr-3 py-1.5 text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
+                className="min-h-11 w-full pl-9 pr-3 py-1.5 text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-400 focus:outline-none focus:border-accent"
               />
             </div>
 
@@ -727,7 +778,7 @@ export const ChatPage: React.FC = () => {
             )}
             <div className="divide-y divide-[#1A3320]">
               {loadingThreads ? (
-                <div className="p-8 text-center text-xs text-zinc-500">Loading rooms...</div>
+                <div className="p-8 text-center text-xs text-zinc-400">Loading rooms...</div>
               ) : threadsError && filteredThreads.length === 0 ? (
                 // The banner above already explains the failure; a second
                 // "no conversations" claim would contradict it.
@@ -735,7 +786,7 @@ export const ChatPage: React.FC = () => {
               ) : filteredThreads.length === 0 ? (
               <div className="p-8 text-center space-y-3">
                 <p className="text-xs text-zinc-400">No active conversations found.</p>
-                <p className="text-[11px] text-zinc-500 leading-relaxed">
+                <p className="text-[11px] text-zinc-400 leading-relaxed">
                   {activeTab === 'channels'
                     ? 'Branch channels appear when operational updates are broadcast.'
                     : 'Start a 1:1 conversation with Brand Owners, Developers or Support.'}
@@ -783,18 +834,17 @@ export const ChatPage: React.FC = () => {
                         <span className="font-bold text-xs text-white truncate">
                           {threadLabel(thread)}
                         </span>
-                        {thread.lastMessageAt && (
-                          <span className="text-[10px] text-zinc-500 shrink-0">
-                            {thread.lastMessageAt.toDate().toLocaleTimeString([], {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
+                        {safeTimeLabel(thread.lastMessageAt) && (
+                          <span className="text-[10px] text-zinc-400 shrink-0">
+                            {safeTimeLabel(thread.lastMessageAt)}
                           </span>
                         )}
                       </div>
                       <p className="text-[11px] text-zinc-400 truncate">
-                        {thread.lastMessageSender ? `${thread.lastMessageSender}: ` : ''}
-                        {thread.lastMessageText || 'No messages yet'}
+                        {safeString(thread.lastMessageSender)
+                          ? `${safeString(thread.lastMessageSender)}: `
+                          : ''}
+                        {safeString(thread.lastMessageText) || 'No messages yet'}
                       </p>
                     </div>
                   </button>
@@ -833,10 +883,10 @@ export const ChatPage: React.FC = () => {
                   </div>
                   <div className="min-w-0">
                     <h2 className="text-sm font-bold text-white flex items-center flex-wrap gap-x-2 gap-y-1 min-w-0">
-                      <span className="min-w-0 break-words">{displayThread.title}</span>
-                      {displayThread.branchName && (
+                      <span className="min-w-0 break-words">{threadLabel(displayThread)}</span>
+                      {safeString(displayThread.branchName) && (
                         <span className="text-[10px] px-2 py-0.5 rounded bg-[#1A351F] text-emerald-400 font-bold border border-border">
-                          {displayThread.branchName}
+                          {safeString(displayThread.branchName)}
                         </span>
                       )}
                     </h2>
@@ -911,7 +961,7 @@ export const ChatPage: React.FC = () => {
                 className="flex-1 overflow-y-auto p-4 space-y-4"
               >
                 {loadingMessages ? (
-                  <div className="p-8 text-center text-xs text-zinc-500">
+                  <div className="p-8 text-center text-xs text-zinc-400">
                     Loading messages...
                   </div>
                 ) : !messagesError && messages.length === 0 ? (
@@ -919,15 +969,29 @@ export const ChatPage: React.FC = () => {
                     <div className="p-4 rounded-2xl bg-surface text-accent-light border border-border">
                       <MessageSquare className="w-8 h-8" />
                     </div>
-                    <p className="text-sm font-bold text-white">Welcome to {displayThread.title}</p>
+                    <p className="text-sm font-bold text-white">Welcome to {threadLabel(displayThread)}</p>
                     <p className="text-xs text-zinc-400 max-w-sm leading-relaxed">
                       Send a message below to connect with Branch staff, Brand Owners, Support, and
                       Developers in real time.
                     </p>
                   </div>
                 ) : (
-                  messages.map((msg) => {
-                    const isMe = msg.senderId === user?.id;
+                  (Array.isArray(messages) ? messages : []).map((rawMsg) => {
+                    const msg = (rawMsg ?? {}) as typeof rawMsg;
+                    const isMe = safeString(msg.senderId) === user?.id;
+                    const orderRef =
+                      msg.orderReference &&
+                      typeof msg.orderReference === 'object' &&
+                      safeString(msg.orderReference.orderId)
+                        ? msg.orderReference
+                        : null;
+                    const ticketRef =
+                      msg.ticketReference &&
+                      typeof msg.ticketReference === 'object' &&
+                      safeString(msg.ticketReference.ticketId)
+                        ? msg.ticketReference
+                        : null;
+                    const imageUrl = safeString((msg as { imageUrl?: unknown }).imageUrl);
                     return (
                       <div
                         key={msg.id}
@@ -938,76 +1002,73 @@ export const ChatPage: React.FC = () => {
                       >
                         <div className="flex items-center space-x-2 mb-1">
                           <span className="text-[11px] font-bold text-zinc-300">
-                            {isMe ? 'You' : msg.senderName}
+                            {isMe ? 'You' : (safeString(msg.senderName) ?? 'Unknown sender')}
                           </span>
                           {getRoleBadge(msg.senderRole)}
-                          <span className="text-[10px] text-zinc-500 font-mono">
-                            {msg.createdAt?.toDate
-                              ? msg.createdAt.toDate().toLocaleTimeString([], {
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                })
-                              : 'Just now'}
+                          <span className="text-[10px] text-zinc-400 font-mono">
+                            {safeTimeLabel(msg.createdAt) ?? 'Just now'}
                           </span>
                         </div>
 
                         <div
-                          className={`max-w-md lg:max-w-xl px-4 py-2.5 rounded-2xl text-xs leading-relaxed space-y-2 ${
+                          className={`max-w-md lg:max-w-xl px-4 py-2.5 rounded-2xl text-xs leading-relaxed space-y-2 select-text ${
                             isMe
                               ? 'bg-accent text-white rounded-br-none shadow-md'
                               : 'bg-surface border border-border text-zinc-200 rounded-bl-none'
                           }`}
                         >
-                          <p className="whitespace-pre-wrap">{msg.text}</p>
+                          <p className="whitespace-pre-wrap select-text">
+                            {safeString(msg.text) ?? ''}
+                          </p>
 
                           {/* Interactive Order Reference Card */}
-                          {msg.orderReference && (
+                          {orderRef && (
                             <Link
-                              to={`/orders/${msg.orderReference.orderId}`}
+                              to={`/orders/${safeString(orderRef.orderId)}`}
                               className="block p-2.5 rounded-xl bg-black/40 border border-white/10 hover:border-accent transition-all text-xs group"
                             >
                               <div className="flex items-center justify-between font-bold">
                                 <div className="flex items-center gap-1.5 text-amber-300">
                                   <ShoppingBag className="w-3.5 h-3.5" />
-                                  <span>Order #{msg.orderReference.orderId.slice(-6).toUpperCase()}</span>
+                                  <span>Order #{safeShortId(orderRef.orderId)}</span>
                                 </div>
                                 <span className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-900/60 text-emerald-300 border border-emerald-700/60">
-                                  {msg.orderReference.status}
+                                  {safeString(orderRef.status) ?? ''}
                                 </span>
                               </div>
                               <div className="flex items-center justify-between text-[11px] text-zinc-300 mt-1">
-                                <span>Customer: {msg.orderReference.customerName}</span>
+                                <span>Customer: {safeString(orderRef.customerName) ?? ''}</span>
                                 <span className="font-mono font-bold text-white">
-                                  ₹{msg.orderReference.total}
+                                  ₹{safeFiniteNumber(orderRef.total)}
                                 </span>
                               </div>
                             </Link>
                           )}
 
                           {/* Interactive Ticket Reference Card */}
-                          {msg.ticketReference && (
+                          {ticketRef && (
                             <Link
-                              to={`/tickets/${msg.ticketReference.ticketId}`}
+                              to={`/tickets/${safeString(ticketRef.ticketId)}`}
                               className="block p-2.5 rounded-xl bg-black/40 border border-white/10 hover:border-accent transition-all text-xs group"
                             >
                               <div className="flex items-center justify-between font-bold">
                                 <div className="flex items-center gap-1.5 text-rose-300">
                                   <LifeBuoy className="w-3.5 h-3.5" />
-                                  <span>Ticket #{msg.ticketReference.ticketId.slice(-6).toUpperCase()}</span>
+                                  <span>Ticket #{safeShortId(ticketRef.ticketId)}</span>
                                 </div>
                                 <span className="px-1.5 py-0.5 rounded text-[10px] bg-rose-900/60 text-rose-300 border border-rose-700/60 uppercase">
-                                  {msg.ticketReference.priority}
+                                  {safeString(ticketRef.priority) ?? ''}
                                 </span>
                               </div>
                               <p className="text-[11px] text-zinc-300 mt-1 truncate">
-                                {msg.ticketReference.title}
+                                {safeString(ticketRef.title) ?? ''}
                               </p>
                             </Link>
                           )}
 
-                          {msg.imageUrl && (
+                          {imageUrl && (
                             <img
-                              src={msg.imageUrl}
+                              src={imageUrl}
                               alt="attachment"
                               className="mt-2 rounded-xl max-h-48 object-cover border border-white/10"
                             />
@@ -1027,7 +1088,7 @@ export const ChatPage: React.FC = () => {
                   {attachedOrder && (
                     <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface border border-border text-amber-300">
                       <ShoppingBag className="w-3.5 h-3.5" />
-                      <span>Order #{attachedOrder.id.slice(-6).toUpperCase()}</span>
+                      <span>Order #{safeShortId(attachedOrder.id)}</span>
                       <button
                         type="button"
                         aria-label="Remove attached order"
@@ -1041,7 +1102,7 @@ export const ChatPage: React.FC = () => {
                   {attachedTicket && (
                     <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface border border-border text-rose-300">
                       <LifeBuoy className="w-3.5 h-3.5" />
-                      <span>Ticket #{attachedTicket.id.slice(-6).toUpperCase()}</span>
+                      <span>Ticket #{safeShortId(attachedTicket.id)}</span>
                       <button
                         type="button"
                         aria-label="Remove attached ticket"
@@ -1091,11 +1152,11 @@ export const ChatPage: React.FC = () => {
                   <input
                     ref={composerRef}
                     type="text"
-                    aria-label={`Message ${displayThread.title}`}
-                    placeholder={`Message ${displayThread.title}...`}
+                    aria-label={`Message ${threadLabel(displayThread)}`}
+                    placeholder={`Message ${threadLabel(displayThread)}...`}
                     value={inputMessage}
                     onChange={(e) => setInputMessage(e.target.value)}
-                    className="flex-1 min-w-0 px-4 py-2.5 text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
+                    className="flex-1 min-w-0 px-4 py-2.5 text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-400 focus:outline-none focus:border-accent"
                   />
 
                   <button
@@ -1110,10 +1171,10 @@ export const ChatPage: React.FC = () => {
               )}
             </>
           ) : (
-            <div className="h-full flex flex-col items-center justify-center p-8 text-center text-zinc-500">
+            <div className="h-full flex flex-col items-center justify-center p-8 text-center text-zinc-400">
               <MessageSquare className="w-12 h-12 mb-3 text-zinc-600" />
               <p className="text-sm font-bold text-zinc-400">Select a conversation</p>
-              <p className="text-xs text-zinc-600">
+              <p className="text-xs text-zinc-400">
                 Choose a branch operational room or 1:1 direct message to start chatting.
               </p>
             </div>

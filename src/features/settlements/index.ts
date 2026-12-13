@@ -348,6 +348,14 @@ export interface SettlementTotals {
   branchUpiCollectedPaise: number;
   payableToBranchesPaise: number;
   owesBrandPaise: number;
+  /** Blocked statements excluded from both figures above (outstanding unknown). */
+  blockedCount: number;
+  /** Sum of positive stored `netPayablePaise` over blocked statements. */
+  blockedPayablePaise: number;
+  /** Sum of negative stored `netPayablePaise` magnitudes over blocked statements. */
+  blockedOwesBrandPaise: number;
+  /** Signed sum of stored `netPayablePaise` over blocked statements. */
+  blockedNetPayablePaise: number;
   unpaidCount: number;
   paidCount: number;
   branchCount: number;
@@ -365,7 +373,8 @@ export function settlementTotals(
   const rows = sortStatementsForDisplay(statements);
   return rows.reduce<SettlementTotals>(
     (acc, statement) => {
-      const outstanding = settlementOutstanding(statement) ?? 0;
+      const actionableOutstanding = settlementOutstanding(statement);
+      const outstanding = actionableOutstanding ?? 0;
       acc.netPayablePaise += outstanding;
       acc.feePaise += Number(statement.platformFeePaise) || 0;
       acc.brandCommissionPaise += storedPaise(statement.brandCommissionPaise);
@@ -386,8 +395,18 @@ export function settlementTotals(
       acc.cashCollectedPaise += Number(statement.cashCollectedPaise) || 0;
       acc.branchUpiCollectedPaise += Number(statement.branchUpiCollectedPaise) || 0;
       // Payable and collect-back stay separate figures: netting them hides both
-      // the money to fund and the money to recover.
-      if (outstanding < 0) acc.owesBrandPaise += Math.abs(outstanding);
+      // the money to fund and the money to recover. A blocked statement is in
+      // neither: its outstanding is unknown, so its stored net is summed into
+      // the blocked figures for the footer warning instead of vanishing.
+      if (actionableOutstanding === null) {
+        const blockedNet = Number.isFinite(Number(statement.netPayablePaise))
+          ? Number(statement.netPayablePaise)
+          : storedPaise(statement.outstandingPaise);
+        acc.blockedCount += 1;
+        acc.blockedNetPayablePaise += blockedNet;
+        if (blockedNet < 0) acc.blockedOwesBrandPaise += Math.abs(blockedNet);
+        else acc.blockedPayablePaise += blockedNet;
+      } else if (outstanding < 0) acc.owesBrandPaise += Math.abs(outstanding);
       else acc.payableToBranchesPaise += outstanding;
       if (statement.paidStatus === 'paid' && outstanding === 0) acc.paidCount += 1;
       else acc.unpaidCount += 1;
@@ -413,6 +432,10 @@ export function settlementTotals(
       branchUpiCollectedPaise: 0,
       payableToBranchesPaise: 0,
       owesBrandPaise: 0,
+      blockedCount: 0,
+      blockedPayablePaise: 0,
+      blockedOwesBrandPaise: 0,
+      blockedNetPayablePaise: 0,
       unpaidCount: 0,
       paidCount: 0,
       branchCount: 0,

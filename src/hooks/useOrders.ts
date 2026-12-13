@@ -226,6 +226,54 @@ interface ScopedFeed {
 interface OrdersPage {
   orders: Order[];
   windowCapped: boolean;
+  /**
+   * The alias-store (Delivery-shaped) read failed, so `orders` is missing
+   * every Delivery doc linked through a scoped branch. The direct rows are
+   * still genuine data — this flag is what stops the board from presenting
+   * them as the complete order set. Never true on a successful alias read,
+   * and never set for a role that was refused the alias read up front
+   * (`canReadAliasedStoreOrders` — no read was attempted, nothing degraded).
+   */
+  aliasStoreDegraded: boolean;
+  aliasStoreError: string | null;
+}
+
+/** Classification of an alias-store read failure for the hook's return value. */
+export interface AliasStoreReadDegradation {
+  degraded: boolean;
+  error: string | null;
+}
+
+const ALIAS_STORE_READ_OK: AliasStoreReadDegradation = { degraded: false, error: null };
+
+/**
+ * Turn an alias-read rejection into the degradation the hook surfaces.
+ * Pure (and unit-tested) so the catch site cannot regress to a bare
+ * `console.warn` + success: the message always survives, even for
+ * non-Error rejections.
+ */
+export function describeAliasStoreFailure(err: unknown): AliasStoreReadDegradation {
+  const message =
+    err instanceof Error && err.message
+      ? err.message
+      : typeof err === 'string' && err
+        ? err
+        : 'unknown error';
+  return { degraded: true, error: message };
+}
+
+/**
+ * Honest on-screen copy when the alias read failed, or null when the merged
+ * set is whole. Mirrors `orderWindowTruncationNotice`: DATA from the hook,
+ * rendered verbatim by the surface — never a guess at completeness.
+ */
+export function aliasStoreDegradedNotice(state: AliasStoreReadDegradation): string | null {
+  if (!state.degraded) return null;
+  const detail = state.error ? ` (${state.error})` : '';
+  return (
+    `Delivery orders for linked outlets could not be loaded${detail} — showing direct ` +
+    `orders only, so Delivery tickets may be missing from this view. Retry to reload them.`
+  );
 }
 
 /**
@@ -369,7 +417,7 @@ export function useOrders(params: UseOrdersParams = {}) {
   }, [user, selectedBranchId]);
 
   const {
-    data: page = { orders: [] as Order[], windowCapped: false },
+    data: page = { orders: [] as Order[], windowCapped: false, aliasStoreDegraded: false, aliasStoreError: null },
     isLoading,
     error,
     refetch,
@@ -401,7 +449,13 @@ export function useOrders(params: UseOrdersParams = {}) {
       // clamped to their assigned branches; a scoped role with no branches
       // sees nothing, never the global collection.
       const scopeBranchIds = resolveScopedBranchIds(user, selectedBranchId);
-      if (!scopeBranchIds.length && !isGlobalRole(user?.role)) return { orders: [], windowCapped: false };
+      if (!scopeBranchIds.length && !isGlobalRole(user?.role))
+        return {
+          orders: [],
+          windowCapped: false,
+          aliasStoreDegraded: false,
+          aliasStoreError: null,
+        };
 
       // Order BEFORE limiting: sorting an arbitrary 100 document names cannot
       // recover newer orders excluded by the limit. Scoped reads require the
@@ -465,9 +519,25 @@ export function useOrders(params: UseOrdersParams = {}) {
       // one of the scoped branches (registry). No-op when nothing is linked and
       // no-op for a role that cannot prove brand-wide access — the helper
       // refuses without sending.
+      //
+      // Bounded by the SAME page size as the direct read: this queryFn polls
+      // every 30s, so an unbounded alias read re-downloaded the outlet's
+      // entire Delivery history on every poll. A full alias page sets
+      // windowCapped like any other capped read.
+      //
+      // A FAILED alias read must not degrade into silent success: the direct
+      // rows stay (they are genuine data), but the result is flagged
+      // degraded with the error message, and surfaces disclose it. Swallowing
+      // it here previously dropped every Delivery ticket for a brand user
+      // with no trace beyond a console line.
+      let aliasStore: AliasStoreReadDegradation = ALIAS_STORE_READ_OK;
       if (scopeBranchIds.length > 0) {
         try {
-          const aliased = await fetchAliasedStoreOrders(db, scopeBranchIds, { role: readRole });
+          const aliased = await fetchAliasedStoreOrders(db, scopeBranchIds, {
+            role: readRole,
+            limit: OPEN_ORDER_PAGE_SIZE,
+          });
+          windowCapped = windowCapped || pageWasCapped(aliased.length);
           const seen = new Set(rawDocs.map((d) => d.id));
           for (const doc of aliased) {
             if (!seen.has(doc.id)) {
@@ -476,7 +546,8 @@ export function useOrders(params: UseOrdersParams = {}) {
             }
           }
         } catch (err) {
-          console.warn('Alias store order fetch failed, using direct results:', err);
+          aliasStore = describeAliasStoreFailure(err);
+          console.warn('Alias store order fetch failed; direct results only, flagged degraded:', err);
         }
       }
 
@@ -539,7 +610,12 @@ export function useOrders(params: UseOrdersParams = {}) {
 
       // The cap travels with the rows. A caller cannot recover it from the
       // length: a client-side filter can turn a capped 500 into 3.
-      return { orders: list, windowCapped };
+      return {
+        orders: list,
+        windowCapped,
+        aliasStoreDegraded: aliasStore.degraded,
+        aliasStoreError: aliasStore.error,
+      };
     },
     enabled: !!user && !scopedFeed.scoped,
     // One-shot getDocs: without a poll the "Auto-refreshes" badge was a lie
@@ -629,6 +705,14 @@ export function useOrders(params: UseOrdersParams = {}) {
      * makeline must disclose this — it is the hook's truth, not a guess.
      */
     windowCapped: scopedFeed.scoped ? scopedFeed.windowCapped : page.windowCapped,
+    /**
+     * The alias-store read failed: `orders` lacks Delivery docs for linked
+     * outlets. Render `aliasStoreDegradedNotice(...)` — a degraded board
+     * must never look like a complete one. Always false on the scoped feed,
+     * which never issues the alias read.
+     */
+    aliasStoreDegraded: scopedFeed.scoped ? false : page.aliasStoreDegraded,
+    aliasStoreError: scopedFeed.scoped ? null : page.aliasStoreError,
     updateOrderStatus,
     ordersDataScope,
   };

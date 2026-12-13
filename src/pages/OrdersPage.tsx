@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { useOrders } from '@/hooks/useOrders';
+import { useOrders, aliasStoreDegradedNotice } from '@/hooks/useOrders';
 import { useAuthStore } from '@/stores/authStore';
 import { canCreateWalkInOrders } from '@/core/auth/routePolicy';
 import { exportToCsv } from '@/utils/exportCsv';
@@ -37,7 +37,7 @@ export function OrdersPage() {
   const [dispatchingId, setDispatchingId] = useState<string | null>(null);
   const queryClient = useQueryClient();
 
-  const { orders = [], isLoading, error: ordersError, refetch: refetchOrders, windowCapped } = useOrders({
+  const { orders = [], isLoading, error: ordersError, refetch: refetchOrders, windowCapped, aliasStoreDegraded, aliasStoreError } = useOrders({
     status: statusFilter,
     dateRange,
   });
@@ -191,6 +191,23 @@ export function OrdersPage() {
         >
           {orderWindowTruncationNotice(windowCapped)}
         </p>
+      )}
+
+      {/* Degraded alias read: direct orders shown, Delivery ones missing — say so. */}
+      {aliasStoreDegradedNotice({ degraded: aliasStoreDegraded, error: aliasStoreError }) && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-amber-500/40 bg-amber-950/40 px-4 py-2.5 text-[11px] font-semibold text-amber-200 flex flex-wrap items-center justify-between gap-3"
+        >
+          <span>{aliasStoreDegradedNotice({ degraded: aliasStoreDegraded, error: aliasStoreError })}</span>
+          <button
+            type="button"
+            onClick={() => refetchOrders()}
+            className="px-4 py-2 rounded-xl bg-[#0E4825] text-amber-200 font-bold cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
       )}
 
       {/* Stream error is NOT an empty shift: distinct panel with Retry */}

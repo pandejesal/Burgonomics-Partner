@@ -9,7 +9,13 @@ import { auth, db } from '@/config/firebase';
 import { doc, getDoc, Timestamp } from 'firebase/firestore';
 import type { User, UserRole } from '@/types';
 import { resolveChatDisplayName } from '@/utils/chatSenderName';
-import { clearAppCaches } from '@/core/session/clearAppCaches';
+import { clearAppCaches, hasPersistedUserCaches } from '@/core/session/clearAppCaches';
+import {
+  SESSION_EXPIRED_EVENT,
+  SESSION_EXPIRED_MESSAGE,
+} from '@/services/partnerFunctionsApi';
+
+export { SESSION_EXPIRED_EVENT, SESSION_EXPIRED_MESSAGE };
 
 interface AuthState {
   user: User | null;
@@ -20,6 +26,14 @@ interface AuthState {
   offlineNotice: string | null;
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
+  /**
+   * End a dead session locally: sign out of Firebase (best-effort — the
+   * refresh token may already be revoked), drop the cached profile + app
+   * caches, and leave the honest "Session expired" error. Protected routes
+   * then bounce to /login. Idempotent and safe to fire from the API layer's
+   * session-expired signal.
+   */
+  expireSession: () => Promise<void>;
   initialize: () => void;
   clearOfflineNotice: () => void;
 }
@@ -121,6 +135,27 @@ export function isTransientAuthError(err: any): boolean {
     msg.includes('Failed to fetch') ||
     msg.includes('NetworkError')
   );
+}
+
+/**
+ * True for the dead-session verdicts a FORCED refresh returns after a
+ * server-side role change/revocation or account disable — as opposed to a
+ * transient network failure, which must keep offline grace. Exported for
+ * tests: bootstrap must expire on these, never swallow them.
+ */
+const DEAD_SESSION_CODES = new Set([
+  'auth/user-token-revoked',
+  'auth/user-token-expired',
+  'auth/id-token-expired',
+  'auth/invalid-user-token',
+  'auth/invalid-refresh-token',
+  'auth/user-disabled',
+  'auth/session-expired',
+]);
+
+export function isDeadSessionError(err: unknown): boolean {
+  const code = String((err as { code?: unknown } | null)?.code ?? '');
+  return DEAD_SESSION_CODES.has(code);
 }
 
 const VALID_OPERATOR_ROLES: UserRole[] = [
@@ -298,6 +333,24 @@ export async function resolveUserProfile(firebaseUser: FirebaseUser): Promise<Us
 // profile reads per sign-in event). Single registration per page load.
 let authListenerRegistered = false;
 
+// Set when a forced bootstrap refresh proves the session dead, so the
+// queued onAuthStateChanged(null) keeps the honest message instead of
+// silently clearing it. Cleared by expireSession / the null branch.
+let pendingSessionExpiredMessage = false;
+let sessionExpiryInFlight: Promise<void> | null = null;
+let sessionExpiredListener: (() => void) | null = null;
+
+/** Test seam: detach the module-level listeners so a fresh module can boot. */
+export function __resetAuthListenersForTests(): void {
+  if (sessionExpiredListener && typeof window !== 'undefined') {
+    window.removeEventListener(SESSION_EXPIRED_EVENT, sessionExpiredListener);
+  }
+  sessionExpiredListener = null;
+  authListenerRegistered = false;
+  pendingSessionExpiredMessage = false;
+  sessionExpiryInFlight = null;
+}
+
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   firebaseUser: null,
@@ -306,6 +359,48 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   offlineNotice: null,
 
   clearOfflineNotice: () => set({ offlineNotice: null }),
+
+  expireSession: async () => {
+    if (sessionExpiryInFlight) return sessionExpiryInFlight;
+    const before = get();
+    // Already expired: a second signal (concurrent 401s, the null auth event)
+    // must not re-sign-out or loop.
+    if (!before.user && !before.firebaseUser && before.error === SESSION_EXPIRED_MESSAGE) {
+      return;
+    }
+    const expiredUid = before.firebaseUser?.uid ?? null;
+    sessionExpiryInFlight = (async () => {
+      try {
+        await firebaseSignOut(auth);
+      } catch (err) {
+        // The refresh token is already revoked — local state below is the
+        // authoritative cleanup; a failed remote sign-out must not strand it.
+        console.warn('Session-expiry sign-out failed (clearing locally):', err);
+      }
+      // A newer login won the race while sign-out was in flight — its
+      // session is live; never clobber it with this stale expiry.
+      const liveUid = auth.currentUser?.uid ?? null;
+      if (expiredUid && liveUid && liveUid !== expiredUid) {
+        pendingSessionExpiredMessage = false;
+        return;
+      }
+      pendingSessionExpiredMessage = false;
+      clearCachedProfile();
+      clearAppCaches();
+      set({
+        user: null,
+        firebaseUser: null,
+        loading: false,
+        error: SESSION_EXPIRED_MESSAGE,
+        offlineNotice: null,
+      });
+    })();
+    try {
+      await sessionExpiryInFlight;
+    } finally {
+      sessionExpiryInFlight = null;
+    }
+  },
 
   signIn: async (email: string, password: string) => {
     try {
@@ -339,6 +434,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         throw new Error(GENERIC_AUTH_ERROR);
       }
 
+      // A direct operator switch on the public /login route never runs
+      // signOut(), so the previous operator's QueryClient + CRM/marketing
+      // localStorage would survive into the new session. Purge on a uid change.
+      const previousUid = get().firebaseUser?.uid ?? null;
+      if (previousUid && previousUid !== result.user.uid) clearAppCaches();
       writeCachedProfile(result.user.uid, profile);
       set({
         user: profile,
@@ -365,14 +465,25 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // (the endpoint requires auth). Best-effort — logout never fails on
     // push cleanup. Without this, the next user on shared hardware inherits
     // this terminal's token identity and its pushes.
+    // Topics first, while the token is still registered: release every
+    // topic this token holds (list persisted per token, so it survives a
+    // restart) or the previous outlet keeps paging this terminal after
+    // logout/account switch. Each step is independently best-effort so a
+    // missing/failing one never blocks the others or the sign-out itself.
+    // clearCachedToken also clears the persisted topic list.
     try {
-      const { getCachedToken, clearCachedToken } = await import(
+      const { getCachedToken, clearCachedToken, unsubscribeAllTopics } = await import(
         '@/shared/platform/pushNotifications'
       );
-      const { partnerFunctionsApi } = await import('@/services/partnerFunctionsApi');
       const token = await getCachedToken();
       if (token) {
         try {
+          await unsubscribeAllTopics();
+        } catch (err) {
+          console.warn('SignOut topic unsubscribe failed (non-blocking):', err);
+        }
+        try {
+          const { partnerFunctionsApi } = await import('@/services/partnerFunctionsApi');
           await partnerFunctionsApi.unregisterDeviceToken(token);
         } catch (err) {
           console.warn('SignOut token detach failed (non-blocking):', err);
@@ -395,6 +506,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   initialize: () => {
     if (authListenerRegistered) return;
     authListenerRegistered = true;
+    // The API layer emits this after a 401 survives its one forced-refresh
+    // retry. Clearing the session here is what routes the terminal to
+    // /login (ProtectedRoute) with the "Session expired" error — no reload,
+    // and no redirect loop: expiry signs out, and the null event below is
+    // a no-op once the session is already gone.
+    // `typeof window` is not enough: non-DOM test doubles define `window`
+    // without the EventTarget methods. Only register when the API exists.
+    if (
+      typeof window !== 'undefined' &&
+      typeof (window as any).addEventListener === 'function'
+    ) {
+      sessionExpiredListener = () => {
+        void get().expireSession();
+      };
+      window.addEventListener(SESSION_EXPIRED_EVENT, sessionExpiredListener);
+    }
     onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
         // Force-refresh once per bootstrap so a revoked/downgraded role or
@@ -402,8 +529,21 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         // until the hourly token rotation.
         try {
           await firebaseUser.getIdToken(true);
-        } catch {
-          // Offline refresh failure — fall through to cached claims.
+        } catch (err) {
+          if (isDeadSessionError(err)) {
+            // Revoked refresh token / disabled account: the session is
+            // PROVEN dead. Expire it now (honest message + cache purge)
+            // instead of falling through to cached claims that would 401
+            // on every action until the token ages out.
+            const liveUid = auth.currentUser?.uid ?? null;
+            if (!liveUid || liveUid === firebaseUser.uid) {
+              pendingSessionExpiredMessage = true;
+              await get().expireSession();
+            }
+            return;
+          }
+          // Transient (offline) refresh failure — fall through to cached
+          // claims / offline grace below.
         }
         let profile: User | null = null;
         let transient = false;
@@ -415,6 +555,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             console.error('Error resolving operator profile from Firestore:', err);
           }
         }
+        // The callback awaits a network round-trip. If the operator signed out
+        // (or switched) in the meantime, this result now belongs to a dead
+        // session — writing it would resurrect the previous identity and
+        // rewrite the cache that sign-out just cleared. `currentUser` can be
+        // absent in some test doubles, so only a DIFFERENT live uid blocks.
+        const liveUid = auth.currentUser?.uid;
+        if (liveUid && liveUid !== firebaseUser.uid) return;
         if (profile) {
           writeCachedProfile(firebaseUser.uid, profile);
           set({
@@ -461,10 +608,26 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       } else {
         // A3 #5: no signed-in user means any cached profile is now stale
         // identity — clear it so a later boot cannot restore it under someone
-        // else's session (sign-out clears it too, but an auth transition to
-        // null that never ran signOut would otherwise leave it behind).
+        // else's session. Firebase can end a session itself (revoked refresh
+        // token, disabled account) without running signOut(), so purge the app
+        // caches too: a suspended operator's CRM/marketing/React Query data
+        // must not be served to the next person on a shared terminal.
+        const hadSession = get().user !== null || get().firebaseUser !== null;
         clearCachedProfile();
-        set({ user: null, firebaseUser: null, loading: false });
+        // A reload keeps the localStorage caches but not the in-memory session,
+        // so `hadSession` alone misses a dead restored session. Purge when
+        // either a live session ended or user-data caches are still on disk.
+        if (hadSession || hasPersistedUserCaches()) clearAppCaches();
+        // Keep the honest expiry message if a dead-session verdict queued
+        // this null (expireSession may not have run yet when it lands).
+        const expiredError = pendingSessionExpiredMessage ? SESSION_EXPIRED_MESSAGE : undefined;
+        pendingSessionExpiredMessage = false;
+        set({
+          user: null,
+          firebaseUser: null,
+          loading: false,
+          ...(expiredError ? { error: expiredError } : {}),
+        });
       }
     });
   },

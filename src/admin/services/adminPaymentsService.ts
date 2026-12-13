@@ -27,7 +27,73 @@ const TRANSACTION_STATUSES = [
   "EXPIRED",
 ] as const satisfies readonly TransactionDetails["status"][];
 
-const REFUND_STATUSES = ["PENDING", "COMPLETED", "FAILED"] as const satisfies readonly TransactionDetails["refunds"][number]["status"][];
+const REFUND_STATUSES = ["PENDING", "COMPLETED", "FAILED", "UNKNOWN"] as const satisfies readonly TransactionDetails["refunds"][number]["status"][];
+
+export type AggregateRefundStatus = (typeof REFUND_STATUSES)[number];
+
+const REFUND_SETTLED_WORDS = new Set([
+  "completed",
+  "complete",
+  "processed",
+  "settled",
+  "success",
+  "succeeded",
+  "refunded",
+  "fully_refunded",
+  "partially_refunded",
+  "partial_refund",
+]);
+
+const REFUND_PENDING_WORDS = new Set([
+  "pending",
+  "pending_approval",
+  "refund_pending",
+  "refunding",
+  "in_flight",
+  "processing",
+  "queued",
+]);
+
+const REFUND_FAILED_WORDS = new Set(["failed", "failure", "refund_failed", "rejected"]);
+
+/**
+ * Classifies one raw refund-status word. Money-safety: an unrecognized word is
+ * UNKNOWN, never promoted to settled or pending.
+ */
+export function normalizeRefundEntryStatus(value: unknown): AggregateRefundStatus {
+  const word = asPaymentText(value).trim().toLowerCase();
+  if (REFUND_SETTLED_WORDS.has(word)) return "COMPLETED";
+  if (REFUND_PENDING_WORDS.has(word)) return "PENDING";
+  if (REFUND_FAILED_WORDS.has(word)) return "FAILED";
+  return "UNKNOWN";
+}
+
+/**
+ * Derives the settlement status of the aggregate (order-stamped) refund from
+ * every status word the writers stamp on the order: `refundStatus` (top-level
+ * and nested `payment.*`), refund-request/gateway status fields, and the
+ * obligation status. `refunded`/`partially_refunded` are written by the
+ * server only for a gateway-processed refund, so they are settled words;
+ * `refund_pending`/`pending`/`IN_FLIGHT` mean the gateway accepted (or a
+ * request awaits) a refund whose money has NOT returned yet — and those
+ * writers also reserve `refundedTotalPaise`, so the amount alone must never
+ * be read as settled. Unsettled markers outrank settled ones: a row still
+ * carrying a pending/failed marker is never reported as money returned.
+ */
+export function deriveAggregateRefundStatus(
+  candidates: readonly unknown[],
+  hasPendingGatewayMarker = false,
+): AggregateRefundStatus {
+  let settled = false;
+  for (const candidate of candidates) {
+    const word = asPaymentText(candidate).trim().toLowerCase();
+    if (REFUND_FAILED_WORDS.has(word)) return "FAILED";
+    if (REFUND_PENDING_WORDS.has(word)) return "PENDING";
+    if (REFUND_SETTLED_WORDS.has(word)) settled = true;
+  }
+  if (hasPendingGatewayMarker) return "PENDING";
+  return settled ? "COMPLETED" : "UNKNOWN";
+}
 
 function asPaymentText(value: unknown): string {
   if (typeof value === "string") return value;
@@ -77,18 +143,102 @@ function normalizePaymentRefunds(value: unknown): TransactionDetails["refunds"] 
   const rows: TransactionDetails["refunds"] = [];
   for (const entry of value) {
     const refund = asPaymentRecord(entry);
-    const status = asPaymentText(refund.status).trim().toUpperCase();
     const amountPaise = normalizePaymentAmountPaise(refund.amountPaise);
-    if (!amountPaise || !(REFUND_STATUSES as readonly string[]).includes(status)) continue;
+    if (!amountPaise) continue;
+    // Keep the entry even when its status word is unrecognized (UNKNOWN):
+    // dropping it would silently erase a refund amount from every total.
+    const status = normalizeRefundEntryStatus(
+      refund.status ?? refund.gatewayStatus ?? refund.refundStatus,
+    );
     rows.push({
       id: firstPaymentText(refund.id),
       amountPaise,
       reason: firstPaymentText(refund.reason),
-      status: status as TransactionDetails["refunds"][number]["status"],
+      status,
       createdAt: normalizeDisplayTime(refund.createdAt),
     });
   }
   return rows;
+}
+
+/** Sum a `refundLedger` map (refundId -> paise) written onto the order. */
+function refundLedgerPaise(value: unknown): number | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  let sum = 0;
+  for (const entry of Object.values(value as Record<string, unknown>)) {
+    const paise = normalizePaymentAmountPaise(entry);
+    if (paise) sum += paise;
+  }
+  return sum > 0 ? sum : null;
+}
+
+function rupeesAmountToPaise(value: unknown): number | null {
+  const numeric =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim()
+        ? Number(value)
+        : Number.NaN;
+  if (!Number.isFinite(numeric) || numeric <= 0) return null;
+  return normalizePaymentAmountPaise(Math.round(numeric * 100));
+}
+
+/**
+ * Authoritative refunded total (paise) recorded on an ORDER, or null when the
+ * order carries no usable total. Orders stamp `refundedTotalPaise` (cumulative,
+ * the server's refund accounting) and may also carry a `refundLedger` map or a
+ * legacy rupee `refundAmount`; take the max candidate (the scalar can lag a
+ * webhook-updated ledger, and summing max-candidates would double-count).
+ * A full-refund status (`refunded`) with no usable total still proves the whole
+ * capture went back, so the captured amount is the total. A partial status with
+ * no total proves nothing about the amount: null (unknown), never 0.
+ */
+function deriveRefundedPaise(input: {
+  refundStatus: string;
+  refundedTotalPaise: unknown;
+  refundAmount: unknown;
+  refundLedger: unknown;
+  capturedPaise: number;
+}): number | null {
+  const candidates = [
+    normalizePaymentAmountPaise(input.refundedTotalPaise),
+    refundLedgerPaise(input.refundLedger),
+    rupeesAmountToPaise(input.refundAmount),
+  ].filter((value): value is number => value !== null);
+  const total = candidates.length > 0 ? Math.max(...candidates) : null;
+  if (
+    input.refundStatus === "refunded" &&
+    input.capturedPaise > 0
+  ) {
+    return Math.max(total ?? 0, input.capturedPaise);
+  }
+  return total;
+}
+
+/**
+ * One aggregate refund entry carrying the order-stamped cumulative total.
+ * Its status is the derived settlement status (COMPLETED/PENDING/FAILED/
+ * UNKNOWN) — never assumed COMPLETED from the amount alone, because the
+ * writers reserve `refundedTotalPaise` for a gateway-pending refund too.
+ */
+function aggregateOrderRefund(
+  amountPaise: number,
+  refundId: string,
+  createdAtRaw: unknown,
+  status: AggregateRefundStatus = "UNKNOWN",
+): TransactionDetails["refunds"] {
+  return [
+    {
+      id: refundId || "",
+      amountPaise,
+      reason:
+        status === "COMPLETED"
+          ? "Refund total recorded on order"
+          : `Refund total recorded on order — ${status.toLowerCase()} at gateway`,
+      status,
+      createdAt: normalizeDisplayTime(createdAtRaw),
+    },
+  ];
 }
 
 function normalizeStringRecord(value: unknown): Record<string, string> {
@@ -134,6 +284,45 @@ export function normalizeTransactionSnapshotDoc(docSnap: {
     const store = asPaymentRecord(raw.store);
     const id = firstPaymentText(docSnap.id, raw.id);
 
+    // Explicit refund entries win; otherwise carry the order/payment-stamped
+    // refund total (or a full-refund status) as one aggregate entry so the
+    // Refunds Outflow card is not structurally ₹0 on rows with `refunds: []`.
+    let refunds = normalizePaymentRefunds(raw.refunds);
+    if (refunds.length === 0) {
+      const derivedPaise = deriveRefundedPaise({
+        refundStatus: firstPaymentText(raw.refundStatus).toLowerCase(),
+        refundedTotalPaise: raw.refundedTotalPaise,
+        refundAmount: raw.refundAmount,
+        refundLedger: raw.refundLedger,
+        capturedPaise: amountPaise,
+      });
+      const refundStatusText = firstPaymentText(raw.refundStatus).toLowerCase();
+      const aggregateStatus = deriveAggregateRefundStatus(
+        [
+          status,
+          raw.refundStatus,
+          raw.refundRequestStatus,
+          raw.gatewayRefundStatus,
+          raw.refundGatewayStatus,
+          raw.gatewayStatus,
+          asPaymentRecord(raw.refundObligation).status,
+          asPaymentRecord(raw.metadata).refundStatus,
+        ],
+        Boolean(firstPaymentText(raw.refundPendingGatewayId)),
+      );
+      const fullyRefunded =
+        aggregateStatus === "COMPLETED" &&
+        (status === "REFUNDED" || refundStatusText === "refunded");
+      if (derivedPaise || fullyRefunded) {
+        refunds = aggregateOrderRefund(
+          derivedPaise ?? amountPaise,
+          firstPaymentText(raw.refundId) || `order_refund_${id || docSnap.id}`,
+          undefined,
+          aggregateStatus,
+        );
+      }
+    }
+
     return {
       id: id || "payment_unknown",
       orderId: firstPaymentText(raw.orderId, raw.order_id, raw.orderNumber) || "Unknown order",
@@ -165,7 +354,7 @@ export function normalizeTransactionSnapshotDoc(docSnap: {
       metadata: normalizeStringRecord(raw.metadata),
       signature: firstPaymentText(raw.signature),
       webhookEvents: [],
-      refunds: normalizePaymentRefunds(raw.refunds),
+      refunds,
       auditLogs: [],
     };
   } catch (err) {
@@ -195,23 +384,40 @@ export interface PaymentLedgerCoverage {
   /** True: this is a capped page, not an exhaustive scan. */
   bounded: boolean;
   limit: number;
+  /** True when any read (global or branch chunk) returned the cap, so older
+   *  orders in that read were not loaded and may be missing. */
+  capped: boolean;
   /** Operator-facing sentence; never overclaims completeness. */
   statement: string;
 }
 
 export function describePaymentLedgerCoverage(
   limit: number = PAYMENT_LEDGER_READ_LIMIT,
+  capped: boolean = false,
 ): PaymentLedgerCoverage {
+  const base =
+    "Captured payments are read from each order's own payment record, which " +
+    "is the server's capture source of truth. This is a bounded page, not a " +
+    "full historical ledger: an empty list means no captured payment appears " +
+    "in this window.";
   return {
     source: PAYMENT_LEDGER_SOURCE,
     bounded: true,
     limit,
-    statement:
-      "Derived from the " + limit + " most recent orders. Captured payments are read " +
-      "from each order's own payment record, which is the server's capture " +
-      "source of truth. This is a bounded page, not a full historical ledger: " +
-      "an empty list means no captured payment appears in this window.",
+    capped,
+    statement: capped
+      ? "Read cap reached: at least one read chunk returned the " + limit +
+        "-order cap, so older orders in that chunk were not loaded and may " +
+        "be missing here. Shown rows are the newest loaded orders (merged " +
+        "newest-first), not a complete history. " + base
+      : "Derived from up to the " + limit + " most recent orders loaded. " + base,
   };
+}
+
+/** Raw doc count of a snapshot, falling back to the iterated count for fakes. */
+function snapshotDocCount(snapshot: unknown, iterated: number): number {
+  const size = (snapshot as { size?: unknown } | null)?.size;
+  return typeof size === "number" && Number.isFinite(size) ? size : iterated;
 }
 
 /** Reads a field from either storage shape an order doc legitimately carries. */
@@ -285,14 +491,78 @@ export function normalizeOrderPaymentDoc(docSnap: {
       order.razorpayPaymentId,
     );
 
-    // Refund state is written by the payments backend onto the order itself.
-    const refundStatus = firstPaymentText(order.refundStatus).toLowerCase();
-    const refundedTotal = Number(order.refundedTotalPaise) || 0;
+    // Refund state is written by the payments backend onto the order itself:
+    // `refundStatus` plus the cumulative `refundedTotalPaise` (with legacy
+    // `refundAmount`/`refundLedger` fallbacks). Carry that total onto the row
+    // as an aggregate refund entry — `refunds: []` here made the page's
+    // Refunds Outflow structurally ₹0 for every real order. A partial status
+    // with no usable total yields no entry: the page labels it Unknown.
+    const refundStatus = firstPaymentText(
+      order.refundStatus,
+      paymentField(order, "refundStatus"),
+    ).toLowerCase();
+    const refundedPaise = deriveRefundedPaise({
+      refundStatus,
+      refundedTotalPaise:
+        order.refundedTotalPaise ?? paymentField(order, "refundedTotalPaise"),
+      refundAmount: order.refundAmount,
+      refundLedger: order.refundLedger,
+      capturedPaise: amountPaise,
+    });
+    // Settlement status of the aggregate refund, from every status word the
+    // writers stamp on the order. A gateway-pending refund reserves
+    // `refundedTotalPaise` too, so the amount alone proves nothing: only a
+    // settled (COMPLETED) aggregate may move the row to REFUNDED /
+    // PARTIALLY_REFUNDED or enter Refunds Outflow as money returned.
+    const aggregateRefundStatus = deriveAggregateRefundStatus(
+      [
+        refundStatus,
+        paymentField(order, "refundStatus"),
+        order.refundRequestStatus,
+        paymentField(order, "refundRequestStatus"),
+        order.gatewayRefundStatus,
+        paymentField(order, "gatewayRefundStatus"),
+        order.refundGatewayStatus,
+        paymentField(order, "refundGatewayStatus"),
+        asPaymentRecord(order.refundObligation).status,
+      ],
+      Boolean(
+        firstPaymentText(
+          order.refundPendingGatewayId,
+          paymentField(order, "refundPendingGatewayId"),
+        ),
+      ),
+    );
     let status: TransactionDetails["status"] = "CAPTURED";
-    if (refundStatus === "refunded" || (refundedTotal > 0 && refundedTotal >= amountPaise)) {
+    if (
+      aggregateRefundStatus === "COMPLETED" &&
+      (refundStatus === "refunded" ||
+        refundStatus === "fully_refunded" ||
+        (refundedPaise !== null && refundedPaise >= amountPaise))
+    ) {
       status = "REFUNDED";
-    } else if (refundStatus === "partially_refunded" || refundedTotal > 0) {
+    } else if (
+      aggregateRefundStatus === "COMPLETED" &&
+      (refundStatus === "partially_refunded" ||
+        refundStatus === "partial_refund" ||
+        refundedPaise !== null)
+    ) {
       status = "PARTIALLY_REFUNDED";
+    }
+
+    let refunds = normalizePaymentRefunds(
+      order.refunds ?? paymentField(order, "refunds"),
+    );
+    if (refunds.length === 0 && refundedPaise) {
+      refunds = aggregateOrderRefund(
+        refundedPaise,
+        firstPaymentText(
+          order.refundId,
+          paymentField(order, "refundId"),
+        ) || `order_refund_${docSnap.id}`,
+        order.refundedAt ?? paymentField(order, "refundedAt"),
+        aggregateRefundStatus,
+      );
     }
 
     const store = asPaymentRecord(order.store);
@@ -323,7 +593,7 @@ export function normalizeOrderPaymentDoc(docSnap: {
       metadata: {},
       signature: "",
       webhookEvents: [],
-      refunds: [],
+      refunds,
       auditLogs: [],
     };
   } catch (err) {
@@ -377,13 +647,19 @@ export const adminPaymentsService = {
    * roles, signed-out sessions) satisfy the `orders` rules ONLY through a
    * `branchId` predicate (`regionalOrderRead` / `ownsBranch`): the old
    * unfiltered subscription was denied outright for them, rules are not
-   * filters. They subscribe once per branch chunk (no `orderBy` — no
-   * (branchId, createdAt) composite index exists), merged client-side and
-   * still bounded at `limitCount`. A scoped session with no branches gets an
-   * empty ledger and no listener at all (fail closed).
+   * filters. They subscribe once per branch chunk with
+   * `orderBy("createdAt", "desc")` BEFORE `limit()` (served by the existing
+   * (branchId ASC, createdAt DESC) composite index), merged client-side and
+   * still bounded at `limitCount` — so each chunk returns its NEWEST orders
+   * and the merged slice is the scope's newest. A scoped session with no
+   * branches gets an empty ledger and no listener at all (fail closed).
+   *
+   * Every `onUpdate` also carries the ledger coverage; `capped` is true when
+   * any chunk (or the global read) returned `limitCount` raw orders, meaning
+   * older orders in that read were not loaded.
    */
   listenLiveTransactions(
-    onUpdate: (transactions: TransactionDetails[]) => void,
+    onUpdate: (transactions: TransactionDetails[], coverage: PaymentLedgerCoverage) => void,
     onError: (err: Error) => void,
     limitCount = PAYMENT_LEDGER_READ_LIMIT,
   ) {
@@ -415,7 +691,7 @@ export const adminPaymentsService = {
       if (!scope.global && scope.branchIds.length === 0) {
         // Cached/pending registry, demotion, or an empty assignment: no
         // `orders` listener, no forged rows.
-        onUpdate([]);
+        onUpdate([], describePaymentLedgerCoverage(limitCount, false));
         return;
       }
 
@@ -429,14 +705,22 @@ export const adminPaymentsService = {
             (snapshot) => {
               if (tornDown || currentRevision !== revision) return;
               const liveTransactions: TransactionDetails[] = [];
+              let rawCount = 0;
               snapshot.forEach((docSnap) => {
+                rawCount += 1;
                 // Per-document isolation: one malformed order (bad timestamp,
                 // missing nested customer, unreadable payload) must not reject
                 // the whole snapshot and blank the route.
                 const normalized = normalizeOrderPaymentDoc(docSnap as any);
                 if (normalized) liveTransactions.push(normalized);
               });
-              onUpdate(liveTransactions);
+              onUpdate(
+                liveTransactions,
+                describePaymentLedgerCoverage(
+                  limitCount,
+                  snapshotDocCount(snapshot, rawCount) >= limitCount,
+                ),
+              );
             },
             (error) => {
               if (!tornDown && currentRevision === revision) onError(error);
@@ -447,28 +731,46 @@ export const adminPaymentsService = {
       }
 
       const pages = new Map<string, TransactionDetails[]>();
+      const chunkCapped = new Map<string, boolean>();
       const publish = () => {
         if (tornDown || currentRevision !== revision) return;
         // Display times are ISO strings, so lexicographic order is newest-first.
         const merged = [...pages.values()]
           .flat()
           .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
-        onUpdate(merged.slice(0, limitCount));
+        onUpdate(
+          merged.slice(0, limitCount),
+          describePaymentLedgerCoverage(
+            limitCount,
+            [...chunkCapped.values()].some(Boolean),
+          ),
+        );
       };
       chunkOrderBranchIds(scope.branchIds).forEach((chunk, index) => {
         const key = `branch:${index}`;
         pages.set(key, []);
+        chunkCapped.set(key, false);
         orderUnsubscribers.push(
           onSnapshot(
-            query(collection(db, "orders"), where("branchId", "in", chunk), limit(limitCount)),
+            // orderBy BEFORE limit: without it the cap can return arbitrary
+            // older orders and silently drop the newest captured money.
+            query(
+              collection(db, "orders"),
+              where("branchId", "in", chunk),
+              orderBy("createdAt", "desc"),
+              limit(limitCount),
+            ),
             (snapshot) => {
               if (tornDown || currentRevision !== revision) return;
               const liveTransactions: TransactionDetails[] = [];
+              let rawCount = 0;
               snapshot.forEach((docSnap) => {
+                rawCount += 1;
                 const normalized = normalizeOrderPaymentDoc(docSnap as any);
                 if (normalized) liveTransactions.push(normalized);
               });
               pages.set(key, liveTransactions);
+              chunkCapped.set(key, snapshotDocCount(snapshot, rawCount) >= limitCount);
               publish();
             },
             (error) => {
@@ -486,7 +788,7 @@ export const adminPaymentsService = {
       if (tornDown || !isCurrentSession()) return;
       revision++;
       clearOrderListeners();
-      onUpdate([]);
+      onUpdate([], describePaymentLedgerCoverage(limitCount, false));
       onError(error);
     };
 
@@ -510,8 +812,11 @@ export const adminPaymentsService = {
    * What this ledger can and cannot see. The page renders this instead of
    * implying a complete historical ledger.
    */
-  ledgerCoverage(limitCount: number = PAYMENT_LEDGER_READ_LIMIT): PaymentLedgerCoverage {
-    return describePaymentLedgerCoverage(limitCount);
+  ledgerCoverage(
+    limitCount: number = PAYMENT_LEDGER_READ_LIMIT,
+    capped: boolean = false,
+  ): PaymentLedgerCoverage {
+    return describePaymentLedgerCoverage(limitCount, capped);
   },
 
   // No refund listener here by design: `refunds` admits brand roles only in

@@ -62,6 +62,21 @@ function formatValue(coupon: PartnerCoupon): string {
     : `₹${coupon.value} OFF`;
 }
 
+// The server rejects redemption once usage reaches totalCap (totalCap 0 is
+// therefore already exhausted), so a coupon must never be described as usable
+// without this check. Null/undefined cap means unlimited.
+function isCapExhausted(totalCap: number | null | undefined, used: number): boolean {
+  return totalCap !== null && totalCap !== undefined && used >= totalCap;
+}
+
+function couponUsedCount(coupon: PartnerCoupon): number {
+  const totalUsed = Number(coupon.totalUsed);
+  if (coupon.totalUsed !== null && coupon.totalUsed !== undefined && Number.isFinite(totalUsed)) {
+    return totalUsed;
+  }
+  return (Number(coupon.committed) || 0) + (Number(coupon.reserved) || 0);
+}
+
 export const AdminCouponsPage: React.FC = () => {
   const [coupons, setCoupons] = useState<PartnerCoupon[]>([]);
   const [loading, setLoading] = useState(true);
@@ -95,7 +110,13 @@ export const AdminCouponsPage: React.FC = () => {
     setBusyCode(coupon.code);
     try {
       await partnerFunctionsApi.setCouponActive(coupon.code, !coupon.active);
-      toast.success(`${coupon.code} is now ${coupon.active ? "disabled" : "active"}.`);
+      if (!coupon.active && isCapExhausted(coupon.totalCap, couponUsedCount(coupon))) {
+        toast.success(
+          `${coupon.code} is now active, but its total-use cap (${coupon.totalCap}) has been reached — customers cannot use it until the cap is raised.`,
+        );
+      } else {
+        toast.success(`${coupon.code} is now ${coupon.active ? "disabled" : "active"}.`);
+      }
       await load();
     } catch (err: any) {
       toast.error(err?.message || `Could not update ${coupon.code}.`);
@@ -134,19 +155,29 @@ export const AdminCouponsPage: React.FC = () => {
       return;
     }
     setCreating(true);
+    const totalCap = optionalInt(form.totalCap);
     try {
-      await partnerFunctionsApi.createCoupon({
+      const result = await partnerFunctionsApi.createCoupon({
         code: form.code.trim().toUpperCase(),
         ...(form.title.trim() ? { title: form.title.trim() } : {}),
         discountType: form.discountType,
         value,
         minOrder: optionalInt(form.minOrder) ?? 0,
         maxDiscount: form.discountType === "percent" ? optionalInt(form.maxDiscount) : null,
-        totalCap: optionalInt(form.totalCap),
+        totalCap,
         perCustomerLimit: optionalInt(form.perCustomerLimit),
         validToMs: form.validTo ? new Date(`${form.validTo}T23:59:59`).getTime() : null,
       });
-      toast.success(`Coupon ${form.code.trim().toUpperCase()} saved — customers can use it now.`);
+      const savedCoupon = result?.coupon;
+      const effectiveCap = savedCoupon?.totalCap ?? totalCap;
+      const used = savedCoupon ? couponUsedCount(savedCoupon) : 0;
+      if (isCapExhausted(effectiveCap, used)) {
+        toast.success(
+          `Coupon ${form.code.trim().toUpperCase()} saved, but its total-use cap (${effectiveCap}) has been reached — customers cannot use it until the cap is raised.`,
+        );
+      } else {
+        toast.success(`Coupon ${form.code.trim().toUpperCase()} saved — customers can use it now.`);
+      }
       setForm(EMPTY_FORM);
       setShowCreate(false);
       await load();
@@ -159,6 +190,7 @@ export const AdminCouponsPage: React.FC = () => {
 
   const activeCount = coupons.filter((c) => c.active).length;
   const redeemedCount = coupons.reduce((sum, c) => sum + (c.committed || 0), 0);
+  const usageHasActivity = (usage?.committed || 0) + (usage?.reserved || 0) > 0;
   const maxDiscountUnavailable = form.discountType !== "percent";
 
   const columns: TableColumn<PartnerCoupon & { id: string }>[] = [
@@ -398,7 +430,7 @@ export const AdminCouponsPage: React.FC = () => {
         </div>
       ) : coupons.length === 0 ? (
         <div className="rounded-xl border border-gray-100 p-6 text-xs text-gray-500 dark:border-gray-800">
-          No coupons yet. Create one and it becomes usable at checkout immediately.
+          No coupons yet. Create one to offer it at checkout, subject to any total-use cap you set.
         </div>
       ) : (
         <ResponsiveTable
@@ -430,7 +462,14 @@ export const AdminCouponsPage: React.FC = () => {
               <Loader2 size={14} className="animate-spin" /> Loading…
             </div>
           ) : usage.rows.length === 0 ? (
-            <span className="text-xs text-gray-500">No redemptions yet.</span>
+            usageHasActivity ? (
+              <span className="text-xs text-gray-500">
+                No redemption details returned, although the counters show {usage.committed} redeemed and{" "}
+                {usage.reserved} held by a checkout in progress.
+              </span>
+            ) : (
+              <span className="text-xs text-gray-500">No redemptions yet.</span>
+            )
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-[11px]">

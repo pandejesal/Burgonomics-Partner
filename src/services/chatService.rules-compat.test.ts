@@ -4,21 +4,23 @@
  * Calls the REAL chatService with only the Firebase boundary faked. These
  * assertions pin the rules-compatible write shapes:
  *
- *  - an EXISTING thread is refreshed with ONLY the reply-metadata keys the
- *    update mask allows (`lastMessageText/Sender/At`, `updatedAt`) — a merge
- *    that carries `type`/`title`/`branchId`/`participantIds` is denied and is
- *    never sent;
- *  - a MISSING thread is created by attempting that narrow update first and,
- *    when it rejects with a missing-document signal
- *    (`permission-denied`/`not-found`/`failed-precondition` or 7/5/9), attempting
- *    the full create, so no read of a not-yet-visible document is ever issued
- *    (a read of a missing room is denied by rules, which is what made creation
- *    impossible for non-brand users);
- *  - a TRANSIENT update rejection (unavailable/deadline/aborted or an unknown
- *    error) is re-thrown WITHOUT a create, because the thread may exist and an
- *    unmerged setDoc would overwrite it;
- *  - a failed create surfaces the ORIGINAL update error, never the create's,
- *    and membership is never merged onto an existing document.
+ *  - an EXISTING thread is refreshed (sendMessage reply only) with ONLY the
+ *    reply-metadata keys the update mask allows (`lastMessageText/Sender/At`,
+ *    `updatedAt`) — a merge that carries `type`/`title`/`branchId`/
+ *    `participantIds` is denied and is never sent;
+ *  - `getOrCreate*` on an EXISTING thread writes NOTHING: the init
+ *    `lastMessage*` metadata/`updatedAt` are written only on create, so
+ *    opening a room never destroys its preview or bumps it to the top;
+ *  - a MISSING thread is created after a getDoc existence probe reports
+ *    not-exists, or rejects with a missing-document signal
+ *    (`permission-denied`/`not-found`/`failed-precondition` or 7/5/9 — a read
+ *    of a missing room is denied by rules, which is treated as missing);
+ *  - a TRANSIENT probe/update rejection (unavailable/deadline/aborted or an
+ *    unknown error) is re-thrown WITHOUT a create, because the thread may
+ *    exist and an unmerged setDoc would overwrite it;
+ *  - a failed create after a missing-document probe rejection surfaces the
+ *    ORIGINAL probe error, never the create's, and membership is never merged
+ *    onto an existing document.
  *
  * PRODUCTION SHAPE OF "MISSING": updating a document that does not exist
  * evaluates the update rule with `resource == null`; the rule reads
@@ -493,11 +495,11 @@ describe('chat sender name identity contract', () => {
     });
 
     const created = callPayload(firestore.setDoc.mock.calls);
-    expect(created.participantNames).toEqual({ usr_a: 'Support', usr_b: 'Customer' });
+    expect(created.participantNames).toEqual({ usr_a: 'Staff', usr_b: 'Customer' });
     expect(Object.values(created.participantNames as Record<string, string>)).not.toContain(
       'usr_b'
     );
-    expect(created.title).toBe('Support & Customer');
+    expect(created.title).toBe('Staff & Customer');
     // Membership itself is unchanged: only the human-readable labels change.
     expect(created.participantIds).toEqual(['usr_a', 'usr_b']);
   });
@@ -520,8 +522,8 @@ describe('chat sender name identity contract', () => {
     });
 
     const created = callPayload(firestore.setDoc.mock.calls);
-    expect(created.participantNames).toEqual({ usr_a: 'Support', usr_b: 'Customer' });
-    expect(created.title).toBe('Support & Customer');
+    expect(created.participantNames).toEqual({ usr_a: 'Staff', usr_b: 'Customer' });
+    expect(created.title).toBe('Staff & Customer');
     const labels = Object.values(created.participantNames as Record<string, string>);
     expect(labels).not.toContain(raw);
     for (const label of labels) expect(label).not.toContain('@');
@@ -550,7 +552,7 @@ describe('chat sender name identity contract', () => {
 
     const created = callPayload(firestore.setDoc.mock.calls);
     expect(created.participantNames).toEqual({
-      usr_a: 'Staff Member',
+      usr_a: 'Staff',
       branch_01: 'Staff Member',
       brand_hq: 'Administrator',
       dev_team: 'Administrator',
@@ -579,21 +581,22 @@ describe('chat sender name identity contract', () => {
 });
 
 describe('getOrCreate thread write contract', () => {
-  it('refreshes an existing branch channel with only the mask-allowed mutable keys and no read', async () => {
+  it('leaves an existing branch channel untouched — no lastMessage*/updatedAt rewrite on open', async () => {
+    firestore.getDoc.mockResolvedValue({ exists: () => true, data: () => ({}) });
+
     await expect(
       chatService.getOrCreateBranchChannel('branch_01', 'Surat', { id: 'usr_a', name: 'Agent A' })
     ).resolves.toBe('channel_branch_01');
 
-    expect(firestore.getDoc).not.toHaveBeenCalled();
-    expect(firestore.updateDoc).toHaveBeenCalledTimes(1);
+    expect(firestore.getDoc).toHaveBeenCalledTimes(1);
+    // No write at all: the preview and updatedAt ordering survive the open.
+    expect(firestore.updateDoc).not.toHaveBeenCalled();
     expect(firestore.setDoc).not.toHaveBeenCalled();
-    const payload = callPayload(firestore.updateDoc.mock.calls);
-    expect(Object.keys(payload).sort()).toEqual(REPLY_METADATA_KEYS);
-    expect(payload.lastMessageText).toBe('Operational channel initialized');
-    expect(payload.lastMessageSender).toBe('System');
   });
 
-  it('refreshes an existing direct DM with only the mask-allowed mutable keys and no read', async () => {
+  it('leaves an existing direct DM untouched — no lastMessage*/updatedAt rewrite on open', async () => {
+    firestore.getDoc.mockResolvedValue({ exists: () => true, data: () => ({}) });
+
     await expect(
       chatService.getOrCreateDirectDm(
         { id: 'usr_a', name: 'Agent A' },
@@ -601,28 +604,21 @@ describe('getOrCreate thread write contract', () => {
       )
     ).resolves.toBe('dm_usr_a_usr_b');
 
-    expect(firestore.getDoc).not.toHaveBeenCalled();
-    expect(firestore.updateDoc).toHaveBeenCalledTimes(1);
+    expect(firestore.getDoc).toHaveBeenCalledTimes(1);
+    expect(firestore.updateDoc).not.toHaveBeenCalled();
     expect(firestore.setDoc).not.toHaveBeenCalled();
-    const payload = callPayload(firestore.updateDoc.mock.calls);
-    expect(Object.keys(payload).sort()).toEqual(REPLY_METADATA_KEYS);
-    expect(payload.lastMessageText).toBe('Direct conversation initialized');
-    expect(payload.lastMessageSender).toBe('System');
   });
 
-  it('creates a missing branch channel after a denied update, keeping the create payload unchanged', async () => {
-    // `permission-denied` is what production returns for an update against a
-    // missing document (the rule touches `resource.data` on a null resource).
-    firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
-
+  it('creates a missing branch channel (probe: not-exists) with the init metadata, keeping the create payload unchanged', async () => {
+    // Default getDoc double reports not-exists. Init metadata belongs ONLY here.
     await expect(
       chatService.getOrCreateBranchChannel('branch_01', 'Surat', { id: 'usr_a', name: 'Agent A' })
     ).resolves.toBe('channel_branch_01');
 
-    expect(firestore.getDoc).not.toHaveBeenCalled();
-    expect(firestore.updateDoc).toHaveBeenCalledTimes(1);
+    expect(firestore.getDoc).toHaveBeenCalledTimes(1);
+    expect(firestore.updateDoc).not.toHaveBeenCalled();
     expect(firestore.setDoc).toHaveBeenCalledTimes(1);
-    expect(firestore.updateDoc.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(firestore.getDoc.mock.invocationCallOrder[0]).toBeLessThan(
       firestore.setDoc.mock.invocationCallOrder[0]
     );
     expect(callPayload(firestore.setDoc.mock.calls)).toEqual({
@@ -648,9 +644,7 @@ describe('getOrCreate thread write contract', () => {
     });
   });
 
-  it('creates a missing direct DM after a denied update, keeping the create payload unchanged', async () => {
-    firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
-
+  it('creates a missing direct DM (probe: not-exists) with the init metadata, keeping the create payload unchanged', async () => {
     await expect(
       chatService.getOrCreateDirectDm(
         { id: 'usr_a', name: 'Agent A' },
@@ -658,8 +652,8 @@ describe('getOrCreate thread write contract', () => {
       )
     ).resolves.toBe('dm_usr_a_usr_b');
 
-    expect(firestore.getDoc).not.toHaveBeenCalled();
-    expect(firestore.updateDoc).toHaveBeenCalledTimes(1);
+    expect(firestore.getDoc).toHaveBeenCalledTimes(1);
+    expect(firestore.updateDoc).not.toHaveBeenCalled();
     expect(firestore.setDoc).toHaveBeenCalledTimes(1);
     expect(callPayload(firestore.setDoc.mock.calls)).toEqual({
       id: 'dm_usr_a_usr_b',
@@ -689,16 +683,19 @@ describe('getOrCreate thread write contract', () => {
           { id: 'usr_b', name: 'Agent B' }
         ),
     },
-  ])('attempts the create for a $label and surfaces the ORIGINAL update error when the create is refused', async ({ run }) => {
+  ])('attempts the create for a $label and surfaces the ORIGINAL probe error when the create is refused', async ({ run }) => {
+    // Missing room: the probe read is denied (resource == null) and the
+    // create is then refused too (existing-but-unreadable thread) — the
+    // caller must see the probe's error, the first failure.
     const denial = firestoreError('permission-denied');
-    firestore.updateDoc.mockRejectedValueOnce(denial);
+    firestore.getDoc.mockRejectedValueOnce(denial);
     firestore.setDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
 
     await expect(run()).rejects.toBe(denial);
 
-    expect(firestore.updateDoc).toHaveBeenCalledTimes(1);
+    expect(firestore.updateDoc).not.toHaveBeenCalled();
     expect(firestore.setDoc).toHaveBeenCalledTimes(1);
-    expect(firestore.getDoc).not.toHaveBeenCalled();
+    expect(firestore.getDoc).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -712,7 +709,7 @@ describe('getOrCreate resolves caller-supplied names at the service boundary', (
     });
 
     const payload = callPayload(firestore.setDoc.mock.calls);
-    expect(payload.participantNames).toMatchObject({ usr_a: 'Staff Member' });
+    expect(payload.participantNames).toMatchObject({ usr_a: 'Staff' });
     expect(payload.title).toBe('Surat Operations Hub');
     expect(Object.values(payload.participantNames as Record<string, string>)).not.toContain(
       'a@x.y'
@@ -779,10 +776,10 @@ describe('getOrCreate resolves caller-supplied names at the service boundary', (
 
     const payload = callPayload(firestore.setDoc.mock.calls);
     expect(payload.participantNames).toEqual({
-      usr_a: 'Staff Member',
+      usr_a: 'Staff',
       usr_b: 'Customer',
     });
-    expect(payload.title).toBe('Staff Member & Customer');
+    expect(payload.title).toBe('Staff & Customer');
     expect(payload.participantIds).toEqual(['usr_a', 'usr_b']);
     for (const value of Object.values(payload.participantNames as Record<string, string>)) {
       expect(value).not.toContain('@');
@@ -817,7 +814,7 @@ describe('getOrCreate resolves caller-supplied names at the service boundary', (
     );
 
     const payload = callPayload(firestore.setDoc.mock.calls);
-    expect(payload.participantNames).toEqual({ usr_a: 'Administrator', usr_b: 'Support' });
+    expect(payload.participantNames).toEqual({ usr_a: 'Staff', usr_b: 'Support' });
   });
 
   it.each([
@@ -835,16 +832,16 @@ describe('getOrCreate resolves caller-supplied names at the service boundary', (
 
     const payload = callPayload(firestore.setDoc.mock.calls);
     expect(payload.participantNames).toEqual({
-      usr_a: 'Staff Member',
+      usr_a: 'Staff',
       usr_b: 'Other Person',
     });
-    expect(payload.title).toBe('Staff Member & Other Person');
+    expect(payload.title).toBe('Staff & Other Person');
     expect(JSON.stringify(payload.participantNames)).not.toContain(name);
   });
 
   it.each([
     ['Venkatanarasimharaju', 'Venkatanarasimharaju'],
-    ['Abcdefghij1234567890', 'Staff Member'],
+    ['Abcdefghij1234567890', 'Staff'],
   ])('applies the long-name shape rule to %s', async (name, expected) => {
     firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
 
@@ -941,10 +938,10 @@ describe('thread create is gated on a missing-document signal', () => {
   });
 
   it.each(transientSignals)(
-    'getOrCreateBranchChannel rethrows a transient %s update rejection WITHOUT creating',
+    'getOrCreateBranchChannel rethrows a transient %s probe rejection WITHOUT creating',
     async (code) => {
       const failure = firestoreError(code);
-      firestore.updateDoc.mockRejectedValueOnce(failure);
+      firestore.getDoc.mockRejectedValueOnce(failure);
 
       await expect(
         chatService.getOrCreateBranchChannel('branch_01', 'Surat', {
@@ -953,16 +950,16 @@ describe('thread create is gated on a missing-document signal', () => {
         })
       ).rejects.toBe(failure);
 
-      expect(firestore.updateDoc).toHaveBeenCalledTimes(1);
+      expect(firestore.updateDoc).not.toHaveBeenCalled();
       expect(firestore.setDoc).not.toHaveBeenCalled();
     }
   );
 
   it.each(transientSignals)(
-    'getOrCreateDirectDm rethrows a transient %s update rejection WITHOUT creating',
+    'getOrCreateDirectDm rethrows a transient %s probe rejection WITHOUT creating',
     async (code) => {
       const failure = firestoreError(code);
-      firestore.updateDoc.mockRejectedValueOnce(failure);
+      firestore.getDoc.mockRejectedValueOnce(failure);
 
       await expect(
         chatService.getOrCreateDirectDm(
@@ -971,7 +968,7 @@ describe('thread create is gated on a missing-document signal', () => {
         )
       ).rejects.toBe(failure);
 
-      expect(firestore.updateDoc).toHaveBeenCalledTimes(1);
+      expect(firestore.updateDoc).not.toHaveBeenCalled();
       expect(firestore.setDoc).not.toHaveBeenCalled();
     }
   );
@@ -1029,5 +1026,137 @@ describe('verified sender identity (new contract)', () => {
 
     expect(firestore.updateDoc).not.toHaveBeenCalled();
     expect(firestore.setDoc).not.toHaveBeenCalled();
+  });
+
+  it('refuses getOrCreateDirectDm when the signed-in caller is not a participant', async () => {
+    signInAs('usr_outsider', 'branch_owner', ['branch_01']);
+
+    await expect(
+      chatService.getOrCreateDirectDm(
+        { id: 'usr_a', name: 'Agent A' },
+        { id: 'usr_b', name: 'Agent B' }
+      )
+    ).rejects.toThrow(/permission-denied: caller 'usr_outsider' is not a participant/);
+
+    expect(firestore.updateDoc).not.toHaveBeenCalled();
+    expect(firestore.setDoc).not.toHaveBeenCalled();
+  });
+
+  it('fails closed for getOrCreateDirectDm with no verified caller record', async () => {
+    signedInState.user = null;
+    // getDoc default (exists: false): no admins/{uid} record for either id.
+
+    await expect(
+      chatService.getOrCreateDirectDm(
+        { id: 'usr_a', name: 'Agent A' },
+        { id: 'usr_b', name: 'Agent B' }
+      )
+    ).rejects.toThrow('no verified user record');
+
+    expect(firestore.updateDoc).not.toHaveBeenCalled();
+    expect(firestore.setDoc).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ id: '', name: 'Agent A' }, { id: 'usr_b', name: 'Agent B' }],
+    [{ id: '  ', name: 'Agent A' }, { id: 'usr_b', name: 'Agent B' }],
+    [{ id: 'usr_a', name: 'Agent A' }, { id: '', name: 'Agent B' }],
+    [{ id: 'usr_a', name: 'Agent A' }, { id: 'usr_a', name: 'Agent A Again' }],
+  ])('rejects invalid DM participant ids (%j)', async (userA, userB) => {
+    await expect(chatService.getOrCreateDirectDm(userA, userB)).rejects.toThrow(/participant/);
+
+    expect(firestore.updateDoc).not.toHaveBeenCalled();
+    expect(firestore.setDoc).not.toHaveBeenCalled();
+  });
+
+  it('creates a missing DM when the probe read is denied as missing, with init metadata', async () => {
+    firestore.getDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
+
+    await expect(
+      chatService.getOrCreateDirectDm(
+        { id: 'usr_a', name: 'Agent A' },
+        { id: 'usr_b', name: 'Agent B' }
+      )
+    ).resolves.toBe('dm_usr_a_usr_b');
+
+    expect(firestore.updateDoc).not.toHaveBeenCalled();
+    expect(callPayload(firestore.setDoc.mock.calls)).toMatchObject({
+      lastMessageText: 'Direct conversation initialized',
+      lastMessageSender: 'System',
+    });
+  });
+});
+
+/**
+ * Atomicity + reserved-name contract: thread metadata commits BEFORE the
+ * message is written, so a thread failure reports failure with nothing
+ * delivered (a retry cannot duplicate the message); and a created thread
+ * never carries a reserved role label as the CALLER's participant name,
+ * which the create rule (`profileNameIsReserved`) rejects.
+ */
+describe('sendMessage commits thread metadata before the message', () => {
+  it('writes the reply update before the message on an existing thread', async () => {
+    await chatService.sendMessage({
+      chatId: 'dm_usr_a_usr_b',
+      senderId: 'usr_a',
+      senderName: 'Agent A',
+      senderRole: 'branch_owner',
+      text: 'hello',
+    });
+
+    expect(firestore.updateDoc.mock.invocationCallOrder[0]).toBeLessThan(
+      firestore.addDoc.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('creates a missing thread before writing the message', async () => {
+    firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
+
+    await chatService.sendMessage({
+      chatId: 'dm_usr_a_usr_b',
+      senderId: 'usr_a',
+      senderName: 'Agent A',
+      senderRole: 'branch_owner',
+      text: 'hello',
+    });
+
+    expect(firestore.setDoc.mock.invocationCallOrder[0]).toBeLessThan(
+      firestore.addDoc.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('sanitises a reserved caller label from a supplied threadInfo on create, keeping the message senderName', async () => {
+    signInAs('usr_a', 'support', []);
+    firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
+
+    await chatService.sendMessage({
+      chatId: 'dm_usr_a_usr_b',
+      senderId: 'usr_a',
+      senderName: '',
+      senderRole: 'support',
+      text: 'hello',
+      threadInfo: {
+        type: 'direct_dm',
+        title: 'Support & Customer',
+        participantIds: ['usr_a', 'usr_b'],
+        participantNames: { usr_a: 'Support', usr_b: 'Customer' },
+      },
+    });
+
+    const created = callPayload(firestore.setDoc.mock.calls);
+    expect(created.participantNames).toEqual({ usr_a: 'Staff', usr_b: 'Customer' });
+    // The message/lastMessageSender fallback label is rule-legal and unchanged.
+    expect(callPayload(firestore.addDoc.mock.calls).senderName).toBe('Support');
+    expect(created.lastMessageSender).toBe('Support');
+  });
+
+  it("makes only the caller's DM participant name create-safe when the caller is the second participant", async () => {
+    signInAs('usr_b', 'customer', []);
+
+    await chatService.getOrCreateDirectDm({ id: 'usr_a', name: '' }, { id: 'usr_b', name: '' });
+
+    const payload = callPayload(firestore.setDoc.mock.calls);
+    expect(payload.participantNames).toEqual({ usr_a: 'Staff Member', usr_b: 'Staff' });
+    expect(payload.title).toBe('Staff Member & Staff');
   });
 });

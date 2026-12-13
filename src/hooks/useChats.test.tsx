@@ -1534,6 +1534,40 @@ describe('useChats sender name from the stored auth profile', () => {
     });
   });
 
+  it('does not re-run channel/DM setup when opening an already-known thread', async () => {
+    authState.user = { ...operator };
+    await mount();
+    const onThreads = chatMocks.subscribeToThreads.mock.calls[0][3] as ThreadsCallback;
+    await act(async () => {
+      onThreads([
+        threadFixture('channel_branch_surat_01'),
+        threadFixture('dm_usr_branch_op_usr_other'),
+      ]);
+    });
+
+    await act(async () => {
+      await latest.createOrOpenBranchChannel('branch_surat_01', 'Surat');
+      await latest.createOrOpenDirectDm({ id: 'usr_other', name: 'Other Person' });
+    });
+
+    expect(chatMocks.getOrCreateBranchChannel).not.toHaveBeenCalled();
+    expect(chatMocks.getOrCreateDirectDm).not.toHaveBeenCalled();
+    expect(latest.activeThreadId).toBe('dm_usr_branch_op_usr_other');
+  });
+
+  it('refuses a blank or self direct DM without selecting or calling setup', async () => {
+    authState.user = { ...operator };
+    await mount();
+
+    await act(async () => {
+      await latest.createOrOpenDirectDm({ id: '  ', name: 'Nobody' });
+      await latest.createOrOpenDirectDm({ id: operator.id, name: 'Myself' });
+    });
+
+    expect(chatMocks.getOrCreateDirectDm).not.toHaveBeenCalled();
+    expect(latest.activeThreadId).toBeNull();
+  });
+
   it('never uses the old free-text labels or a raw uid for channel/DM setup', async () => {
     authState.user = { ...operator, name: '   ', email: 'op@burgonomics.test' };
     await mount();

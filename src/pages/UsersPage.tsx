@@ -15,6 +15,7 @@ import {
   isEmailUnverifiedRefusal,
 } from '@/features/users/inviteLink';
 import { EditUserModal } from '@/components/users/EditUserModal';
+import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
 import { StaffMemberTable } from '@/features/users/components/StaffMemberTable';
 import {
   UserPlus,
@@ -48,6 +49,17 @@ export function UsersPage() {
   // — never logged, never persisted — and is cleared when the dialog closes.
   const [inviteLink, setInviteLink] = useState<{ email: string; link: string } | null>(null);
   const [inviteLinkCopied, setInviteLinkCopied] = useState(false);
+
+  // Revoke dialog: closing is blocked while the mutation is in flight so a
+  // late completion cannot be dismissed out from under the operator.
+  const closeRevokingUser = () => {
+    if (revokeUser.isPending) return;
+    setRevokingUser(null);
+  };
+  const revokeDialogRef = useDialogFocusTrap<HTMLDivElement>({
+    active: revokingUser !== null,
+    onEscape: closeRevokingUser,
+  });
 
   const filteredUsers = users.filter((member) => {
     const query = searchQuery.toLowerCase();
@@ -162,12 +174,15 @@ export function UsersPage() {
 
   const handleConfirmRevoke = async () => {
     if (!revokingUser) return;
+    const submittedUser = revokingUser;
     try {
-      await revokeUser.mutateAsync(revokingUser.id);
+      await revokeUser.mutateAsync(submittedUser.id);
       toast.success('Access revoked.', {
-        description: `${revokingUser.name}'s RBAC claims were cleared server-side (role → customer); their profile record is kept.`,
+        description: `${submittedUser.name}'s RBAC claims were cleared server-side (role → customer); their profile record is kept.`,
       });
-      setRevokingUser(null);
+      // Only clear the dialog if it still shows the user just submitted —
+      // a late completion must not close a different user's dialog.
+      setRevokingUser((current) => (current?.id === submittedUser.id ? null : current));
     } catch (err) {
       toast.error('Revoke FAILED — access was NOT removed.', {
         description: err instanceof Error ? err.message : String(err),
@@ -418,8 +433,14 @@ export function UsersPage() {
       {/* Revoke Confirmation Modal */}
       {revokingUser && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm select-none">
-          <div className="bg-[#112415] border border-[#1E3A24] rounded-2xl w-full max-w-md p-6 space-y-4 text-white shadow-2xl">
-            <h3 className="text-base font-bold text-white flex items-center space-x-2 text-rose-400">
+          <div
+            ref={revokeDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="revoke-access-title"
+            className="bg-[#112415] border border-[#1E3A24] rounded-2xl w-full max-w-md p-6 space-y-4 text-white shadow-2xl"
+          >
+            <h3 id="revoke-access-title" className="text-base font-bold text-white flex items-center space-x-2 text-rose-400">
               <AlertTriangle className="w-5 h-5" />
               <span>Revoke Access for {revokingUser.name}?</span>
             </h3>
@@ -433,8 +454,9 @@ export function UsersPage() {
             <div className="flex items-center justify-end space-x-3 pt-2">
               <button
                 type="button"
-                onClick={() => setRevokingUser(null)}
-                className="px-4 py-2 text-xs font-semibold rounded-xl bg-[#0A0A0A] text-zinc-300 hover:text-white border border-[#1E3A24] cursor-pointer"
+                onClick={closeRevokingUser}
+                disabled={revokeUser.isPending}
+                className="px-4 py-2 text-xs font-semibold rounded-xl bg-[#0A0A0A] text-zinc-300 hover:text-white border border-[#1E3A24] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Cancel
               </button>

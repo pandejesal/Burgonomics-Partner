@@ -1,6 +1,7 @@
 import {
   collection,
   getDocs,
+  limit,
   query,
   where,
   type Firestore,
@@ -645,6 +646,32 @@ export function canReadAliasedStoreOrders(role: string | null | undefined): bool
 export interface AliasStoreReadCapability {
   /** Role captured by the caller FOR THIS READ (never a global-role test). */
   role: string | null | undefined;
+  /**
+   * Optional server-side page bound (Firestore `limit()`), in documents.
+   *
+   * Absent/invalid = legacy UNBOUNDED read (kept for callers whose contract
+   * really is "every linked doc", e.g. analytics over a fixed period).
+   * Polling callers MUST pass a bound — `useOrders` passes the same
+   * OPEN_ORDER_PAGE_SIZE as its direct read — and must treat a returned page
+   * of exactly `limit` docs as possibly capped (see `pageWasCapped`), never
+   * as a complete set. A failed bounded read still rejects: bounding the
+   * read must not turn a denial back into a silent empty result.
+   */
+  limit?: number;
+}
+
+/**
+ * The effective page bound for an alias read, or null for unbounded.
+ * Only a finite positive number binds (floored); 0/negative/NaN/Infinity is
+ * a caller bug and fails OPEN to the legacy unbounded shape rather than
+ * silently asking Firestore for `limit(0)` and reporting "no orders".
+ */
+export function resolveAliasStorePageLimit(
+  capability: AliasStoreReadCapability | null | undefined,
+): number | null {
+  const raw = capability?.limit;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return null;
+  return Math.floor(raw);
 }
 
 /**
@@ -657,6 +684,10 @@ export interface AliasStoreReadCapability {
  * which is why `capability` is REQUIRED rather than an optional grant.
  * Deliberately no `orderBy` (avoids a composite index and the missing
  * `createdAt` field on Delivery docs) — callers sort client-side.
+ * A caller that polls (useOrders every 30s) passes `capability.limit` so the
+ * read is bounded server-side by the same page size as the direct read; a
+ * full bounded page is a DISCLOSURE (`pageWasCapped`), not completeness.
+ * Any read failure rejects to the caller — this helper never swallows it.
  */
 export async function fetchAliasedStoreOrders(
   db: Firestore,
@@ -668,9 +699,9 @@ export async function fetchAliasedStoreOrders(
   if (!canReadAliasedStoreOrders(capability?.role)) return [];
   const storeIds = deliveryStoreIdsForBranches(branchIds).slice(0, 10);
   if (storeIds.length === 0) return [];
-  const snap = await getDocs(
-    query(collection(db, 'orders'), where('store.id', 'in', storeIds))
-  );
+  const base = query(collection(db, 'orders'), where('store.id', 'in', storeIds));
+  const pageLimit = resolveAliasStorePageLimit(capability);
+  const snap = await getDocs(pageLimit === null ? base : query(base, limit(pageLimit)));
   return snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, any> }));
 }
 

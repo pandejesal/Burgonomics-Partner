@@ -27,9 +27,14 @@ export interface KDSQuick86DrawerProps {
   onBranchChange?: (branchId: string | null) => void;
 }
 
-/** Single source of truth for "sellable": every flag defaults to true. */
+/**
+ * Single source of truth for "sellable", matching the customer/money gate:
+ * canonical `inStock === true` only (missing/non-boolean is out of stock),
+ * and no explicit sibling/`explicitlyDisabled` disable.
+ */
 export function isItemInStock(item: MenuItem): boolean {
-  if (item.inStock === false) return false;
+  if (item.inStock !== true) return false;
+  if (item.explicitlyDisabled === true) return false;
   if (item.isAvailable === false) return false;
   if (item.available === false) return false;
   return true;

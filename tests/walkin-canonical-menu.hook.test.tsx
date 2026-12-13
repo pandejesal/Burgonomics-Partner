@@ -322,6 +322,7 @@ describe('tests/walkin-canonical-menu.hook.test.tsx: boundary & regression integ
     await flush();
 
     expect(standardHookResult?.items).toHaveLength(1);
-    expect(standardHookResult?.items[0].available).toBe(true);
+    // Strict canonical gate: missing inStock is unavailable in useMenu too.
+    expect(standardHookResult?.items[0].available).toBe(false);
   });
 });

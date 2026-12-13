@@ -112,6 +112,18 @@ describe('KDSQuick86Drawer', () => {
     expect(isItemInStock({ ...base, inStock: false })).toBe(false);
     expect(isItemInStock({ ...base, isAvailable: false })).toBe(false);
     expect(isItemInStock({ ...base, available: false })).toBe(false);
+    expect(isItemInStock({ ...base, explicitlyDisabled: true })).toBe(false);
+  });
+
+  it('requires canonical inStock === true: missing/non-boolean reads 86 sold out', () => {
+    const base = mockState.items[0];
+    const { inStock: _omitted, ...withoutInStock } = base;
+    expect(isItemInStock(withoutInStock as MenuItem)).toBe(false);
+    expect(isItemInStock({ ...base, inStock: undefined })).toBe(false);
+    expect(isItemInStock({ ...base, inStock: 'true' as unknown as boolean })).toBe(false);
+    // Sibling flags alone never make an item sellable.
+    expect(isItemInStock({ ...withoutInStock, isAvailable: true, available: true } as MenuItem)).toBe(false);
+    expect(get86ToggleArgs(withoutInStock as MenuItem)).toEqual({ itemId: 'item-1', available: true });
   });
 
   it('1-tap toggles an in-stock item to out-of-stock (available: false)', () => {

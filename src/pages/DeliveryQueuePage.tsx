@@ -15,6 +15,30 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import type { Order } from '@/types';
+import { useAppStore } from '@/stores/appStore';
+import { useOrders } from '@/hooks/useOrders';
+import { isActiveDeliveryOrder } from '@/features/delivery/utils/dispatchability';
+
+/**
+ * The branch switcher persists `'all'` for "no outlet selected" (see
+ * branchScope/useOrders, which skip the branch filter in that case).
+ * Passing `'all'` raw into isActiveDeliveryOrder would require every
+ * order's branchId to literally be `'all'` and empty the queue, so —
+ * like those readers — treat `'all'` (and empty) as no selection.
+ */
+export function resolveDeliveryBranchSelection(
+  selectedBranchId: string | null | undefined,
+): string | null {
+  return selectedBranchId && selectedBranchId !== 'all' ? selectedBranchId : null;
+}
+
+export function filterActiveDeliveryOrders(
+  orders: readonly Order[],
+  selectedBranchId?: string | null,
+): Order[] {
+  const branchId = resolveDeliveryBranchSelection(selectedBranchId);
+  return orders.filter((order) => isActiveDeliveryOrder(order, branchId));
+}
 
 export function DeliveryQueuePage() {
   // Owner operation 2026-11-30: the pilot has no in-house riders. Keep the
@@ -22,7 +46,6 @@ export function DeliveryQueuePage() {
   // manual path in the live queue.
   const INHOUSE_RIDERS_ENABLED = false;
   const {
-    deliveryOrders,
     isLoading,
     error: ordersError,
     refetch: refetchOrders,
@@ -44,6 +67,16 @@ export function DeliveryQueuePage() {
   rebookOverdue,
     confirmDashboardCancel,
   } = usePorterLogistics();
+
+  // usePorterLogistics filters with the raw persisted selection, so derive
+  // the queue here from the (already scope-clamped) useOrders feed with
+  // 'all' normalised to no selection — otherwise 'all' empties the queue.
+  const selectedBranchId = useAppStore((s) => s.selectedBranchId);
+  const { orders: scopedOrders = [] } = useOrders();
+  const deliveryOrders = useMemo(
+    () => filterActiveDeliveryOrders(scopedOrders, selectedBranchId),
+    [scopedOrders, selectedBranchId],
+  );
 
   // Feed honesty (F06-06 regression): an errored orders read must surface a
   // real error + Retry, never "No Delivery Orders In Queue" — which reads as

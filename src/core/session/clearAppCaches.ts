@@ -35,6 +35,23 @@ export const USER_DATA_LOCALSTORAGE_KEYS = [
 ] as const;
 
 /**
+ * True when user-data caches are still on disk. A reloaded terminal has an
+ * empty in-memory store, so the auth listener cannot infer a previous operator
+ * from memory alone; this lets the null transition purge a dormant session's
+ * caches without wiping an untouched terminal.
+ */
+export function hasPersistedUserCaches(): boolean {
+  if (typeof window === "undefined") return false;
+  return USER_DATA_LOCALSTORAGE_KEYS.some((key) => {
+    try {
+      return localStorage.getItem(key) !== null;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
  * Clears all app-level caches on sign-out to prevent cross-user data leaks
  * on shared POS/KDS terminals.
  * Best-effort: each removal is individually try/caught so one failure

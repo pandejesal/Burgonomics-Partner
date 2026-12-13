@@ -379,14 +379,29 @@ export interface MenuItem {
   name: string;
   description: string;
   price: number;
+  /** True when the source price was missing/non-numeric/non-finite/negative (price is NaN, item unavailable — never ₹0). */
+  priceInvalid?: boolean;
+  /** Outlet the product belongs to (present on aggregated All Outlets reads). */
+  branchId?: string;
   categoryId: string;
   category?: string;
   image?: string;
   available?: boolean;
   isAvailable?: boolean;
   inStock?: boolean;
+  /**
+   * Separate from canonical `inStock` (strict `=== true`, as customer/money
+   * paths read it): true only when a sibling field (`isAvailable`/`available`)
+   * explicitly disables the item. Effective availability is
+   * `inStock === true && !explicitlyDisabled`.
+   */
+  explicitlyDisabled?: boolean;
   veg?: boolean;
   isVeg?: boolean;
+  /** True only when the raw product doc carried a boolean veg field; display `isVeg` defaults unknown to true. */
+  vegKnown?: boolean;
+  /** Server-owned stock version reflected from the product doc / POS ACK; never client-written. */
+  stockVersion?: number;
   isJain?: boolean;
   isBestSeller?: boolean;
   petpoojaItemId?: string;

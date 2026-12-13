@@ -575,7 +575,7 @@ export function TicketDetailPage() {
 
         {/* Resolution Summary if already resolved */}
         {isResolved && ticket.resolution && (
-          <div className="bg-emerald-950/40 border border-emerald-800/60 rounded-xl p-4 space-y-1.5 text-xs">
+          <div role="status" className="bg-emerald-950/40 border border-emerald-800/60 rounded-xl p-4 space-y-1.5 text-xs">
             <div className="flex items-center space-x-2 text-emerald-400 font-bold">
               <CheckCircle2 className="w-4 h-4" />
               <span>Resolution Applied</span>
@@ -586,7 +586,7 @@ export function TicketDetailPage() {
 
         {/* Success Alert Banner */}
         {successMessage && (
-          <div className="bg-emerald-950 border border-emerald-700 rounded-xl p-3.5 text-xs text-emerald-300 font-bold flex items-center space-x-2 shadow-md">
+          <div role="status" className="bg-emerald-950 border border-emerald-700 rounded-xl p-3.5 text-xs text-emerald-300 font-bold flex items-center space-x-2 shadow-md">
             <CheckCircle2 className="w-4 h-4 text-emerald-400" />
             <span>{successMessage}</span>
           </div>
@@ -632,6 +632,8 @@ export function TicketDetailPage() {
                         : undefined
                     }
                     aria-disabled={isDisabled}
+                    aria-pressed={activeActionTab === key}
+                    aria-selected={activeActionTab === key}
                     className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
                       isDisabled
                         ? 'bg-surface text-zinc-600 border border-border cursor-not-allowed opacity-60'
@@ -763,8 +765,9 @@ export function TicketDetailPage() {
 
             {/* Resolution Notes Input */}
             <div className="space-y-1.5">
-              <label className="text-[11px] font-bold text-zinc-400">Resolution / Escalation Notes</label>
+              <label htmlFor="ticket-resolution-notes" className="text-[11px] font-bold text-zinc-400">Resolution / Escalation Notes</label>
               <textarea
+                id="ticket-resolution-notes"
                 rows={2}
                 placeholder="Explain the resolution or reason for escalation..."
                 value={resolutionNotes}
@@ -826,6 +829,7 @@ export function TicketDetailPage() {
           <div className="flex items-center gap-2 pt-2">
             <input
               type="text"
+              aria-label="Reply to customer or add an internal note"
               placeholder="Add an internal note or reply to customer..."
               value={replyText}
               onChange={(e) => setReplyText(e.target.value)}

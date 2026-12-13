@@ -10,14 +10,26 @@ import { toast } from 'sonner';
 import { logger } from '@/core/logging/logger';
 import { secureStorage, SECURE_KEYS } from '@/core/storage/secureStorage';
 import { isSafeDeepLink } from '@/utils/urlSafety';
-import { clampPushBranchSelection, navigateInApp } from '@/shared/platform/deepLinkRouter';
+import {
+  clampPushBranchSelection,
+  isSafeInAppPath,
+  navigateInApp,
+} from '@/shared/platform/deepLinkRouter';
 import type { User } from '@/types';
 
 let listenersAttached = false;
 let currentToken: string | null = null;
 // Topics this device holds server-side (for unsubscribing stale branches on
 // account/branch switch — otherwise old outlets keep paging this terminal).
+// The in-memory list alone is lost on restart, so the accepted topics are
+// also persisted per device token (below) and reloaded before reconciling.
 let subscribedTopics: string[] = [];
+// Token `subscribedTopics` belongs to load for this session; null = not loaded.
+let subscribedTopicsToken: string | null = null;
+// secureStorage key for the persisted { token, topics } record. Topics are
+// not credentials, but they are keyed to the device token's identity, so they
+// share its storage seam rather than plaintext localStorage.
+const SUBSCRIBED_TOPICS_KEY = 'push.subscribedTopics';
 // Tokens already registered server-side in this session. The register endpoint
 // is idempotent, but skipping repeats keeps login-time traffic to one POST per
 // token and makes "second login is a no-op" directly observable.
@@ -25,6 +37,52 @@ let lastRegisteredToken: string | null = null;
 
 export function isNativePlatform(): boolean {
   return Capacitor.isNativePlatform();
+}
+
+// Fallback only if a test double omits the real validator; production always
+// uses isSafeInAppPath from deepLinkRouter (exactly one leading `/`, no
+// `/\`, no dot segments raw or encoded).
+const derivedPathIsSafe = (path: string): boolean =>
+  typeof isSafeInAppPath === 'function'
+    ? isSafeInAppPath(path)
+    : path === '/' || /^\/[^\/\\]/.test(path);
+
+/** Push order/ticket ids: word chars + dashes only (matches notificationTarget/appLinkRouter). */
+const PUSH_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+
+function safePushId(value: unknown): string | undefined {
+  return typeof value === 'string' && PUSH_ID_PATTERN.test(value) ? value : undefined;
+}
+
+/**
+ * Loop 11: map an allowlisted deep link to an in-app path.
+ * burgonomics://menu/offers → /menu/offers; owned https → its path.
+ * Returns null when nothing safe can be derived (caller skips). Derived
+ * paths must start with exactly one `/` — `//evil%2ecom` from an allowlisted
+ * host must never reach `window.location.href` as protocol-relative.
+ */
+export function toInAppPath(link: string): string | null {
+  if (typeof link !== 'string') return null;
+  const trimmed = link.trim();
+  const appMatch = /^burgonomics:\/\/([^?#]+)((?:[?#].*)?)$/.exec(trimmed);
+  if (appMatch) {
+    const candidate = `/${appMatch[1]}${appMatch[2] || ''}`;
+    return derivedPathIsSafe(candidate) ? candidate : null;
+  }
+  try {
+    const u = new URL(trimmed);
+    if (/^(burgonomics\.com|partner\.burgonomics\.com|burgonomics\.netlify\.app)$/.test(u.hostname)) {
+      // URL parsing resolves dot segments (`/%2e%2e/x` → `/x`), so also
+      // validate the raw path text — deny-by-default on any dot-segment form.
+      const rawPath = /^https:\/\/[^/?#]+([^?#]*)/i.exec(trimmed)?.[1] ?? u.pathname;
+      if (rawPath && !derivedPathIsSafe(rawPath)) return null;
+      const candidate = `${u.pathname}${u.search}${u.hash}` || '/';
+      return derivedPathIsSafe(candidate) ? candidate : null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 // Loop 22/120: the device token is device-identity material — on native shells
@@ -54,6 +112,63 @@ async function writePersistedToken(token: string | null): Promise<void> {
   }
 }
 
+/**
+ * Loads the topics persisted for `token` (restart/switch reconcile needs the
+ * previous session's list, which the in-memory copy cannot survive). A record
+ * written for a different token is ignored — those topics belong to that
+ * token server-side, never to this one.
+ */
+async function loadSubscribedTopicsForToken(token: string): Promise<void> {
+  if (subscribedTopicsToken === token) return;
+  let persisted: string[] = [];
+  try {
+    const raw = await secureStorage.get(SUBSCRIBED_TOPICS_KEY);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (
+        parsed !== null &&
+        typeof parsed === 'object' &&
+        (parsed as { token?: unknown }).token === token &&
+        Array.isArray((parsed as { topics?: unknown }).topics)
+      ) {
+        persisted = (parsed as { topics: unknown[] }).topics.filter(
+          (topic): topic is string => typeof topic === 'string' && topic.length > 0
+        );
+      }
+    }
+  } catch {
+    persisted = [];
+  }
+  subscribedTopics = [...new Set(persisted)];
+  subscribedTopicsToken = token;
+}
+
+/** Persists the current accepted list for `token`; an empty list removes the record. Never throws. */
+async function persistSubscribedTopics(token: string, topics: readonly string[]): Promise<void> {
+  subscribedTopics = [...new Set(topics)];
+  subscribedTopicsToken = token;
+  try {
+    if (subscribedTopics.length === 0) {
+      await secureStorage.remove(SUBSCRIBED_TOPICS_KEY);
+    } else {
+      await secureStorage.set(
+        SUBSCRIBED_TOPICS_KEY,
+        JSON.stringify({ token, topics: subscribedTopics })
+      );
+    }
+  } catch (err) {
+    console.warn('[Push] Failed to persist subscribed topics:', err);
+  }
+}
+
+async function clearPersistedSubscribedTopics(): Promise<void> {
+  try {
+    await secureStorage.remove(SUBSCRIBED_TOPICS_KEY);
+  } catch (err) {
+    console.warn('[Push] Failed to clear persisted subscribed topics:', err);
+  }
+}
+
 export async function getCachedToken(): Promise<string | null> {
   if (currentToken) return currentToken;
   currentToken = await readPersistedToken();
@@ -65,10 +180,49 @@ async function setCachedToken(token: string | null): Promise<void> {
   await writePersistedToken(token);
 }
 
+/**
+ * Unsubscribes every topic this device token holds server-side and clears
+ * the persisted list. Used on logout (before the token is unregistered /
+ * forgotten) so the previous outlet stops paging this terminal. Topics are
+ * dropped from the persisted list only as their unsubscribe chunk succeeds,
+ * so a failure leaves the remainder retryable on the next reconcile.
+ */
+export async function unsubscribeAllTopics(): Promise<void> {
+  const token = await getCachedToken();
+  if (!token) {
+    subscribedTopics = [];
+    subscribedTopicsToken = null;
+    await clearPersistedSubscribedTopics();
+    return;
+  }
+  await loadSubscribedTopicsForToken(token);
+  if (subscribedTopics.length === 0) return;
+  const { partnerFunctionsApi } = await import('@/services/partnerFunctionsApi');
+  const TOPIC_CHUNK = 12;
+  const topics = [...subscribedTopics];
+  for (let i = 0; i < topics.length; i += TOPIC_CHUNK) {
+    const chunk = topics.slice(i, i + TOPIC_CHUNK);
+    await partnerFunctionsApi.unsubscribeFromTopics(token, chunk);
+    await persistSubscribedTopics(
+      token,
+      subscribedTopics.filter((topic) => !chunk.includes(topic))
+    );
+  }
+}
+
 // Loop 46/120: forget the device token on logout so a later user on shared
-// hardware never reuses (or inherits pushes for) the previous token.
+// hardware never reuses (or inherits pushes for) the previous token. Topics
+// are unsubscribed first (best-effort) and the persisted list always cleared.
 export async function clearCachedToken(): Promise<void> {
   lastRegisteredToken = null;
+  try {
+    await unsubscribeAllTopics();
+  } catch (err) {
+    console.warn('[Push] Topic unsubscribe on token clear failed:', err);
+  }
+  subscribedTopics = [];
+  subscribedTopicsToken = null;
+  await clearPersistedSubscribedTopics();
   await setCachedToken(null);
 }
 
@@ -153,6 +307,7 @@ async function currentStoreUser(fallback?: User | null): Promise<User | null> {
  *    what this operator may read).
  */
 async function openPushTarget(path: string, branchId: unknown): Promise<void> {
+  if (!derivedPathIsSafe(path)) return;
   if (typeof branchId === 'string' && branchId) {
     try {
       const [{ useAppStore }, { useAuthStore }, { resolveScopedBranchIds }] = await Promise.all([
@@ -211,6 +366,7 @@ export function __resetPushNotificationStateForTests(): void {
   listenersAttached = false;
   currentToken = null;
   subscribedTopics = [];
+  subscribedTopicsToken = null;
   lastRegisteredToken = null;
 }
 
@@ -222,6 +378,10 @@ export function __resetPushNotificationStateForTests(): void {
 async function subscribeUserTopics(user: User | null): Promise<void> {
   const token = await getCachedToken();
   if (!token) return;
+  // Reload the previous session's accepted topics first — after a restart
+  // (or an account switch in a fresh session) the in-memory list is empty
+  // and stale topics would otherwise never be dropped.
+  await loadSubscribedTopicsForToken(token);
   const wanted = desiredTopicsFor(user);
   const toAdd = wanted.filter((t) => !subscribedTopics.includes(t));
   const toDrop = subscribedTopics.filter((t) => !wanted.includes(t));
@@ -232,23 +392,30 @@ async function subscribeUserTopics(user: User | null): Promise<void> {
     // rejects more than 50 — a 28-outlet brand builds 58 topics, so a single
     // request 400'd and subscribed NOTHING. Chunk both directions, and record
     // only what the server actually accepted so dropped topics are retried.
+    // Persist after each successful chunk so a mid-reconcile failure keeps
+    // exactly what the server has already applied.
     const TOPIC_CHUNK = 12;
-    const accepted: string[] = [];
     for (let i = 0; i < toAdd.length; i += TOPIC_CHUNK) {
       const chunk = toAdd.slice(i, i + TOPIC_CHUNK);
       const res = await partnerFunctionsApi.subscribeToTopics(token, chunk);
       const applied = Array.isArray(res?.subscribed) ? res.subscribed : chunk;
-      accepted.push(...applied.filter((topic) => chunk.includes(topic)));
+      const accepted = applied.filter((topic) => chunk.includes(topic));
+      if (accepted.length > 0) {
+        await persistSubscribedTopics(token, [...subscribedTopics, ...accepted]);
+      }
     }
     for (let i = 0; i < toDrop.length; i += TOPIC_CHUNK) {
-      await partnerFunctionsApi.unsubscribeFromTopics(
+      const chunk = toDrop.slice(i, i + TOPIC_CHUNK);
+      await partnerFunctionsApi.unsubscribeFromTopics(token, chunk);
+      await persistSubscribedTopics(
         token,
-        toDrop.slice(i, i + TOPIC_CHUNK)
+        subscribedTopics.filter((topic) => !chunk.includes(topic))
       );
     }
-    subscribedTopics = Array.from(
-      new Set([...subscribedTopics, ...accepted])
-    ).filter((topic) => wanted.includes(topic));
+    await persistSubscribedTopics(
+      token,
+      subscribedTopics.filter((topic) => wanted.includes(topic))
+    );
   } catch (subErr) {
     console.warn('[Push] Topic subscription reconcile failed:', subErr);
   }
@@ -344,8 +511,8 @@ async function attachListenersOnce(): Promise<void> {
       const title = notification?.title || 'New alert';
       const body = notification?.body || '';
       const kind = data.type as string | undefined;
-      const orderId = typeof data.orderId === 'string' && data.orderId ? data.orderId : undefined;
-      const ticketId = typeof data.ticketId === 'string' && data.ticketId ? data.ticketId : undefined;
+      const orderId = safePushId(data.orderId);
+      const ticketId = safePushId(data.ticketId);
       const action =
         orderId && (!kind || kind === 'order' || kind === 'NEW_KOT' || kind === 'payment_captured')
           ? {
@@ -370,29 +537,12 @@ async function attachListenersOnce(): Promise<void> {
       });
     });
 
-    // Loop 11: map an allowlisted deep link to an in-app path.
-    // burgonomics://menu/offers → /menu/offers; owned https → its path.
-    // Returns null when nothing safe can be derived (caller skips).
-    const toInAppPath = (link: string): string | null => {
-      const appMatch = /^burgonomics:\/\/([^?#]+)((?:[?#].*)?)$/.exec(link.trim());
-      if (appMatch) return `/${appMatch[1]}${appMatch[2] || ''}`;
-      try {
-        const u = new URL(link.trim());
-        if (/^(burgonomics\.com|partner\.burgonomics\.com|burgonomics\.netlify\.app)$/.test(u.hostname)) {
-          return `${u.pathname}${u.search}${u.hash}` || '/';
-        }
-      } catch {
-        return null;
-      }
-      return null;
-    };
-
     // 5. System Tray Click Action Listener
     PushNotifications.addListener('pushNotificationActionPerformed', (action: any) => {
       const data = action?.notification?.data || {};
       const kind = data.type as string | undefined;
-      const orderId = typeof data.orderId === 'string' && data.orderId ? data.orderId : undefined;
-      const ticketId = typeof data.ticketId === 'string' && data.ticketId ? data.ticketId : undefined;
+      const orderId = safePushId(data.orderId);
+      const ticketId = safePushId(data.ticketId);
 
       if (orderId && (!kind || kind === 'order' || kind === 'NEW_KOT' || kind === 'payment_captured')) {
         setTimeout(() => {

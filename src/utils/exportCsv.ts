@@ -8,7 +8,16 @@ export interface CsvColumn<T> {
   accessor: (item: T) => string | number | boolean | null | undefined;
 }
 
-const FORMULA_INJECTION_TRIGGER = /^[=+\-@\t\r]/;
+export const FORMULA_INJECTION_TRIGGER = /^[=+\-@\t\r\n\f\v]/;
+
+/**
+ * Prefix a leading spreadsheet formula trigger (including LF/FF/VT, which
+ * some parsers trim before evaluating the cell) with an apostrophe so the
+ * cell is treated as text. Shared by the CSV and XLS export branches.
+ */
+export function neutralizeFormulaInjection(raw: string): string {
+  return FORMULA_INJECTION_TRIGGER.test(raw) ? `'${raw}` : raw;
+}
 
 export function escapeCsvValue(
   val: string | number | boolean | null | undefined,
@@ -16,15 +25,14 @@ export function escapeCsvValue(
   if (val === null || val === undefined) return '""';
   const raw = String(val);
   // Neutralize spreadsheet formula injection: Excel/Sheets evaluate cells
-  // starting with =, +, -, @, tab, or CR as formulas. A leading apostrophe
-  // forces text interpretation; applied before quoting/quote-escaping.
+  // starting with =, +, -, @, tab, CR, LF, FF, or VT as formulas. A leading
+  // apostrophe forces text interpretation; before quoting/quote-escaping.
   //
-  // A REAL NUMBER is never a formula: prefixing negatives turned -450.00 into
-  // text, so SUM silently ignored refund/discount/adjustment rows. Only
-  // strings (and booleans) take the apostrophe.
+  // A finite REAL NUMBER is never a formula: prefixing negatives turned
+  // -450.00 into text, so SUM silently ignored refund rows. Only strings
+  // (and booleans) take the apostrophe.
   const isNumber = typeof val === "number" && Number.isFinite(val);
-  const safe =
-    !isNumber && FORMULA_INJECTION_TRIGGER.test(raw) ? `'${raw}` : raw;
+  const safe = isNumber ? raw : neutralizeFormulaInjection(raw);
   return `"${safe.replace(/"/g, '""')}"`;
 }
 

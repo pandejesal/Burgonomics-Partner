@@ -270,15 +270,20 @@ export function OrderDetailPage() {
   };
 
   const handleCancelAndRefund = async (reason: string, notes: string, shouldRefund: boolean) => {
+    // Fail closed: without a usable mutation there is no cancellation —
+    // never fall through to the success toast or the refund release below.
+    if (!updateStatus || typeof updateStatus.mutateAsync !== 'function') {
+      const err = new Error('Order status update is unavailable — cancellation was not attempted.');
+      toast.error('Failed to cancel order — no changes were made.', { description: err.message });
+      throw err;
+    }
     try {
-      if (updateStatus && typeof updateStatus.mutateAsync === 'function') {
-        await updateStatus.mutateAsync({
-          status: 'cancelled',
-          cancellationReason: notes ? `${reason}: ${notes}` : reason,
-          // Precondition: the status this screen is showing.
-          ...(order ? { expectedStatus: order.status } : {}),
-        });
-      }
+      await updateStatus.mutateAsync({
+        status: 'cancelled',
+        cancellationReason: notes ? `${reason}: ${notes}` : reason,
+        // Precondition: the status this screen is showing.
+        ...(order ? { expectedStatus: order.status } : {}),
+      });
     } catch (err) {
       toast.error('Failed to cancel order — no changes were made.');
       throw err;
@@ -332,6 +337,7 @@ export function OrderDetailPage() {
             ? err.message
             : 'Retry from Payments, or ask a brand admin to release it.',
       });
+      throw err;
     }
   };
 
@@ -455,6 +461,9 @@ export function OrderDetailPage() {
         order.shadowfaxOrderId ||
         order.dispatchOrderId,
     );
+  const cancelDisabledReason = courierInFlight
+    ? 'Cancel the live courier booking in the Delivery Queue before cancelling this order.'
+    : null;
 
   const addressText =
     order.deliveryAddress?.full ||
@@ -580,20 +589,28 @@ export function OrderDetailPage() {
           {order.status !== 'cancelled' &&
             order.status !== 'delivered' &&
             canCancelOrder(user?.role) && (
-              <button
-                type="button"
-                onClick={() => setShowCancelModal(true)}
-                disabled={courierInFlight}
-                title={
-                  courierInFlight
-                    ? 'Cancel the live courier booking in the Delivery Queue before cancelling this order.'
-                    : undefined
-                }
-                className="flex items-center gap-1.5 min-h-11 px-3.5 py-2 rounded-xl bg-rose-950/60 hover:bg-rose-900 border border-rose-800/60 text-rose-300 font-bold text-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <XCircle className="w-4 h-4" />
-                <span>Cancel / Refund</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowCancelModal(true)}
+                  disabled={courierInFlight}
+                  aria-describedby={
+                    cancelDisabledReason ? 'cancel-order-disabled-reason' : undefined
+                  }
+                  className="flex items-center gap-1.5 min-h-11 px-3.5 py-2 rounded-xl bg-rose-950/60 hover:bg-rose-900 border border-rose-800/60 text-rose-300 font-bold text-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <XCircle className="w-4 h-4" />
+                  <span>Cancel / Refund</span>
+                </button>
+                {cancelDisabledReason && (
+                  <p
+                    id="cancel-order-disabled-reason"
+                    className="basis-full text-[11px] font-semibold text-rose-300"
+                  >
+                    {cancelDisabledReason}
+                  </p>
+                )}
+              </>
             )}
         </div>
       </div>

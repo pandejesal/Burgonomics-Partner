@@ -8,7 +8,11 @@ import { TicketQueueTable } from '@/features/tickets/components/TicketQueueTable
 import { TicketResolutionModal } from '@/features/tickets/components/TicketResolutionModal';
 import { runConfirmAction } from '@/admin/components/Utilities';
 import { buildStoreOptions } from '@/admin/pages/AdminOrdersPage';
-import { AdminPaymentsPage } from '@/admin/pages/AdminPaymentsPage';
+import {
+  AdminPaymentsPage,
+  deriveRefundOutflowPaise,
+  describeRefundOutflow,
+} from '@/admin/pages/AdminPaymentsPage';
 import { AdminRefundsPage } from '@/admin/pages/AdminRefundsPage';
 import { AdminAnalyticsPage } from '@/admin/pages/AdminAnalyticsPage';
 import type { Ticket } from '@/types';
@@ -396,6 +400,47 @@ describe('Partner Admin UX Defects 1-6 Suite', () => {
       expect(options).toHaveLength(2);
       expect(options.map((o) => o.id)).toEqual(['str_1', 'str_2']);
       expect(options.map((o) => o.name)).toEqual(['Alpha', 'Beta']);
+    });
+
+    it('Refunds Outflow sums only settled refunds; pending/failed are excluded and labelled', () => {
+      const row = (over: Record<string, unknown>) =>
+        ({
+          id: 'pay_x',
+          orderId: 'ord_x',
+          amountPaise: 26000,
+          status: 'CAPTURED',
+          refunds: [],
+          metadata: {},
+          ...over,
+        }) as never;
+      const rows = [
+        row({ refunds: [{ id: 'r1', amountPaise: 10000, reason: '', status: 'COMPLETED', createdAt: '' }] }),
+        row({ refunds: [{ id: 'r2', amountPaise: 26000, reason: '', status: 'PENDING', createdAt: '' }] }),
+        row({ refunds: [{ id: 'r3', amountPaise: 5000, reason: '', status: 'FAILED', createdAt: '' }] }),
+        row({ refundedTotalPaise: 7000, refundStatus: 'refund_pending' }),
+      ];
+      expect(deriveRefundOutflowPaise(rows)).toBe(10000);
+      expect(describeRefundOutflow(rows)).toEqual({
+        settledPaise: 10000,
+        pendingPaise: 33000,
+        failedPaise: 5000,
+        pendingRows: 2,
+        failedRows: 1,
+      });
+    });
+
+    it('Refunds Outflow is Unknown (never a sum) for an UNKNOWN-status refund', () => {
+      const rows = [
+        {
+          id: 'pay_x',
+          orderId: 'ord_x',
+          amountPaise: 26000,
+          status: 'CAPTURED',
+          refunds: [{ id: 'r1', amountPaise: 10000, reason: '', status: 'UNKNOWN', createdAt: '' }],
+          metadata: {},
+        },
+      ] as never[];
+      expect(deriveRefundOutflowPaise(rows)).toBeNull();
     });
 
     it('AdminRefundsPage renders stream error alert and dash KPIs when listener fails', () => {

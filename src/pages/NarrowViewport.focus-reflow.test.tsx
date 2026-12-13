@@ -41,7 +41,12 @@ vi.mock('@/hooks/useOrders', () => ({
     isLoading: false,
     error: null,
     refetch: vi.fn(),
+    aliasStoreDegraded: false,
+    aliasStoreError: null,
+    windowCapped: false,
   }),
+  // OrdersPage now imports the disclosure helper from the same module.
+  aliasStoreDegradedNotice: () => null,
 }));
 
 vi.mock('@tanstack/react-query', () => ({

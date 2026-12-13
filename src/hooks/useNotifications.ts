@@ -9,6 +9,7 @@ import {
   getDocs,
   doc,
   updateDoc,
+  writeBatch,
   Timestamp,
   limit,
 } from 'firebase/firestore';
@@ -22,6 +23,10 @@ import type { Notification } from '@/types';
 // Errors now reject the mutation AND raise a toast; read failures surface as
 // an inline role="alert" on NotificationsPage.
 const readFailCopy = 'Notifications could not be read.';
+
+// Firestore caps a write batch at 500 operations; 400 leaves headroom and
+// keeps each commit bounded when the unread inbox is large.
+const MARK_ALL_READ_BATCH_SIZE = 400;
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -109,23 +114,50 @@ export function useNotifications() {
         )
       );
 
+      // Chunked write batches, committed sequentially (never N parallel
+      // updateDoc calls, and never one batch over the Firestore limit).
+      // A failed chunk does not block the rest, but the failure is reported
+      // honestly: counts of marked vs total plus the underlying cause, so
+      // a partial success is never presented as all-read or all-failed.
       // Reject loudly: this used to be wrapped in a catch that only logged,
       // so onSuccess still invalidated the cache and the caller showed a
       // success path for writes Firestore had denied.
-      await Promise.all(
-        notifSnap.docs.map((d) =>
-          updateDoc(d.ref, {
+      const docs = notifSnap.docs;
+      let markedCount = 0;
+      let failedCount = 0;
+      let firstFailure: unknown;
+
+      for (let offset = 0; offset < docs.length; offset += MARK_ALL_READ_BATCH_SIZE) {
+        const chunk = docs.slice(offset, offset + MARK_ALL_READ_BATCH_SIZE);
+        const readAt = Timestamp.now();
+        const batch = writeBatch(db);
+        for (const d of chunk) {
+          batch.update(d.ref, {
             read: true,
-            readAt: Timestamp.now(),
-          })
-        )
-      );
+            readAt,
+          });
+        }
+        try {
+          await batch.commit();
+          markedCount += chunk.length;
+        } catch (err) {
+          failedCount += chunk.length;
+          firstFailure ??= err;
+        }
+      }
+
+      if (failedCount > 0) {
+        throw new Error(
+          `Partial failure: marked ${markedCount} of ${docs.length} notifications as read; ` +
+            `${failedCount} could not be marked read: ${errorText(firstFailure)}`
+        );
+      }
     },
-    onSuccess: (_data, _vars, _ctx) => {
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['notifications', userId] });
     },
     onError: (err) => {
-      toast.error('Notifications were NOT marked as read.', {
+      toast.error('Notifications were not all marked as read.', {
         description: errorText(err),
       });
     },

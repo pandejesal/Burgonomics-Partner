@@ -589,6 +589,12 @@ const AdminStoresContent: React.FC<{
     initialFocusRef: cancelToggleRef,
   });
   const [viewDoc, setViewDoc] = useState<StoreDocument | null>(null);
+  // A11Y: the compliance-document viewer is a modal dialog over the detail
+  // page — trap Tab inside it, close on Escape, restore focus on close.
+  const viewDocDialogRef = useDialogFocusTrap<HTMLDivElement>({
+    active: viewDoc !== null,
+    onEscape: () => setViewDoc(null),
+  });
   const [showAddStaffModal, setShowAddStaffModal] = useState(false);
 
   // New Store Form State
@@ -2515,7 +2521,7 @@ const AdminStoresContent: React.FC<{
                     </div>
 
                     <div className="divide-y divide-gray-50 dark:divide-gray-800 text-xs font-semibold">
-                      {Object.entries(activeStore.richHours).map(
+                      {Object.entries(activeStore.richHours ?? {}).map(
                         ([day, shift]) => {
                           const s = shift as RichStoreHours;
                           return (
@@ -2528,12 +2534,12 @@ const AdminStoresContent: React.FC<{
                               </span>
                               <div className="flex-1 flex items-center gap-2 justify-end">
                                 <span className="font-mono bg-gray-50 dark:bg-gray-900 px-2 py-0.5 rounded border border-gray-100 dark:border-gray-800">
-                                  Shift 1: {s.open} - {s.close}
+                                  Shift 1: {s?.open ?? "—"} - {s?.close ?? "—"}
                                 </span>
-                                {s.secondShiftOpen && (
+                                {s?.secondShiftOpen && (
                                   <span className="font-mono bg-primary/5 text-primary px-2 py-0.5 rounded border border-primary/10">
                                     Shift 2: {s.secondShiftOpen} -{" "}
-                                    {s.secondShiftClose}
+                                    {s.secondShiftClose ?? "—"}
                                   </span>
                                 )}
                               </div>
@@ -2635,8 +2641,21 @@ const AdminStoresContent: React.FC<{
                       {activeStore.documents.map((doc) => (
                         <div
                           key={doc.id}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`View compliance document ${doc.name}`}
+                          aria-haspopup="dialog"
                           onClick={() => setViewDoc(doc)}
-                          className="cursor-pointer flex items-center justify-between rounded-xl border border-gray-50 bg-gray-50/20 p-2.5 hover:border-primary/20 dark:border-gray-800 dark:bg-gray-900/10"
+                          onKeyDown={(event) => {
+                            if (
+                              event.key !== "Enter" &&
+                              event.key !== " "
+                            )
+                              return;
+                            event.preventDefault();
+                            setViewDoc(doc);
+                          }}
+                          className="cursor-pointer flex items-center justify-between rounded-xl border border-gray-50 bg-gray-50/20 p-2.5 hover:border-primary/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary dark:border-gray-800 dark:bg-gray-900/10"
                         >
                           <div className="flex items-center gap-2">
                             <FileText
@@ -3126,14 +3145,24 @@ const AdminStoresContent: React.FC<{
       {/* Compliance document metadata viewer (no file stored) */}
       {viewDoc && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px]">
-          <div className="relative w-full max-w-xl rounded-2xl bg-white p-5 dark:bg-[#1C1C1E] shadow-xl border border-gray-100 dark:border-gray-800 animate-in fade-in zoom-in duration-150">
+          <div
+            ref={viewDocDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="view-doc-title"
+            aria-describedby="view-doc-description"
+            className="relative w-full max-w-xl rounded-2xl bg-white p-5 dark:bg-[#1C1C1E] shadow-xl border border-gray-100 dark:border-gray-800 animate-in fade-in zoom-in duration-150"
+          >
             <div className="flex items-center justify-between border-b border-gray-50 pb-3 dark:border-gray-800">
               <div className="flex items-center gap-2">
                 <FileText
                   size={18}
                   className="text-accent dark:text-accent-light"
                 />
-                <h3 className="font-black text-sm text-gray-900 dark:text-white">
+                <h3
+                  id="view-doc-title"
+                  className="font-black text-sm text-gray-900 dark:text-white"
+                >
                   {viewDoc.name}
                 </h3>
               </div>
@@ -3153,7 +3182,10 @@ const AdminStoresContent: React.FC<{
               <span className="block mt-4 text-xs font-black text-gray-700 dark:text-gray-200">
                 COMPLIANCE RECORD — METADATA ONLY
               </span>
-              <p className="mt-1 text-[10px] text-gray-400 font-mono">
+              <p
+                id="view-doc-description"
+                className="mt-1 text-[10px] text-gray-400 font-mono"
+              >
                 Metadata record — no file is stored for this document.
               </p>
 
@@ -3185,6 +3217,7 @@ const AdminStoresContent: React.FC<{
 
             <div className="flex justify-end gap-2.5">
               <button
+                type="button"
                 onClick={() => setViewDoc(null)}
                 className="rounded-xl border border-gray-200 bg-white px-4 py-2 text-xs font-black text-gray-500 hover:bg-gray-50 dark:bg-gray-800 dark:border-gray-700"
               >

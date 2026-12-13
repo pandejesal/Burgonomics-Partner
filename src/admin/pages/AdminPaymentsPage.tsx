@@ -19,12 +19,19 @@ import { AdminCard } from "../components/Cards";
 import { AdminButton } from "../components/Buttons";
 import { StatusBadge } from "../components/Badges";
 import { TransactionDetails } from "./paymentsData";
-import { adminPaymentsService } from "../services/adminPaymentsService";
+import {
+  adminPaymentsService,
+  deriveAggregateRefundStatus,
+  type PaymentLedgerCoverage,
+} from "../services/adminPaymentsService";
 import { useAdmin } from "../hooks/useAdmin";
 import { useStores } from "../dashboard/hooks/useDashboardData";
 import { buildStoreOptions } from "./AdminOrdersPage";
 import { toast } from "sonner";
-import { escapeCsvValue } from "@/utils/exportCsv";
+import {
+  escapeCsvValue,
+  neutralizeFormulaInjection,
+} from "@/utils/exportCsv";
 
 /**
  * Escape a value for an HTML-table (.xls) cell: HTML-escape it so customer /
@@ -38,8 +45,166 @@ function escapeExcelCell(value: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
-  // Prefix last so the text-marker apostrophe survives HTML escaping as-is.
-  return /^[=+\-@\t\r]/.test(value) ? `'${escaped}` : escaped;
+  // Prefix last (via the shared escaper, so LF/FF/VT match CSV) so the
+  // text-marker apostrophe survives HTML escaping as-is.
+  return neutralizeFormulaInjection(escaped);
+}
+
+function positivePaise(value: unknown): number | null {
+  const numeric =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim()
+        ? Number(value)
+        : Number.NaN;
+  if (!Number.isFinite(numeric) || numeric <= 0) return null;
+  return Math.round(numeric);
+}
+
+/**
+ * Refund total stamped on a row outside its `refunds[]` entries (injected /
+ * older rows): an order's `refundedTotalPaise` carried as a row field (or in
+ * `metadata`). Null when the row carries no usable total.
+ */
+function rowRefundTotalPaise(t: TransactionDetails): number | null {
+  const extra = t as unknown as Record<string, unknown>;
+  return (
+    positivePaise(extra.refundedTotalPaise) ??
+    positivePaise(extra.refundTotalPaise) ??
+    positivePaise(extra.refundedPaise) ??
+    positivePaise(t.metadata?.refundedTotalPaise) ??
+    positivePaise(t.metadata?.refundTotalPaise) ??
+    positivePaise(t.metadata?.refundedPaise)
+  );
+}
+
+function rowIndicatesRefund(t: TransactionDetails): boolean {
+  if (t.status === "REFUNDED" || t.status === "PARTIALLY_REFUNDED") return true;
+  const extra = t as unknown as Record<string, unknown>;
+  const refundStatus = String(
+    extra.refundStatus ?? t.metadata?.refundStatus ?? "",
+  )
+    .trim()
+    .toLowerCase();
+  return (
+    refundStatus === "refunded" ||
+    refundStatus === "partially_refunded" ||
+    refundStatus === "partial_refund"
+  );
+}
+
+export interface RefundOutflowBreakdown {
+  /** Settled (COMPLETED) refunds only; null when any refund amount's
+   *  settlement cannot be classified — the card then labels it Unknown. */
+  settledPaise: number | null;
+  pendingPaise: number;
+  failedPaise: number;
+  pendingRows: number;
+  failedRows: number;
+}
+
+/**
+ * Refunds outflow for the filtered rows. Only settled refunds count as money
+ * returned: a gateway-pending or failed refund (explicit entry, aggregate
+ * entry, or a row-level `refundStatus`/request-status word) is reported in
+ * the pending/failed buckets and excluded, never summed. Normalized order
+ * rows carry the order's cumulative refund total as an aggregate `refunds[]`
+ * entry (older / injected rows may carry only a refund-total field or a
+ * refunded status). Returns null settled when any refund-indicating row's
+ * amount cannot be classified as settled — the card then labels it Unknown,
+ * never a fabricated ₹0.
+ */
+export function describeRefundOutflow(
+  list: readonly TransactionDetails[],
+): RefundOutflowBreakdown {
+  let settledPaise = 0;
+  let pendingPaise = 0;
+  let failedPaise = 0;
+  let pendingRows = 0;
+  let failedRows = 0;
+  let unknown = false;
+  for (const t of list) {
+    const entries = Array.isArray(t.refunds) ? t.refunds : [];
+    if (entries.length > 0) {
+      let sawPending = false;
+      let sawFailed = false;
+      for (const r of entries) {
+        const amountPaise = positivePaise(r?.amountPaise);
+        if (!amountPaise) {
+          unknown = true;
+          continue;
+        }
+        if (r?.status === "COMPLETED") settledPaise += amountPaise;
+        else if (r?.status === "PENDING") {
+          pendingPaise += amountPaise;
+          sawPending = true;
+        } else if (r?.status === "FAILED") {
+          failedPaise += amountPaise;
+          sawFailed = true;
+        } else {
+          // UNKNOWN (or a status-less injected entry): not provably settled.
+          unknown = true;
+        }
+      }
+      if (sawPending) pendingRows += 1;
+      if (sawFailed) failedRows += 1;
+      continue;
+    }
+    const rowTotalPaise = rowRefundTotalPaise(t);
+    const extra = t as unknown as Record<string, unknown>;
+    const aggregateStatus = deriveAggregateRefundStatus(
+      [
+        t.status,
+        extra.refundStatus,
+        extra.refundRequestStatus,
+        extra.gatewayRefundStatus,
+        extra.refundGatewayStatus,
+        t.metadata?.refundStatus,
+        t.metadata?.refundRequestStatus,
+        t.metadata?.gatewayRefundStatus,
+      ],
+      Boolean(extra.refundPendingGatewayId),
+    );
+    if (aggregateStatus === "COMPLETED") {
+      if (rowTotalPaise) settledPaise += rowTotalPaise;
+      else if (rowIndicatesRefund(t)) unknown = true;
+    } else if (aggregateStatus === "PENDING") {
+      if (rowTotalPaise) pendingPaise += rowTotalPaise;
+      pendingRows += 1;
+    } else if (aggregateStatus === "FAILED") {
+      if (rowTotalPaise) failedPaise += rowTotalPaise;
+      failedRows += 1;
+    } else if (rowTotalPaise || rowIndicatesRefund(t)) {
+      unknown = true;
+    }
+  }
+  return {
+    settledPaise: unknown ? null : settledPaise,
+    pendingPaise,
+    failedPaise,
+    pendingRows,
+    failedRows,
+  };
+}
+
+export function deriveRefundOutflowPaise(
+  list: readonly TransactionDetails[],
+): number | null {
+  return describeRefundOutflow(list).settledPaise;
+}
+
+/**
+ * LOCAL calendar day (YYYY-MM-DD) of a row timestamp. Normalized rows carry
+ * UTC ISO (`...Z`); slicing the string compared a UTC date against a local
+ * "today", so every payment between 00:00 and 05:29 IST was counted in
+ * yesterday's revenue and excluded from today's filter.
+ */
+function localDayKey(value: string | null | undefined): string | null {
+  if (typeof value !== "string" || !value) return null;
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return null;
+  const date = new Date(ms);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
 export interface AdminPaymentsPageProps {
@@ -55,14 +220,16 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
 
   // Real-time state subscription
   const [txns, setTxns] = useState<TransactionDetails[]>(initialTxns || []);
+  const [liveCoverage, setLiveCoverage] = useState<PaymentLedgerCoverage | null>(null);
   const [streamError, setStreamError] = useState<string | null>(
     initialStreamError,
   );
   useEffect(() => {
     if (initialTxns) return;
     const unsubscribe = adminPaymentsService.listenLiveTransactions(
-      (data) => {
+      (data, coverage) => {
         setTxns(data);
+        setLiveCoverage(coverage);
         setStreamError(null);
       },
       (err) => {
@@ -156,13 +323,25 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
   }, [allowedStoreIds, assignedScope, storeDirectory]);
 
   // What this ledger can and cannot see. Rendered verbatim so the board never
-  // implies a complete historical ledger from a bounded page.
-  const ledgerCoverage = adminPaymentsService.ledgerCoverage();
+  // implies a complete historical ledger from a bounded page. Once the live
+  // listener reports, its coverage wins — including `capped` when any branch
+  // chunk hit the read cap and older orders in it were not loaded.
+  const ledgerCoverage = liveCoverage ?? adminPaymentsService.ledgerCoverage();
 
   // Handle Manual Force Sync (Loop 26/120 honesty: the list is live-
   // subscribed, so there is no handshake to run — the old "Mocked for UI
   // feel" timer faked one. This reports actual listener state instead.)
   const handleForceSync = () => {
+    if (streamError) {
+      toast.error(
+        `Live stream unavailable — cannot sync. ${streamError}`,
+        {
+          description:
+            "The live transaction listener is errored; rows in view may be stale.",
+        },
+      );
+      return;
+    }
     toast.success(
       `Live stream active — ${txns.length} transaction${txns.length === 1 ? "" : "s"} in view.`,
       {
@@ -207,15 +386,25 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
             header.map(escapeCsvValue).join(","),
             ...rows.map((r) => r.map(escapeCsvValue).join(",")),
           ].join("\n");
-    const file = new Blob([content], {
+    if (filteredTxns.length === 0) {
+      // Never report a download that contains no rows.
+      toast.info("No transactions match the current filters — nothing to export.");
+      return;
+    }
+    // UTF-8 BOM so Excel/Sheets decode ₹ and other non-ASCII names correctly.
+    const file = new Blob(["\uFEFF" + content], {
       type: type === "excel" ? "application/vnd.ms-excel" : "text/csv",
     });
     const element = document.createElement("a");
-    element.href = URL.createObjectURL(file);
+    const objectUrl = URL.createObjectURL(file);
+    element.href = objectUrl;
     element.download = `burgonomics-payments-export.${type === "excel" ? "xls" : "csv"}`;
     document.body.appendChild(element);
     element.click();
     document.body.removeChild(element);
+    // Revoking in the same tick can abort the download in some engines (the
+    // shared exporter documents this); revoke after the download has started.
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
     toast.success(
       `Downloaded ${filteredTxns.length} transaction${filteredTxns.length === 1 ? "" : "s"} as ${type.toUpperCase()}.`,
     );
@@ -262,12 +451,10 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
           return false;
       }
 
-      // Date Filter — normalized rows carry ISO-8601 (`YYYY-MM-DD...`), so the
-      // old space split never matched. Compare the same date prefix the KPI
-      // cards use.
+      // Date Filter — compare the LOCAL calendar day of the UTC timestamp,
+      // the same day the KPI cards use (never the raw UTC date prefix).
       if (selectedDate !== "all") {
-        const datePart =
-          typeof t.createdAt === "string" ? t.createdAt.slice(0, 10) : "";
+        const datePart = localDayKey(t.createdAt);
         if (selectedDate === "today" && datePart !== todayStr) return false;
         if (selectedDate === "yesterday" && datePart !== yesterdayStr)
           return false;
@@ -303,7 +490,7 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
     const todayRevenue =
       list
         .filter(
-          (t) => t.status === "CAPTURED" && t.createdAt.startsWith(todayStr),
+          (t) => t.status === "CAPTURED" && localDayKey(t.createdAt) === todayStr,
         )
         .reduce((sum, t) => sum + t.amountPaise, 0) / 100;
 
@@ -311,7 +498,7 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
       list
         .filter(
           (t) =>
-            t.status === "CAPTURED" && t.createdAt.startsWith(yesterdayStr),
+            t.status === "CAPTURED" && localDayKey(t.createdAt) === yesterdayStr,
         )
         .reduce((sum, t) => sum + t.amountPaise, 0) / 100;
 
@@ -321,19 +508,17 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
     ).length;
     const failedCount = list.filter((t) => t.status === "FAILED").length;
 
-    const refundedAmt =
-      list
-        .filter(
-          (t) => t.status === "REFUNDED" || t.status === "PARTIALLY_REFUNDED",
-        )
-        .reduce((sum, t) => {
-          const refundTotal = t.refunds.reduce((s, r) => s + r.amountPaise, 0);
-          return sum + refundTotal;
-        }, 0) / 100;
+    // Null = a refunded row's amount is not derivable from its refund
+    // total/status; the card renders "Unknown", never ₹0 for that case.
+    // Settled refunds only: pending/failed refunds are labelled explicitly
+    // below and excluded from the outflow total.
+    const refundBreakdown = describeRefundOutflow(list);
+    const refundOutflowPaise = refundBreakdown.settledPaise;
+    const refundedAmt = refundOutflowPaise === null ? null : refundOutflowPaise / 100;
+    const refundedRowsCount = list.filter(rowIndicatesRefund).length;
 
-    const refundRequestsCount = list.filter((t) =>
-      t.refunds.some((r) => r.status === "PENDING"),
-    ).length;
+    const refundRequestsCount = refundBreakdown.pendingRows;
+    const failedRefundRowsCount = refundBreakdown.failedRows;
 
     const totalAttempts = list.length;
     const gatewaySuccessRate =
@@ -366,7 +551,9 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
       pendingCount,
       failedCount,
       refundedAmt,
+      refundedRowsCount,
       refundRequestsCount,
+      failedRefundRowsCount,
       gatewaySuccessRate,
       revenueDeltaPct,
     };
@@ -585,13 +772,19 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
           <span className="block text-3xl font-black font-mono tracking-tight text-gray-900 dark:text-white mt-1">
             {streamError
               ? "—"
-              : `₹${metrics.refundedAmt.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
+              : metrics.refundedAmt === null
+                ? "Unknown"
+                : `₹${metrics.refundedAmt.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
           </span>
           <div className="flex items-center gap-2 text-[10px] font-black text-accent dark:text-accent-light uppercase tracking-wider font-mono mt-3">
             <span>
               {streamError
                 ? "● UNAVAILABLE"
-                : `● ${metrics.refundRequestsCount} ACTIVE REQUESTS`}
+                : metrics.refundedAmt === null
+                  ? `● AMOUNT UNKNOWN — ${metrics.refundedRowsCount} REFUNDED ROW${metrics.refundedRowsCount === 1 ? "" : "S"}`
+                  : metrics.refundRequestsCount > 0 || metrics.failedRefundRowsCount > 0
+                    ? `● ${metrics.refundRequestsCount} PENDING · ${metrics.failedRefundRowsCount} FAILED — NOT IN OUTFLOW`
+                    : `● ${metrics.refundRequestsCount} ACTIVE REQUESTS`}
             </span>
           </div>
         </AdminCard>
