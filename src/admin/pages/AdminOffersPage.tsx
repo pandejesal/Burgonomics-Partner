@@ -19,6 +19,49 @@ import { AdminButton } from "../components/Buttons";
 import { ConfirmDialog } from "../components/Utilities";
 import { marketingStorage, MarketingOffer } from "./marketingData";
 
+export interface OfferFormInput {
+  name: string;
+  type: MarketingOffer["type"];
+  validFrom: string;
+  validTo: string;
+  discountValue?: number;
+  minOrderValue?: number;
+}
+
+function isRealCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+/** Returns a user-facing error, or null when the offer may be created. */
+export function validateOfferInput(input: OfferFormInput): string | null {
+  if (!input.name.trim()) return "Offer name is required.";
+  if (!input.validFrom.trim() || !input.validTo.trim())
+    return "Valid From and Valid Until are required.";
+  if (!isRealCalendarDate(input.validFrom.trim()) || !isRealCalendarDate(input.validTo.trim()))
+    return "Valid From and Valid Until must be real calendar dates (YYYY-MM-DD).";
+  if (input.validTo.trim() < input.validFrom.trim())
+    return "Valid Until must be on or after Valid From — this offer would already have ended before it starts.";
+  if (
+    input.discountValue !== undefined &&
+    (!Number.isFinite(input.discountValue) || input.discountValue <= 0)
+  )
+    return "Value must be greater than 0.";
+  if (
+    input.type === "Percentage Discount" &&
+    input.discountValue !== undefined &&
+    input.discountValue > 100
+  )
+    return "Percentage discount cannot exceed 100%.";
+  if (
+    input.minOrderValue !== undefined &&
+    (!Number.isFinite(input.minOrderValue) || input.minOrderValue < 0)
+  )
+    return "Min cart value cannot be negative.";
+  return null;
+}
+
 export const AdminOffersPage: React.FC = () => {
   const [offers, setOffers] = useState<MarketingOffer[]>([]);
   const [selectedOffer, setSelectedOffer] = useState<MarketingOffer | null>(null);
@@ -27,7 +70,8 @@ export const AdminOffersPage: React.FC = () => {
   // Form State
   const [offerName, setOfferName] = useState("");
   const [offerDesc, setOfferDesc] = useState("");
-  const [offerType, setOfferType] = useState<any>("BOGO");
+  const [offerType, setOfferType] = useState<MarketingOffer["type"]>("BOGO");
+  const [formError, setFormError] = useState<string | null>(null);
   const [discountValue, setDiscountValue] = useState("");
   const [minOrder, setMinOrder] = useState("");
   const [validFrom, setValidFrom] = useState("");
@@ -57,14 +101,28 @@ export const AdminOffersPage: React.FC = () => {
 
   const handleCreateOffer = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!offerName || !validFrom || !validTo) return;
+    const parsedDiscount = discountValue.trim() === "" ? undefined : Number(discountValue);
+    const parsedMinOrder = minOrder.trim() === "" ? undefined : Number(minOrder);
+    const validationError = validateOfferInput({
+      name: offerName,
+      type: offerType,
+      validFrom,
+      validTo,
+      discountValue: parsedDiscount,
+      minOrderValue: parsedMinOrder,
+    });
+    if (validationError) {
+      setFormError(validationError);
+      return;
+    }
+    setFormError(null);
 
     marketingStorage.createOffer({
-      name: offerName,
+      name: offerName.trim(),
       description: offerDesc,
       type: offerType,
-      discountValue: discountValue ? parseFloat(discountValue) : undefined,
-      minOrderValue: minOrder ? parseFloat(minOrder) : undefined,
+      discountValue: parsedDiscount,
+      minOrderValue: parsedMinOrder,
       status: "Active",
       validFrom,
       validTo,
@@ -161,6 +219,10 @@ export const AdminOffersPage: React.FC = () => {
       cell: (row) => (
         <div className="flex items-center gap-1">
           <button
+            type="button"
+            role="switch"
+            aria-checked={row.status === "Active"}
+            aria-label={`${row.status === "Active" ? "Suspend" : "Activate"} offer ${row.name}`}
             onClick={() => toggleOfferStatus(row.id)}
             className="p-1.5 hover:text-primary cursor-pointer"
             title={row.status === "Active" ? "Suspend Offer" : "Activate Offer"}
@@ -172,6 +234,8 @@ export const AdminOffersPage: React.FC = () => {
             )}
           </button>
           <button
+            type="button"
+            aria-label={`Delete offer ${row.name}`}
             onClick={() => setSelectedOffer(row)}
             className="p-1.5 text-red-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/20 rounded-xl border border-gray-100 dark:border-gray-800 transition-all cursor-pointer"
             title="Delete Offer"
@@ -190,7 +254,14 @@ export const AdminOffersPage: React.FC = () => {
         description="Configure Buy-One-Get-One deals, student and festival percentages, and free delivery boundaries across outlets."
         breadcrumbs={[{ label: "Marketing Hub", to: "/admin/marketing" }, { label: "Offers" }]}
         actions={
-          <AdminButton variant="primary" size="sm" onClick={() => setShowCreateModal(true)}>
+          <AdminButton
+            variant="primary"
+            size="sm"
+            onClick={() => {
+              setFormError(null);
+              setShowCreateModal(true);
+            }}
+          >
             <Plus size={14} />
             <span>Create Promo Offer</span>
           </AdminButton>
@@ -315,10 +386,11 @@ export const AdminOffersPage: React.FC = () => {
           >
             <form onSubmit={handleCreateOffer} className="space-y-4">
               <div className="space-y-1">
-                <label className="text-xs font-bold text-gray-400 uppercase block">
+                <label htmlFor="offer-name" className="text-xs font-bold text-gray-400 uppercase block">
                   Offer Name
                 </label>
                 <input
+                  id="offer-name"
                   type="text"
                   required
                   value={offerName}
@@ -329,10 +401,11 @@ export const AdminOffersPage: React.FC = () => {
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-bold text-gray-400 uppercase block">
+                <label htmlFor="offer-description" className="text-xs font-bold text-gray-400 uppercase block">
                   Description / Terms
                 </label>
                 <textarea
+                  id="offer-description"
                   value={offerDesc}
                   onChange={(e) => setOfferDesc(e.target.value)}
                   placeholder="Offer details visible to customers at checkout..."
@@ -342,12 +415,13 @@ export const AdminOffersPage: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1">
-                  <label className="text-xs font-bold text-gray-400 uppercase block">
+                  <label htmlFor="offer-type" className="text-xs font-bold text-gray-400 uppercase block">
                     Offer Type
                   </label>
                   <select
+                    id="offer-type"
                     value={offerType}
-                    onChange={(e) => setOfferType(e.target.value as any)}
+                    onChange={(e) => setOfferType(e.target.value as MarketingOffer["type"])}
                     className="w-full rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-black px-3 py-2 text-sm focus:outline-none dark:text-white"
                   >
                     <option value="BOGO">BOGO (Buy 1 Get 1)</option>
@@ -361,11 +435,14 @@ export const AdminOffersPage: React.FC = () => {
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-bold text-gray-400 uppercase block">
+                  <label htmlFor="offer-value" className="text-xs font-bold text-gray-400 uppercase block">
                     Value (Percentage or INR)
                   </label>
                   <input
+                    id="offer-value"
                     type="number"
+                    min="0"
+                    max={offerType === "Percentage Discount" ? 100 : undefined}
                     value={discountValue}
                     onChange={(e) => setDiscountValue(e.target.value)}
                     placeholder="e.g. 50 or 150"
@@ -376,10 +453,11 @@ export const AdminOffersPage: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1">
-                  <label className="text-xs font-bold text-gray-400 uppercase block">
+                  <label htmlFor="offer-valid-from" className="text-xs font-bold text-gray-400 uppercase block">
                     Valid From
                   </label>
                   <input
+                    id="offer-valid-from"
                     type="date"
                     required
                     value={validFrom}
@@ -389,10 +467,11 @@ export const AdminOffersPage: React.FC = () => {
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-bold text-gray-400 uppercase block">
+                  <label htmlFor="offer-valid-until" className="text-xs font-bold text-gray-400 uppercase block">
                     Valid Until
                   </label>
                   <input
+                    id="offer-valid-until"
                     type="date"
                     required
                     value={validTo}
@@ -403,11 +482,13 @@ export const AdminOffersPage: React.FC = () => {
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-bold text-gray-400 uppercase block">
+                <label htmlFor="offer-min-cart" className="text-xs font-bold text-gray-400 uppercase block">
                   Min Cart Value Boundary (Optional)
                 </label>
                 <input
+                  id="offer-min-cart"
                   type="number"
+                  min="0"
                   value={minOrder}
                   onChange={(e) => setMinOrder(e.target.value)}
                   placeholder="e.g. 299"
@@ -415,12 +496,21 @@ export const AdminOffersPage: React.FC = () => {
                 />
               </div>
 
+              {formError && (
+                <p role="alert" className="text-sm font-medium text-red-600 dark:text-red-400">
+                  {formError}
+                </p>
+              )}
+
               <div className="flex justify-end gap-2 pt-4 border-t border-gray-100 dark:border-gray-800 mt-4">
                 <AdminButton
                   type="button"
                   variant="secondary"
                   size="sm"
-                  onClick={() => setShowCreateModal(false)}
+                  onClick={() => {
+                    setFormError(null);
+                    setShowCreateModal(false);
+                  }}
                 >
                   Cancel
                 </AdminButton>

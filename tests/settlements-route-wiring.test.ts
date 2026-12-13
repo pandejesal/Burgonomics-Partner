@@ -46,7 +46,10 @@ describe('Settlements route wiring', () => {
     // (net payable minus recorded payments), not a locally recomputed net, and
     // the footer reads the server totals. The invariant is unchanged: no amount
     // on the screen is calculated from parts in this file.
-    expect(page).toContain('outstandingPaise');
+    // The payable comes from the server statement through the shared helper
+    // (`settlementOutstanding`), never a locally recomputed net; the footer
+    // reads the server totals.
+    expect(page).toContain('settlementOutstanding');
     expect(page).toContain('platformFeePaise');
     expect(page).toContain('payableToBranchesPaise');
     expect(page).toContain('owesBrandPaise');

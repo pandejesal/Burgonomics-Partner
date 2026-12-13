@@ -176,8 +176,16 @@ export const CustomerInsights: React.FC<{ dateRange: { from: string; to: string 
               <span className="block text-[8px] font-bold text-gray-400 uppercase tracking-wider">
                 Conversion rate
               </span>
+              {/* The analytics summary supplies cohort counts only — no
+                  visitor/session funnel denominator exists to compute a
+                  conversion rate from, and the new-customer share above is
+                  not one. Show an honest "not measured" rather than a
+                  fabricated percentage. */}
               <span className="text-xs font-black font-mono text-gray-800 dark:text-white">
-                68.4%
+                —
+              </span>
+              <span className="block text-[9px] font-bold text-gray-400">
+                Not measured
               </span>
             </div>
           </div>

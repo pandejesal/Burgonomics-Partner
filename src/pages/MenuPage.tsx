@@ -47,7 +47,7 @@ export function describeEightSixToast(
   posStatus: EightSixPosStatus
 ): { message: string; severity: MenuFeedback['severity'] } {
   const name = itemName || 'Item';
-  const label = duration.replace('_', ' ');
+  const label = duration.replace(/_/g, ' ');
   if (posStatus === 'synced') {
     return {
       message: `${name} marked 86ed (${label}) — customer app & POS`,
@@ -391,6 +391,7 @@ export function MenuPage() {
                       </div>
                       <button
                         type="button"
+                        aria-label={`Retry sync for ${item?.name || entry.productId || entry.itemId}`}
                         onClick={() => void retryPosSync.mutateAsync(entry).catch(() => undefined)}
                         disabled={isRetrying}
                         className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-warning/20 hover:bg-warning/30 border border-warning/50 text-[11px] font-bold text-warning disabled:opacity-50 cursor-pointer"

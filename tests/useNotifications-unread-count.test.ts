@@ -1,0 +1,134 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+// 50-doc display list (40 unread) vs 80-doc inbox (16 read => 64 unread):
+// the badge must show the server total markAllAsRead acts on, not 40.
+const state = vi.hoisted(() => ({
+  queries: [] as Array<{ queryKey: unknown[]; queryFn: () => Promise<unknown> }>,
+  aggregateCalls: [] as unknown[],
+  batchSets: [] as Array<{ ref: unknown; data: unknown; options: unknown }>,
+  invalidations: [] as unknown[][],
+  list: Array.from({ length: 50 }, (_, i) => ({
+    id: `n${i}`,
+    read: i < 10,
+  })),
+  markAllDocs: [
+    { data: () => ({ read: false }), ref: { id: 'r1' } },
+    { data: () => ({}), ref: { id: 'r2' } },
+    { data: () => ({ read: true }), ref: { id: 'r3' } },
+  ],
+}));
+
+vi.mock('@/config/firebase', () => ({ db: {} }));
+vi.mock('@/hooks/useAuth', () => ({
+  useAuth: () => ({ user: { id: 'uid_1' } }),
+}));
+vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
+
+vi.mock('firebase/firestore', () => ({
+  collection: () => ({}),
+  query: (...constraints: unknown[]) => ({ constraints }),
+  where: (field: string, op: string, value: unknown) => ({ field, op, value }),
+  orderBy: vi.fn(),
+  limit: vi.fn(),
+  getDocs: async () => ({ docs: state.markAllDocs }),
+  doc: vi.fn(),
+  updateDoc: vi.fn(async () => undefined),
+  writeBatch: () => ({
+    set: (ref: unknown, data: unknown, options: unknown) => {
+      state.batchSets.push({ ref, data, options });
+    },
+    commit: vi.fn(async () => undefined),
+  }),
+  Timestamp: { now: () => ({ __ts: 'now' }) },
+  count: () => ({ agg: 'count' }),
+  getAggregateFromServer: async (q: { constraints?: Array<{ field?: string }> }) => {
+    state.aggregateCalls.push(q);
+    const isReadQuery = q?.constraints?.some((c) => c?.field === 'read') ?? false;
+    return { data: () => (isReadQuery ? { readTotal: 16 } : { total: 80 }) };
+  },
+}));
+
+vi.mock('@tanstack/react-query', () => ({
+  useQuery: (options: {
+    queryKey: unknown[];
+    queryFn: () => Promise<unknown>;
+  }) => {
+    state.queries.push(options);
+    const isCountQuery = options.queryKey[0] === 'notifications-unread-count';
+    return {
+      data: isCountQuery ? 64 : state.list,
+      isLoading: false,
+      isError: false,
+      error: null,
+    };
+  },
+  useQueryClient: () => ({
+    invalidateQueries: ({ queryKey }: { queryKey: unknown[] }) => {
+      state.invalidations.push(queryKey);
+    },
+  }),
+  useMutation: (options: {
+    mutationFn: (vars: never) => Promise<unknown>;
+    onMutate?: () => Promise<unknown>;
+    onSuccess?: (...args: never[]) => void;
+    onSettled?: (...args: never[]) => void;
+  }) => ({
+    mutateAsync: async (vars: never) => {
+      const context = options.onMutate ? await options.onMutate() : undefined;
+      const result = await options.mutationFn(vars);
+      options.onSuccess?.(result as never, vars, context as never);
+      options.onSettled?.(result as never, null as never, vars, context as never);
+      return result;
+    },
+    mutate: vi.fn(),
+    isPending: false,
+  }),
+}));
+
+import { useNotifications } from '@/hooks/useNotifications';
+
+beforeEach(() => {
+  state.queries.length = 0;
+  state.aggregateCalls.length = 0;
+  state.batchSets.length = 0;
+  state.invalidations.length = 0;
+});
+
+describe('useNotifications unreadCount — server count, capped list aside', () => {
+  it('badge uses the server count (64), not the 40 unread in the 50-doc list', () => {
+    expect(useNotifications().unreadCount).toBe(64);
+  });
+
+  it('count queryFn computes total − read===true via getAggregateFromServer', async () => {
+    useNotifications();
+    const countQuery = state.queries.find(
+      (q) => q.queryKey[0] === 'notifications-unread-count',
+    );
+    await expect(countQuery?.queryFn()).resolves.toBe(64);
+    expect(state.aggregateCalls).toHaveLength(2);
+    expect(
+      state.aggregateCalls.some((q) =>
+        (q as { constraints?: Array<{ field?: string; op?: string; value?: unknown }> })
+          .constraints?.some(
+            (c) => c?.field === 'read' && c?.op === '==' && c?.value === true,
+          ),
+      ),
+    ).toBe(true);
+  });
+
+  it('markAllAsRead keeps set(merge) for unread docs and invalidates the count', async () => {
+    const { markAllAsRead } = useNotifications();
+    await markAllAsRead.mutateAsync(undefined as never);
+    // Missing-`read` doc (r2) is marked too; read doc (r3) is skipped.
+    expect(state.batchSets.map((s) => (s.ref as { id: string }).id)).toEqual([
+      'r1',
+      'r2',
+    ]);
+    expect(state.batchSets.every((s) => (s.options as { merge?: boolean })?.merge === true)).toBe(true);
+    expect(state.invalidations).toContainEqual(['notifications', 'uid_1']);
+    expect(state.invalidations).toContainEqual([
+      'notifications-unread-count',
+      'uid_1',
+    ]);
+  });
+});

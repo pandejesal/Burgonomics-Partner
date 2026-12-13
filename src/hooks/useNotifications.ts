@@ -4,7 +4,6 @@ import { db } from '@/config/firebase';
 import {
   collection,
   query,
-  where,
   orderBy,
   getDocs,
   doc,
@@ -12,6 +11,9 @@ import {
   writeBatch,
   Timestamp,
   limit,
+  where,
+  getAggregateFromServer,
+  count,
 } from 'firebase/firestore';
 import { toast } from 'sonner';
 import type { Notification } from '@/types';
@@ -70,17 +72,59 @@ export function useNotifications() {
       );
 
       // The path is the ownership fact; inbox docs carry no userId field.
-      return notifSnap.docs.map((d) => ({
-        ...d.data(),
-        id: d.id,
-        userId,
-      })) as Notification[];
+      // Normalise `read`: legacy/partial docs may lack the field entirely.
+      // `...d.data()` alone cast those to Notification.read === undefined,
+      // violating the boolean type that the badge/page branch on.
+      return notifSnap.docs.map((d) => {
+        const data = d.data();
+        return {
+          ...data,
+          id: d.id,
+          userId,
+          read: data.read === true,
+        };
+      }) as Notification[];
     },
     enabled: !!userId,
     retry: 1,
   });
 
+  // The list above is capped at 50 for display, but markAllAsRead scans the
+  // whole inbox — deriving the badge from the capped list undercounted it.
+  // Count on the server instead: total minus read===true. The subtraction
+  // (not where('read','!=',true)) keeps docs missing `read` counted unread,
+  // matching markAllAsRead's client-side filter.
+  const { data: serverUnreadCount } = useQuery<number>({
+    queryKey: ['notifications-unread-count', userId],
+    queryFn: async () => {
+      if (!userId) return 0;
+      const inbox = inboxCollection(userId);
+      const [totalSnap, readSnap] = await Promise.all([
+        getAggregateFromServer(inbox, { total: count() }),
+        getAggregateFromServer(query(inbox, where('read', '==', true)), {
+          readTotal: count(),
+        }),
+      ]);
+      return Math.max(0, totalSnap.data().total - readSnap.data().readTotal);
+    },
+    enabled: !!userId,
+    retry: 1,
+  });
+
+  const invalidateInboxQueries = (targetUserId: string | null) => {
+    if (!targetUserId) return;
+    queryClient.invalidateQueries({ queryKey: ['notifications', targetUserId] });
+    queryClient.invalidateQueries({
+      queryKey: ['notifications-unread-count', targetUserId],
+    });
+  };
+
+  // Account isolation: snapshot the initiating account in onMutate context.
+  // Mutation options are re-set on every render, so an account switch while
+  // a write is in flight would otherwise make onSuccess invalidate the NEW
+  // account's query and leave the initiating account's cache stale.
   const markAsRead = useMutation({
+    onMutate: async () => ({ userId }),
     mutationFn: async (notificationId: string) => {
       if (!userId) {
         throw new Error('You must be signed in to mark a notification as read.');
@@ -91,8 +135,8 @@ export function useNotifications() {
         readAt: Timestamp.now(),
       });
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['notifications', userId] });
+    onSuccess: (_data, _variables, context) => {
+      invalidateInboxQueries(context?.userId ?? userId);
     },
     onError: (err) => {
       toast.error('Marked as read FAILED — the notification is still unread.', {
@@ -102,17 +146,19 @@ export function useNotifications() {
   });
 
   const markAllAsRead = useMutation({
+    // Snapshot the initiating account (see markAsRead) so onSettled
+    // invalidates that account even if auth changes mid-flight.
+    onMutate: async () => ({ userId }),
     mutationFn: async () => {
       if (!userId) {
         throw new Error('You must be signed in to mark notifications as read.');
       }
 
-      const notifSnap = await getDocs(
-        query(
-          inboxCollection(userId),
-          where('read', '==', false)
-        )
-      );
+      // Client-side read filter, NOT where('read','==',false): docs missing
+      // the `read` field are counted unread by the badge (!read) and shown
+      // unread by the page, but a server equality filter excludes missing
+      // fields — "Mark all as read" left exactly those docs unread forever.
+      const notifSnap = await getDocs(inboxCollection(userId));
 
       // Chunked write batches, committed sequentially (never N parallel
       // updateDoc calls, and never one batch over the Firestore limit).
@@ -122,7 +168,7 @@ export function useNotifications() {
       // Reject loudly: this used to be wrapped in a catch that only logged,
       // so onSuccess still invalidated the cache and the caller showed a
       // success path for writes Firestore had denied.
-      const docs = notifSnap.docs;
+      const docs = notifSnap.docs.filter((d) => d.data().read !== true);
       let markedCount = 0;
       let failedCount = 0;
       let firstFailure: unknown;
@@ -132,10 +178,16 @@ export function useNotifications() {
         const readAt = Timestamp.now();
         const batch = writeBatch(db);
         for (const d of chunk) {
-          batch.update(d.ref, {
-            read: true,
-            readAt,
-          });
+          // `set(merge)` not `update`: a notification deleted after the read
+          // would fail the whole chunk and leave the rest unread.
+          batch.set(
+            d.ref,
+            {
+              read: true,
+              readAt,
+            },
+            { merge: true },
+          );
         }
         try {
           await batch.commit();
@@ -153,8 +205,8 @@ export function useNotifications() {
         );
       }
     },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['notifications', userId] });
+    onSettled: (_data, _error, _variables, context) => {
+      invalidateInboxQueries(context?.userId ?? userId);
     },
     onError: (err) => {
       toast.error('Notifications were not all marked as read.', {
@@ -163,7 +215,10 @@ export function useNotifications() {
     },
   });
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  // Server count wins when present; the capped-list count is only the
+  // pre-load/degraded fallback.
+  const unreadCount =
+    serverUnreadCount ?? notifications.filter((n) => !n.read).length;
 
   return {
     notifications,

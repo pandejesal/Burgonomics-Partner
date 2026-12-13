@@ -18,6 +18,9 @@ type NotificationTab = 'all' | 'order' | 'ticket' | 'system';
 export function NotificationsPage() {
   const {
     notifications = [],
+    // Server total (hook counts the whole inbox); the displayed list is
+    // capped at 50, so deriving the badge from it undercounts unread.
+    unreadCount: serverUnreadCount,
     isLoading,
     isReadError,
     readFailCopy,
@@ -34,7 +37,8 @@ export function NotificationsPage() {
     });
   }, [notifications, activeTab]);
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const unreadCount =
+    serverUnreadCount ?? notifications.filter((n) => !n.read).length;
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto pb-16 select-none">
@@ -107,6 +111,7 @@ export function NotificationsPage() {
       <div className="flex items-center gap-1 p-1 rounded-2xl bg-neutral-900 border border-neutral-800 overflow-x-auto">
         <button
           type="button"
+          aria-pressed={activeTab === 'all'}
           onClick={() => setActiveTab('all')}
           className={`min-h-11 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
             activeTab === 'all'
@@ -119,6 +124,7 @@ export function NotificationsPage() {
 
         <button
           type="button"
+          aria-pressed={activeTab === 'order'}
           onClick={() => setActiveTab('order')}
           className={`min-h-11 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 ${
             activeTab === 'order'
@@ -132,6 +138,7 @@ export function NotificationsPage() {
 
         <button
           type="button"
+          aria-pressed={activeTab === 'ticket'}
           onClick={() => setActiveTab('ticket')}
           className={`min-h-11 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 ${
             activeTab === 'ticket'
@@ -145,6 +152,7 @@ export function NotificationsPage() {
 
         <button
           type="button"
+          aria-pressed={activeTab === 'system'}
           onClick={() => setActiveTab('system')}
           className={`min-h-11 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 ${
             activeTab === 'system'
@@ -165,10 +173,30 @@ export function NotificationsPage() {
       ) : filteredNotifications.length === 0 ? (
         <div className="text-center py-16 bg-neutral-900/40 rounded-3xl border border-dashed border-neutral-800 p-8">
           <Bell className="w-12 h-12 mx-auto text-neutral-600 mb-3" />
-          <h3 className="font-bold text-white text-base">All Caught Up!</h3>
-          <p className="text-xs text-neutral-500 mt-1">
-            No active notifications in this category.
-          </p>
+          {notifications.length === 0 ? (
+            <>
+              <h3 className="font-bold text-white text-base">All Caught Up!</h3>
+              <p className="text-xs text-neutral-500 mt-1">
+                No active notifications in this category.
+              </p>
+            </>
+          ) : (
+            <>
+              <h3 className="font-bold text-white text-base">
+                No notifications in this category
+              </h3>
+              <p className="text-xs text-neutral-500 mt-1">
+                Notifications exist in other categories.
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveTab('all')}
+                className="mt-4 min-h-11 px-4 py-2 rounded-xl bg-[#0E4825] border border-emerald-500/40 text-emerald-300 text-xs font-bold transition-colors cursor-pointer"
+              >
+                Show all notifications
+              </button>
+            </>
+          )}
         </div>
       ) : (
         <div className="bg-neutral-900 rounded-3xl border border-neutral-800 divide-y divide-neutral-850 overflow-hidden shadow-xl">

@@ -60,6 +60,31 @@ import { isStaleOrderConflict } from "@/utils/orderConflict";
 import { orderWindowTruncationNotice } from "@/utils/orderWindow";
 import type { UserRole } from "@/types";
 
+/**
+ * The server reports a possibly-money-moved refund failure with code
+ * REFUND_RECONCILIATION_REQUIRED (claim retained — see classifyRefundFailure
+ * in functions razorpay.service.ts). Never call such a failure
+ * "no money moved".
+ */
+export function isUncertainRefundError(err: unknown): boolean {
+  const text =
+    typeof err === "string"
+      ? err
+      : err && typeof err === "object" && "message" in err
+        ? String((err as { message?: unknown }).message ?? "")
+        : "";
+  const code =
+    err && typeof err === "object" && "code" in err
+      ? String((err as { code?: unknown }).code ?? "")
+      : "";
+  return (
+    code === "REFUND_RECONCILIATION_REQUIRED" ||
+    /REFUND_RECONCILIATION_REQUIRED|outcome (is )?uncertain|reconcile before issuing another refund/i.test(
+      text,
+    )
+  );
+}
+
 interface AdminOrdersPageProps {
   defaultTab?: "live" | "history";
   defaultOrderId?: string;
@@ -1829,9 +1854,14 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                     const res = await partnerFunctionsApi.releaseRefund(request);
                     toast.success(`Refund released via Razorpay (ID: ${(res as any)?.id ?? "confirmed"}).`);
                   } catch (err) {
-                    toast.error("Refund NOT issued — no money moved.", {
-                      description: err instanceof Error ? err.message : String(err),
-                    });
+                    toast.error(
+                      isUncertainRefundError(err)
+                        ? "Refund outcome uncertain — reconcile before retrying."
+                        : "Refund NOT issued — no money moved.",
+                      {
+                        description: err instanceof Error ? err.message : String(err),
+                      },
+                    );
                     throw err;
                   }
                 }

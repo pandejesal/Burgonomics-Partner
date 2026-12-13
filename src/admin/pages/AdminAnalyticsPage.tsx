@@ -294,16 +294,38 @@ export const AdminAnalyticsPage: React.FC = () => {
                   </div>
                 ) : (
                   <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={salesTrend} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+                    <AreaChart data={salesTrend} margin={{ top: 10, right: 32, left: 0, bottom: 0 }}>
                       <defs>
                         <linearGradient id="colorRevenue" x1="0" y1="0" x2="0" y2="1">
                           <stop offset="5%" stopColor="#0E4825" stopOpacity={0.2} />
                           <stop offset="95%" stopColor="#0E4825" stopOpacity={0} />
                         </linearGradient>
+                        <linearGradient id="colorOrders" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#FF6600" stopOpacity={0.25} />
+                          <stop offset="95%" stopColor="#FF6600" stopOpacity={0} />
+                        </linearGradient>
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#EAEAEA" />
                       <XAxis dataKey="name" stroke="#A3A3A3" fontSize={11} tickLine={false} />
-                      <YAxis stroke="#A3A3A3" fontSize={11} tickLine={false} axisLine={false} />
+                      <YAxis
+                        yAxisId="revenue"
+                        orientation="left"
+                        stroke="#A3A3A3"
+                        fontSize={11}
+                        tickLine={false}
+                        axisLine={false}
+                        tickFormatter={(value) => formatINR(Number(value))}
+                      />
+                      <YAxis
+                        yAxisId="orders"
+                        orientation="right"
+                        stroke="#FF6600"
+                        fontSize={11}
+                        tickLine={false}
+                        axisLine={false}
+                        allowDecimals={false}
+                      />
+                      <Legend verticalAlign="top" height={36} />
                       <Tooltip
                         contentStyle={{
                           borderRadius: "16px",
@@ -311,19 +333,30 @@ export const AdminAnalyticsPage: React.FC = () => {
                           boxShadow: "0 4px 20px rgba(0,0,0,0.05)",
                         }}
                         formatter={(value: any, name?: any) =>
-                          name === "revenue"
+                          String(name).toLowerCase() === "revenue"
                             ? [formatINR(Number(value)), "Revenue"]
                             : [value, "Orders"]
                         }
                       />
                       <Area
+                        yAxisId="revenue"
                         type="monotone"
                         dataKey="revenue"
-                        name="revenue"
+                        name="Revenue"
                         stroke="#0E4825"
                         strokeWidth={3}
                         fillOpacity={1}
                         fill="url(#colorRevenue)"
+                      />
+                      <Area
+                        yAxisId="orders"
+                        type="monotone"
+                        dataKey="orders"
+                        name="Orders"
+                        stroke="#FF6600"
+                        strokeWidth={3}
+                        fillOpacity={1}
+                        fill="url(#colorOrders)"
                       />
                     </AreaChart>
                   </ResponsiveContainer>
@@ -389,37 +422,37 @@ export const AdminAnalyticsPage: React.FC = () => {
         <div className="space-y-6 animate-fadeIn">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
             <StatCard
-              title="Campaign Dispatches"
+              title="Campaign Dispatches (admin-entered)"
               value={totalSent.toLocaleString()}
               icon={Layers}
-              subtext="Total broadcast volumes"
+              subtext="Admin-entered total broadcast volumes"
             />
             <StatCard
-              title="Delivery Gate Success"
-              value={deliveryRate === "—" ? "—" : `${deliveryRate}%`}
+              title="Gateway Receipt Rate"
+              value="Not measured"
               icon={CheckCircle2}
-              subtext="Consolidated gateway receipt rate"
+              subtext={`Admin-entered delivered ÷ sent is ${deliveryRate === "—" ? "—" : `${deliveryRate}%`}. Not a measured gateway rate.`}
             />
             <StatCard
-              title="Open / Click-Through"
+              title="Open / Click-Through (admin-entered)"
               value={ctr === "—" ? "—" : `${ctr}% CTR`}
               icon={Zap}
-              subtext="Clicked links per delivered message"
+              subtext="Admin-entered clicks per delivered message"
             />
             <StatCard
               title="Voucher Revenue"
-              value={`₹${totalRevenue.toLocaleString()}`}
+              value="Not measured"
               icon={Tag}
               accent={true}
-              subtext="Coupon-driven conversions"
+              subtext={`Admin-entered campaign value ₹${totalRevenue.toLocaleString()}. Not measured voucher revenue.`}
             />
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Channel Gateway Performance bar charts */}
             <AdminCard
-              title="Delivery Gateway Funnel by Channel"
-              subtitle="Campaign stats split evenly across the channels each campaign targets"
+              title="Admin-Entered Delivery Counts by Channel"
+              subtitle="Admin-entered campaign stats split evenly across the channels each campaign targets. Not measured gateway delivery."
             >
               <div className="h-80 w-full font-sans text-xs mt-4">
                 <ResponsiveContainer width="100%" height="100%">

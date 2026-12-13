@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, Printer, Check, Copy, AlertTriangle } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatOrderForKOT, generateASCIIReceipt } from '../services/thermalPrinterService';
@@ -22,6 +22,31 @@ export function KOTPrintPreview({ order, isOpen, onClose }: KOTPrintPreviewProps
     () => getStoredPrinterConfig().paperSize,
   );
   const [copied, setCopied] = useState(false);
+  const [isPrinting, setIsPrinting] = useState(false);
+  // Synchronous double-print guard: `disabled` alone relies on a re-render,
+  // so two taps in one frame could both enter handlePrint and open two slip
+  // windows (double KOT). The ref closes that window before state flushes.
+  const printInFlightRef = useRef(false);
+  const printResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (printResetTimerRef.current) clearTimeout(printResetTimerRef.current);
+    },
+    []
+  );
+
+  // Printer-config freshness: this preview stays MOUNTED on the order detail
+  // page (toggled via isOpen), so the useState initializer above only reads
+  // the saved config once at page load. Re-read it every time the dialog
+  // opens, otherwise an outlet that switched 80mm -> 58mm in Settings (or
+  // another tab) keeps getting 48-column slips that clip on the 58mm roll.
+  useEffect(() => {
+    if (isOpen) {
+      setPaperWidth(getStoredPrinterConfig().paperSize);
+      setCopied(false);
+    }
+  }, [isOpen]);
 
   // A malformed order doc must never white-screen the whole order page —
   // the preview degrades to an explicit error panel instead of throwing
@@ -63,6 +88,15 @@ export function KOTPrintPreview({ order, isOpen, onClose }: KOTPrintPreviewProps
   const needsKotResolution = petpoojaKotNeedsResolution(order);
 
   const handlePrint = () => {
+    if (printInFlightRef.current) return;
+    // Formatting failed: never send an empty/broken slip to the printer (the
+    // error panel promises exactly that). Refresh-and-retry is the recovery.
+    if (formatError || !asciiKOT) {
+      toast.error('KOT formatting failed — nothing was sent to the printer. Refresh and retry.');
+      return;
+    }
+    printInFlightRef.current = true;
+    setIsPrinting(true);
     // A7-HIGH: `window.print()` printed the WHOLE Partner shell first — sidebar,
     // board, other customers' orders, today's revenue — before the slip, which
     // is both a wasted ticket and a customer-PII leak on the counter. The slip
@@ -84,8 +118,18 @@ export function KOTPrintPreview({ order, isOpen, onClose }: KOTPrintPreviewProps
       } else {
         toast.success('Slip sent to the print dialog — confirm it prints.');
       }
+      // Hold the lock briefly after a STARTED print so a double tap (or an
+      // impatient re-tap while the OS dialog opens) cannot queue a second job.
+      printResetTimerRef.current = setTimeout(() => {
+        printInFlightRef.current = false;
+        setIsPrinting(false);
+      }, 800);
       return;
     }
+    // Print never started (popup blocked / write failed): release the lock
+    // immediately so the retry tap works without waiting out the timer.
+    printInFlightRef.current = false;
+    setIsPrinting(false);
     toast.error(
       outcome.reason === 'popup-blocked'
         ? 'Print window blocked — allow popups for this site, then print again.'
@@ -100,6 +144,12 @@ export function KOTPrintPreview({ order, isOpen, onClose }: KOTPrintPreviewProps
   };
 
   const handleCopy = () => {
+    // Formatting failed: asciiKOT is '' — never copy an empty string or
+    // claim "Copied" for it (mirrors the print guard).
+    if (formatError || !asciiKOT) {
+      toast.error('KOT formatting failed — nothing to copy. Refresh and retry.');
+      return;
+    }
     // M6: no clipboard API (insecure context / unsupported browser) means
     // nothing is copied — say so instead of showing a fake "Copied".
     if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
@@ -145,6 +195,7 @@ export function KOTPrintPreview({ order, isOpen, onClose }: KOTPrintPreviewProps
               <div className="flex bg-neutral-950 p-0.5 rounded-lg border border-neutral-800 text-[11px] font-bold">
                 <button
                   type="button"
+                  aria-pressed={paperWidth === '80mm'}
                   onClick={() => setPaperWidth('80mm')}
                   className={`px-2 py-0.5 rounded ${
                     paperWidth === '80mm' ? 'bg-[#0E4825] text-emerald-300' : 'text-neutral-400'
@@ -154,6 +205,7 @@ export function KOTPrintPreview({ order, isOpen, onClose }: KOTPrintPreviewProps
                 </button>
                 <button
                   type="button"
+                  aria-pressed={paperWidth === '58mm'}
                   onClick={() => setPaperWidth('58mm')}
                   className={`px-2 py-0.5 rounded ${
                     paperWidth === '58mm' ? 'bg-[#0E4825] text-emerald-300' : 'text-neutral-400'
@@ -177,8 +229,8 @@ export function KOTPrintPreview({ order, isOpen, onClose }: KOTPrintPreviewProps
             <div className="mx-4 mt-4 p-3 rounded-xl bg-rose-950/40 border border-rose-800/60 flex items-start gap-2 text-rose-300 text-xs font-semibold">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>
-                KOT formatting failed for this order ({formatError}). Copy the ASCII text or retry
-                after refreshing — the printer was NOT sent a broken slip.
+                KOT formatting failed for this order ({formatError}). Refresh and retry — the
+                printer was NOT sent a broken slip, and there is nothing to copy.
               </span>
             </div>
           )}
@@ -299,7 +351,8 @@ export function KOTPrintPreview({ order, isOpen, onClose }: KOTPrintPreviewProps
             <button
               type="button"
               onClick={handleCopy}
-              className="px-3 py-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+              disabled={!!formatError || !asciiKOT}
+              className="px-3 py-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copied ? 'Copied' : 'Copy ASCII'}</span>
@@ -308,10 +361,11 @@ export function KOTPrintPreview({ order, isOpen, onClose }: KOTPrintPreviewProps
             <button
               type="button"
               onClick={handlePrint}
-              className="flex-1 py-2.5 rounded-xl bg-[#0E4825] hover:bg-[#135d30] text-emerald-300 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg transition-all cursor-pointer"
+              disabled={isPrinting || !!formatError}
+              className="flex-1 py-2.5 rounded-xl bg-[#0E4825] hover:bg-[#135d30] text-emerald-300 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Printer className="w-4 h-4" />
-              <span>Print KOT Now</span>
+              <span>{isPrinting ? 'Sending to Printer…' : 'Print KOT Now'}</span>
             </button>
           </div>
         </div>

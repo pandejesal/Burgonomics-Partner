@@ -698,12 +698,13 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
             Demo detail board — rows do not open a per-transaction record
           </span>
           <span className="text-[11px] block mt-0.5">
-            The list above is a live listener on the Firestore{" "}
-            <span className="font-mono font-bold">payments</span> collection,
-            which only a server payment writer can fill. The drill-down route
-            renders local demo fixtures, so it cannot show the row you clicked —
-            it is disabled here. Reconciliation and refunds run server-side
-            (Ticket Resolution autoRefund), not from this screen.
+            The list above is derived live from each order's own payment
+            record in the Firestore{" "}
+            <span className="font-mono font-bold">orders</span> collection
+            (bounded page — see the coverage statement above). The drill-down
+            route renders local demo fixtures, so it cannot show the row you
+            clicked — it is disabled here. Reconciliation and refunds run
+            server-side (Ticket Resolution autoRefund), not from this screen.
           </span>
         </div>
       </div>

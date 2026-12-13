@@ -34,6 +34,10 @@ export interface RawRefundDoc {
   storeName?: string | null;
   processedBy?: string | null;
   gatewayStatus?: string | null;
+  channel?: string | null;
+  settlementMethod?: string | null;
+  returnMethod?: string | null;
+  counterReturn?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;
   completedAt?: unknown;
@@ -214,6 +218,43 @@ export function normalizeRefundAmountPaise(raw: RawRefundDoc): number | null {
 }
 
 /**
+ * Validates the server-written till-return record. Dropping it (the previous
+ * behaviour) hid open counter returns: a COMPLETED row with a partial return
+ * read as fully settled, and a PENDING partial pre-filled the FULL amount
+ * instead of the paise still outstanding. Non-object shapes stay absent;
+ * non-finite paise fields read as 0 rather than NaN money, and only the two
+ * recorded tenders surface (top-level `returnMethod` is the same write's
+ * mirror, used as fallback — mirroring the server's list projection).
+ */
+function normalizeCounterReturn(
+  value: unknown,
+  fallbackMethod: unknown,
+): RefundDetails["counterReturn"] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  const paiseField = (field: unknown): number =>
+    typeof field === "number" && Number.isFinite(field) ? Math.round(field) : 0;
+  const returnMethod =
+    row.returnMethod === "upi" || row.returnMethod === "cash"
+      ? row.returnMethod
+      : fallbackMethod === "upi" || fallbackMethod === "cash"
+        ? fallbackMethod
+        : null;
+  return {
+    returnedPaise: paiseField(row.returnedPaise),
+    outstandingBeforePaise: paiseField(row.outstandingBeforePaise),
+    outstandingPaise: paiseField(row.outstandingPaise),
+    fullyReturned: row.fullyReturned === true,
+    returnMethod,
+  };
+}
+
+/** Trimmed non-empty presentation marker, or null when the writer sent none. */
+function normalizeMarker(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+/**
  * Normalizes one raw Firestore refund document (including POS-cancelled docs)
  * into a safe, strongly-typed RefundDetails contract.
  *
@@ -307,6 +348,9 @@ export function normalizeRefundDoc(id: string, raw: RawRefundDoc): RefundDetails
     completedAt,
     razorpayPaymentId: paymentId || undefined,
     branchId: typeof raw.branchId === "string" ? raw.branchId : null,
+    channel: normalizeMarker(raw.channel),
+    settlementMethod: normalizeMarker(raw.settlementMethod),
+    counterReturn: normalizeCounterReturn(raw.counterReturn, raw.returnMethod),
     detail: typeof raw.detail === "string" ? raw.detail : null,
     withdrawReason,
     supersededBy,

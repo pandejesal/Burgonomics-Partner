@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { motion } from "motion/react";
 import { AdminCard } from "@/admin/components/Cards";
 import { AdminButton, DangerButton } from "@/admin/components/Buttons";
@@ -37,36 +37,55 @@ export function PetpoojaQueuesPage() {
     action: () => void;
   } | null>(null);
 
-  useEffect(() => {
-    // P0-2: defer the Proxy access; on failure keep the honest standby
-    // defaults already in state rather than inventing numbers.
-    void Promise.resolve()
-      .then(() => petpoojaGateway.getQueues())
-      .then(setQueueOverview)
-      .catch(() => undefined);
+  // Load phase is kept distinct from the (zeroed) standby defaults above:
+  // a failed getQueues() must never render as "Queue is idle".
+  const [loadPhase, setLoadPhase] = useState<"loading" | "ok" | "failed">("loading");
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadAttemptRef = useRef(0);
+
+  const loadQueues = useCallback(async () => {
+    const attempt = ++loadAttemptRef.current;
+    setLoadPhase("loading");
+    setLoadError(null);
+    try {
+      // P0-2: defer the Proxy access into the promise chain.
+      const overview = await Promise.resolve().then(() => petpoojaGateway.getQueues());
+      if (attempt !== loadAttemptRef.current) return; // superseded by a retry
+      setQueueOverview(overview);
+      setLoadPhase("ok");
+    } catch (error) {
+      if (attempt !== loadAttemptRef.current) return;
+      setLoadError(error instanceof Error ? error.message : "Unknown error loading queues");
+      setLoadPhase("failed");
+    }
   }, []);
 
+  useEffect(() => {
+    void loadQueues();
+  }, [loadQueues]);
+
+  const queueStatusLabel = loadPhase === "failed" ? "UNAVAILABLE" : "STANDBY";
   const queues = [
     {
       name: "petpooja-menu-sync",
       description: "Menu catalog ingestion queue",
       active: queueOverview.activeJobsCount,
       failed: queueOverview.failedJobsCount,
-      status: "STANDBY",
+      status: queueStatusLabel,
     },
     {
       name: "petpooja-webhook-handler",
       description: "Live webhooks dispatch processor",
       active: 0,
       failed: 0,
-      status: "STANDBY",
+      status: queueStatusLabel,
     },
     {
       name: "petpooja-stock-reconciler",
       description: "Real-time stock level auditor",
       active: 0,
       failed: 0,
-      status: "STANDBY",
+      status: queueStatusLabel,
     },
   ];
 
@@ -263,12 +282,35 @@ export function PetpoojaQueuesPage() {
         subtitle={`Audited thread timeline for '${selectedQueue}' queue`}
       >
         <div className="space-y-4">
-          {filteredJobs.length === 0 ? (
-            <div className="text-center py-12 text-gray-400 font-sans">
-              <CheckCircle size={24} className="mx-auto text-gray-300 dark:text-gray-600 mb-2" />
-              <p className="text-xs font-semibold">
-                No jobs in the '{activeTab.toUpperCase()}' state. Queue is idle.
+          {loadPhase === "failed" ? (
+            <div role="alert" className="text-center py-12 font-sans">
+              <AlertTriangle size={24} className="mx-auto text-red-500 mb-2" />
+              <p className="text-xs font-bold text-gray-800 dark:text-gray-200">
+                Queue status unavailable. Could not load queue data
+                {loadError ? `: ${loadError}` : "."}
               </p>
+              <p className="text-xs font-semibold text-gray-400 mt-1 mb-4">
+                Job counts shown above may be incomplete — this is not an idle queue.
+              </p>
+              <AdminButton variant="outline" size="sm" onClick={() => void loadQueues()}>
+                <span>Retry</span>
+              </AdminButton>
+            </div>
+          ) : filteredJobs.length === 0 ? (
+            <div className="text-center py-12 text-gray-400 font-sans">
+              {loadPhase === "loading" ? (
+                <>
+                  <Clock size={24} className="mx-auto text-gray-300 dark:text-gray-600 mb-2 animate-spin" />
+                  <p className="text-xs font-semibold">Loading queue status…</p>
+                </>
+              ) : (
+                <>
+                  <CheckCircle size={24} className="mx-auto text-gray-300 dark:text-gray-600 mb-2" />
+                  <p className="text-xs font-semibold">
+                    No jobs in the '{activeTab.toUpperCase()}' state. Queue is idle.
+                  </p>
+                </>
+              )}
             </div>
           ) : (
             filteredJobs.map((job) => (

@@ -23,9 +23,11 @@ export function PetpoojaWebhooksPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [jsonSearchQuery, setJsonSearchQuery] = useState("");
   const [showDiff, setShowDiff] = useState(false);
+  const [subscribeError, setSubscribeError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isPlaying) return;
+    setSubscribeError(null);
 
     // P0-2: subscribeWebhookLogs() throws synchronously when the gateway flag
     // is off — defer it into the promise chain, cancel-safe: cleanup may run
@@ -38,6 +40,7 @@ export function PetpoojaWebhooksPage() {
       .then(() =>
         petpoojaGateway.subscribeWebhookLogs((records) => {
           if (cancelled) return;
+          setSubscribeError(null);
           setWebhooks(records);
           if (records.length > 0 && !selectedWh) {
             setSelectedWh(records[0]);
@@ -48,7 +51,12 @@ export function PetpoojaWebhooksPage() {
         unsubscribe = sub;
         if (cancelled) sub();
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setSubscribeError(
+          error instanceof Error && error.message ? error.message : "Webhook subscription failed.",
+        );
+      });
 
     return () => {
       cancelled = true;
@@ -153,7 +161,11 @@ export function PetpoojaWebhooksPage() {
                 className={`h-1.5 w-1.5 rounded-full ${isPlaying ? "bg-amber-500" : "bg-gray-400"}`}
               />
               <span className="text-xs font-bold text-gray-800 dark:text-gray-200">
-                {isPlaying ? "LISTENER ACTIVE • Awaiting incoming live payloads" : "STREAM PAUSED"}
+                {!isPlaying
+                  ? "STREAM PAUSED"
+                  : subscribeError
+                    ? "STREAM FAILED • Webhook subscription error"
+                    : "LISTENER ACTIVE • Awaiting incoming live payloads"}
               </span>
             </div>
           </div>
@@ -219,11 +231,24 @@ export function PetpoojaWebhooksPage() {
               </thead>
               <tbody className="text-xs divide-y divide-gray-100 dark:divide-gray-800/40 font-semibold text-gray-700 dark:text-gray-300">
                 {filteredWebhooks.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-8 text-center text-gray-400 font-semibold">
-                      No webhook deliveries recorded yet. Ingress listener is standby.
-                    </td>
-                  </tr>
+                  subscribeError ? (
+                    <tr>
+                      <td
+                        colSpan={6}
+                        role="alert"
+                        className="py-8 text-center text-red-600 dark:text-red-400 font-semibold"
+                      >
+                        <span className="block">Webhook deliveries could not be loaded.</span>
+                        <span className="block mt-1 text-xs">{subscribeError}</span>
+                      </td>
+                    </tr>
+                  ) : (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-gray-400 font-semibold">
+                        No webhook deliveries recorded yet. Ingress listener is standby.
+                      </td>
+                    </tr>
+                  )
                 ) : (
                   filteredWebhooks.map((wh) => (
                     <tr

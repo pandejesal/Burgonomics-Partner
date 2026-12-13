@@ -79,7 +79,17 @@ export function LoginPage() {
   const [, setLockTick] = useState(0);
   useEffect(() => {
     if (lockedUntil == null || lockedUntil <= Date.now()) return;
-    const timer = setInterval(() => setLockTick((value) => value + 1), 1000);
+    const timer = setInterval(() => {
+      // Stop at expiry: clearing here (and dropping lockedUntil) is what ends
+      // the ticker — cleanup alone only runs on unmount/lockedUntil change,
+      // so without this the interval re-rendered the page every second forever.
+      if (Date.now() >= lockedUntil) {
+        clearInterval(timer);
+        setLockedUntil(null);
+        return;
+      }
+      setLockTick((value) => value + 1);
+    }, 1000);
     return () => clearInterval(timer);
   }, [lockedUntil]);
 
@@ -169,7 +179,10 @@ export function LoginPage() {
             </span>
           </div>
 
-          <form onSubmit={handleEmailSubmit} className="space-y-4 text-xs">
+          {/* noValidate: handler owns validation so its empty-field alert +
+              focus-to-first-invalid-field a11y path actually runs; native
+              required/type=email bubbles would pre-empt submit entirely. */}
+          <form onSubmit={handleEmailSubmit} noValidate className="space-y-4 text-xs">
             <div className="space-y-1.5">
               <label htmlFor="operator-email" className="block text-zinc-300 font-semibold text-xs">Email</label>
               <div className="relative">

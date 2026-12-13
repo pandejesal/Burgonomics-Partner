@@ -18,6 +18,9 @@ import {
 import type { User } from '@/types';
 
 let listenersAttached = false;
+// In-flight attach, so concurrent init calls share one attempt instead of
+// racing to attach twice while the guard is still false (see attachListenersOnce).
+let listenersAttachPromise: Promise<void> | null = null;
 let currentToken: string | null = null;
 // Topics this device holds server-side (for unsubscribing stale branches on
 // account/branch switch — otherwise old outlets keep paging this terminal).
@@ -52,6 +55,62 @@ const PUSH_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
 function safePushId(value: unknown): string | undefined {
   return typeof value === 'string' && PUSH_ID_PATTERN.test(value) ? value : undefined;
+}
+
+/**
+ * Silent data-only badge pushes (`type: 'badge_clear'`): they exist solely to
+ * reset the OS app-icon badge. Rendering them (chime + toast/inbox row) told
+ * staff there was a new alert when the point was to clear one — drop them at
+ * every push entry point.
+ */
+function isBadgeClearPush(data: Record<string, unknown>): boolean {
+  return data.type === 'badge_clear';
+}
+
+/**
+ * Navigates to a push/deep-link target without clearing the hash.
+ *
+ * Native shells mount HashRouter, so a raw path assignment
+ * (`location.href = '/orders/x'` / `history.pushState`) drops the `#` and
+ * lands on `/` (or a non-existent `file:///orders/x` document). On native we
+ * therefore assign `window.location.hash` directly (`#/orders/x`); web keeps
+ * `navigateInApp`'s BrowserRouter path. The `navigateInApp` call is retained
+ * on native as well so its safety validation/flavour stays the single
+ * authority — it resolves to the same hash target there.
+ */
+function navigatePushPath(path: string): void {
+  if (!derivedPathIsSafe(path)) return;
+  const target = path.startsWith('/') ? path : `/${path}`;
+  if (isNativePlatform() && typeof window !== 'undefined') {
+    window.location.hash = target;
+  }
+  navigateInApp(target);
+}
+
+/**
+ * Cold-start drain, mirroring `appLinkRouter.initAppLinkRouting`: an app
+ * launched FROM a link (or a push carrying a deepLink) never fires a warm
+ * action/link event for itself, so resolve `App.getLaunchUrl()` once after
+ * the listeners attach. The URL is attacker-controllable — only paths
+ * `toInAppPath` can safely derive (allowlisted hosts / `burgonomics://`)
+ * navigate, via the hash-safe `navigatePushPath`. Never throws.
+ */
+async function drainLaunchUrl(): Promise<void> {
+  try {
+    const appModule: any = await import('@capacitor/app').catch(() => null);
+    const AppPlugin = appModule?.App;
+    if (!AppPlugin || typeof AppPlugin.getLaunchUrl !== 'function') return;
+    const launch: unknown = await AppPlugin.getLaunchUrl();
+    const url =
+      typeof launch === 'object' && launch !== null
+        ? (launch as { url?: unknown }).url
+        : null;
+    if (typeof url !== 'string' || !url) return;
+    const path = toInAppPath(url);
+    if (path) navigatePushPath(path);
+  } catch {
+    // No launch URL — a normal foreground start.
+  }
 }
 
 /**
@@ -181,6 +240,27 @@ async function setCachedToken(token: string | null): Promise<void> {
 }
 
 /**
+ * Topics a chunk call actually applied. The endpoints return HTTP 200 with
+ * `{ success: false, failures: n, subscribed|unsubscribed: <whole chunk> }`
+ * on partial FCM failure — trusting that echoed list marked failed topics
+ * applied, so they were persisted/dropped locally and NEVER retried. A
+ * false `success` therefore accepts nothing from the chunk; the next
+ * reconcile re-issues the (idempotent) chunk. Absent `success` (older
+ * doubles) falls back to the echoed list intersected with the chunk.
+ */
+function acceptedChunkTopics(
+  res: { success?: unknown; subscribed?: unknown; unsubscribed?: unknown } | null | undefined,
+  field: 'subscribed' | 'unsubscribed',
+  chunk: readonly string[],
+): string[] {
+  if (res?.success === false) return [];
+  const applied: readonly unknown[] = Array.isArray(res?.[field]) ? (res[field] as unknown[]) : chunk;
+  return applied.filter(
+    (topic): topic is string => typeof topic === 'string' && chunk.includes(topic),
+  );
+}
+
+/**
  * Unsubscribes every topic this device token holds server-side and clears
  * the persisted list. Used on logout (before the token is unregistered /
  * forgotten) so the previous outlet stops paging this terminal. Topics are
@@ -202,25 +282,36 @@ export async function unsubscribeAllTopics(): Promise<void> {
   const topics = [...subscribedTopics];
   for (let i = 0; i < topics.length; i += TOPIC_CHUNK) {
     const chunk = topics.slice(i, i + TOPIC_CHUNK);
-    await partnerFunctionsApi.unsubscribeFromTopics(token, chunk);
-    await persistSubscribedTopics(
-      token,
-      subscribedTopics.filter((topic) => !chunk.includes(topic))
-    );
+    const res = await partnerFunctionsApi.unsubscribeFromTopics(token, chunk);
+    const dropped = acceptedChunkTopics(res, 'unsubscribed', chunk);
+    if (dropped.length > 0) {
+      await persistSubscribedTopics(
+        token,
+        subscribedTopics.filter((topic) => !dropped.includes(topic))
+      );
+    }
   }
 }
 
 // Loop 46/120: forget the device token on logout so a later user on shared
 // hardware never reuses (or inherits pushes for) the previous token. Topics
-// are unsubscribed first (best-effort) and the persisted list always cleared.
+// are unsubscribed first (best-effort); on failure the persisted list and
+// token are kept so the unsubscribe can be retried (see below).
 export async function clearCachedToken(): Promise<void> {
   lastRegisteredToken = null;
+  let unsubscribeFailed = false;
   try {
     await unsubscribeAllTopics();
   } catch (err) {
     console.warn('[Push] Topic unsubscribe on token clear failed:', err);
+    unsubscribeFailed = true;
   }
-  subscribedTopics = [];
+  // Keep the persisted record (and the token that keys it) on failure: a
+  // thrown or soft-failed unsubscribe leaves topics server-side, and this
+  // record is the only retry state. Wiping it here lost those topics
+  // forever. The next clear/reconcile retries the (idempotent) unsubscribe.
+  // Success here means every chunk was accepted, so the list is empty.
+  if (unsubscribeFailed || subscribedTopics.length > 0) return;
   subscribedTopicsToken = null;
   await clearPersistedSubscribedTopics();
   await setCachedToken(null);
@@ -310,20 +401,27 @@ async function openPushTarget(path: string, branchId: unknown): Promise<void> {
   if (!derivedPathIsSafe(path)) return;
   if (typeof branchId === 'string' && branchId) {
     try {
-      const [{ useAppStore }, { useAuthStore }, { resolveScopedBranchIds }] = await Promise.all([
-        import('@/stores/appStore'),
-        import('@/stores/authStore'),
-        import('@/utils/branchScope'),
-      ]);
+      const [{ useAppStore }, { useAuthStore }, { resolveScopedBranchIds, isGlobalRole }] =
+        await Promise.all([
+          import('@/stores/appStore'),
+          import('@/stores/authStore'),
+          import('@/utils/branchScope'),
+        ]);
       const user = useAuthStore.getState().user;
-      const allowed = clampPushBranchSelection(branchId, resolveScopedBranchIds(user, null));
+      // Global roles resolve to [] (brand-wide) from resolveScopedBranchIds;
+      // translate to clamp's unrestricted `null` or their payload branch is
+      // always rejected. Scoped roles keep the fail-closed list clamp.
+      const allowed = clampPushBranchSelection(
+        branchId,
+        isGlobalRole(user?.role) ? null : resolveScopedBranchIds(user, null)
+      );
       if (allowed) useAppStore.getState().setSelectedBranchId(allowed);
     } catch {
       // A store failure must never block navigation — the route still opens
       // against the currently selected outlet.
     }
   }
-  navigateInApp(path);
+  navigatePushPath(path);
 }
 
 /** Desired topics for a user (branch + escalation fan-out per role). */
@@ -364,6 +462,7 @@ async function registerTokenWithServer(token: string): Promise<void> {
 /** Test-only reset for the module's once-guards and cached session state. */
 export function __resetPushNotificationStateForTests(): void {
   listenersAttached = false;
+  listenersAttachPromise = null;
   currentToken = null;
   subscribedTopics = [];
   subscribedTopicsToken = null;
@@ -398,24 +497,27 @@ async function subscribeUserTopics(user: User | null): Promise<void> {
     for (let i = 0; i < toAdd.length; i += TOPIC_CHUNK) {
       const chunk = toAdd.slice(i, i + TOPIC_CHUNK);
       const res = await partnerFunctionsApi.subscribeToTopics(token, chunk);
-      const applied = Array.isArray(res?.subscribed) ? res.subscribed : chunk;
-      const accepted = applied.filter((topic) => chunk.includes(topic));
+      const accepted = acceptedChunkTopics(res, 'subscribed', chunk);
       if (accepted.length > 0) {
         await persistSubscribedTopics(token, [...subscribedTopics, ...accepted]);
       }
     }
     for (let i = 0; i < toDrop.length; i += TOPIC_CHUNK) {
       const chunk = toDrop.slice(i, i + TOPIC_CHUNK);
-      await partnerFunctionsApi.unsubscribeFromTopics(token, chunk);
-      await persistSubscribedTopics(
-        token,
-        subscribedTopics.filter((topic) => !chunk.includes(topic))
-      );
+      const res = await partnerFunctionsApi.unsubscribeFromTopics(token, chunk);
+      const dropped = acceptedChunkTopics(res, 'unsubscribed', chunk);
+      if (dropped.length > 0) {
+        await persistSubscribedTopics(
+          token,
+          subscribedTopics.filter((topic) => !dropped.includes(topic))
+        );
+      }
     }
-    await persistSubscribedTopics(
-      token,
-      subscribedTopics.filter((topic) => wanted.includes(topic))
-    );
+    // No unconditional "filter to wanted" persist here: it would erase a
+    // soft-failed unsubscribe chunk from the persisted list (topic not
+    // wanted) and lose its retry. Per-chunk persists above already record
+    // exactly what the server applied; unapplied adds/drops stay pending
+    // and are recomputed (retried) on the next reconcile.
   } catch (subErr) {
     console.warn('[Push] Topic subscription reconcile failed:', subErr);
   }
@@ -423,8 +525,18 @@ async function subscribeUserTopics(user: User | null): Promise<void> {
 
 async function attachListenersOnce(): Promise<void> {
   if (listenersAttached) return;
-  listenersAttached = true;
+  // Share one in-flight attempt across concurrent callers; the guard flag
+  // itself is set only inside, after every listener is actually attached.
+  listenersAttachPromise ??= attachListeners().finally(() => {
+    listenersAttachPromise = null;
+  });
+  return listenersAttachPromise;
+}
 
+async function attachListeners(): Promise<void> {
+  // Guard NOT set here: setting it before the import/attach meant a failed
+  // import (or a throwing addListener) disabled push for the whole session
+  // because later init calls short-circuited on the guard.
   try {
     const pushModule: any = await import('@capacitor/push-notifications').catch(() => null);
     if (!pushModule || !pushModule.PushNotifications) return;
@@ -484,6 +596,9 @@ async function attachListenersOnce(): Promise<void> {
 
     // 4. Foreground Push Listener
     PushNotifications.addListener('pushNotificationReceived', (notification: any) => {
+      const data = notification?.data || {};
+      // badge_clear is a silent data-only badge reset: no chime, no toast.
+      if (isBadgeClearPush(data)) return;
       logger.debug('[Push] Foreground notification received');
 
       // Play chime if available. A rejected play() (missing asset on a native
@@ -507,7 +622,6 @@ async function attachListenersOnce(): Promise<void> {
       // Typed payload only: a generic targetId used to route chats, campaigns
       // and announcements into /orders/<id>. Unknown types surface a toast
       // with NO navigation instead of a full reload to a wrong page.
-      const data = notification?.data || {};
       const title = notification?.title || 'New alert';
       const body = notification?.body || '';
       const kind = data.type as string | undefined;
@@ -540,6 +654,7 @@ async function attachListenersOnce(): Promise<void> {
     // 5. System Tray Click Action Listener
     PushNotifications.addListener('pushNotificationActionPerformed', (action: any) => {
       const data = action?.notification?.data || {};
+      if (isBadgeClearPush(data)) return;
       const kind = data.type as string | undefined;
       const orderId = safePushId(data.orderId);
       const ticketId = safePushId(data.ticketId);
@@ -560,11 +675,20 @@ async function attachListenersOnce(): Promise<void> {
         const path = toInAppPath(data.deepLink);
         if (path) {
           setTimeout(() => {
-            navigateInApp(path);
+            navigatePushPath(path);
           }, 100);
         }
       }
     });
+
+    // All listeners attached — only now mark the session guarded, so a
+    // failure above (import/addListener) leaves the next init free to retry,
+    // while a failure below cannot double-attach them.
+    listenersAttached = true;
+
+    // 5b. Cold start: drain the launch URL once (see drainLaunchUrl) — a
+    // launch from a link/push never fires the warm listeners above.
+    await drainLaunchUrl();
 
     // 6. Check existing permissions and register if already granted
     const permStatus = await PushNotifications.checkPermissions();

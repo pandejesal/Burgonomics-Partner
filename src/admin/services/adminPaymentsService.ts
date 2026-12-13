@@ -79,20 +79,45 @@ export function normalizeRefundEntryStatus(value: unknown): AggregateRefundStatu
  * writers also reserve `refundedTotalPaise`, so the amount alone must never
  * be read as settled. Unsettled markers outrank settled ones: a row still
  * carrying a pending/failed marker is never reported as money returned.
+ * Exception: `rejected` in these candidates is the human-decided
+ * `refundObligation` status (a person refused that obligation), not a
+ * gateway failure — once a settled word proves money returned and no
+ * genuine failed/pending marker stands, it is ignored rather than
+ * outranking the settled refund.
  */
 export function deriveAggregateRefundStatus(
   candidates: readonly unknown[],
   hasPendingGatewayMarker = false,
 ): AggregateRefundStatus {
+  // Deterministic precedence over ALL markers, independent of candidate
+  // order (callers supply fields in different orders): a failed marker is a
+  // terminal gateway outcome, so FAILED outranks PENDING, and both outrank
+  // settled words. Previously the first unsettled word encountered won, so
+  // the same order could read PENDING from one caller and FAILED from
+  // another. Settled money is still never reported while any unsettled
+  // marker exists.
+  //
+  // `rejected` is tracked separately from a genuine gateway failure: it is
+  // the human-decided `refundObligation` status. Once a settled word (with
+  // its order-stamped refunded total) proves the money returned, a rejected
+  // obligation for some other/refused refund attempt must not outrank that
+  // settlement — otherwise returned money rendered FAILED and settled
+  // outflow was understated. Genuine failed/pending markers still outrank.
   let settled = false;
+  let pending = false;
+  let failed = false;
+  let rejected = false;
   for (const candidate of candidates) {
     const word = asPaymentText(candidate).trim().toLowerCase();
-    if (REFUND_FAILED_WORDS.has(word)) return "FAILED";
-    if (REFUND_PENDING_WORDS.has(word)) return "PENDING";
-    if (REFUND_SETTLED_WORDS.has(word)) settled = true;
+    if (word === "rejected") rejected = true;
+    else if (REFUND_FAILED_WORDS.has(word)) failed = true;
+    else if (REFUND_PENDING_WORDS.has(word)) pending = true;
+    else if (REFUND_SETTLED_WORDS.has(word)) settled = true;
   }
-  if (hasPendingGatewayMarker) return "PENDING";
-  return settled ? "COMPLETED" : "UNKNOWN";
+  if (settled && !failed && !pending && !hasPendingGatewayMarker) return "COMPLETED";
+  if (failed || rejected) return "FAILED";
+  if (pending || hasPendingGatewayMarker) return "PENDING";
+  return "UNKNOWN";
 }
 
 function asPaymentText(value: unknown): string {
@@ -384,8 +409,9 @@ export interface PaymentLedgerCoverage {
   /** True: this is a capped page, not an exhaustive scan. */
   bounded: boolean;
   limit: number;
-  /** True when any read (global or branch chunk) returned the cap, so older
-   *  orders in that read were not loaded and may be missing. */
+  /** True when any read (global or branch chunk) returned the cap, or the
+   *  merged scoped page was trimmed to the cap, so older orders were not
+   *  loaded or not shown and may be missing. */
   capped: boolean;
   /** Operator-facing sentence; never overclaims completeness. */
   statement: string;
@@ -406,11 +432,52 @@ export function describePaymentLedgerCoverage(
     limit,
     capped,
     statement: capped
-      ? "Read cap reached: at least one read chunk returned the " + limit +
-        "-order cap, so older orders in that chunk were not loaded and may " +
-        "be missing here. Shown rows are the newest loaded orders (merged " +
-        "newest-first), not a complete history. " + base
+      ? "Read cap reached: a read chunk returned the " + limit +
+        "-order cap, so older orders in that chunk were not loaded and " +
+        "may be missing here; a merged page trimmed to " + limit +
+        " likewise omits older orders. Shown rows are the newest loaded " +
+        "orders (merged newest-first), not a complete history. " + base
       : "Derived from up to the " + limit + " most recent orders loaded. " + base,
+  };
+}
+
+/**
+ * Merges per-chunk ledger pages newest-first and trims to `limitCount`.
+ *
+ * Ordering is by PARSED timestamp, never by raw display string: normalized
+ * `createdAt` is ISO for usable timestamps but the literal
+ * "Unknown (unparsed timestamp…)" otherwise, and lexicographic descending
+ * sort pinned those undated rows FIRST (U > "2"), letting them displace the
+ * newest dated captures in the trimmed page. Undated rows sort last;
+ * equal/absent timestamps tie-break on id so the merge is deterministic.
+ * `truncated` is true when the merged page exceeded the cap even though no
+ * single chunk hit it (several scoped chunks each under the cap can still
+ * sum past it) — the caller folds it into coverage `capped` so trimmed
+ * older rows are never presented as a complete page.
+ */
+export function mergePaymentLedgerPages(
+  pages: Iterable<readonly TransactionDetails[]>,
+  limitCount: number,
+): { rows: TransactionDetails[]; truncated: boolean } {
+  const merged: TransactionDetails[] = [];
+  for (const page of pages) merged.push(...page);
+  const parsedTime = (row: TransactionDetails): number | null => {
+    const ms = Date.parse(row.createdAt ?? "");
+    return Number.isFinite(ms) ? ms : null;
+  };
+  merged.sort((a, b) => {
+    const timeA = parsedTime(a);
+    const timeB = parsedTime(b);
+    if (timeA !== null && timeB !== null && timeA !== timeB) return timeB - timeA;
+    if (timeA !== null && timeB === null) return -1;
+    if (timeA === null && timeB !== null) return 1;
+    return (b.id ?? "").localeCompare(a.id ?? "");
+  });
+  const effectiveLimit =
+    Number.isFinite(limitCount) && limitCount > 0 ? Math.floor(limitCount) : merged.length;
+  return {
+    rows: merged.slice(0, effectiveLimit),
+    truncated: merged.length > effectiveLimit,
   };
 }
 
@@ -655,8 +722,9 @@ export const adminPaymentsService = {
    * branches gets an empty ledger and no listener at all (fail closed).
    *
    * Every `onUpdate` also carries the ledger coverage; `capped` is true when
-   * any chunk (or the global read) returned `limitCount` raw orders, meaning
-   * older orders in that read were not loaded.
+   * any chunk (or the global read) returned `limitCount` raw orders, or the
+   * merged scoped page was trimmed to `limitCount`, meaning older orders
+   * were not loaded or not shown.
    */
   listenLiveTransactions(
     onUpdate: (transactions: TransactionDetails[], coverage: PaymentLedgerCoverage) => void,
@@ -734,15 +802,15 @@ export const adminPaymentsService = {
       const chunkCapped = new Map<string, boolean>();
       const publish = () => {
         if (tornDown || currentRevision !== revision) return;
-        // Display times are ISO strings, so lexicographic order is newest-first.
-        const merged = [...pages.values()]
-          .flat()
-          .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+        // Parsed-time newest-first merge (undated rows last); `truncated`
+        // covers the merged page exceeding the cap even when no single
+        // chunk hit it, so trimmed older rows still flag coverage capped.
+        const { rows, truncated } = mergePaymentLedgerPages(pages.values(), limitCount);
         onUpdate(
-          merged.slice(0, limitCount),
+          rows,
           describePaymentLedgerCoverage(
             limitCount,
-            [...chunkCapped.values()].some(Boolean),
+            truncated || [...chunkCapped.values()].some(Boolean),
           ),
         );
       };

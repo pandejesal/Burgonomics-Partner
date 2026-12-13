@@ -82,9 +82,16 @@ describe("ResponsiveTable CSV export", () => {
     );
     expect(exportButton, "CSV Export button must be present").toBeTruthy();
 
+    vi.useFakeTimers();
     await act(async () => {
       exportButton!.click();
     });
+    // Revoke is deferred so same-tick revocation cannot abort the download.
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    vi.useRealTimers();
 
     const expected =
       "\uFEFF\"'=Hacked\",\"Amount\",\"Note\"\n" +

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useId, useRef } from "react";
 import {
   ChevronDown,
   ChevronUp,
@@ -62,6 +62,17 @@ export function ResponsiveTable<T extends { id: string | number; [key: string]: 
     new Set(columns.map((c) => c.accessorKey)),
   );
   const [showColumnDropdown, setShowColumnDropdown] = useState(false);
+  const columnMenuId = useId().replace(/:/g, "");
+  const columnTriggerRef = useRef<HTMLButtonElement>(null);
+
+  // Escape is handled on the wrapper so it works from the trigger (where
+  // focus stays after click) as well as from inside the menu.
+  const handleColumnMenuKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") {
+      setShowColumnDropdown(false);
+      columnTriggerRef.current?.focus();
+    }
+  };
 
   // Reset pagination on search
   const handleSearchChange = (val: string) => {
@@ -132,17 +143,18 @@ export function ResponsiveTable<T extends { id: string | number; [key: string]: 
     return result;
   }, [data, searchTerm, searchFields, columns, sortKey, sortOrder]);
 
+  const totalPages = Math.ceil(processedData.length / pageSize) || 1;
+  // Clamp synchronously during render (not only in an effect) so a shrinking
+  // dataset never paints an empty out-of-range page or "Page 5 of 2".
+  const clampedPage = Math.min(Math.max(1, currentPage), totalPages);
+
   // Pagination bounds
   const paginatedData = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
+    const start = (clampedPage - 1) * pageSize;
     return processedData.slice(start, start + pageSize);
-  }, [processedData, currentPage, pageSize]);
+  }, [processedData, clampedPage, pageSize]);
 
-  const totalPages = Math.ceil(processedData.length / pageSize) || 1;
-
-  // Keep the current page inside the available range when the data (and
-  // therefore totalPages) shrinks, so rows are never hidden on a page that no
-  // longer exists.
+  // Keep the stored page inside the available range when totalPages shrinks.
   useEffect(() => {
     setCurrentPage((p) => Math.min(p, totalPages));
   }, [totalPages]);
@@ -227,7 +239,9 @@ export function ResponsiveTable<T extends { id: string | number; [key: string]: 
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    // Revoke on a later task (as exportToCsv does): revoking in the same tick
+    // can abort the download while the browser is still reading the blob.
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   if (isLoading) {
@@ -272,15 +286,21 @@ export function ResponsiveTable<T extends { id: string | number; [key: string]: 
         {/* Toolbar controls */}
         <div className="flex items-center gap-3">
           {/* Column Visibility dropdown */}
-          <div className="relative">
+          <div className="relative" onKeyDown={handleColumnMenuKeyDown}>
             <button
+              ref={columnTriggerRef}
+              type="button"
               onClick={() => setShowColumnDropdown(!showColumnDropdown)}
+              aria-haspopup="true"
+              aria-expanded={showColumnDropdown}
+              aria-controls={columnMenuId}
               className="flex items-center gap-2 px-4 py-2.5 rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] text-xs font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-900 transition-colors"
             >
-              <SlidersHorizontal size={14} />
+              <SlidersHorizontal size={14} aria-hidden="true" />
               <span>Columns</span>
               <ChevronDown
                 size={14}
+                aria-hidden="true"
                 className={`transition-transform ${showColumnDropdown ? "rotate-180" : ""}`}
               />
             </button>
@@ -288,7 +308,12 @@ export function ResponsiveTable<T extends { id: string | number; [key: string]: 
             {showColumnDropdown && (
               <>
                 <div className="fixed inset-0 z-10" onClick={() => setShowColumnDropdown(false)} />
-                <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] p-2 shadow-xl z-20">
+                <div
+                  id={columnMenuId}
+                  role="group"
+                  aria-label="Show columns"
+                  className="absolute right-0 mt-2 w-56 rounded-2xl border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] p-2 shadow-xl z-20"
+                >
                   <div className="px-3 py-1.5 border-b border-gray-50 dark:border-gray-800/50 mb-1">
                     <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
                       Show Columns
@@ -298,12 +323,18 @@ export function ResponsiveTable<T extends { id: string | number; [key: string]: 
                     {columns.map((col) => (
                       <button
                         key={col.accessorKey}
+                        type="button"
+                        aria-pressed={visibleColumns.has(col.accessorKey)}
                         onClick={() => toggleColumn(col.accessorKey)}
                         className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-900"
                       >
                         <span>{col.header}</span>
                         {visibleColumns.has(col.accessorKey) && (
-                          <Check size={14} className="text-primary dark:text-emerald-400" />
+                          <Check
+                            size={14}
+                            aria-hidden="true"
+                            className="text-primary dark:text-emerald-400"
+                          />
                         )}
                       </button>
                     ))}
@@ -509,6 +540,7 @@ export function ResponsiveTable<T extends { id: string | number; [key: string]: 
         <div className="flex items-center gap-2 text-xs font-bold text-gray-400">
           <span>Show</span>
           <select
+            aria-label="Records per page"
             value={pageSize}
             onChange={(e) => {
               setPageSize(Number(e.target.value));
@@ -528,8 +560,8 @@ export function ResponsiveTable<T extends { id: string | number; [key: string]: 
         <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-            disabled={currentPage === 1}
+            onClick={() => setCurrentPage(Math.max(1, clampedPage - 1))}
+            disabled={clampedPage === 1}
             aria-label="Previous page"
             className="flex h-8 w-8 items-center justify-center rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] text-gray-500 hover:bg-gray-50 dark:hover:bg-gray-900 disabled:opacity-40 disabled:cursor-not-allowed"
           >
@@ -537,13 +569,13 @@ export function ResponsiveTable<T extends { id: string | number; [key: string]: 
           </button>
 
           <span className="text-xs font-bold text-gray-700 dark:text-gray-300 px-3">
-            Page {currentPage} of {totalPages}
+            Page {clampedPage} of {totalPages}
           </span>
 
           <button
             type="button"
-            onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-            disabled={currentPage >= totalPages}
+            onClick={() => setCurrentPage(Math.min(totalPages, clampedPage + 1))}
+            disabled={clampedPage >= totalPages}
             aria-label="Next page"
             className="flex h-8 w-8 items-center justify-center rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] text-gray-500 hover:bg-gray-50 dark:hover:bg-gray-900 disabled:opacity-40 disabled:cursor-not-allowed"
           >

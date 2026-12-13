@@ -33,6 +33,36 @@ const DashboardCharts = lazy(() =>
 import { Store, MapPin, RefreshCw, Download, CheckCircle, Info } from "lucide-react";
 import { useStores, useAnalyticsSummary } from "../dashboard/hooks/useDashboardData";
 
+export type DashboardRangeKey = "today" | "yesterday" | "7days" | "30days";
+
+const DAY_MS = 86_400_000;
+// Asia/Kolkata is UTC+05:30 year-round (no DST), so IST calendar days can be
+// derived arithmetically in UTC — independent of the browser's timezone. The
+// previous code used local `setHours(0,0,0,0)` on two separate `new Date()`
+// bases, so "Today" was the browser's calendar day, not the business day in
+// IST, whenever the two disagreed (e.g. an admin abroad, or near midnight).
+const IST_OFFSET_MS = (5 * 60 + 30) * 60_000;
+
+export function computeDashboardRange(
+  range: DashboardRangeKey,
+  nowMs: number,
+): { from: string; to: string } {
+  const istNow = new Date(nowMs + IST_OFFSET_MS);
+  const istMidnightMs =
+    Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()) -
+    IST_OFFSET_MS;
+  const fromMs =
+    range === "today"
+      ? istMidnightMs
+      : range === "yesterday"
+        ? istMidnightMs - DAY_MS
+        : range === "7days"
+          ? istMidnightMs - 7 * DAY_MS
+          : istMidnightMs - 30 * DAY_MS;
+  const toMs = range === "yesterday" ? istMidnightMs - 1 : nowMs;
+  return { from: new Date(fromMs).toISOString(), to: new Date(toMs).toISOString() };
+}
+
 export const AdminDashboardPlaceholder: React.FC = () => {
   const { role } = useAdmin();
   // The dashboard is mounted for regional_manager too; its money widget reads
@@ -43,12 +73,10 @@ export const AdminDashboardPlaceholder: React.FC = () => {
   // real `admin_stores` Firestore collection via useStores. The fabricated
   // INITIAL_RICH_STORES/localStorage seed is gone — an empty or failed
   // backend renders empty dropdowns instead of fixture outlets.
-  const { data: stores = [] } = useStores();
+  const { data: stores = [], isError: storesFailed } = useStores();
 
   // Selected filters state
-  const [selectedRange, setSelectedRange] = useState<"today" | "yesterday" | "7days" | "30days">(
-    "today",
-  );
+  const [selectedRange, setSelectedRange] = useState<DashboardRangeKey>("today");
   const [selectedStore, setSelectedStore] = useState<string>("all");
   const [selectedCity, setSelectedCity] = useState<string>("all");
 
@@ -94,21 +122,6 @@ export const AdminDashboardPlaceholder: React.FC = () => {
     }
   };
 
-  // Computed ISO dates for dateRange filter
-  const [dateRange, setDateRange] = useState<{ from: string; to: string }>({
-    from: "",
-    to: "",
-  });
-
-  // 10d: freshness is derived from the real summary query — the same
-  // query key KpiSection already runs, so this shares the cache entry
-  // instead of keeping a hand-written clock.
-  const {
-    data: summaryData,
-    dataUpdatedAt: summaryUpdatedAt,
-    isFetching: summaryFetching,
-  } = useAnalyticsSummary(dateRange);
-
   // 10b: clock tick. Advances the window's `to` bound once a minute, which
   // changes the query key and therefore triggers a real refetch of the
   // shifted window (the old 15s poll reassigned state to itself and did
@@ -119,37 +132,25 @@ export const AdminDashboardPlaceholder: React.FC = () => {
     return () => clearInterval(t);
   }, []);
 
+  // Derived synchronously (not via effect+state): the first render already
+  // queries with a real IST window instead of an empty disabled range, and
+  // the window can never mix a stale tick with a fresh `new Date()`.
+  const dateRange = useMemo(
+    () => computeDashboardRange(selectedRange, nowTick),
+    [selectedRange, nowTick],
+  );
+
+  // 10d: freshness is derived from the real summary query — the same
+  // query key KpiSection already runs, so this shares the cache entry
+  // instead of keeping a hand-written clock.
+  const {
+    data: summaryData,
+    dataUpdatedAt: summaryUpdatedAt,
+    isFetching: summaryFetching,
+    isError: summaryFailed,
+  } = useAnalyticsSummary(dateRange);
+
   const queryClient = useQueryClient();
-
-  // Re-compute dates on range change
-  useEffect(() => {
-    const now = new Date(nowTick);
-    const fromDate = new Date();
-    let toDate = new Date();
-
-    if (selectedRange === "today") {
-      fromDate.setHours(0, 0, 0, 0);
-      toDate = now;
-    } else if (selectedRange === "yesterday") {
-      fromDate.setDate(now.getDate() - 1);
-      fromDate.setHours(0, 0, 0, 0);
-      toDate.setDate(now.getDate() - 1);
-      toDate.setHours(23, 59, 59, 999);
-    } else if (selectedRange === "7days") {
-      fromDate.setDate(now.getDate() - 7);
-      fromDate.setHours(0, 0, 0, 0);
-      toDate = now;
-    } else if (selectedRange === "30days") {
-      fromDate.setDate(now.getDate() - 30);
-      fromDate.setHours(0, 0, 0, 0);
-      toDate = now;
-    }
-
-    setDateRange({
-      from: fromDate.toISOString(),
-      to: toDate.toISOString(),
-    });
-  }, [selectedRange, nowTick]);
 
   // 10c: a real refresh = invalidate every admin/store query; the active
   // widgets refetch through their own react-query hooks. Feedback is the
@@ -161,7 +162,10 @@ export const AdminDashboardPlaceholder: React.FC = () => {
 
   // 10g: real CSV export of the loaded summary metrics (never form state).
   const handleExportData = () => {
-    if (!summaryData) return;
+    // Never export while a refetch is in flight or after a failed update:
+    // the retained data belongs to the previous window/key, so the CSV
+    // would be labelled with this window's from/to but carry stale numbers.
+    if (!summaryData || summaryFetching || summaryFailed) return;
 
     const cell = (value: unknown): string => {
       const s = String(value ?? "");
@@ -225,7 +229,9 @@ export const AdminDashboardPlaceholder: React.FC = () => {
           {/* Date range picker */}
           <div className="flex items-center gap-1.5 bg-gray-50 dark:bg-gray-900 p-1 rounded-xl border border-gray-100 dark:border-gray-800/80">
             <button
-              onClick={() => setSelectedRange("today")}
+              type="button"
+            aria-pressed={selectedRange === "today"}
+            onClick={() => setSelectedRange("today")}
               className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase transition-all cursor-pointer ${
                 selectedRange === "today"
                   ? "bg-white dark:bg-gray-800 text-primary dark:text-emerald-400 shadow-sm border border-gray-100 dark:border-gray-700/50"
@@ -235,7 +241,9 @@ export const AdminDashboardPlaceholder: React.FC = () => {
               Today
             </button>
             <button
-              onClick={() => setSelectedRange("yesterday")}
+              type="button"
+            aria-pressed={selectedRange === "yesterday"}
+            onClick={() => setSelectedRange("yesterday")}
               className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase transition-all cursor-pointer ${
                 selectedRange === "yesterday"
                   ? "bg-white dark:bg-gray-800 text-primary dark:text-emerald-400 shadow-sm border border-gray-100 dark:border-gray-700/50"
@@ -245,7 +253,9 @@ export const AdminDashboardPlaceholder: React.FC = () => {
               Yesterday
             </button>
             <button
-              onClick={() => setSelectedRange("7days")}
+              type="button"
+            aria-pressed={selectedRange === "7days"}
+            onClick={() => setSelectedRange("7days")}
               className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase transition-all cursor-pointer ${
                 selectedRange === "7days"
                   ? "bg-white dark:bg-gray-800 text-primary dark:text-emerald-400 shadow-sm border border-gray-100 dark:border-gray-700/50"
@@ -255,7 +265,9 @@ export const AdminDashboardPlaceholder: React.FC = () => {
               7 Days
             </button>
             <button
-              onClick={() => setSelectedRange("30days")}
+              type="button"
+            aria-pressed={selectedRange === "30days"}
+            onClick={() => setSelectedRange("30days")}
               className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase transition-all cursor-pointer ${
                 selectedRange === "30days"
                   ? "bg-white dark:bg-gray-800 text-primary dark:text-emerald-400 shadow-sm border border-gray-100 dark:border-gray-700/50"
@@ -269,6 +281,7 @@ export const AdminDashboardPlaceholder: React.FC = () => {
           {/* Store selector */}
           <div className="relative">
             <select
+              aria-label="Filter by store"
               value={selectedStore}
               onChange={(e) => handleStoreChange(e.target.value)}
               className="appearance-none pl-8 pr-8 py-2 rounded-xl bg-gray-50 dark:bg-gray-900 border border-gray-100 dark:border-gray-800 font-bold text-xs text-gray-700 dark:text-gray-300 focus:outline-none cursor-pointer"
@@ -286,6 +299,7 @@ export const AdminDashboardPlaceholder: React.FC = () => {
           {/* City selector */}
           <div className="relative">
             <select
+              aria-label="Filter by city"
               value={selectedCity}
               onChange={(e) => handleCityChange(e.target.value)}
               className="appearance-none pl-8 pr-8 py-2 rounded-xl bg-gray-50 dark:bg-gray-900 border border-gray-100 dark:border-gray-800 font-bold text-xs text-gray-700 dark:text-gray-300 focus:outline-none cursor-pointer"
@@ -304,10 +318,17 @@ export const AdminDashboardPlaceholder: React.FC = () => {
         {/* Toolbar action buttons */}
         <div className="flex items-center gap-3 self-end md:self-auto">
           <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider">
-            Last Updated: {summaryFetching ? "refreshing…" : formatFreshness(summaryUpdatedAt)}
+            Last Updated:{" "}
+            {summaryFetching
+              ? "refreshing…"
+              : summaryFailed
+                ? "update failed"
+                : formatFreshness(summaryUpdatedAt)}
           </span>
 
           <button
+            type="button"
+            aria-label="Refresh dashboard data"
             onClick={handleManualTrigger}
             className="p-2.5 rounded-xl border border-gray-100 dark:border-gray-800 hover:border-primary dark:hover:border-emerald-800 text-gray-400 hover:text-gray-900 dark:hover:text-white transition-all cursor-pointer bg-gray-50/50 dark:bg-gray-900/30"
             title="Refetch dashboard and store queries"
@@ -316,8 +337,9 @@ export const AdminDashboardPlaceholder: React.FC = () => {
           </button>
 
           <button
+            type="button"
             onClick={handleExportData}
-            disabled={!summaryData}
+            disabled={!summaryData || summaryFetching || summaryFailed}
             title="Export loaded dashboard metrics as CSV"
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary hover:bg-primary/90 text-white font-bold text-xs shadow-sm cursor-pointer transition-all disabled:opacity-50 disabled:cursor-not-allowed"
           >
@@ -326,6 +348,19 @@ export const AdminDashboardPlaceholder: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {(summaryFailed || storesFailed) && (
+        <div
+          role="alert"
+          className="rounded-[20px] border border-red-200 dark:border-red-900 bg-red-50 dark:bg-[#1A1A1A] p-4 text-xs font-bold text-red-700 dark:text-red-300"
+        >
+          {summaryFailed && storesFailed
+            ? "Dashboard metrics and the store directory failed to load. Figures below may be stale or empty — use Refresh to retry."
+            : summaryFailed
+              ? "Dashboard metrics failed to update. Figures below may be stale — use Refresh to retry."
+              : "The store directory failed to load, so store and city filters may be empty — use Refresh to retry."}
+        </div>
+      )}
 
       {/* Top KPI Metric Cards Grid */}
       <KpiSection

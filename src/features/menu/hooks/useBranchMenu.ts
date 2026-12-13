@@ -23,6 +23,7 @@ import { usePosSyncDivergences } from "./usePosSyncDivergences";
 import {
   clearPosStockDivergenceEverywhere,
   reportPosStockDivergence,
+  type DivergenceClearTarget,
   type DivergenceSaveTarget,
   type PosSyncDivergence,
 } from "../services/posSyncDivergence";
@@ -38,6 +39,29 @@ type StockPushStatus = "synced" | "skipped" | "failed";
  * batches capped well under the limit instead of one uncapped batch.
  */
 const CATEGORY_BATCH_SIZE = 400;
+
+/**
+ * A category write that failed part-way through its sequential batches.
+ * Earlier batches are already committed (each `writeBatch.commit()` is its
+ * own transaction), so the failure copy must never claim "no items were
+ * changed" unless `committedItems` is provably 0.
+ */
+export class CategoryToggleWriteError extends Error {
+  readonly committedItems: number;
+  readonly totalItems: number;
+
+  constructor(
+    message: string,
+    committedItems: number,
+    totalItems: number,
+    cause?: unknown,
+  ) {
+    super(message, cause !== undefined ? { cause } : undefined);
+    this.name = "CategoryToggleWriteError";
+    this.committedItems = committedItems;
+    this.totalItems = totalItems;
+  }
+}
 
 /**
  * What one best-effort POS push achieved. A 'failed' outcome carries the POS
@@ -87,7 +111,10 @@ export function resolveRetryPosPush(
   raw: Record<string, unknown> | null | undefined,
 ): RetryPosDecision {
   if (!raw || typeof raw !== "object") return { kind: "drop" };
-  if (typeof raw.branchId === "string" && raw.branchId !== entry.branchId) {
+  // Fail closed on outlet scope: a missing/non-string branchId is NOT proof
+  // this doc belongs to the divergence's outlet, so it must drop too — the
+  // old `typeof === "string" &&` guard pushed to the POS for unscoped docs.
+  if (raw.branchId !== entry.branchId) {
     return { kind: "drop" };
   }
   const petpoojaItemId = raw.petpoojaItemId;
@@ -102,6 +129,106 @@ export function resolveRetryPosPush(
     petpoojaItemId,
     ...(stockVersion !== undefined ? { stockVersion } : {}),
     refreshed: inStock !== entry.wantInStock || petpoojaItemId !== entry.itemId,
+  };
+}
+
+/** The availability flags an optimistic 86 toggle flips on a menu row. */
+export interface AvailabilityRow {
+  id: string;
+  inStock?: boolean;
+  isAvailable?: boolean;
+  available?: boolean;
+}
+
+/**
+ * Roll back ONE failed optimistic toggle without stomping concurrent writes.
+ *
+ * Restoring the whole pre-mutation array (the old onError) raced: toggle A
+ * fails slowly while toggle B (another item, or the same item again) lands,
+ * and A's rollback resurrects B's pre-toggle state in the cache. So instead:
+ *  - only the failed mutation's item is reverted, to its previous flags;
+ *  - every other row keeps its CURRENT cached value, however it got there;
+ *  - if the failed item's canonical `inStock` no longer equals this
+ *    mutation's optimistic value, a newer toggle has moved it — leave it.
+ */
+export function rollbackOptimisticAvailability<T extends AvailabilityRow>(
+  current: readonly T[] | undefined,
+  previous: readonly T[] | undefined,
+  itemId: string,
+  optimisticState: boolean,
+): T[] | undefined {
+  if (!previous) return current as T[] | undefined;
+  if (!current) return [...previous];
+  const previousItem = previous.find((i) => i.id === itemId);
+  if (!previousItem) return current as T[];
+  return current.map((item) => {
+    if (item.id !== itemId) return item;
+    if (item.inStock !== optimisticState) return item;
+    return {
+      ...item,
+      inStock: previousItem.inStock,
+      isAvailable: previousItem.isAvailable,
+      available: previousItem.available,
+    };
+  });
+}
+
+/**
+ * Toast copy for a stale-row drop. A `server-error` clear means the shared
+ * ledger row survived, so claiming "row dropped" would silently hide a row
+ * that reappears on other devices — surface it as a warning instead.
+ */
+export function staleRetryToastCopy(cleared: DivergenceClearTarget): {
+  variant: "info" | "warning";
+  title: string;
+  description: string;
+} {
+  if (cleared === "server-error") {
+    return {
+      variant: "warning",
+      title: "Stale POS sync row NOT cleared on the server.",
+      description:
+        "Nothing was pushed to Petpooja, but the shared ledger could not be cleared from this device — other devices may still list this row until the next sync or refresh clears it.",
+    };
+  }
+  return {
+    variant: "info",
+    title:
+      "POS sync row dropped — the item's stock has changed since it was recorded.",
+    description:
+      "The product was re-checked before retrying, so nothing stale was pushed to Petpooja.",
+  };
+}
+
+/**
+ * Honest failure copy for a category toggle. Sequential <=400-write batches
+ * commit one at a time, so a mid-loop failure may already have moved earlier
+ * items: only a tracked zero commits may claim nothing changed, and any
+ * untracked failure must say items MAY have changed.
+ */
+export function categoryToggleFailureCopy(err: unknown): {
+  title: string;
+  description: string;
+} {
+  const message =
+    err instanceof Error ? err.message : "Firestore batch write failed.";
+  if (err instanceof CategoryToggleWriteError) {
+    if (err.committedItems > 0) {
+      return {
+        title:
+          "Could not finish updating the category — some items were changed.",
+        description: `${err.committedItems} of ${err.totalItems} items were already updated before the failure. The menu has been refreshed — retry to apply the rest. ${message}`,
+      };
+    }
+    return {
+      title: "Could not update the category — no items were changed.",
+      description: message,
+    };
+  }
+  return {
+    title:
+      "Could not update the category — some items may have been changed.",
+    description: `Earlier items may already have been updated before the failure. The menu has been refreshed — check the category before retrying. ${message}`,
   };
 }
 
@@ -362,13 +489,21 @@ export function useBranchMenu(branchIdOverride?: string | null) {
           ),
         );
       }
-      return { previous, itemId };
+      return { previous, itemId, activeState };
     },
     onError: (err, vars, ctx) => {
       if (ctx?.previous) {
+        // Per-item rollback, not whole-array restore: a concurrent toggle
+        // that landed while this one was in flight must not be stomped.
         queryClient.setQueryData<MenuItem[]>(
           ["menuItems", branchId],
-          ctx.previous,
+          (current) =>
+            rollbackOptimisticAvailability(
+              current,
+              ctx.previous,
+              ctx.itemId,
+              ctx.activeState,
+            ),
         );
       }
       // Non-blocking: the drawer stays open, the item reverts, staff retries.
@@ -618,13 +753,14 @@ export function useBranchMenu(branchIdOverride?: string | null) {
     },
     onSuccess: ({ cleared, stale, refreshed }) => {
       if (stale) {
-        toast.info(
-          "POS sync row dropped — the item's stock has changed since it was recorded.",
-          {
-            description:
-              "The product was re-checked before retrying, so nothing stale was pushed to Petpooja.",
-          },
-        );
+        // `server-error` means the shared row survived the clear: warn that
+        // it may still be listed elsewhere instead of claiming it dropped.
+        const copy = staleRetryToastCopy(cleared);
+        if (copy.variant === "warning") {
+          toast.warning(copy.title, { description: copy.description });
+        } else {
+          toast.info(copy.title, { description: copy.description });
+        }
         return;
       }
       toast.success("Petpooja POS stock synced.", {
@@ -670,16 +806,19 @@ export function useBranchMenu(branchIdOverride?: string | null) {
         ),
       );
       // Commit sequential <=400-write batches: one uncapped batch throws
-      // past Firestore's 500-write limit and fails the whole toggle.
-      for (
-        let offset = 0;
-        offset < snap.docs.length;
-        offset += CATEGORY_BATCH_SIZE
-      ) {
-        const batch = writeBatch(db);
-        snap.docs
-          .slice(offset, offset + CATEGORY_BATCH_SIZE)
-          .forEach((d) => {
+      // past Firestore's 500-write limit and fails the whole toggle. Each
+      // commit is its own transaction, so track the committed count — a
+      // later failure must not claim nothing changed.
+      let committedItems = 0;
+      try {
+        for (
+          let offset = 0;
+          offset < snap.docs.length;
+          offset += CATEGORY_BATCH_SIZE
+        ) {
+          const chunk = snap.docs.slice(offset, offset + CATEGORY_BATCH_SIZE);
+          const batch = writeBatch(db);
+          chunk.forEach((d) => {
             batch.set(
               d.ref,
               {
@@ -703,7 +842,16 @@ export function useBranchMenu(branchIdOverride?: string | null) {
               { merge: true },
             );
           });
-        await batch.commit();
+          await batch.commit();
+          committedItems += chunk.length;
+        }
+      } catch (err) {
+        throw new CategoryToggleWriteError(
+          err instanceof Error ? err.message : "Firestore batch write failed.",
+          committedItems,
+          snap.docs.length,
+          err,
+        );
       }
       // The app truth for every item in the category just landed. The POS push
       // is per item and best-effort, so a partial fan-out is a real outcome:
@@ -741,11 +889,12 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       }
     },
     onError: (err) => {
-      // The batch is atomic: a rejection means NO item in the category moved.
-      toast.error("Could not update the category — no items were changed.", {
-        description:
-          err instanceof Error ? err.message : "Firestore batch write failed.",
-      });
+      // Sequential batches are NOT atomic across chunks: earlier commits may
+      // already have landed. Refresh the menu so it shows the true state,
+      // and use copy that never claims nothing changed unless tracked at 0.
+      queryClient.invalidateQueries({ queryKey: ["menuItems", branchId] });
+      const copy = categoryToggleFailureCopy(err);
+      toast.error(copy.title, { description: copy.description });
     },
   });
 

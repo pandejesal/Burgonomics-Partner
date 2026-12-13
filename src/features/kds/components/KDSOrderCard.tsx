@@ -74,6 +74,10 @@ export function KDSOrderCard({
   // The stepper already enforces this; the KDS bar did not, so it announced a
   // dispatch that was not happening.
   const riderGate = isReady && isDelivery && !canAdvanceToDispatched(order);
+  // Terminal/unknown statuses (out_for_delivery, delivered, cancelled,
+  // quarantine) have no bump: rendering the bar anyway produced an empty,
+  // nameless, clickable-looking 56px button whose press was a silent no-op.
+  const hasBumpAction = isPending || isPreparing || isReady;
   const bumpReasonId = `kds-bump-reason-${order.id}`;
 
   const handleBump = () => {
@@ -164,7 +168,10 @@ export function KDSOrderCard({
       {order.specialInstructions && (
         <div className="mx-3 my-2 p-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-semibold flex items-start gap-1.5">
           <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
-          <span>Note: "{order.specialInstructions}"</span>
+          {/* overflow-wrap:anywhere: an unbroken token (address fragment, pasted
+              allergy note) otherwise sizes the flex row to min-content and is
+              clipped unreadable by the card's overflow-hidden. */}
+          <span className="min-w-0 [overflow-wrap:anywhere]">Note: "{order.specialInstructions}"</span>
         </div>
       )}
 
@@ -240,7 +247,7 @@ export function KDSOrderCard({
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-baseline justify-between gap-2">
                     <p
-                      className={`text-sm font-bold text-white leading-tight ${
+                      className={`text-sm font-bold text-white leading-tight [overflow-wrap:anywhere] ${
                         isChecked ? 'line-through text-neutral-400' : ''
                       }`}
                     >
@@ -267,7 +274,7 @@ export function KDSOrderCard({
 
                   {/* Item-level Special Instructions */}
                   {item.specialInstructions && (
-                    <p className="text-[11px] text-amber-400 font-medium italic">
+                    <p className="text-[11px] text-amber-400 font-medium italic [overflow-wrap:anywhere]">
                       "{item.specialInstructions}"
                     </p>
                   )}
@@ -281,6 +288,7 @@ export function KDSOrderCard({
       </div>
 
       {/* 1-Tap Bump Bar Action Button (Minimum 56px height for Palm/Finger Ergonomics) */}
+      {hasBumpAction && (
       <div className="p-3 bg-neutral-950 border-t border-neutral-800/80">
         <button
           type="button"
@@ -339,6 +347,7 @@ export function KDSOrderCard({
           </p>
         )}
       </div>
+      )}
     </div>
   );
 }

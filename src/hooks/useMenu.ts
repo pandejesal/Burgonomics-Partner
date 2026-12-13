@@ -81,18 +81,51 @@ export function resolveMenuBranchSelection(
 ): MenuBranchSelection {
   const selection = overrideBranchId === undefined ? selectedBranchId : overrideBranchId;
   const specific = selection && selection !== 'all' ? selection : null;
-  if (specific) {
-    return { branchId: specific, branchIds: [specific], isAllOutlets: false, isBrandWide: false };
-  }
-  if (user && TRUE_GLOBAL_ROLES.has(user.role ?? '')) {
-    return { branchId: null, branchIds: [], isAllOutlets: true, isBrandWide: true };
-  }
-  const scoped = [...new Set(
-    resolveScopedBranchIds(user ?? null, null).filter(
-      (id): id is string => typeof id === 'string' && id.length > 0,
+  const isTrueGlobal = !!user && TRUE_GLOBAL_ROLES.has(user.role ?? '');
+  // Assigned scope straight from the session user (never via
+  // resolveScopedBranchIds: its [] brand-wide sentinel for global-selection
+  // roles such as regional_manager would read as "no access" here).
+  const assigned = [...new Set(
+    (user?.branchIds ?? []).filter(
+      (id): id is string => typeof id === 'string' && id.length > 0 && id.trim() === id,
     ),
   )];
-  return { branchId: null, branchIds: scoped, isAllOutlets: true, isBrandWide: false };
+  if (specific) {
+    // Scope-validate a specific selection: the stored selection is
+    // user-writable, so a forged/foreign branch must never widen scope for
+    // non-global roles (and no specific read runs without a session user).
+    // Fallback is the All Outlets aggregate over assigned branches.
+    if (isTrueGlobal || assigned.includes(specific)) {
+      return { branchId: specific, branchIds: [specific], isAllOutlets: false, isBrandWide: false };
+    }
+    return { branchId: null, branchIds: assigned, isAllOutlets: true, isBrandWide: false };
+  }
+  if (isTrueGlobal) {
+    return { branchId: null, branchIds: [], isAllOutlets: true, isBrandWide: true };
+  }
+  return { branchId: null, branchIds: assigned, isAllOutlets: true, isBrandWide: false };
+}
+
+/**
+ * Oldest valid `lastSyncedAt` across items (the menu is only as fresh as its
+ * least-recently-synced item); missing/corrupt stamps are ignored, and null
+ * when no item carries a valid stamp. Taking the first stamped item would
+ * overstate freshness whenever query order put a fresh item first.
+ */
+export function oldestLastSyncedAt(
+  items: readonly Pick<MenuItem, 'lastSyncedAt'>[],
+): MenuItem['lastSyncedAt'] | null {
+  let oldest: MenuItem['lastSyncedAt'] | null = null;
+  let oldestMillis = Number.POSITIVE_INFINITY;
+  for (const item of items) {
+    const stamp = item.lastSyncedAt;
+    const millis = stamp?.toMillis?.();
+    if (typeof millis === 'number' && Number.isFinite(millis) && millis < oldestMillis) {
+      oldestMillis = millis;
+      oldest = stamp;
+    }
+  }
+  return oldest;
 }
 
 /**
@@ -313,8 +346,17 @@ export function mapProductDoc(id: string, data: Record<string, any>): MenuItem {
   // NUMBER is a price. Missing/non-numeric/non-finite/negative values are
   // invalid â€” never coerced to â‚¹0 â€” and make the item unavailable even when
   // inStock. `price` is NaN (not 0) so no surface can render it as free.
+  // Canonical money-path bound (strict walk-in + server order creation):
+  // a price above it is corrupt sync data, never a sellable price.
+  const PRICE_MAX = 100000;
   const priceValid =
-    typeof data.price === 'number' && Number.isFinite(data.price) && data.price >= 0;
+    typeof data.price === 'number' &&
+    Number.isFinite(data.price) &&
+    data.price >= 0 &&
+    data.price <= PRICE_MAX &&
+    // Server-written availability of the price itself: a stale numeric
+    // price with priceAvailable === false must not sell either.
+    data.priceAvailable !== false;
   const effectiveAvailable = inStock && !explicitlyDisabled && priceValid;
   return {
     id,
@@ -340,7 +382,13 @@ export function mapProductDoc(id: string, data: Record<string, any>): MenuItem {
     eightSixReason: data.eightSixReason,
     disabledUntil: data.disabledUntil ?? null,
     isCombo: data.isCombo,
-    originalPrice: data.originalPrice,
+    originalPrice:
+      typeof data.originalPrice === 'number' &&
+      Number.isFinite(data.originalPrice) &&
+      data.originalPrice >= 0 &&
+      data.originalPrice <= PRICE_MAX
+        ? data.originalPrice
+        : undefined,
     comboComponents: data.comboComponents,
     lastSyncedAt: data.lastSyncedAt,
   } as MenuItem;
@@ -496,11 +544,7 @@ export function useMenu(overrideBranchId?: string | null) {
   // ALL_OUTLETS_SYNC_DISABLED_COPY â€” never a silent first-outlet sync.
   const syncPetpooja = useManualMenuSyncMutation(branchId, ownerRef, queryClient);
 
-  const lastSyncedAt = useMemo(() => {
-    if (!items.length) return null;
-    const itemWithSync = items.find((i) => i.lastSyncedAt);
-    return itemWithSync?.lastSyncedAt || null;
-  }, [items]);
+  const lastSyncedAt = useMemo(() => oldestLastSyncedAt(items), [items]);
 
   return {
     branchId,
@@ -529,15 +573,13 @@ export function useStrictWalkInMenu(overrideBranchId?: string | null) {
   const { user } = useAuth();
   const { selectedBranchId } = useAppStore();
 
-  const branchId =
-    overrideBranchId === undefined
-      ? selectedBranchId && selectedBranchId !== 'all'
-        ? selectedBranchId
-        : null
-      : overrideBranchId && overrideBranchId !== 'all'
-        ? overrideBranchId
-        : null;
-  void user;
+  // The stored selection is user-writable: route it through the scoped
+  // resolver and require a session user, so a forged/foreign branch (or no
+  // session at all) reads nothing instead of widening scope. All Outlets
+  // (null) stays null — a walk-in order needs one specific outlet.
+  const branchId = user
+    ? resolveMenuBranchSelection(overrideBranchId, selectedBranchId, user).branchId
+    : null;
 
   const {
     data: catalog = EMPTY_WALK_IN_CATALOG,

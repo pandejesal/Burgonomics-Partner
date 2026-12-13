@@ -18,7 +18,7 @@ import {
   ShoppingBag,
   LifeBuoy,
 } from 'lucide-react';
-import type { UserRole, ChatThread, Order, Ticket } from '@/types';
+import type { UserRole, ChatThread, ChatMessage, Branch, Order, Ticket } from '@/types';
 
 /** Who a draft belongs to: one operator, one authorisation scope, one room. */
 interface ComposerOwner {
@@ -41,6 +41,14 @@ interface ComposerDraft {
    */
   revision: number;
 }
+
+/** Stable fallbacks when a hook hands the page a non-array collection. */
+const EMPTY_BRANCH_LIST: Branch[] = [];
+const EMPTY_THREAD_LIST: ChatThread[] = [];
+const EMPTY_MESSAGE_LIST: ChatMessage[] = [];
+
+/** Distance from the log's end (px) within which the operator counts as following the tail. */
+const AUTO_SCROLL_NEAR_BOTTOM_PX = 120;
 
 const EMPTY_DRAFT: Omit<ComposerDraft, 'owner'> = {
   text: '',
@@ -74,6 +82,39 @@ const SEND_FAILURE_COPY =
   'Message could not be sent. Your draft is still here — check the connection and try again.';
 const SEND_REFUSED_COPY =
   'Message could not be sent: this room is no longer open for this account. Your draft is still here.';
+const THREADS_ERROR_COPY =
+  'Rooms could not be refreshed right now. Check your connection and try again.';
+const MESSAGES_ERROR_COPY =
+  'Live updates for this room could not be refreshed. Check your connection and try again.';
+
+/**
+ * Bounded error copy: never render raw SDK/backend text (it can carry project
+ * ids/paths), but do not blame the network for a permission refusal either.
+ */
+function boundedChatError(error: unknown, scope: "rooms" | "room"): string {
+  const record = (error ?? {}) as { code?: unknown; message?: unknown };
+  const signal =
+    `${String(error ?? "")} ${String(record.code ?? "")} ${String(
+      record.message ?? "",
+    )}`.toLowerCase();
+  if (signal.includes("permission-denied") || signal.includes("insufficient permissions")) {
+    return scope === "rooms"
+      ? "You do not have permission to view rooms for this account. Ask an admin for access."
+      : "You do not have permission to view this room. Ask an admin for access.";
+  }
+  if (
+    signal.includes("unavailable") ||
+    signal.includes("network") ||
+    signal.includes("offline") ||
+    signal.includes("deadline") ||
+    signal.includes("timeout")
+  ) {
+    return scope === "rooms" ? THREADS_ERROR_COPY : MESSAGES_ERROR_COPY;
+  }
+  return scope === "rooms"
+    ? "Rooms could not be refreshed right now. Try again."
+    : "Live updates for this room could not be refreshed. Try again.";
+}
 
 /**
  * Malformed-doc guards: rules pin identity only, so a stored doc can carry
@@ -133,8 +174,16 @@ export const ChatPage: React.FC = () => {
   const online = useOnlineStatus();
   const { branches } = useBranches();
 
-  const myBranches = branches.filter((b) => !!user?.branchIds?.includes(b.id));
-  const homeBranch = branches.find((b) => b.id === user?.branchIds?.[0]);
+  // Malformed-boundary normalisation: a hook/store handing back a non-array
+  // (or a string `branchIds`, whose `[0]`/`includes` would silently mislead)
+  // must degrade to empty, never crash render via `.length`/index access.
+  const branchIds = Array.isArray(user?.branchIds) ? user.branchIds : [];
+  const safeBranches = Array.isArray(branches) ? branches : EMPTY_BRANCH_LIST;
+  const safeThreads = Array.isArray(threads) ? threads : EMPTY_THREAD_LIST;
+  const safeMessages = Array.isArray(messages) ? messages : EMPTY_MESSAGE_LIST;
+
+  const myBranches = safeBranches.filter((b) => !!b && branchIds.includes(b.id));
+  const homeBranch = safeBranches.find((b) => !!b && b.id === branchIds[0]);
 
   /**
    * Regional managers observe branch channels but are read-only by design: the
@@ -165,6 +214,10 @@ export const ChatPage: React.FC = () => {
   }));
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  /** Room the auto-scroll last ran for; a change means jump (not animate) to the tail. */
+  const prevScrollThreadRef = useRef<string | null | undefined>(undefined);
+  /** Whether the operator is following the tail, per their last scroll position. Starts true. */
+  const followingTailRef = useRef(true);
 
   const composerOwner: ComposerOwner = {
     userId: user?.id ?? null,
@@ -270,6 +323,15 @@ export const ChatPage: React.FC = () => {
   const streamTone = channelLive ? 'text-emerald-400' : 'text-amber-300';
   const streamDot = channelLive ? 'bg-emerald-500' : 'bg-amber-500';
   const showRetry = !channelLive && !loadingMessages;
+
+  // Raw SDK/backend errors are console-only diagnostics, never rendered:
+  // they can carry project ids, paths or backend detail.
+  useEffect(() => {
+    if (threadsError) console.error('[ChatPage] threads load failed', threadsError);
+  }, [threadsError]);
+  useEffect(() => {
+    if (messagesError) console.error('[ChatPage] messages load failed', messagesError);
+  }, [messagesError]);
 
   // A failure is shown only for the owner AND draft version it belongs to: a
   // room/scope switch or a new keystroke makes it stale, so an old attempt can
@@ -409,10 +471,27 @@ export const ChatPage: React.FC = () => {
     retryThreads();
   };
 
-  // Auto scroll to bottom when messages update
+  // Scroll position: a room change (or first load) jumps instantly to the
+  // tail instead of smoothly scrolling through the whole history. Within a
+  // room, follow the tail only while the operator is already near it — or
+  // when their own message lands — so reading older messages is never yanked
+  // to the bottom by an incoming snapshot.
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+    const currentThreadId = activeThreadId ?? null;
+    const threadChanged = prevScrollThreadRef.current !== currentThreadId;
+    prevScrollThreadRef.current = currentThreadId;
+    if (threadChanged) {
+      followingTailRef.current = true;
+      messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
+      return;
+    }
+    const latest = safeMessages[safeMessages.length - 1] as ChatMessage | undefined;
+    const ownLatest =
+      !!user?.id && !!latest && safeString((latest as { senderId?: unknown }).senderId) === user.id;
+    if (followingTailRef.current || ownLatest) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages, activeThreadId, user?.id]);
 
   // Writers ADMIT or REJECT. A callback captured under an owner that is no
   // longer committed is dropped outright and returns `previous` unchanged, so
@@ -552,10 +631,11 @@ export const ChatPage: React.FC = () => {
         orderReference: orderRef,
         ticketReference: ticketRef,
       });
-    } catch {
+    } catch (error) {
       // The raw provider/SDK message is NOT surfaced: arbitrary backend detail
       // must not reach the composer. The operator keeps the draft and gets
       // bounded copy. Handling it here also stops the rejection escaping.
+      console.error('[ChatPage] send failed', error);
       settleFailedAttempt(attempt, SEND_FAILURE_COPY);
       return;
     }
@@ -642,9 +722,9 @@ export const ChatPage: React.FC = () => {
     user?.role === 'brand_owner' || user?.role === 'developer' || user?.role === 'support'
       ? 30
       : 50;
-  const roomListTruncated = threads.length >= roomListCap;
+  const roomListTruncated = safeThreads.length >= roomListCap;
 
-  const filteredThreads = (Array.isArray(threads) ? threads : []).filter((t) => {
+  const filteredThreads = safeThreads.filter((t) => {
     if (!t || typeof t !== 'object') return false;
     const matchesTab =
       activeTab === 'channels' ? t.type === 'branch_channel' : t.type === 'direct_dm';
@@ -674,11 +754,11 @@ export const ChatPage: React.FC = () => {
         </div>
 
         {/* Quick Branch Channel Opener */}
-        {user?.role === 'branch_owner' && user.branchIds?.[0] && (
+        {user?.role === 'branch_owner' && branchIds[0] && (
           <button
             onClick={() =>
               createOrOpenBranchChannel(
-                user.branchIds[0],
+                branchIds[0],
                 homeBranch?.name ?? 'Branch room'
               )
             }
@@ -759,10 +839,10 @@ export const ChatPage: React.FC = () => {
               >
                 <p className="text-xs font-bold text-amber-300">Rooms could not be refreshed.</p>
                 <p className="text-[11px] text-zinc-300 leading-relaxed break-words">
-                  {threadsError}
+                  {boundedChatError(threadsError, "rooms")}
                 </p>
                 <p className="text-[11px] text-zinc-400 leading-relaxed">
-                  {threads.length > 0
+                  {safeThreads.length > 0
                     ? 'The rooms listed below are the last ones received and may be out of date.'
                     : 'No rooms were returned for your access scope.'}
                 </p>
@@ -926,12 +1006,12 @@ export const ChatPage: React.FC = () => {
                   </p>
                   {messagesError && (
                     <p className="text-[11px] text-zinc-300 leading-relaxed break-words">
-                      {messagesError}
+                      {boundedChatError(messagesError, "room")}
                     </p>
                   )}
                   <p className="text-[11px] text-zinc-400 leading-relaxed">
                     {messagesError
-                      ? messages.length > 0
+                      ? safeMessages.length > 0
                         ? 'Messages below are the last ones received and may be out of date.'
                         : 'No messages could be read from this room.'
                       : !online
@@ -958,13 +1038,18 @@ export const ChatPage: React.FC = () => {
                 aria-live="polite"
                 aria-atomic="false"
                 aria-label="Messages"
+                onScroll={(event) => {
+                  const el = event.currentTarget;
+                  followingTailRef.current =
+                    el.scrollHeight - el.scrollTop - el.clientHeight <= AUTO_SCROLL_NEAR_BOTTOM_PX;
+                }}
                 className="flex-1 overflow-y-auto p-4 space-y-4"
               >
                 {loadingMessages ? (
                   <div className="p-8 text-center text-xs text-zinc-400">
                     Loading messages...
                   </div>
-                ) : !messagesError && messages.length === 0 ? (
+                ) : !messagesError && safeMessages.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-center p-8 space-y-3">
                     <div className="p-4 rounded-2xl bg-surface text-accent-light border border-border">
                       <MessageSquare className="w-8 h-8" />
@@ -976,7 +1061,7 @@ export const ChatPage: React.FC = () => {
                     </p>
                   </div>
                 ) : (
-                  (Array.isArray(messages) ? messages : []).map((rawMsg) => {
+                  safeMessages.map((rawMsg) => {
                     const msg = (rawMsg ?? {}) as typeof rawMsg;
                     const isMe = safeString(msg.senderId) === user?.id;
                     const orderRef =

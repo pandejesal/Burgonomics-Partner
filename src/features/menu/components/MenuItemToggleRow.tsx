@@ -15,7 +15,20 @@ export function MenuItemToggleRow({
   onToggleStock,
   disabledUntilText,
 }: MenuItemToggleRowProps) {
-  const isAvailable = item.isAvailable ?? item.inStock ?? true;
+  // Fail closed like the canonical mapper/KDS gate: missing availability
+  // fields, an explicit sibling disable, or an invalid price is unavailable
+  // — never default an 86ed/unsellable item to "In Stock".
+  const hasValidPrice =
+    item.priceInvalid !== true &&
+    typeof item.price === 'number' &&
+    Number.isFinite(item.price) &&
+    item.price >= 0;
+  const isAvailable =
+    hasValidPrice &&
+    item.inStock === true &&
+    item.explicitlyDisabled !== true &&
+    item.isAvailable !== false &&
+    item.available !== false;
 
   return (
     <div
@@ -57,7 +70,9 @@ export function MenuItemToggleRow({
             )}
           </div>
           <div className="flex items-center gap-2 mt-0.5 text-xs text-zinc-400">
-            <span className="font-mono font-bold text-zinc-200">₹{item.price}</span>
+            <span className="font-mono font-bold text-zinc-200">
+              {hasValidPrice ? `₹${item.price}` : 'Price unavailable'}
+            </span>
             <span>•</span>
             <span>{item.category || item.categoryId || 'Catalog Item'}</span>
             {!isAvailable && disabledUntilText && (

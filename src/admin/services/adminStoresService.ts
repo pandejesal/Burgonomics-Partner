@@ -871,6 +871,33 @@ function isClosedByStaffCanonical(
   );
 }
 
+/**
+ * Values `normalizeAdminStoreDoc` synthesizes when the raw document lacked the
+ * key (`staff`/`documents`/trends become `[]`, `richHours` becomes the default
+ * week). A snapshot carrying one of these cannot distinguish "operator cleared
+ * it" from "never loaded", so the legacy value must carry instead of letting
+ * the synthesized default silently overwrite it on the next save.
+ */
+function isSynthesizedPrivateDefault(
+  key: string,
+  value: unknown,
+): boolean {
+  if (
+    (key === "staff" ||
+      key === "documents" ||
+      key === "weeklyRevenueTrend" ||
+      key === "monthlyRevenueTrend") &&
+    Array.isArray(value) &&
+    value.length === 0
+  ) {
+    return true;
+  }
+  if (key === "richHours") {
+    return JSON.stringify(value) === JSON.stringify(defaultWeek());
+  }
+  return false;
+}
+
 /** Two branch links agree when both are absent/empty or exactly equal. */
 function sameBranchLink(before: unknown, after: unknown): boolean {
   const normalized = (value: unknown): string =>
@@ -975,6 +1002,38 @@ export const adminStoresService = {
       );
     }
 
+    // Preflight the outlet ids BEFORE any read or write: an entry with no
+    // usable document id (blank, non-string, or containing a path separator)
+    // could otherwise be classified "open" and only fail when the batch is
+    // staged — after any closed outlets in the same call were already written
+    // through the resolver. A duplicated id is likewise rejected up front:
+    // staging the same pair twice would silently let the later entry
+    // overwrite the earlier one inside the batch commit, and it would
+    // double-count against the 500-write ceiling below.
+    const seenStoreIds = new Set<string>();
+    for (const store of stores) {
+      const id = (store as RichStore | null)?.id;
+      if (
+        typeof id !== "string" ||
+        !id.trim() ||
+        id.includes("/") ||
+        id === "." ||
+        id === ".." ||
+        seenStoreIds.has(id)
+      ) {
+        logger.error("adminStoresService.bulkUpsert_failed", {
+          code: "invalid-argument",
+          retryable: false,
+        });
+        return fail(
+          "INVALID_INPUT",
+          "Every store needs a unique, valid outlet id; nothing was saved.",
+          false,
+        );
+      }
+      seenStoreIds.add(id);
+    }
+
     // Classify BEFORE any write. The predicate is the same canonical one the
     // single-store route uses (an explicit cached storeStatusOverride is part
     // of it). A failed authority read must never read as "open": fail closed
@@ -984,10 +1043,16 @@ export const adminStoresService = {
     // Legacy private keys that exist only in the public doc and are missing
     // from the private doc, per open store. The batch replaces the public
     // doc, so without this carry a partial private doc would silently
-    // destroy them. Only keys the caller's snapshot does not carry at all
-    // are added — a snapshot-present value (even `[]`/`null`, an explicit
-    // clear) always wins.
+    // destroy them. `missingLegacyPrivateDoc` only returns keys the private
+    // raw doc lacks; of those, a snapshot value wins UNLESS it is absent or a
+    // normalization-synthesized default (`staff: []`, default `richHours`),
+    // which means the list snapshot never actually carried the legacy value.
     const openLegacyCarryById = new Map<string, Record<string, any>>();
+    // Fresh public reads per open store: staging merges them under the
+    // caller's snapshot (below), so public keys the list snapshot omits
+    // (phone, branch links, storeStatus*) survive the full replacement
+    // instead of being deleted by it.
+    const openExistingById = new Map<string, Record<string, any>>();
     try {
       for (const store of stores) {
         let closed = false;
@@ -1012,11 +1077,19 @@ export const adminStoresService = {
             const privateRaw = privateSnap.exists()
               ? ((privateSnap.data() ?? {}) as Record<string, any>)
               : null;
+            openExistingById.set(store.id, existing);
             const carry: Record<string, any> = {};
             for (const [key, value] of Object.entries(
               missingLegacyPrivateDoc(existing, privateRaw),
             )) {
-              if (!(key in store)) carry[key] = value;
+              const snapshotValue = (store as Record<string, any>)[key];
+              if (
+                !(key in store) ||
+                snapshotValue === undefined ||
+                isSynthesizedPrivateDefault(key, snapshotValue)
+              ) {
+                carry[key] = value;
+              }
             }
             if (Object.keys(carry).length > 0) {
               openLegacyCarryById.set(store.id, carry);
@@ -1092,8 +1165,14 @@ export const adminStoresService = {
           // read above (server-owned ones preserved explicitly), so the
           // public replacement cannot destroy them.
           const carry = openLegacyCarryById.get(store.id) ?? {};
-          const stagedStore =
-            Object.keys(carry).length > 0 ? { ...store, ...carry } : store;
+          const existingPublic = openExistingById.get(store.id) ?? {};
+          // Snapshot wins where it carries a value; keys it omits (phone,
+          // branch links, storeStatusOverride) keep the fresh public value,
+          // and the legacy private carry (applied last) beats synthesized
+          // staff/documents/richHours defaults. Projections in
+          // stageStoreWrite still strip private/server link keys from the
+          // anonymous public document.
+          const stagedStore = { ...existingPublic, ...store, ...carry };
           stageStoreWrite(batch, stagedStore, store.id, {
             omitServerOwnedPrivate: true,
             preserveServerOwnedPrivateKeys: Object.keys(carry).filter((key) =>
@@ -1324,6 +1403,26 @@ export const adminStoresService = {
           });
         }
         const publicRaw = publicSnap.data() as Record<string, any>;
+        // Re-check the staff-close predicate against the FRESH documents
+        // inside the transaction. The preflight above chose the client-write
+        // path, but an outlet closed between that read and this commit must
+        // not take it: the paired write below is a full public replacement
+        // built by `toPublicStoreDoc`, which drops the closure marker, so
+        // proceeding would silently un-close the directory document instead
+        // of routing through the server resolver. Throwing rolls the
+        // transaction back with zero writes.
+        let freshBranch = branch;
+        if (resolvedBranchId) {
+          const branchSnap = await tx.get(doc(db, "branches", resolvedBranchId));
+          freshBranch = branchSnap.exists()
+            ? ((branchSnap.data() ?? {}) as Record<string, any>)
+            : null;
+        }
+        if (isClosedByStaffCanonical(publicRaw, freshBranch)) {
+          throw Object.assign(new Error("store closed by staff"), {
+            code: "STORE_CLOSED_BY_STAFF",
+          });
+        }
         let privateSnap: Awaited<ReturnType<typeof tx.get>>;
         try {
           privateSnap = await tx.get(
@@ -1373,6 +1472,16 @@ export const adminStoresService = {
     } catch (err: any) {
       if (err && err.code === "STORE_NOT_FOUND") {
         return STORE_NOT_FOUND();
+      }
+      if (err && err.code === "STORE_CLOSED_BY_STAFF") {
+        // Closed after the preflight: nothing was written. The caller must
+        // reopen through the server gate first, then retry on the open path.
+        logger.error("adminStoresService.updateStore_failed", err);
+        return fail(
+          "UPDATE_FAILED",
+          "This outlet was closed, so nothing was saved. Reopen the outlet first, then retry.",
+          false,
+        );
       }
       if (err && err.code === "PRIVATE_JOIN_FAILED") {
         // A denied/failed private read is an integrity failure, not a missing

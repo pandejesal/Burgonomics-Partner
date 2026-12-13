@@ -63,17 +63,21 @@ vi.mock('firebase/firestore', () => {
     orderBy: (field: string, direction: string) =>
       ({ kind: 'orderBy' as const, field, direction }) satisfies QueryConstraint,
     limit: (count: number) => ({ kind: 'limit' as const, count }) satisfies QueryConstraint,
-    getDocs: async (q: { base: { path: string[] }; constraints: QueryConstraint[] }) => {
-      h.getDocsPaths.push([...q.base.path]);
-      h.queries.push({ path: [...q.base.path], constraints: q.constraints });
+    getDocs: async (q: any) => {
+      // The hook reads a query for the capped list and the raw collection for
+      // mark-all's full scan; normalise both shapes.
+      const basePath: string[] = q?.base?.path ?? q?.path ?? [];
+      const constraints: QueryConstraint[] = q?.constraints ?? [];
+      h.getDocsPaths.push([...basePath]);
+      h.queries.push({ path: [...basePath], constraints });
 
-      let docs = [...(h.collections.get(pathKey(q.base.path)) ?? [])];
-      for (const constraint of q.constraints) {
+      let docs = [...(h.collections.get(pathKey(basePath)) ?? [])];
+      for (const constraint of constraints) {
         if (constraint.kind === 'where') {
           docs = docs.filter((entry) => entry.data[constraint.field as string] === constraint.value);
         }
       }
-      const limitConstraint = q.constraints.find((constraint) => constraint.kind === 'limit');
+      const limitConstraint = constraints.find((constraint) => constraint.kind === 'limit');
       if (limitConstraint && typeof limitConstraint.count === 'number') {
         docs = docs.slice(0, limitConstraint.count);
       }
@@ -82,7 +86,7 @@ vi.mock('firebase/firestore', () => {
         docs: docs.map((entry) => ({
           id: entry.id,
           data: () => ({ ...entry.data }),
-          ref: { kind: 'doc' as const, path: [...q.base.path, entry.id] },
+          ref: { kind: 'doc' as const, path: [...basePath, entry.id] },
         })),
       };
     },
@@ -95,9 +99,30 @@ vi.mock('firebase/firestore', () => {
       update: (ref: { path: string[] }, data: Record<string, unknown>) => {
         h.updates.push({ path: [...ref.path], data });
       },
+      set: (ref: { path: string[] }, data: Record<string, unknown>) => {
+        h.updates.push({ path: [...ref.path], data });
+      },
       commit: async () => {},
     }),
     Timestamp: { now: () => ({ __mockTimestamp: 'now' }) },
+    getAggregateFromServer: async (q: any) => {
+      const basePath: string[] = q?.base?.path ?? q?.path ?? [];
+      const constraints: QueryConstraint[] = q?.constraints ?? [];
+      let docs = [...(h.collections.get(pathKey(basePath)) ?? [])];
+      for (const constraint of constraints) {
+        if (constraint.kind === 'where') {
+          docs = docs.filter((entry) => entry.data[constraint.field as string] === constraint.value);
+        }
+      }
+      return {
+        data: () => ({
+          total: docs.length,
+          readTotal: docs.filter((entry) => entry.data.read === true).length,
+          count: docs.length,
+        }),
+      };
+    },
+    count: () => ({ __mockCount: true }),
   };
 });
 

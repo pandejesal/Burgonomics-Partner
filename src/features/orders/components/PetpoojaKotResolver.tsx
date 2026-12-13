@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Printer, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import type { PetpoojaKotResolution, ResolvePetpoojaKotResult } from '@/services/partnerFunctionsApi';
@@ -56,6 +56,17 @@ export function PetpoojaKotResolver({
   // Synchronous guard: state updates are async, so a double tap inside one
   // frame would otherwise see `pending === null` twice.
   const inFlightRef = useRef(false);
+  // Callers reuse this component across orders without a key. Bumping the
+  // generation on order change makes any prior in-flight completion stale, so
+  // it cannot toast, refresh, or unlock state belonging to the new order.
+  const flightGenerationRef = useRef(0);
+
+  useEffect(() => {
+    flightGenerationRef.current += 1;
+    inFlightRef.current = false;
+    setPending(null);
+    setConfirmRetry(false);
+  }, [orderId]);
 
   const allowed = canResolvePetpoojaKot(role);
 
@@ -63,10 +74,22 @@ export function PetpoojaKotResolver({
     async (resolution: PetpoojaKotResolution) => {
       if (inFlightRef.current) return;
       inFlightRef.current = true;
+      const generation = ++flightGenerationRef.current;
+      const isCurrent = () => flightGenerationRef.current === generation;
       setPending(resolution);
       try {
         const res = await onResolve({ orderId, resolution });
-        if (resolution === 'printed') {
+        if (!isCurrent()) return;
+        // Ambiguous ack: a reused/mismatched response settled nothing on this
+        // press (e.g. another staffer already resolved it the other way), so
+        // never report the requested truth as success.
+        if (!res || res.reused || res.resolved !== resolution || res.orderId !== orderId) {
+          toast.info('Already settled — this press changed nothing.', {
+            description: res?.resolved
+              ? `The POS records this order as "${res.resolved}". Refreshing to the server's state.`
+              : 'The POS response was unclear. Refreshing to the server\'s state.',
+          });
+        } else if (resolution === 'printed') {
           toast.success('Marked printed — the kitchen has this ticket.', {
             description: 'No further Petpooja retries will be sent for this order.',
           });
@@ -86,6 +109,7 @@ export function PetpoojaKotResolver({
         }
         onResolved?.(res);
       } catch (err) {
+        if (!isCurrent()) return;
         // Server refusals (already registered / conflicting resolution / not
         // parked) must be readable: they tell staff the real state.
         toast.error('Petpooja did not accept that', {
@@ -95,8 +119,11 @@ export function PetpoojaKotResolver({
               : 'Could not reach the dispatcher. Nothing was changed.',
         });
       } finally {
-        inFlightRef.current = false;
-        setPending(null);
+        // A stale flight must not unlock/clear the new order's pending state.
+        if (isCurrent()) {
+          inFlightRef.current = false;
+          setPending(null);
+        }
       }
     },
     [onResolve, onResolved, orderId]

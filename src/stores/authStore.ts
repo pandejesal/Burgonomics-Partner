@@ -75,24 +75,50 @@ function readCachedProfile(firebaseUid: string | null | undefined): User | null 
     const raw = typeof window !== 'undefined' ? window.localStorage.getItem(CACHED_PROFILE_KEY) : null;
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CachedProfile;
-    if (!parsed?.profile || typeof parsed.savedAt !== 'number') return null;
-    // Fail closed: a cache written for another UID is NOT this session's
-    // profile, and neither is one with a missing/mismatched id.
-    if (typeof parsed.uid !== 'string' || parsed.uid !== firebaseUid) return null;
-    if (Date.now() - parsed.savedAt > OFFLINE_GRACE_TTL_MS) return null;
+    // Fail closed on ANY malformed cache: the blob is device-resident and
+    // tamperable, so identity fields written by an older build (or edited
+    // by hand) are re-validated exactly like a fresh login — the cache UID
+    // AND the profile id must match this session, the role must be a valid
+    // operator role, branchIds must be a string array, and savedAt must be
+    // inside the grace TTL (a future timestamp is clock tampering, not a
+    // fresher cache). Invalid/expired caches are purged so a stale identity
+    // cannot linger on disk and resurrect under a later boot.
+    const profile = parsed?.profile as CachedUserProfile | undefined;
+    const age =
+      typeof parsed?.savedAt === 'number' ? Date.now() - parsed.savedAt : Number.NaN;
+    const invalid =
+      !profile ||
+      typeof profile !== 'object' ||
+      typeof parsed.uid !== 'string' ||
+      parsed.uid !== firebaseUid ||
+      profile.id !== firebaseUid ||
+      typeof profile.name !== 'string' ||
+      profile.name.trim() === '' ||
+      typeof profile.role !== 'string' ||
+      !VALID_OPERATOR_ROLES.includes(profile.role) ||
+      !Array.isArray(profile.branchIds) ||
+      profile.branchIds.some((b) => typeof b !== 'string') ||
+      Number.isNaN(age) ||
+      age < 0 ||
+      age > OFFLINE_GRACE_TTL_MS;
+    if (invalid) {
+      clearCachedProfile();
+      return null;
+    }
     // Explicit field pick: a cache written by an older build may still hold
     // email/phone. Never rehydrate those into the offline session.
     return {
-      id: parsed.profile.id,
-      name: parsed.profile.name,
+      id: profile.id,
+      name: profile.name,
       email: '',
-      role: parsed.profile.role,
-      branchIds: parsed.profile.branchIds,
+      role: profile.role,
+      branchIds: [...profile.branchIds],
       cityIds: [],
       phone: '',
       createdAt: Timestamp.now(),
     };
   } catch {
+    clearCachedProfile();
     return null;
   }
 }
@@ -403,9 +429,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   signIn: async (email: string, password: string) => {
+    let attemptedUid: string | null = null;
     try {
       set({ error: null, loading: true, offlineNotice: null });
       const result = await signInWithEmailAndPassword(auth, email.trim(), password);
+      attemptedUid = result.user.uid;
 
       // Verify legitimate operator role from Firestore / Auth token
       let profile: User | null;
@@ -416,15 +444,43 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         // existing session — surface a generic error and keep state.
         if (isTransientAuthError(err)) {
           const prev = get();
+          // Only preserve a session when it is the SAME operator this attempt
+          // signed in as. After a user switch the previous identity must not
+          // be restored over the new Firebase session.
+          const foreignPrevious =
+            !!prev.firebaseUser &&
+            prev.firebaseUser.uid !== result.user.uid;
+          if (foreignPrevious) {
+            set({
+              error: 'Network unavailable. Check your connection and try again.',
+              loading: false,
+              user: null,
+              firebaseUser: null,
+              offlineNotice: null,
+            });
+            throw err;
+          }
           set({
             error: 'Network unavailable. Check your connection and try again.',
             loading: false,
             user: prev.user,
             firebaseUser: prev.firebaseUser ?? result.user,
+            // Preserve the offline-grace banner: this preserved session is
+            // still unverified, so it must not masquerade as a live one.
+            offlineNotice: prev.offlineNotice,
           });
           throw err;
         }
         throw err;
+      }
+
+      // The profile read awaited a network round-trip. If the operator signed
+      // in as someone else meanwhile, this result belongs to a dead attempt:
+      // writing it would overwrite the newer identity while Firebase is the
+      // other user. Abort without touching state.
+      const liveSignInUid = auth.currentUser?.uid ?? null;
+      if (liveSignInUid && liveSignInUid !== result.user.uid) {
+        throw new Error(GENERIC_AUTH_ERROR);
       }
 
       if (!profile) {
@@ -450,6 +506,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     } catch (err: any) {
       // Single generic message for every sign-in failure: no oracle.
       // A preserved session above already set its state; don't clobber it.
+      // A LATER login that already won the race must also survive this stale
+      // attempt's catch (clearing it would null the live session).
+      const supersededByNewerLogin =
+        !!attemptedUid &&
+        !!auth.currentUser?.uid &&
+        auth.currentUser.uid !== attemptedUid;
+      if (supersededByNewerLogin) {
+        set({ loading: false });
+        throw err;
+      }
       const preserved = get().user !== null && isTransientAuthError(err);
       if (!preserved) {
         set({ error: GENERIC_AUTH_ERROR, loading: false, user: null, firebaseUser: null });
@@ -558,10 +624,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         // The callback awaits a network round-trip. If the operator signed out
         // (or switched) in the meantime, this result now belongs to a dead
         // session — writing it would resurrect the previous identity and
-        // rewrite the cache that sign-out just cleared. `currentUser` can be
-        // absent in some test doubles, so only a DIFFERENT live uid blocks.
-        const liveUid = auth.currentUser?.uid;
-        if (liveUid && liveUid !== firebaseUser.uid) return;
+        // rewrite the cache that sign-out just cleared. Real Firebase reports
+        // a mid-lookup sign-out as `currentUser === null`, which must block
+        // exactly like a different live uid; only a wholly absent property
+        // (`undefined`, non-Firebase test doubles) is tolerated.
+        if (auth.currentUser !== undefined && auth.currentUser?.uid !== firebaseUser.uid) return;
         if (profile) {
           writeCachedProfile(firebaseUser.uid, profile);
           set({

@@ -761,21 +761,19 @@ function validateDirectDmParticipantIds(
  * (then the server-owned `admins/{uid}` registry) via
  * `resolveVerifiedUserRecord` — never a caller-asserted participant list. A
  * signed-in user opening a DM between two other people, or a caller with no
- * verified record at all, is refused before any write.
+ * verified record at all, is refused before any write. With no signed-in
+ * record there is no caller identity to verify: a participant's readable
+ * registry document proves nothing about who is calling, so it must never
+ * be guessed from the participant list.
  */
 async function resolveVerifiedDmCaller(
   participantIds: readonly string[]
 ): Promise<VerifiedUserRecord> {
   const signedIn = await signedInUserRecord();
-  let verified: VerifiedUserRecord | null = null;
-  if (signedIn && typeof signedIn.id === 'string' && signedIn.id.length > 0) {
-    verified = await resolveVerifiedUserRecord(signedIn.id);
-  } else {
-    for (const id of participantIds) {
-      verified = await resolveVerifiedUserRecord(id);
-      if (verified) break;
-    }
-  }
+  const verified =
+    signedIn && typeof signedIn.id === 'string' && signedIn.id.length > 0
+      ? await resolveVerifiedUserRecord(signedIn.id)
+      : null;
   if (!verified) {
     throw new Error(
       'permission-denied: no verified user record for the caller; cannot verify DM participant identity'
@@ -979,17 +977,10 @@ export const chatService = {
   ): Promise<string> {
     // Verify assignment BEFORE any write: the caller's role + branches come
     // from the verified user record (signed-in profile, then the server-owned
-    // `admins/{uid}` registry), never from caller input alone. The session
-    // profile carried on `currentUser` is consulted ONLY when no verified
-    // record exists (e.g. token-claim sessions with no admins document) —
-    // and even then it must pass the same scoped-resolution check.
-    let verifiedCaller = await resolveVerifiedUserRecord(currentUser.id);
-    if (!verifiedCaller && Array.isArray(currentUser.branchIds)) {
-      verifiedCaller = parseVerifiedRecord(
-        { id: currentUser.id, role: currentUser.role, branchIds: currentUser.branchIds },
-        currentUser.id
-      );
-    }
+    // `admins/{uid}` registry), never from caller input. A caller-supplied
+    // `role`/`branchIds` on `currentUser` is never a fallback identity: with
+    // no verified record the call fails closed below instead of trusting it.
+    const verifiedCaller = await resolveVerifiedUserRecord(currentUser.id);
     if (!verifiedCaller) {
       throw new Error(
         'permission-denied: no verified user record for the caller; cannot verify branch assignment'

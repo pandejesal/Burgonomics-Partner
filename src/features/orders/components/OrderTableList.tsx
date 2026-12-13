@@ -151,7 +151,17 @@ export function OrderTableList({
 
   const formatTime = (ts: any) => {
     if (!ts) return 'Just now';
-    const date = ts.toDate ? ts.toDate() : new Date(ts);
+    let date: Date;
+    try {
+      date = ts.toDate
+        ? ts.toDate()
+        : typeof ts.seconds === 'number'
+          ? new Date(ts.seconds * 1000 + Math.floor((ts.nanoseconds ?? 0) / 1_000_000))
+          : new Date(ts);
+    } catch {
+      return 'Just now';
+    }
+    if (!(date instanceof Date) || Number.isNaN(date.getTime())) return 'Just now';
     return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
 
@@ -202,16 +212,17 @@ export function OrderTableList({
               </div>
 
               <div className="border-t border-neutral-800 px-3 py-2 space-y-0.5">
-                <p className="font-bold text-white text-xs truncate">{order.customerName}</p>
+                <p className="font-bold text-white text-xs truncate" title={order.customerName}>{order.customerName}</p>
                 {order.customerPhone ? (
                   <a
                     href={`tel:${order.customerPhone}`}
+                    title={order.customerPhone}
                     className="font-mono text-[11px] text-neutral-400 underline decoration-dotted underline-offset-2"
                   >
                     {order.customerPhone}
                   </a>
                 ) : null}
-                <p className="text-[11px] text-neutral-400 truncate">{itemsSummary}</p>
+                <p className="text-[11px] text-neutral-400 truncate" title={itemsSummary}>{itemsSummary}</p>
               </div>
 
               <div className="border-t border-neutral-800 px-3 py-2">
@@ -319,8 +330,8 @@ export function OrderTableList({
 
                 {/* Customer Details */}
                 <td className="py-3 px-4">
-                  <p className="font-bold text-white truncate max-w-[140px]">{order.customerName}</p>
-                  <p className="font-mono text-[11px] text-neutral-500 truncate max-w-[140px]">
+                  <p className="font-bold text-white truncate max-w-[140px]" title={order.customerName}>{order.customerName}</p>
+                  <p className="font-mono text-[11px] text-neutral-500 truncate max-w-[140px]" title={order.customerPhone}>
                     {order.customerPhone}
                   </p>
                 </td>
@@ -332,7 +343,7 @@ export function OrderTableList({
 
                 {/* Items Summary */}
                 <td className="py-3 px-4 max-w-[200px]">
-                  <p className="font-medium text-white truncate">{itemsSummary}</p>
+                  <p className="font-medium text-white truncate" title={itemsSummary}>{itemsSummary}</p>
                   <span className="text-[10px] text-neutral-500">
                     {order.items?.length || 0} {order.items?.length === 1 ? 'item' : 'items'}
                   </span>

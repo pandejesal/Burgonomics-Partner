@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTickets } from "@/hooks/useTickets";
 import { useAuthStore } from "@/stores/authStore";
@@ -39,6 +39,9 @@ export function TicketsPage({
   const [searchQuery, setSearchQuery] = useState("");
   const [showRaiseModal, setShowRaiseModal] = useState(false);
   const [resolvingTicket, setResolvingTicket] = useState<Ticket | null>(null);
+  // Escalate buttons are never disabled by the queue table, so a double-click
+  // would fire duplicate escalations from the same stale ticket snapshot.
+  const escalatingTicketIds = useRef<Set<string>>(new Set());
 
   const queryClient = useQueryClient();
   // Always fetch the full list: the visible tab is applied client-side via
@@ -93,6 +96,9 @@ export function TicketsPage({
 
     const { targetTier, nextLevel } = next;
 
+    if (escalatingTicketIds.current.has(ticket.id)) return;
+    escalatingTicketIds.current.add(ticket.id);
+
     // Server-side escalation (POST /tickets/escalate): branch-scoped,
     // snapshotted, notified. The old direct Firestore tier flip skipped all
     // three. Report the outcome instead of silent nothing.
@@ -108,6 +114,8 @@ export function TicketsPage({
       toast.error("Escalation NOT recorded.", {
         description: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      escalatingTicketIds.current.delete(ticket.id);
     }
   };
 
@@ -317,6 +325,12 @@ export function TicketsPage({
           ))}
         </div>
       </div>
+
+      {/* Announce filter results: without this, screen-reader (and sighted)
+          users cannot tell an empty filtered view from an empty queue. */}
+      <p role="status" aria-live="polite" className="text-xs text-neutral-400">
+        {`Showing ${filteredTickets.length} of ${tickets.length} tickets`}
+      </p>
 
       {/* Ticket Queue Table */}
       <TicketQueueTable

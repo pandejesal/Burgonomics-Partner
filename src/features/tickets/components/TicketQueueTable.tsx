@@ -153,6 +153,17 @@ export function TicketQueueTable({
               const CatIcon = CATEGORY_ICONS[t.category] || TicketIcon;
               const orderId = t.orderId || (t as any).orderShortCode;
               const isResolved = t.status === 'resolved' || t.status === 'closed';
+              // Whitespace-only title/subject/message is truthy, so the old
+              // `||` chain rendered a blank link (no accessible name). Trim
+              // each candidate and fall through to the generic label.
+              const displayTitle =
+                [t.title, (t as any).subject, t.message]
+                  .map((v) => (typeof v === 'string' ? v.trim() : ''))
+                  .find(Boolean) || 'Support Ticket';
+              const displayCustomerName =
+                typeof t.customerName === 'string' && t.customerName.trim()
+                  ? t.customerName.trim()
+                  : 'Customer';
 
               const level = resolveTicketTier(t);
 
@@ -181,9 +192,10 @@ export function TicketQueueTable({
                       </div>
                       <Link
                         to={`/tickets/${t.id}`}
+                        title={displayTitle}
                         className="font-bold text-neutral-200 hover:text-[#FF6600] transition-colors block truncate max-w-[200px]"
                       >
-                        {t.title || (t as any).subject || t.message || 'Support Ticket'}
+                        {displayTitle}
                       </Link>
                     </div>
                   </td>
@@ -191,8 +203,11 @@ export function TicketQueueTable({
                   {/* Customer Info */}
                   <td className="py-3 px-4">
                     <div>
-                      <span className="font-bold text-white block truncate max-w-[140px]">
-                        {t.customerName || 'Customer'}
+                      <span
+                        className="font-bold text-white block truncate max-w-[140px]"
+                        title={displayCustomerName}
+                      >
+                        {displayCustomerName}
                       </span>
                       {t.customerPhone && (
                         <a
@@ -273,8 +288,9 @@ export function TicketQueueTable({
                         to={`/tickets/${t.id}`}
                         className="p-1.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-neutral-400 hover:text-white transition-colors"
                         title="View Full Ticket Details"
+                        aria-label={`View details for ticket ${shortCode}`}
                       >
-                        <ChevronRight className="w-3.5 h-3.5" />
+                        <ChevronRight className="w-3.5 h-3.5" aria-hidden />
                       </Link>
                     </div>
                   </td>

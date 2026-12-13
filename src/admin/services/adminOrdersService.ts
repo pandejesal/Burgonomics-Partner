@@ -131,9 +131,31 @@ function sortMergedDocs(
     .sort((a, b) => orderDocTimeMs(b.data) - orderDocTimeMs(a.data));
 }
 
+/**
+ * Full-refund words the settlement/analytics writers stamp on docs
+ * (FULL_REFUND_STATUSES in settlementMath/analyticsMath). The board used to
+ * match only the exact top-level "refunded", so a "fully_refunded" (or
+ * cased/padded/nested) doc rendered Completed + Paid. Partial refunds are
+ * deliberately absent — that money is still partly earned.
+ */
+const FULL_REFUND_STATUSES: ReadonlySet<string> = new Set([
+  "refunded",
+  "full_refund",
+  "fully_refunded",
+  "refund_completed",
+]);
+
+function isFullyRefunded(raw: Record<string, any>): boolean {
+  const payment =
+    raw.payment && typeof raw.payment === "object" ? (raw.payment as Record<string, any>) : null;
+  return [raw.refundStatus, payment?.refundStatus].some((value) =>
+    FULL_REFUND_STATUSES.has(String(value ?? "").trim().toLowerCase()),
+  );
+}
+
 /** Partner status → admin board status. */
 function toRichStatus(o: NormalizedOrder, raw: Record<string, any>): RichOrder["orderStatus"] {
-  if (raw.refundStatus === "refunded") return "Refunded";
+  if (isFullyRefunded(raw)) return "Refunded";
   switch (o.status) {
     case "pending":
       return "New";
@@ -170,7 +192,7 @@ function toRichStatus(o: NormalizedOrder, raw: Record<string, any>): RichOrder["
  * Refund lives only on the raw doc — normalizeOrderDoc does not carry it.
  */
 function toPaymentDisplayStatus(o: NormalizedOrder, raw: Record<string, any>): PaymentDisplayStatus {
-  if (raw.refundStatus === "refunded") return "refunded";
+  if (isFullyRefunded(raw)) return "refunded";
   switch (o.paymentStatus) {
     case "completed":
       return "paid";
@@ -926,7 +948,25 @@ export const adminOrdersService = {
       // Rethrow: returning false made the caller show no error (and even mark
       // the order completed locally) while the server had refused the bump.
       // The mapped message tells staff to use the delivery OTP / courier flow.
-      throw new Error(orderStatusWriteErrorMessage(e));
+      // Preserve the HTTP status/code alongside the mapped message: the page
+      // detects a stale 409 via isStaleOrderConflict (status/code, not the
+      // human text, which carries no stale/conflict keyword) to refresh
+      // instead of falsely claiming "order unchanged". Dropping them here
+      // silently disabled that refresh path.
+      const wrapped = new Error(orderStatusWriteErrorMessage(e)) as Error & {
+        status?: unknown;
+        statusCode?: unknown;
+        code?: unknown;
+        cause?: unknown;
+      };
+      const src = e as { status?: unknown; statusCode?: unknown; code?: unknown } | null;
+      if (src && typeof src === "object") {
+        if (src.status !== undefined) wrapped.status = src.status;
+        if (src.statusCode !== undefined) wrapped.statusCode = src.statusCode;
+        if (typeof src.code === "string" && src.code) wrapped.code = src.code;
+      }
+      wrapped.cause = e;
+      throw wrapped;
     }
   },
 };

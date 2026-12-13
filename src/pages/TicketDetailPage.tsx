@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -35,6 +35,72 @@ import {
   FileCode,
   ShoppingBag,
 } from 'lucide-react';
+
+/**
+ * The server reports a possibly-money-moved refund failure with code
+ * REFUND_RECONCILIATION_REQUIRED (claim retained — see classifyRefundFailure
+ * in functions razorpay.service.ts). Never call such a failure
+ * "no money moved".
+ */
+export function isUncertainRefundError(err: unknown): boolean {
+  const text =
+    typeof err === 'string'
+      ? err
+      : err && typeof err === 'object' && 'message' in err
+        ? String((err as { message?: unknown }).message ?? '')
+        : '';
+  const code =
+    err && typeof err === 'object' && 'code' in err
+      ? String((err as { code?: unknown }).code ?? '')
+      : '';
+  return (
+    code === 'REFUND_RECONCILIATION_REQUIRED' ||
+    /REFUND_RECONCILIATION_REQUIRED|outcome (is )?uncertain|reconcile before issuing another refund/i.test(
+      text,
+    )
+  );
+}
+
+/**
+ * A gateway `pending` refund is accepted, not settled (the server only
+ * treats `processed` as proven settlement) — say pending, never "executed".
+ */
+export function ticketRefundSuccessMessage(
+  refundType: 'full' | 'partial',
+  amount: number | undefined,
+  refundResult: unknown,
+): string {
+  const result =
+    refundResult && typeof refundResult === 'object'
+      ? (refundResult as { refundId?: unknown; id?: unknown; status?: unknown })
+      : null;
+  const refundId =
+    typeof result?.refundId === 'string'
+      ? result.refundId
+      : typeof result?.id === 'string'
+        ? result.id
+        : undefined;
+  const status = typeof result?.status === 'string' ? result.status.toLowerCase() : '';
+  const suffix = refundId ? ` (refund ${refundId})` : '';
+  if (status === 'pending') {
+    return refundType === 'full'
+      ? `Full refund accepted by gateway — pending confirmation${suffix}. Ticket resolved; settlement not yet confirmed.`
+      : `Partial refund of ₹${amount} accepted by gateway — pending confirmation${suffix}. Ticket resolved; settlement not yet confirmed.`;
+  }
+  return refundType === 'full'
+    ? `Full refund executed server-side${suffix}. Ticket resolved.`
+    : `Partial refund of ₹${amount} executed server-side${suffix}. Ticket resolved.`;
+}
+
+export function ticketRefundErrorMessage(err: unknown): string {
+  if (isUncertainRefundError(err)) {
+    const detail = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+    return `Refund outcome uncertain — reconcile before retrying. Ticket left open — do not re-issue until reconciled.${detail ? ` (${detail})` : ''}`;
+  }
+  return err instanceof Error
+    ? err.message
+    : 'Refund failed server-side — ticket left open, no money moved. Retry or escalate.';
+}
 
 export function TicketDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -77,6 +143,28 @@ export function TicketDetailPage() {
   const [successMessage, setSuccessMessage] = useState('');
   const [actionError, setActionError] = useState('');
   const [isResolving, setIsResolving] = useState(false);
+  // Synchronous in-flight guard for replies: Enter in the reply box bypasses
+  // the disabled Send button, and `isPending` is state (stale until rerender),
+  // so a second Enter during a pending send would duplicate the message.
+  const replySendingRef = useRef(false);
+
+  // Route param changes do not remount this page (same /tickets/:id element),
+  // so per-ticket drafts must not bleed into the next ticket: notes/reply for
+  // ticket A submitted from ticket B's screen would resolve/reply on B.
+  // Declared before the priorPartial effect below so a known remainder for the
+  // new ticket still wins over the reset defaults. `priorPartial`/`defaultRefundAmount`
+  // are render-derived and intentionally read fresh each id change, not deps.
+  useEffect(() => {
+    setActiveActionTab('refund');
+    setRefundType(priorPartial ? 'partial' : 'full');
+    setRefundAmountInput(defaultRefundAmount);
+    setResolutionNotes('');
+    setReplyText('');
+    setSuccessMessage('');
+    setActionError('');
+    setCopiedPayload(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
 
   // The balance is read from Firestore and can arrive after the first render;
   // adopt the remainder default as soon as it does. Depend on the scalar, not
@@ -244,18 +332,11 @@ export function TicketDetailPage() {
           notes,
         });
         const refundResult = (result as any)?.resolution?.refundResult;
-        const refundId = refundResult?.refundId || refundResult?.id;
         await refreshTicket();
-        setSuccessMessage(
-          refundType === 'full'
-            ? `Full refund executed server-side${refundId ? ` (refund ${refundId})` : ''}. Ticket resolved.`
-            : `Partial refund of ₹${amount} executed server-side${refundId ? ` (refund ${refundId})` : ''}. Ticket resolved.`
-        );
+        setSuccessMessage(ticketRefundSuccessMessage(refundType, amount, refundResult));
         setResolutionNotes(''); // clear only on success — retries keep the notes
       } catch (err) {
-        setActionError(
-          err instanceof Error ? err.message : 'Refund failed server-side — ticket left open, no money moved. Retry or escalate.'
-        );
+        setActionError(ticketRefundErrorMessage(err));
       } finally {
         setIsResolving(false);
       }
@@ -342,7 +423,8 @@ export function TicketDetailPage() {
   };
 
   const handleSendReply = async () => {
-    if (!replyText.trim()) return;
+    if (!replyText.trim() || replySendingRef.current) return;
+    replySendingRef.current = true;
     // authorRole is intentionally NOT sent: the server binds the sender and
     // its role to the verified caller, and there is no client-side timeline
     // fallback left to stamp a role into.
@@ -358,6 +440,8 @@ export function TicketDetailPage() {
       toast.error('Reply NOT sent.', {
         description: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      replySendingRef.current = false;
     }
   };
 
@@ -707,11 +791,12 @@ export function TicketDetailPage() {
                         value={refundAmountInput}
                         onChange={(e) => setRefundAmountInput(e.target.value)}
                         aria-invalid={!!partialRefundError}
+                        aria-describedby={partialRefundError ? 'partial-refund-error' : undefined}
                         className="w-full px-3 py-1.5 bg-bg border border-border rounded-xl text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
                       />
                     </div>
                     {partialRefundError && (
-                      <p role="alert" className="text-[11px] font-bold text-rose-400">
+                      <p id="partial-refund-error" role="alert" className="text-[11px] font-bold text-rose-400">
                         {partialRefundError}
                       </p>
                     )}

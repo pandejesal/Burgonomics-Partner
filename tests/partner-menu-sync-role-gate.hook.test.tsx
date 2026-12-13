@@ -554,10 +554,15 @@ describe('useMenu — Petpooja sync stays a manager action', () => {
 
       expect(h.syncCalls).toEqual([]);
       expect(vi.mocked(syncPetpoojaMenuForBranch)).not.toHaveBeenCalled();
-      // Products stay readable and the empty state stays honest.
-      expect(latest!.items.length).toBeGreaterThan(0);
-      expect(latest!.items.every((item) => item.name.startsWith('[DEMO]'))).toBe(true);
-      expect(latest!.items.every((item) => item.lastSyncedAt === undefined)).toBe(true);
+      if (h.user === null) {
+        // Fail-closed: no verified session means no catalog read at all.
+        expect(latest!.items).toHaveLength(0);
+      } else {
+        // Products stay readable and the empty state stays honest.
+        expect(latest!.items.length).toBeGreaterThan(0);
+        expect(latest!.items.every((item) => item.name.startsWith('[DEMO]'))).toBe(true);
+        expect(latest!.items.every((item) => item.lastSyncedAt === undefined)).toBe(true);
+      }
     });
 
     it('the background staleness effect never starts a sync', async () => {
@@ -581,7 +586,9 @@ describe('useMenu — Petpooja sync stays a manager action', () => {
       });
 
       expect(caught).toBeInstanceOf(Error);
-      expect((caught as Error).message).toMatch(/manager|role|permission|not permitted/i);
+      expect((caught as Error).message).toMatch(
+        /manager|role|permission|not permitted|outlet|sign in|session/i,
+      );
       // Local refusal: no request was sent and nothing claimed freshness.
       expect(h.syncCalls).toEqual([]);
       expect(vi.mocked(syncPetpoojaMenuForBranch)).not.toHaveBeenCalled();

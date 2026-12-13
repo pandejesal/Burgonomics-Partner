@@ -116,8 +116,34 @@ function StarScore({ stars }: { stars: number }) {
   );
 }
 
+/** The wire parser keeps duplicate rows/tags; render each identity once. */
+function uniqueRecentRatings(
+  recent: AdminRatingsResponse["recent"],
+): AdminRatingsResponse["recent"] {
+  const seen = new Set<string>();
+  return recent.filter((rating) => {
+    if (seen.has(rating.orderId)) return false;
+    seen.add(rating.orderId);
+    return true;
+  });
+}
+
+function uniqueTags(tags: readonly string[]): string[] {
+  return [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))];
+}
+
+function mergedTopTags(
+  entries: AdminRatingsResponse["summary"]["topTags"],
+): AdminRatingsResponse["summary"]["topTags"] {
+  const counts = new Map<string, number>();
+  for (const entry of entries) counts.set(entry.tag, (counts.get(entry.tag) ?? 0) + entry.count);
+  return [...counts].map(([tag, count]) => ({ tag, count }));
+}
+
 function RatingsReport({ data }: { data: AdminRatingsResponse }) {
-  const { summary, recent } = data;
+  const { summary } = data;
+  const recent = uniqueRecentRatings(data.recent);
+  const topTags = mergedTopTags(summary.topTags);
 
   if (summary.count === 0 && recent.length === 0) {
     return (
@@ -194,13 +220,13 @@ function RatingsReport({ data }: { data: AdminRatingsResponse }) {
       </div>
 
       <AdminCard title="What guests mention" subtitle="Tags attached to the returned ratings">
-        {summary.topTags.length === 0 ? (
+        {topTags.length === 0 ? (
           <p className="text-xs font-medium text-gray-400">
             No tags were attached to these ratings.
           </p>
         ) : (
           <ul aria-label="Most mentioned tags" className="flex flex-wrap gap-2">
-            {summary.topTags.map((entry) => (
+            {topTags.map((entry) => (
               <li
                 key={entry.tag}
                 className="rounded-full border border-gray-200 px-3 py-1 text-[11px] font-bold text-gray-700 dark:border-gray-800 dark:text-gray-300"
@@ -239,12 +265,12 @@ function RatingsReport({ data }: { data: AdminRatingsResponse }) {
                   </Link>
                 </div>
 
-                {rating.tags.length > 0 && (
+                {uniqueTags(rating.tags).length > 0 && (
                   <ul
                     aria-label={`Tags for order ${rating.orderId}`}
                     className="flex flex-wrap gap-1.5"
                   >
-                    {rating.tags.map((tag) => (
+                    {uniqueTags(rating.tags).map((tag) => (
                       <li
                         key={tag}
                         className="rounded-full bg-gray-50 px-2 py-0.5 text-[10px] font-bold text-gray-500 dark:bg-gray-900 dark:text-gray-400"
@@ -305,6 +331,18 @@ export const AdminRatingsPage: React.FC = () => {
       setSelectedBranchId(options[0].id);
     }
   }, [options, selectedBranchId]);
+
+  // Declared after auto-select so its reset is not overwritten in the same
+  // commit. A revoked/deleted branch must not stay selected (the select
+  // would show blank while stale data loads); clearing lets a sole
+  // replacement branch auto-select on the next commit. Skip while the
+  // branch directory is still loading (brand options are transiently empty).
+  useEffect(() => {
+    if (branchesLoading || selectedBranchId === "") return;
+    if (options.some((option) => option.id === selectedBranchId)) return;
+    autoSelectedRef.current = false;
+    setSelectedBranchId("");
+  }, [branchesLoading, options, selectedBranchId]);
 
   useEffect(() => {
     if (!selectedBranchId) {

@@ -399,7 +399,7 @@ describe('ChatPage thread-list failure', () => {
 
     expect(text()).not.toMatch(/Loading rooms/i);
     expect(alerts().length).toBeGreaterThan(0);
-    expect(text()).toMatch(/permission-denied/i);
+    expect(text()).toMatch(/permission/i);
   });
 
   it('still lists the last good rooms under the error banner instead of hiding them', async () => {
@@ -502,7 +502,7 @@ describe('ChatPage message-stream failure', () => {
 
     expect(text()).toMatch(/hello there/);
     expect(alerts().length).toBeGreaterThan(0);
-    expect(text()).toMatch(/network/i);
+    expect(text()).toMatch(/connection/i);
     expect(text()).not.toMatch(/Live Channel/i);
   });
 

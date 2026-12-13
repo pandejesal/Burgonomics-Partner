@@ -32,8 +32,14 @@ import type { FranchiseLead } from '@/hooks/useFranchiseLeads';
 import { toast } from 'sonner';
 import { canReadBranchSecrets, readAllBranchSecrets, type BranchSecrets } from '@/utils/branchSecrets';
 
+// A staff-closed outlet (override / closed / active===false mirror) is NOT
+// a live outlet even when its legacy `status` still says 'active' — the
+// card badge already reads "Offline / Closed" via isStoreClosedByStaff, so
+// the Active filter/count must use that same effective state. 'busy' stays
+// active (delays, not closed).
 const isActiveBranch = (branch: Branch): boolean =>
-  branch.status === 'active' || (branch.active && !branch.status);
+  !isStoreClosedByStaff(branch) &&
+  (branch.status === 'active' || (branch.active && !branch.status));
 
 export function BranchesPage() {
   const { user } = useAuthStore();
@@ -349,12 +355,35 @@ export function BranchesPage() {
           {isLoading ? (
             <div className="p-16 text-center text-zinc-400 text-xs">Loading store network...</div>
           ) : filteredBranches.length === 0 ? (
-            <div className="text-center py-16 bg-[#112415] rounded-2xl border border-[#1E3A24] p-8 space-y-3">
-              <Store className="w-12 h-12 mx-auto text-zinc-600" />
-              <h3 className="font-bold text-white text-sm">No branches found in this view</h3>
-              <p className="text-xs text-zinc-400 max-w-sm mx-auto">
-                Use the "Add New Branch" button above to publish an outlet or upcoming store.
-              </p>
+            <div
+              role="status"
+              className="text-center py-16 bg-[#112415] rounded-2xl border border-[#1E3A24] p-8 space-y-3"
+            >
+              <Store className="w-12 h-12 mx-auto text-zinc-600" aria-hidden="true" />
+              {branches.length === 0 ? (
+                <>
+                  <h3 className="font-bold text-white text-sm">No branches yet</h3>
+                  <p className="text-xs text-zinc-400 max-w-sm mx-auto">
+                    {canCreateBranch
+                      ? 'Use the "Add New Branch" button above to publish an outlet or upcoming store.'
+                      : 'No outlets are available for your role yet.'}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <h3 className="font-bold text-white text-sm">No branches match this filter</h3>
+                  <p className="text-xs text-zinc-400 max-w-sm mx-auto">
+                    Outlets exist, but none match the selected view.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('all')}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0E4825] hover:bg-[#155e32] text-white border border-[#4ADE80]/30 font-bold text-xs cursor-pointer"
+                  >
+                    Show all branches
+                  </button>
+                </>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">

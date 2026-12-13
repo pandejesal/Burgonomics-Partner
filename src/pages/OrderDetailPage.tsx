@@ -46,6 +46,31 @@ import {
 } from '@/utils/orderContract';
 import { PetpoojaKotResolver } from '@/features/orders/components/PetpoojaKotResolver';
 
+/**
+ * The server reports a possibly-money-moved refund failure with code
+ * REFUND_RECONCILIATION_REQUIRED (claim retained — see classifyRefundFailure
+ * in functions razorpay.service.ts). Never call such a failure
+ * "no money moved".
+ */
+export function isUncertainRefundError(err: unknown): boolean {
+  const text =
+    typeof err === 'string'
+      ? err
+      : err && typeof err === 'object' && 'message' in err
+        ? String((err as { message?: unknown }).message ?? '')
+        : '';
+  const code =
+    err && typeof err === 'object' && 'code' in err
+      ? String((err as { code?: unknown }).code ?? '')
+      : '';
+  return (
+    code === 'REFUND_RECONCILIATION_REQUIRED' ||
+    /REFUND_RECONCILIATION_REQUIRED|outcome (is )?uncertain|reconcile before issuing another refund/i.test(
+      text,
+    )
+  );
+}
+
 export function OrderDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -331,7 +356,10 @@ export function OrderDetailPage() {
       );
       queryClient.invalidateQueries({ queryKey: ['order', order.id] });
     } catch (err) {
-      toast.error('Order cancelled, but the refund FAILED — no money moved.', {
+      toast.error(
+        isUncertainRefundError(err)
+          ? 'Order cancelled — refund outcome uncertain — reconcile before retrying.'
+          : 'Order cancelled, but the refund FAILED — no money moved.', {
         description:
           err instanceof Error
             ? err.message

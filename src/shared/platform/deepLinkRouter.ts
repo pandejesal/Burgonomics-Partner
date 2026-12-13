@@ -81,11 +81,29 @@ export function navigateInApp(path: string): void {
  * `branchId` carried in a push payload must never widen access — it is only
  * honoured when `resolveScopedBranchIds` already allows it. Returns null when
  * nothing safe can be selected (caller navigates without changing outlet).
+ *
+ * `scopedBranchIds === null` means UNRESTRICTED selection scope (global
+ * roles: brand_owner/developer/support/regional_manager may pick any
+ * outlet in the switcher; data reads stay clamped downstream). It is NOT
+ * `[]`: `resolveScopedBranchIds(globalUser, null)` returns `[]` as a
+ * brand-wide sentinel for data queries, and passing that `[]` here silently
+ * rejected every payload branch for global roles — the caller must
+ * translate global roles to `null`, while `[]` still means "no branches".
  */
 export function clampPushBranchSelection(
   payloadBranchId: string | null | undefined,
-  scopedBranchIds: string[]
+  scopedBranchIds: readonly string[] | null
 ): string | null {
-  if (!payloadBranchId) return null;
+  if (
+    typeof payloadBranchId !== 'string' ||
+    payloadBranchId.length === 0 ||
+    payloadBranchId.length > 128 ||
+    payloadBranchId.trim() !== payloadBranchId ||
+    /[\s\u0000-\u001F\u007F/\\]/.test(payloadBranchId)
+  ) {
+    return null;
+  }
+  if (scopedBranchIds === null) return payloadBranchId;
+  if (!Array.isArray(scopedBranchIds)) return null;
   return scopedBranchIds.includes(payloadBranchId) ? payloadBranchId : null;
 }

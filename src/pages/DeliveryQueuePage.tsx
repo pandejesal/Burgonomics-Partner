@@ -18,6 +18,7 @@ import type { Order } from '@/types';
 import { useAppStore } from '@/stores/appStore';
 import { useOrders } from '@/hooks/useOrders';
 import { isActiveDeliveryOrder } from '@/features/delivery/utils/dispatchability';
+import { hasAssignedRider } from '@/features/delivery/riderEvidence';
 
 /**
  * The branch switcher persists `'all'` for "no outlet selected" (see
@@ -38,6 +39,94 @@ export function filterActiveDeliveryOrders(
 ): Order[] {
   const branchId = resolveDeliveryBranchSelection(selectedBranchId);
   return orders.filter((order) => isActiveDeliveryOrder(order, branchId));
+}
+
+function deliveryStatusOf(order: Order): string {
+  const record = order as unknown as Record<string, unknown>;
+  const nested = record.delivery as Record<string, unknown> | undefined;
+  const raw = record.deliveryStatus ?? nested?.status;
+  return typeof raw === 'string' ? raw : '';
+}
+
+/**
+ * A rider-cancelled / no-driver order is parked for a fresh dispatch decision
+ * (mirrors the card's rebook pill in PorterDispatchCard) — it is not with a
+ * courier, however stale a `riderName` or `out_for_delivery` status lingers.
+ */
+export function orderNeedsCourierRebook(order: Order): boolean {
+  const record = order as unknown as Record<string, unknown>;
+  const deliveryStatus = deliveryStatusOf(order);
+  return (
+    record.needsRebook === true ||
+    deliveryStatus === 'rider_cancelled' ||
+    deliveryStatus === 'no_riders_available'
+  );
+}
+
+const ASSIGNED_DELIVERY_STATUSES = new Set([
+  'driver_allocated',
+  'arrived_at_store',
+  'manually_assigned',
+  'dispatched',
+  'in_transit',
+]);
+
+/**
+ * Whether a courier actually owns this order. A bare `riderName` is NOT
+ * evidence (stale names survive released bookings — see riderEvidence), and
+ * a rebook-parked order has no courier even if its status still says
+ * out_for_delivery.
+ */
+export function isDispatchedDeliveryOrder(order: Order): boolean {
+  const record = order as unknown as Record<string, unknown>;
+  const status = String(order.status || '').toLowerCase();
+  const deliveryStatus = deliveryStatusOf(order);
+  if (status === 'delivered' || status === 'cancelled') return false;
+  if (deliveryStatus === 'delivered' || deliveryStatus === 'cancelled') return false;
+  if (orderNeedsCourierRebook(order)) return false;
+  if (status === 'out_for_delivery') return true;
+  // A released/staff-cancelled booking no longer owns the order (mirrors
+  // riderEvidence.hasLiveCourierBooking) — the ASSIGNED shortcut below must
+  // not resurrect it as in-transit and hide it from the Unassigned rebook tab.
+  if (record.dispatchProviderCancel === 'manual-required') return false;
+  if (record.dispatchType === 'manual_branch_terminal') return true;
+  if (ASSIGNED_DELIVERY_STATUSES.has(deliveryStatus)) return true;
+  return hasAssignedRider(order);
+}
+
+export type DeliveryQueueFilterTab = 'all' | 'ready' | 'in_transit' | 'unassigned';
+
+/**
+ * Tab bucketing, shared by the filter and the KPI counts so they can never
+ * disagree: a rebook-parked or rider-less order belongs under Unassigned
+ * (where the operator looks to dispatch it), not In-Transit.
+ */
+export function orderMatchesDeliveryTab(order: Order, tab: DeliveryQueueFilterTab): boolean {
+  const isDispatched = isDispatchedDeliveryOrder(order);
+  if (tab === 'in_transit') return isDispatched;
+  if (tab === 'unassigned') return !isDispatched;
+  if (tab === 'ready') return order.status === 'ready' && !isDispatched;
+  return true;
+}
+
+/**
+ * Queue search. Phone matching is digit-normalised on BOTH sides (as on
+ * OrdersPage): stored numbers carry `+91`/spaces/dashes, and a raw substring
+ * search for the number as spoken aloud ("98765 43210") matched nothing.
+ * Fields are String-coerced so a legacy numeric code/phone cannot throw.
+ */
+export function orderMatchesDeliverySearch(order: Order, rawQuery: string): boolean {
+  const q = rawQuery.toLowerCase().trim();
+  if (!q) return true;
+  const record = order as unknown as Record<string, unknown>;
+  const shortCode = String(record.shortCode || record.orderNumber || order.id.slice(-6));
+  const matchesCode = shortCode.toLowerCase().includes(q) || order.id.toLowerCase().includes(q);
+  const matchesCustomer = String(order.customerName || '').toLowerCase().includes(q);
+  const queryDigits = q.replace(/\D/g, '');
+  const phoneDigits = String(order.customerPhone || '').replace(/\D/g, '');
+  const matchesPhone = queryDigits.length > 0 && phoneDigits.includes(queryDigits);
+  const matchesRider = String(order.riderName || '').toLowerCase().includes(q);
+  return matchesCode || matchesCustomer || matchesPhone || matchesRider;
 }
 
 export function DeliveryQueuePage() {
@@ -84,7 +173,7 @@ export function DeliveryQueuePage() {
   const feedState = deriveDeliveryFeedState({ isLoading, error: ordersError });
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [filterTab, setFilterTab] = useState<'all' | 'ready' | 'in_transit' | 'unassigned'>('all');
+  const [filterTab, setFilterTab] = useState<DeliveryQueueFilterTab>('all');
   const [assigningOrder, setAssigningOrder] = useState<Order | null>(null);
 
   // Honest connectivity: quotes only holds successful dispatch quote
@@ -98,28 +187,10 @@ export function DeliveryQueuePage() {
   const filteredOrders = useMemo(() => {
     return deliveryOrders.filter((order) => {
       // 1. Tab filter
-      const isDispatched = order.status === 'out_for_delivery' || !!order.riderName;
-      if (filterTab === 'ready' && order.status !== 'ready') return false;
-      if (filterTab === 'in_transit' && !isDispatched) return false;
-      if (filterTab === 'unassigned' && isDispatched) return false;
+      if (!orderMatchesDeliveryTab(order, filterTab)) return false;
 
       // 2. Search query
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const shortCode =
-          (order as any).shortCode ||
-          (order as any).orderNumber ||
-          order.id.slice(-6);
-
-        const matchesCode = shortCode.toLowerCase().includes(q) || order.id.toLowerCase().includes(q);
-        const matchesCustomer = (order.customerName || '').toLowerCase().includes(q);
-        const matchesPhone = (order.customerPhone || '').includes(q);
-        const matchesRider = (order.riderName || '').toLowerCase().includes(q);
-
-        if (!matchesCode && !matchesCustomer && !matchesPhone && !matchesRider) {
-          return false;
-        }
-      }
+      if (!orderMatchesDeliverySearch(order, searchQuery)) return false;
 
       return true;
     });
@@ -127,9 +198,12 @@ export function DeliveryQueuePage() {
 
   // Statistics — rendered only for a readable feed: counting zeros on an
   // errored feed reads as "nothing ready" when orders are simply unreadable.
-  const readyCount = deliveryOrders.filter((o) => o.status === 'ready').length;
-  const inTransitCount = deliveryOrders.filter(
-    (o) => o.status === 'out_for_delivery' || !!o.riderName
+  const readyCount = deliveryOrders.filter((o) => orderMatchesDeliveryTab(o, 'ready')).length;
+  const inTransitCount = deliveryOrders.filter((o) =>
+    orderMatchesDeliveryTab(o, 'in_transit'),
+  ).length;
+  const unassignedCount = deliveryOrders.filter((o) =>
+    orderMatchesDeliveryTab(o, 'unassigned'),
   ).length;
   const countsAreLive = feedState === 'ready';
 
@@ -208,7 +282,7 @@ export function DeliveryQueuePage() {
       <div className="p-4 rounded-3xl bg-neutral-900 border border-neutral-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-md">
         {/* Search */}
         <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
           <input
             type="text"
             value={searchQuery}
@@ -220,9 +294,10 @@ export function DeliveryQueuePage() {
         </div>
 
         {/* Tabs */}
-        <div className="flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-neutral-950 border border-neutral-800 lg:flex-nowrap lg:overflow-x-auto">
+        <div role="group" aria-label="Filter delivery queue" className="flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-neutral-950 border border-neutral-800 lg:flex-nowrap lg:overflow-x-auto">
           <button
             type="button"
+            aria-pressed={filterTab === 'all'}
             onClick={() => setFilterTab('all')}
             className={`min-h-11 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 ${
               filterTab === 'all'
@@ -235,6 +310,7 @@ export function DeliveryQueuePage() {
 
           <button
             type="button"
+            aria-pressed={filterTab === 'ready'}
             onClick={() => setFilterTab('ready')}
             className={`min-h-11 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 ${
               filterTab === 'ready'
@@ -247,6 +323,7 @@ export function DeliveryQueuePage() {
 
           <button
             type="button"
+            aria-pressed={filterTab === 'in_transit'}
             onClick={() => setFilterTab('in_transit')}
             className={`min-h-11 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 ${
               filterTab === 'in_transit'
@@ -259,6 +336,7 @@ export function DeliveryQueuePage() {
 
           <button
             type="button"
+            aria-pressed={filterTab === 'unassigned'}
             onClick={() => setFilterTab('unassigned')}
             className={`min-h-11 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 ${
               filterTab === 'unassigned'
@@ -266,7 +344,7 @@ export function DeliveryQueuePage() {
                 : 'text-neutral-400 hover:text-white'
             }`}
           >
-            Unassigned
+            Unassigned ({unassignedCount})
           </button>
         </div>
       </div>

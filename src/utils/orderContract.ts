@@ -394,9 +394,11 @@ export function normalizeOrderDoc(id: string, data: Record<string, any>): Order 
   const paymentMethod =
     methodRaw === 'cod' ? 'cod' : methodRaw === 'upi' ? 'upi' : 'razorpay';
 
-  const payStatusRaw = str(data.paymentStatus ?? payment.status, 'pending');
+  const payStatusRaw = str(data.paymentStatus ?? payment.status, 'pending')
+    .trim()
+    .toLowerCase();
   const paymentStatus =
-    payStatusRaw === 'completed' || payStatusRaw === 'paid'
+    payStatusRaw === 'completed' || payStatusRaw === 'paid' || payStatusRaw === 'captured'
       ? 'completed'
       : payStatusRaw === 'failed'
         ? 'failed'
@@ -546,6 +548,9 @@ export function normalizeOrderDoc(id: string, data: Record<string, any>): Order 
     ...(data.kotSyncFailed === true ? { kotSyncFailed: true } : {}),
     porterOrderId: data.porterOrderId,
     deliveryStatus: data.deliveryStatus,
+    // Server-written rebook flag must survive normalization or rider-cancelled
+    // tickets lose their dispatch-bucket signal on the partner board.
+    ...(data.needsRebook === true ? { needsRebook: true } : {}),
     // Dispatch fields are server-written and must survive normalization.
     ...(typeof data.dispatchProvider === 'string'
       ? { dispatchProvider: data.dispatchProvider }
@@ -584,6 +589,26 @@ export function normalizeOrderDoc(id: string, data: Record<string, any>): Order 
     createdAt,
     updatedAt,
   };
+}
+
+/** True only for a server-attested completed/captured/paid payment status. */
+export function isCompletedPaymentStatus(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const v = value.trim().toLowerCase();
+  return v === 'completed' || v === 'paid' || v === 'captured';
+}
+
+/**
+ * Honest walk-in receipt copy. Counter-UPI returns `paymentStatus:
+ * 'completed'` at runtime even though older receipt types typed it as the
+ * literal `'pending'` — never toast "Payment pending" for collected money.
+ */
+export function walkInPaymentNotice(
+  receipt: { paymentStatus?: unknown } | null | undefined,
+): string {
+  return isCompletedPaymentStatus(receipt?.paymentStatus)
+    ? 'Payment completed.'
+    : 'Payment pending.';
 }
 
 export interface RawOrderDoc {

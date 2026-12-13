@@ -54,6 +54,82 @@ const SystemSettingsTab = lazy(() =>
   }))
 );
 
+interface SystemTabErrorBoundaryProps {
+  resetKey: string;
+  children: React.ReactNode;
+}
+
+interface SystemTabErrorBoundaryState {
+  hasError: boolean;
+  prevResetKey: string;
+  retryCount: number;
+}
+
+/**
+ * A failed lazy tab import (stale chunk after deploy, offline) or a tab that
+ * throws during render must not blank the whole admin shell. Show a local,
+ * recoverable alert instead. The raw error message/stack is never rendered —
+ * it can contain deployment paths — only its name is logged.
+ */
+class SystemTabErrorBoundary extends React.Component<
+  SystemTabErrorBoundaryProps,
+  SystemTabErrorBoundaryState
+> {
+  constructor(props: SystemTabErrorBoundaryProps) {
+    super(props);
+    this.state = { hasError: false, prevResetKey: props.resetKey, retryCount: 0 };
+  }
+
+  static getDerivedStateFromError(error: Error): Partial<SystemTabErrorBoundaryState> {
+    void error;
+    return { hasError: true };
+  }
+
+  static getDerivedStateFromProps(
+    props: SystemTabErrorBoundaryProps,
+    state: SystemTabErrorBoundaryState
+  ): Partial<SystemTabErrorBoundaryState> | null {
+    if (props.resetKey !== state.prevResetKey) {
+      return { hasError: false, prevResetKey: props.resetKey };
+    }
+    return null;
+  }
+
+  componentDidCatch(error: Error) {
+    console.error("System tab failed to load", { name: error?.name ?? "Error" });
+  }
+
+  private handleRetry = () => {
+    this.setState((prev) => ({ hasError: false, retryCount: prev.retryCount + 1 }));
+  };
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div role="alert" className="space-y-4 p-6">
+          <h2 className="text-base font-semibold text-gray-900 dark:text-gray-100">
+            Couldn’t load this system view
+          </h2>
+          <p className="text-sm text-gray-600 dark:text-gray-400">
+            This view failed to load. You can try again, or open another system
+            section from the sidebar.
+          </p>
+          <button
+            type="button"
+            onClick={this.handleRetry}
+            className="min-h-11 rounded-md bg-gray-900 px-4 py-2 text-sm font-medium text-white dark:bg-gray-100 dark:text-gray-900"
+          >
+            Try again
+          </button>
+        </div>
+      );
+    }
+    return (
+      <React.Fragment key={this.state.retryCount}>{this.props.children}</React.Fragment>
+    );
+  }
+}
+
 interface AdminSystemPageProps {
   activeView:
     | "overview"
@@ -110,7 +186,19 @@ export const AdminSystemPage: React.FC<AdminSystemPageProps> = ({ activeView }) 
       case "settings":
         return <SystemSettingsTab />;
       default:
-        return <SystemDashboardTab />;
+        // An unrecognised view (bad deep link, stale route param) must not
+        // masquerade as the dashboard — say so plainly instead.
+        return (
+          <div role="alert" className="space-y-2 p-6">
+            <h2 className="text-base font-semibold text-gray-900 dark:text-gray-100">
+              Unknown system view
+            </h2>
+            <p className="text-sm text-gray-600 dark:text-gray-400">
+              The requested view “{String(activeView)}” is not available. Open a
+              system section from the sidebar instead.
+            </p>
+          </div>
+        );
     }
   };
 
@@ -119,17 +207,19 @@ export const AdminSystemPage: React.FC<AdminSystemPageProps> = ({ activeView }) 
   // mounted a second shell inside the first and collapsed every tab panel to
   // the ~58px screenshot defect. One Suspense boundary serves every lazy tab.
   return (
-    <Suspense
-      fallback={
-        <div role="status" aria-label="Loading system view">
-          <span className="text-xs font-bold uppercase tracking-widest text-gray-400 animate-pulse">
-            Loading system view...
-          </span>
-        </div>
-      }
-    >
-      {renderTabContent()}
-    </Suspense>
+    <SystemTabErrorBoundary resetKey={activeView}>
+      <Suspense
+        fallback={
+          <div role="status" aria-label="Loading system view">
+            <span className="text-xs font-bold uppercase tracking-widest text-gray-400 animate-pulse">
+              Loading system view...
+            </span>
+          </div>
+        }
+      >
+        {renderTabContent()}
+      </Suspense>
+    </SystemTabErrorBoundary>
   );
 };
 export default AdminSystemPage;

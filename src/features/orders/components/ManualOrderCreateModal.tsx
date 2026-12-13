@@ -39,10 +39,16 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
   const branchName = resolveWalkInBranchName(branches, branchId);
   const [orderType, setOrderType] = useState<'takeaway' | 'dinein'>('takeaway');
   const [tender, setTender] = useState<WalkInTender>('cash');
+  // Bumped on every open/close transition so a submit still in flight from a
+  // previous ticket is recognised as stale and cannot clear or close the new one.
+  const ticketRef = useRef(0);
   // A till ticket is one sale: nothing from the previous customer may carry
-  // over (tender, name, phone, table, notes, cart or cash). Reset on open.
+  // over (order type, tender, name, phone, table, notes, cart or cash). Reset on open.
   useEffect(() => {
+    ticketRef.current += 1;
     if (!isOpen) return;
+    setOrderType('takeaway');
+    setSubmitting(false);
     setTender('cash');
     setTableNumber('');
     setCustomerName('Walk-in Customer');
@@ -52,6 +58,11 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
     setCash('');
     setError(null);
     setPriceChange(null);
+    // A new customer means a new sale: the previous request id must never be
+    // reused. After an ambiguous failed submit the server may already have
+    // booked the old basket; replaying its id for an identical new basket
+    // would return the OLD receipt instead of booking this one.
+    identity.current = null;
   }, [isOpen]);
   const [tableNumber, setTableNumber] = useState('');
   const [customerName, setCustomerName] = useState('Walk-in Customer');
@@ -133,12 +144,15 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
     const requestFingerprint = JSON.stringify(payload);
     if (identity.current?.fingerprint !== requestFingerprint) identity.current = { fingerprint: requestFingerprint, id: newRequestId() };
     const requestId = identity.current.id;
+    const ticket = ticketRef.current;
     setSubmitting(true); setError(null);
     try {
       const receipt = await partnerFunctionsApi.createWalkInOrder({ ...payload, branchId, expectedTotalPaise, requestId });
+      if (ticketRef.current !== ticket) return;
       identity.current = null; setPriceChange(null); setCart([]);
       onOrderCreated?.(receipt); onClose();
     } catch (err: unknown) {
+      if (ticketRef.current !== ticket) return;
       if (err instanceof ApiRequestError && (err.code === 'PRICE_CHANGED' || err.code === 'IDEMPOTENCY_CONFLICT')) {
         if (err.code === 'PRICE_CHANGED' && err.totals && Number.isSafeInteger(err.totals.split?.totalAmountPaise)) {
           setPriceChange({ fingerprint, paise: err.totals.split.totalAmountPaise, total: err.totals.grandTotal });
@@ -147,7 +161,7 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
         // kept: rotating it would orphan the order the server may have booked.
       }
       setError(err instanceof Error ? err.message : 'Order could not be created. Please retry.');
-    } finally { setSubmitting(false); }
+    } finally { if (ticketRef.current === ticket) setSubmitting(false); }
   }
 
   return <div

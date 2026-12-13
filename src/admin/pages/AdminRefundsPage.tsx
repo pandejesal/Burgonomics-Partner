@@ -43,6 +43,32 @@ import {
 import { useDialogFocusTrap } from "@/components/ui/useDialogFocusTrap";
 import { toast } from "sonner";
 
+/**
+ * The server reports a possibly-money-moved refund failure with code
+ * REFUND_RECONCILIATION_REQUIRED (claim retained — see classifyRefundFailure
+ * in functions razorpay.service.ts). releaseRefundThroughApi surfaces only
+ * the message string, so match the code/message text both ways. Never call
+ * such a failure "no money moved".
+ */
+export function isUncertainRefundError(err: unknown): boolean {
+  const text =
+    typeof err === "string"
+      ? err
+      : err && typeof err === "object" && "message" in err
+        ? String((err as { message?: unknown }).message ?? "")
+        : "";
+  const code =
+    err && typeof err === "object" && "code" in err
+      ? String((err as { code?: unknown }).code ?? "")
+      : "";
+  return (
+    code === "REFUND_RECONCILIATION_REQUIRED" ||
+    /REFUND_RECONCILIATION_REQUIRED|outcome (is )?uncertain|reconcile before issuing another refund/i.test(
+      text,
+    )
+  );
+}
+
 export interface AdminRefundsPageProps {
   initialRefunds?: RefundDetails[];
   initialStreamError?: string | null;
@@ -171,6 +197,15 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
   };
 
   const openRejectDialog = (refund: RefundDetails) => {
+    // A counter return already in flight for this row is a disposition of
+    // the same money: opening Reject now would race two server decisions
+    // (markCounterReturn vs disposeRefund) against one refund.
+    if (submittingCounterReturn === refund.id) {
+      toast.error(
+        "A counter return is being recorded for this refund — wait for it to finish before rejecting.",
+      );
+      return;
+    }
     rejectingRefundRef.current = refund;
     setRejectionReason("");
     setRejectionReasonError(null);
@@ -197,10 +232,13 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
     return filterRefunds(refunds, { activeTab, searchQuery });
   }, [refunds, searchQuery, activeTab]);
 
-  // Aggregate Metrics based on filtered list (excludes UNKNOWN and WITHDRAWN amounts)
+  // Aggregate metrics are overall-ledger claims ("TOTAL REFUNDS", "overall
+  // claims filed"), so they must be computed from the full loaded refunds
+  // list — never from filteredRefunds, or a tab/search would silently turn
+  // the totals into subset figures. (Excludes UNKNOWN/WITHDRAWN amounts.)
   const metrics = useMemo(() => {
-    return calculateRefundMetrics(filteredRefunds);
-  }, [filteredRefunds]);
+    return calculateRefundMetrics(refunds);
+  }, [refunds]);
 
   // Handlers
   // Loop 5/120: approve = REAL server release (POST /payments/refund,
@@ -217,6 +255,10 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
       if (outcome.disabledReason) {
         toast.error("Refund release blocked — no money moved.", {
           description: outcome.disabledReason,
+        });
+      } else if (isUncertainRefundError(outcome.error)) {
+        toast.error("Refund release outcome uncertain — reconcile before retrying.", {
+          description: outcome.error,
         });
       } else {
         toast.error("Refund release failed — no money moved.", {
@@ -292,6 +334,14 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
     // Loop 7/120: rejection records server-side via POST /refunds/dispose
     // (closes the Loop 5 carryover). Loud failure, dialog stays open.
     const target = rejectingRefund;
+    // Defense in depth behind the disabled Reject control: never let a
+    // rejection POST race a same-row counter return already in flight.
+    if (submittingCounterReturn === target.id) {
+      toast.error(
+        "A counter return is being recorded for this refund — wait for it to finish before rejecting.",
+      );
+      return;
+    }
     setIsSubmittingRejection(true);
     try {
       const res = await partnerFunctionsApi.disposeRefund({
@@ -370,6 +420,17 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
       return;
     }
     if (submittingCounterReturn) return;
+    // Mirror guard: a rejection already in flight for this row must win the
+    // disposition race, not a second counter-return POST behind it.
+    if (
+      isSubmittingRejection &&
+      rejectingRefundRef.current?.id === refund.id
+    ) {
+      toast.error(
+        "A rejection is being recorded for this refund — nothing was recorded.",
+      );
+      return;
+    }
     // The customer's chosen tender is a required decision, not a default.
     if (draft.method !== "upi" && draft.method !== "cash") {
       toast.error("Choose how the money was returned — nothing was recorded.");
@@ -420,7 +481,7 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
           ? `Counter return recorded in full — ₹${(result.outstandingPaise / 100).toFixed(2)} outstanding.`
           : `Counter return recorded — ₹${(result.outstandingPaise / 100).toFixed(2)} still outstanding.`,
         {
-          description: `₹${(result.returnedPaise / 100).toFixed(2)} returned at the counter · Order ${result.orderId}`,
+          description: `Latest return ₹${(result.returnedPaise / 100).toFixed(2)} at the counter · Order ${result.orderId}`,
         },
       );
       // Drop the stale draft so the next attempt pre-fills from the server's
@@ -874,8 +935,10 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                             : "partially returned"}
                         </span>
                         <span className="text-[9px] block mt-0.5 leading-normal">
-                          ₹{(r.counterReturn.returnedPaise / 100).toFixed(2)}{" "}
-                          returned at the counter · ₹
+                          Latest return ₹
+                          {(r.counterReturn.returnedPaise / 100).toFixed(2)} at
+                          the counter (latest segment only, not the cumulative
+                          total returned) · ₹
                           {(r.counterReturn.outstandingPaise / 100).toFixed(2)}{" "}
                           outstanding. No gateway payout was made.
                         </span>
@@ -968,6 +1031,7 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                     <div className="flex items-center gap-1.5">
                       {actions.canReject && !counterReturnComplete && (
                         <button
+                          disabled={submittingCounterReturn === r.id}
                           onClick={() => {
                             if (!canReject) {
                               toast.error(
@@ -977,7 +1041,7 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                             }
                             openRejectDialog(r);
                           }}
-                          className="px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-[10px] font-extrabold uppercase transition-all cursor-pointer min-h-[44px]"
+                          className="px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-[10px] font-extrabold uppercase transition-all cursor-pointer min-h-[44px] disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           Reject
                         </button>
@@ -1085,7 +1149,11 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                             />
                             <button
                               type="button"
-                              disabled={submittingCounterReturn === r.id}
+                              disabled={
+                                submittingCounterReturn === r.id ||
+                                (isSubmittingRejection &&
+                                  rejectingRefund?.id === r.id)
+                              }
                               onClick={() =>
                                 void handleMarkCounterReturn(
                                   r,

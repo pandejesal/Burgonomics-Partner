@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import {
   X,
@@ -39,6 +39,72 @@ export function branchSaveFailureCopy(error: unknown): { title: string; descript
   return { title: 'Outlet settings NOT saved — nothing was applied', description: message };
 }
 
+/**
+ * Parses a free-text operating time into minutes past midnight, or null.
+ * Mirrors the customer resolver's grammar (`operatingHours.ts`
+ * parseHourMinute): 12-hour with meridiem, or 24-hour. Pure.
+ */
+export function parseOperatingTime(value: string): number | null {
+  const match = /^\s*(\d{1,2}):(\d{2})\s*(AM|PM)?\s*$/i.exec(value || '');
+  if (!match) return null;
+  let hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (!Number.isInteger(hour) || !Number.isInteger(minute) || minute > 59) return null;
+  const meridiem = match[3]?.toUpperCase();
+  if (meridiem) {
+    if (hour < 1 || hour > 12) return null;
+    hour = (hour % 12) + (meridiem === 'PM' ? 12 : 0);
+  } else if (hour > 23) {
+    return null;
+  }
+  return hour * 60 + minute;
+}
+
+export type OperatingHoursAssessment =
+  | { ok: true; includeHours: boolean; overnight: boolean }
+  | { ok: false; field: 'open' | 'close' | 'both'; message: string };
+
+/**
+ * Decides whether an hours edit may ride along with the outlet settings save.
+ *
+ * Overnight windows (close past midnight, e.g. 6:00 PM–2:00 AM) are valid:
+ * the customer resolver reads them as next-day closes. Equal open/close is
+ * not a schedule (the resolver fail-closes it), so an OPEN outlet is refused
+ * until the times are fixed.
+ *
+ * A staff-CLOSED outlet is the exception: garbage hours must never hold the
+ * close itself hostage. The gate alone stops ordering, so an invalid edit is
+ * left out of the payload (the stored hours are kept for the reopen) instead
+ * of blocking the save — the old unconditional check meant an operator whose
+ * legacy hours were malformed free text could not close the outlet at all.
+ */
+export function assessOperatingHours(input: {
+  open: string;
+  close: string;
+  outletClosed: boolean;
+}): OperatingHoursAssessment {
+  const openMinutes = parseOperatingTime(input.open);
+  const closeMinutes = parseOperatingTime(input.close);
+  if (openMinutes === null || closeMinutes === null) {
+    if (input.outletClosed) return { ok: true, includeHours: false, overnight: false };
+    return {
+      ok: false,
+      field:
+        openMinutes === null && closeMinutes === null
+          ? 'both'
+          : openMinutes === null
+            ? 'open'
+            : 'close',
+      message: 'Opening and closing times must be valid, e.g. 11:00 AM and 11:30 PM.',
+    };
+  }
+  if (openMinutes === closeMinutes) {
+    if (input.outletClosed) return { ok: true, includeHours: false, overnight: false };
+    return { ok: false, field: 'both', message: 'Opening and closing times must differ.' };
+  }
+  return { ok: true, includeHours: true, overnight: closeMinutes < openMinutes };
+}
+
 export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
   isOpen,
   onClose,
@@ -58,6 +124,10 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
   const [prepTime, setPrepTime] = useState(20);
   const [deliveryRadius, setDeliveryRadius] = useState(7);
   const [announcement, setAnnouncement] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [hoursError, setHoursError] = useState<{ field: 'open' | 'close' | 'both'; message: string } | null>(null);
+  const openTimeRef = useRef<HTMLInputElement>(null);
+  const closeTimeRef = useRef<HTMLInputElement>(null);
   // SEC-11: the POS id is in the brand-only `branch_secrets/{branchId}`, not on
   // the branch directory document. It is kept WITH the branch id it was read
   // for, so a branch switch never shows the previous outlet's id while the new
@@ -117,31 +187,24 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // The parent's `loading` only tracks the branch patch; the gate call ahead
+    // of it (close/reopen) runs while Save still reads enabled, so a second
+    // submit could double-apply the save. Guard re-entry locally.
+    if (submitting) return;
+    setHoursError(null);
     // Hours are free text in this form too. Invalid/equal times take the outlet
-    // off sale in the customer app (fail-closed resolver), so refuse the save.
-    const toMinutes = (value: string): number | null => {
-      const match = /^\s*(\d{1,2}):(\d{2})\s*(AM|PM)?\s*$/i.exec(value || '');
-      if (!match) return null;
-      let hour = Number(match[1]);
-      const minute = Number(match[2]);
-      if (!Number.isInteger(hour) || !Number.isInteger(minute) || minute > 59) return null;
-      const meridiem = match[3]?.toUpperCase();
-      if (meridiem) {
-        if (hour < 1 || hour > 12) return null;
-        hour = (hour % 12) + (meridiem === 'PM' ? 12 : 0);
-      } else if (hour > 23) {
-        return null;
-      }
-      return hour * 60 + minute;
-    };
-    const openMinutes = toMinutes(openTime);
-    const closeMinutes = toMinutes(closeTime);
-    if (openMinutes === null || closeMinutes === null) {
-      toast.error('Opening and closing times must be valid, e.g. 11:00 AM and 11:30 PM.');
-      return;
-    }
-    if (openMinutes === closeMinutes) {
-      toast.error('Opening and closing times must differ.');
+    // off sale in the customer app (fail-closed resolver), so refuse the save —
+    // unless the outlet is being closed, where the gate alone stops ordering
+    // and bad hours text must not block the close (see assessOperatingHours).
+    const hours = assessOperatingHours({
+      open: openTime,
+      close: closeTime,
+      outletClosed: status === 'closed',
+    });
+    if (!hours.ok) {
+      setHoursError({ field: hours.field, message: hours.message });
+      toast.error(hours.message);
+      (hours.field === 'close' ? closeTimeRef : openTimeRef).current?.focus();
       return;
     }
     // r3 A5: only an EXPLICIT gate change goes to the server route. An
@@ -152,11 +215,13 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
       city,
       address,
       phone,
-      operatingHours: { open: openTime, close: closeTime },
       prepTimeMinutes: prepTime,
       deliveryRadiusKm: deliveryRadius,
       announcementBanner: announcement,
     };
+    if (hours.includeHours) {
+      payload.operatingHours = { open: openTime, close: closeTime };
+    }
     // SEC-11: the POS id belongs to branch_secrets. Send it only when the
     // brand-only read SUCCEEDED for this branch. While the read is pending or
     // failed `secret` is null, and sending the rendered empty string used to
@@ -168,6 +233,7 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
       payload.active = status !== 'closed';
       payload.acceptingOrdersStatus = status;
     }
+    setSubmitting(true);
     try {
       await onSave(branch.id, payload);
     } catch (err) {
@@ -183,8 +249,10 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
       toast.error(copy.title, { description: copy.description });
       const { queryClient } = await import('@/core/query/queryClient');
       await queryClient.invalidateQueries({ queryKey: ['branches'] });
+      setSubmitting(false);
       return;
     }
+    setSubmitting(false);
     onClose();
   };
 
@@ -236,6 +304,7 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
               <button
                 type="button"
                 onClick={() => setStatus('open')}
+                aria-pressed={status === 'open'}
                 className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors flex items-center justify-center space-x-1.5 ${
                   status === 'open'
                     ? 'bg-emerald-600 text-white shadow-sm'
@@ -249,6 +318,7 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
               <button
                 type="button"
                 onClick={() => setStatus('busy')}
+                aria-pressed={status === 'busy'}
                 className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors flex items-center justify-center space-x-1.5 ${
                   status === 'busy'
                     ? 'bg-amber-600 text-white shadow-sm'
@@ -262,6 +332,7 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
               <button
                 type="button"
                 onClick={() => setStatus('closed')}
+                aria-pressed={status === 'closed'}
                 className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors flex items-center justify-center space-x-1.5 ${
                   status === 'closed'
                     ? 'bg-rose-600 text-white shadow-sm'
@@ -325,31 +396,44 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
           {/* Operating Hours */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
+              <label htmlFor="branch-open-time" className="block text-xs font-semibold text-zinc-300 mb-1.5">
                 Opening Time
               </label>
               <input
+                ref={openTimeRef}
+                id="branch-open-time"
                 type="text"
                 value={openTime}
-                onChange={(e) => setOpenTime(e.target.value)}
+                onChange={(e) => { setOpenTime(e.target.value); setHoursError(null); }}
                 placeholder="e.g. 11:00 AM"
+                aria-invalid={hoursError?.field === 'open' || hoursError?.field === 'both' || undefined}
+                aria-describedby={hoursError ? 'branch-hours-error' : undefined}
                 className="w-full px-3.5 py-2.5 text-xs bg-bg border border-border rounded-xl text-white focus:outline-none focus:border-accent"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
+              <label htmlFor="branch-close-time" className="block text-xs font-semibold text-zinc-300 mb-1.5">
                 Closing Time
               </label>
               <input
+                ref={closeTimeRef}
+                id="branch-close-time"
                 type="text"
                 value={closeTime}
-                onChange={(e) => setCloseTime(e.target.value)}
+                onChange={(e) => { setCloseTime(e.target.value); setHoursError(null); }}
                 placeholder="e.g. 11:30 PM"
+                aria-invalid={hoursError?.field === 'close' || hoursError?.field === 'both' || undefined}
+                aria-describedby={hoursError ? 'branch-hours-error' : undefined}
                 className="w-full px-3.5 py-2.5 text-xs bg-bg border border-border rounded-xl text-white focus:outline-none focus:border-accent"
               />
             </div>
           </div>
+          {hoursError && (
+            <p id="branch-hours-error" role="alert" className="rounded-xl border border-rose-800/60 bg-rose-950/30 p-3 text-xs font-bold text-rose-200">
+              {hoursError.message}
+            </p>
+          )}
 
           {/* Contact Details & Address */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -428,17 +512,19 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-xs font-semibold rounded-xl bg-surface-hover text-zinc-300 hover:text-white"
+              disabled={submitting}
+              className="px-4 py-2 text-xs font-semibold rounded-xl bg-surface-hover text-zinc-300 hover:text-white disabled:opacity-50"
              aria-label="Close">
               Cancel
             </button>
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || submitting}
+              aria-busy={loading || submitting}
               className="px-5 py-2 text-xs font-semibold rounded-xl bg-accent hover:bg-accent-hover text-white disabled:opacity-50 flex items-center space-x-1.5 shadow-md"
             >
               <CheckCircle2 className="w-4 h-4" />
-              <span>{loading ? 'Broadcasting...' : 'Save & Sync to Delivery App'}</span>
+              <span>{loading || submitting ? 'Broadcasting...' : 'Save & Sync to Delivery App'}</span>
             </button>
           </div>
           </fieldset>

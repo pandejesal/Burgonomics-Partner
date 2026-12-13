@@ -376,7 +376,13 @@ export function settlementTotals(
       const actionableOutstanding = settlementOutstanding(statement);
       const outstanding = actionableOutstanding ?? 0;
       acc.netPayablePaise += outstanding;
-      acc.feePaise += Number(statement.platformFeePaise) || 0;
+      // Stored total wins when present; a split-only statement (no stored
+      // platform fee) contributes commission + GST instead of a fake zero.
+      // Never add the split on top of a stored total (double-count).
+      const storedPlatformFee = Number(statement.platformFeePaise);
+      acc.feePaise += Number.isFinite(storedPlatformFee) && statement.platformFeePaise !== undefined && statement.platformFeePaise !== null
+        ? storedPlatformFee
+        : storedPaise(statement.brandCommissionPaise) + storedPaise(statement.brandCommissionGstPaise);
       acc.brandCommissionPaise += storedPaise(statement.brandCommissionPaise);
       acc.brandCommissionGstPaise += storedPaise(statement.brandCommissionGstPaise);
       // Confirmed model (2026-12-07): the server already folded the gateway
@@ -386,7 +392,15 @@ export function settlementTotals(
       acc.cashCommissionBasePaise += storedPaise(statement.cashCommissionBasePaise);
       acc.cashCommissionPaise += storedPaise(statement.cashCommissionPaise);
       acc.cashCommissionGstPaise += storedPaise(statement.cashCommissionGstPaise);
-      acc.cashCommissionTotalPaise += storedPaise(statement.cashCommissionTotalPaise);
+      // Same rule for the cash total: stored total when present, otherwise
+      // the stored split — a split-only statement must not total to ₹0, and
+      // a statement carrying both must never be counted twice.
+      acc.cashCommissionTotalPaise +=
+        typeof statement.cashCommissionTotalPaise === 'number' &&
+        Number.isFinite(statement.cashCommissionTotalPaise)
+          ? statement.cashCommissionTotalPaise
+          : storedPaise(statement.cashCommissionPaise) +
+            storedPaise(statement.cashCommissionGstPaise);
       acc.courierFeePaise += storedPaise(statement.courierFeePaise);
       acc.cashCourierFeePaise += storedPaise(statement.cashCourierFeePaise);
       acc.onlineCollectedPaise += Number(statement.onlineCollectedPaise) || 0;

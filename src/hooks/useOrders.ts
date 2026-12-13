@@ -22,6 +22,7 @@ import {
 } from '@/utils/orderContract';
 import { chunkOrderBranchIds, isGlobalRole, resolveOrderReadScope, resolveScopedBranchIds } from '@/utils/branchScope';
 import { OPEN_ORDER_PAGE_SIZE, pageWasCapped } from '@/utils/orderWindow';
+import { branchIdForDeliveryStore } from '@/utils/storeBranchRegistry';
 
 /**
  * Demo seeds are DEV-only (Runbook §8). Production shows real orders or an
@@ -276,6 +277,73 @@ export function aliasStoreDegradedNotice(state: AliasStoreReadDegradation): stri
   );
 }
 
+/** Bump failure preserving the server's HTTP status/code (409 stale-conflict
+ * handling keys off them; a plain rethrow silently skipped the refresh). */
+export class OrderStatusBumpError extends Error {
+  readonly status?: number;
+  readonly code?: string;
+  constructor(message: string, fields: { status?: number; code?: string } = {}) {
+    super(message);
+    this.name = 'OrderStatusBumpError';
+    if (fields.status !== undefined) this.status = fields.status;
+    if (fields.code !== undefined) this.code = fields.code;
+  }
+}
+
+/** Copy status/code off any thrown shape onto an OrderStatusBumpError. */
+export function asOrderStatusBumpError(error: unknown): OrderStatusBumpError {
+  if (error instanceof OrderStatusBumpError) return error;
+  const rec = (error && typeof error === 'object' ? error : {}) as {
+    message?: unknown; status?: unknown; code?: unknown;
+  };
+  const message =
+    error instanceof Error && error.message ? error.message
+    : typeof rec.message === 'string' && rec.message ? rec.message
+    : typeof error === 'string' && error ? error
+    : 'Status update failed — the order is unchanged.';
+  return new OrderStatusBumpError(message, {
+    ...(typeof rec.status === 'number' && Number.isFinite(rec.status) ? { status: rec.status } : {}),
+    ...(typeof rec.code === 'string' && rec.code ? { code: rec.code } : {}),
+  });
+}
+
+/** True when a bump failed because the shown status was stale (server 409 or
+ * a stale/conflict/expected-status code — also matched in the message, since
+ * an upstream plain-Error rethrow may have dropped the structured fields). */
+export function isStaleStatusConflict(error: unknown): boolean {
+  const rec = (error && typeof error === 'object' ? error : {}) as {
+    message?: unknown; status?: unknown; code?: unknown;
+  };
+  if (rec.status === 409) return true;
+  const text = `${typeof rec.code === 'string' ? rec.code : ''} ${
+    error instanceof Error ? error.message : typeof rec.message === 'string' ? rec.message : ''}`;
+  return /(stale|conflict|expected[_ ]?status)/i.test(text);
+}
+
+export interface OrdersBoardCompleteness {
+  complete: boolean;
+  windowCapped: boolean;
+  aliasStoreDegraded: boolean;
+  aliasStoreError: string | null;
+}
+
+/** A board is complete only when neither completeness flag is set — callers
+ * must not reconstruct this from row count (filters hide the cap). */
+export function ordersBoardCompleteness(state: {
+  windowCapped: boolean;
+  aliasStoreDegraded: boolean;
+  aliasStoreError?: string | null;
+}): OrdersBoardCompleteness {
+  const windowCapped = state.windowCapped === true;
+  const aliasStoreDegraded = state.aliasStoreDegraded === true;
+  return {
+    complete: !windowCapped && !aliasStoreDegraded,
+    windowCapped,
+    aliasStoreDegraded,
+    aliasStoreError: state.aliasStoreError ?? null,
+  };
+}
+
 /**
  * One shared empty list for the not-yet-scoped fallback. Consumers key effects
  * on these arrays (the KDS seeding effect does), so a fresh `[]` per render is
@@ -320,6 +388,7 @@ function useScopedOrderFeed(user: ReturnType<typeof useAuthStore.getState>['user
       // descriptor — an empty board is not verified data.
       setFeed({ key, orders: [], branchIds, loading: chunks.length > 0, error: null, updatedAt: 0, windowCapped: false });
       const pages = new Map<number, Array<{ id: string; data: Record<string, any> }>>();
+      const cappedChunks = new Map<number, boolean>();
       chunks.forEach((chunk, index) => {
         const unsubscribe = onSnapshot(
           query(collection(db, 'orders'), where('branchId', 'in', chunk), orderBy('createdAt', 'desc'), limit(OPEN_ORDER_PAGE_SIZE)),
@@ -332,9 +401,10 @@ function useScopedOrderFeed(user: ReturnType<typeof useAuthStore.getState>['user
             // that branch has older rows outside the window; a merged board
             // sliced down to one page proves the slice dropped rows. Reading
             // only the chunk size missed the second case entirely.
+            cappedChunks.set(index, pageWasCapped(snapshot.docs.length));
             const capped =
               pageWasCapped(sorted.length) ||
-              snapshot.docs.length >= OPEN_ORDER_PAGE_SIZE;
+              [...cappedChunks.values()].some(Boolean);
             const orders = sorted
               .slice(0, OPEN_ORDER_PAGE_SIZE)
               .map((row) => normalizeOrderDoc(row.id, row.data));
@@ -407,14 +477,27 @@ export function useOrders(params: UseOrdersParams = {}) {
    * different operands and must not share a cache entry. Only duplicate
    * detection and ordering are normalised, and only AFTER the cap.
    *
-   * Known limit: the alias read uses the full raw scope, whose raw ordering is
-   * still not modelled here — that contract dimension remains open.
+   * The alias read consumes the FULL raw scope (every branch, order intact),
+   * so that exact array is also a key dimension (`rawScopeBranchIds` below):
+   * a reorder/duplication of the full scope must never serve a cache entry
+   * fetched under a different alias operand.
    */
   const directReadBranchIds = useMemo(() => {
     const raw = resolveScopedBranchIds(user, selectedBranchId);
     const capped = raw.slice(0, 10);
     return [...new Set(capped)].sort();
   }, [user, selectedBranchId]);
+
+  /**
+   * The FULL raw scope, verbatim (order, duplicates, whitespace intact). This
+   * is the exact operand the alias read receives, so it is pinned in the
+   * query key below: identity/scope changes that only move this array must
+   * refetch rather than inherit the previous identity's cached alias rows.
+   */
+  const rawScopeBranchIds = useMemo(
+    () => resolveScopedBranchIds(user, selectedBranchId),
+    [user, selectedBranchId]
+  );
 
   const {
     data: page = { orders: [] as Order[], windowCapped: false, aliasStoreDegraded: false, aliasStoreError: null },
@@ -426,13 +509,11 @@ export function useOrders(params: UseOrdersParams = {}) {
   } = useQuery<OrdersPage>({
     // Provenance boundary. The key carries the dimensions proven to drive this
     // query: uid, role, city, selection, params, the full normalised branch
-    // scope, the RAW primary ("first assigned branch") projection input, and the
-    // actual capped `in` operand with its raw values preserved. The normalised
+    // scope, the RAW primary ("first assigned branch") projection input, the
+    // actual capped `in` operand with its raw values preserved, and the full
+    // raw scope verbatim — the alias read's exact operand. The normalised
     // full set alone was insufficient: it hides both which branch the final row
     // filter keeps and which ten raw branches the direct read asked for.
-    //
-    // Not a claim of completeness: the alias read's full-scope raw ordering is
-    // still unmodelled (tracked as an open contract gap, not silently ignored).
     queryKey: [
       'orders',
       user?.id,
@@ -443,12 +524,15 @@ export function useOrders(params: UseOrdersParams = {}) {
       resolvedBranchIds,
       rawPrimaryBranchId,
       directReadBranchIds,
+      rawScopeBranchIds,
     ],
     queryFn: async (): Promise<OrdersPage> => {
       // The UI selection is user-writable (localStorage) — scoped roles are
       // clamped to their assigned branches; a scoped role with no branches
-      // sees nothing, never the global collection.
-      const scopeBranchIds = resolveScopedBranchIds(user, selectedBranchId);
+      // sees nothing, never the global collection. The operand is the exact
+      // `rawScopeBranchIds` array pinned in the query key for this render, so
+      // the fetch can never run under a scope its cache entry does not name.
+      const scopeBranchIds = rawScopeBranchIds;
       if (!scopeBranchIds.length && !isGlobalRole(user?.role))
         return {
           orders: [],
@@ -533,7 +617,15 @@ export function useOrders(params: UseOrdersParams = {}) {
       let aliasStore: AliasStoreReadDegradation = ALIAS_STORE_READ_OK;
       if (scopeBranchIds.length > 0) {
         try {
-          const aliased = await fetchAliasedStoreOrders(db, scopeBranchIds, {
+          // History aliasScope union (adminOrdersService.fetchScopedOrders):
+          // a store-id selection alone maps to no Delivery store inside the
+          // helper (it looks stores up BY branch), so the selected outlet's
+          // mapped branch must ride along or the alias read issues nothing.
+          const aliasScope =
+            selectedBranchId && selectedBranchId !== 'all'
+              ? [...new Set([selectedBranchId, branchIdForDeliveryStore(selectedBranchId)].filter((id): id is string => !!id))]
+              : [...scopeBranchIds];
+          const aliased = await fetchAliasedStoreOrders(db, aliasScope, {
             role: readRole,
             limit: OPEN_ORDER_PAGE_SIZE,
           });
@@ -555,6 +647,17 @@ export function useOrders(params: UseOrdersParams = {}) {
       // recover documents omitted by any query's limit or missing sort field.
       rawDocs.sort((a, b) => orderDocTimeMs(b.data) - orderDocTimeMs(a.data));
 
+      // Cap honesty: each source read is bounded at OPEN_ORDER_PAGE_SIZE, but
+      // the MERGE (direct + alias, or createdAt + placedAt pages) can hold
+      // twice that. Returning the untrimmed merge contradicted the disclosed
+      // window ("Showing the newest 500 orders") rendered from `windowCapped`.
+      // Slice the sorted merge to the same page the scoped feed enforces, and
+      // flag the drop — rows beyond the slice are outside the stated window.
+      if (rawDocs.length > OPEN_ORDER_PAGE_SIZE) {
+        windowCapped = true;
+        rawDocs = rawDocs.slice(0, OPEN_ORDER_PAGE_SIZE);
+      }
+
       let list: Order[] = rawDocs.map((d) => normalizeOrderDoc(d.id, d.data));
 
       // Dev-only seed orders when Firestore is genuinely empty (never as an
@@ -575,7 +678,13 @@ export function useOrders(params: UseOrdersParams = {}) {
       }
 
       if (selectedBranchId && selectedBranchId !== 'all') {
-        list = list.filter((o) => o.branchId === selectedBranchId);
+        // A Delivery row for a store-id selection normalizes to the mapped
+        // branch id, so accept that id too or the alias rows just fetched
+        // are filtered straight back out.
+        const selectedBranchForStore = branchIdForDeliveryStore(selectedBranchId);
+        list = list.filter(
+          (o) => o.branchId === selectedBranchId || o.branchId === selectedBranchForStore
+        );
       }
 
       // Status Filter
@@ -647,14 +756,27 @@ export function useOrders(params: UseOrdersParams = {}) {
       // the Delivery-compatible object form. The old direct updateDoc skipped
       // scope enforcement on every KDS bump.
       const { partnerFunctionsApi } = await import('@/services/partnerFunctionsApi');
-      await partnerFunctionsApi.bumpOrderStatus({
-        orderId,
-        status,
-        ...(expectedStatus ? { expectedStatus } : {}),
-      });
+      try {
+        await partnerFunctionsApi.bumpOrderStatus({
+          orderId,
+          status,
+          ...(expectedStatus ? { expectedStatus } : {}),
+        });
+      } catch (error) {
+        // Preserve status/code: dropping them to a plain Error made callers
+        // unable to tell a stale-status conflict from any other failure.
+        throw asOrderStatusBumpError(error);
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['orders'] });
+    },
+    onError: (error) => {
+      // Stale screen: refresh so staff see the server's real status now.
+      if (isStaleStatusConflict(error)) {
+        queryClient.invalidateQueries({ queryKey: ['orders'] });
+        if (scopedFeed.scoped) scopedFeed.refresh();
+      }
     },
   });
 
@@ -713,6 +835,20 @@ export function useOrders(params: UseOrdersParams = {}) {
      */
     aliasStoreDegraded: scopedFeed.scoped ? false : page.aliasStoreDegraded,
     aliasStoreError: scopedFeed.scoped ? null : page.aliasStoreError,
+    /**
+     * Single completeness verdict derived from BOTH flags above, so a capped
+     * or alias-degraded board can never be mistaken for a complete one by a
+     * consumer that only reads this.
+     */
+    completeness: ordersBoardCompleteness({
+      windowCapped: scopedFeed.scoped ? scopedFeed.windowCapped : page.windowCapped,
+      aliasStoreDegraded: scopedFeed.scoped ? false : page.aliasStoreDegraded,
+      aliasStoreError: scopedFeed.scoped ? null : page.aliasStoreError,
+    }),
+    isComplete: ordersBoardCompleteness({
+      windowCapped: scopedFeed.scoped ? scopedFeed.windowCapped : page.windowCapped,
+      aliasStoreDegraded: scopedFeed.scoped ? false : page.aliasStoreDegraded,
+    }).complete,
     updateOrderStatus,
     ordersDataScope,
   };

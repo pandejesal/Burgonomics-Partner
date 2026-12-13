@@ -45,6 +45,9 @@ vi.mock('react', async (importOriginal) => {
       return [value, setter];
     },
     useEffect: vi.fn(),
+    // The page now uses a synchronous in-flight ref; direct component calls in
+    // this node harness have no React dispatcher, so provide a plain ref.
+    useRef: (initial: unknown) => ({ current: initial }),
   };
 });
 

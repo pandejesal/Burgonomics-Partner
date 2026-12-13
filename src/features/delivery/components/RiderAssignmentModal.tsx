@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, UserCheck, Loader2 } from 'lucide-react';
 import type { Order } from '@/types';
 import type { InHouseRiderInfo } from '../hooks/usePorterLogistics';
@@ -41,6 +41,36 @@ export function RiderAssignmentModal({
     setFormError(null);
     setPhoneError(null);
   }, [order?.id, isOpen]);
+
+  // Second-pass fix (stale rider): errors were cleared on order change but the
+  // typed rider was not, so switching orders left the previous order's rider
+  // pre-filled and one tap away from being assigned to the wrong order.
+  // Clear the rider only when the order identity actually changes; a
+  // same-order close/reopen still retains the entry for retry.
+  const previousOrderIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const currentOrderId = order?.id ?? null;
+    if (!currentOrderId) return;
+    if (previousOrderIdRef.current && previousOrderIdRef.current !== currentOrderId) {
+      setCustomName('');
+      setCustomPhone('+91 ');
+      setCustomVehicle('');
+    }
+    previousOrderIdRef.current = currentOrderId;
+  }, [order?.id]);
+
+  // Second-pass fix (a11y): hardwareBackButton dismissOpenOverlay assumes
+  // every modal handles Escape, but this dialog never did — keyboard users
+  // had no Escape exit. Close on Escape unless a submission is in flight
+  // (mirrors the disabled Cancel/close buttons).
+  useEffect(() => {
+    if (!isOpen || !order) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !submitting) onClose();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, order, submitting, onClose]);
 
   if (!isOpen || !order) return null;
 
@@ -174,11 +204,12 @@ export function RiderAssignmentModal({
                       if (phoneError) setPhoneError(null);
                     }}
                     aria-invalid={!!phoneError}
+                    aria-describedby={phoneError ? 'rider-phone-error' : undefined}
                     className="w-full px-3 py-1.5 rounded-xl bg-neutral-900 border border-neutral-700 text-white text-xs font-semibold"
                     required
                   />
                   {phoneError && (
-                    <p role="alert" className="text-[11px] font-bold text-rose-400 mt-1">
+                    <p id="rider-phone-error" role="alert" className="text-[11px] font-bold text-rose-400 mt-1">
                       {phoneError}
                     </p>
                   )}

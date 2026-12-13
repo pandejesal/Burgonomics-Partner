@@ -14,6 +14,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { partnerFunctionsApi } from '@/services/partnerFunctionsApi';
 import { orderPaymentChannel } from '@/utils/analyticsMath';
 import { orderWindowTruncationNotice } from '@/utils/orderWindow';
+import { walkInPaymentNotice } from '@/utils/orderContract';
 import type { PaymentFilter } from '@/features/orders/components/OrderFiltersBar';
 import {
   ChefHat,
@@ -68,10 +69,20 @@ export function OrdersPage() {
       // 3. Search query
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
-        const shortCode = (o as any).shortCode || (o as any).orderNumber || o.id;
-        const matchesId = shortCode.toLowerCase().includes(q) || o.id.toLowerCase().includes(q);
+        // Legacy docs may store the code as a number — String() avoids a
+        // .toLowerCase() crash that would blank the whole board.
+        const shortCode = String((o as any).shortCode || (o as any).orderNumber || o.id || '');
+        const matchesId =
+          shortCode.toLowerCase().includes(q) || String(o.id || '').toLowerCase().includes(q);
         const matchesCustomer = (o.customerName || '').toLowerCase().includes(q);
-        const matchesPhone = (o.customerPhone || '').includes(q);
+        // Phones arrive formatted (+91 98251-12345); compare digit-only forms
+        // so a typed 10-digit number still finds the order.
+        const queryDigits = q.replace(/\D/g, '');
+        const phoneDigits = String(o.customerPhone || '').replace(/\D/g, '');
+        const matchesPhone =
+          queryDigits.length > 0
+            ? phoneDigits.includes(queryDigits)
+            : (o.customerPhone || '').toLowerCase().includes(q);
         const matchesBranch = (o.branchName || '').toLowerCase().includes(q);
 
         if (!matchesId && !matchesCustomer && !matchesPhone && !matchesBranch) {
@@ -234,6 +245,7 @@ export function OrdersPage() {
           setChannelFilter('all');
           setPaymentFilter('all');
           setStatusFilter('all');
+          setDateRange('all');
           setSearchQuery('');
         }}
       />
@@ -247,10 +259,13 @@ export function OrdersPage() {
             // Name the REAL outlet the server booked the sale to. An older
             // backend may omit it; the id is still honest, a guess is not.
             const where = receipt.branchName || receipt.branchId;
+            // Counter-UPI returns paymentStatus 'completed' at runtime —
+            // walkInPaymentNotice reads it instead of assuming pending.
+            const paymentNotice = walkInPaymentNotice(receipt);
             toast.success(
               where
-                ? `Order #${receipt.orderId} created for ${where}. Payment pending.`
-                : `Order #${receipt.orderId} created. Payment pending.`,
+                ? `Order #${receipt.orderId} created for ${where}. ${paymentNotice}`
+                : `Order #${receipt.orderId} created. ${paymentNotice}`,
             );
           }}
         />

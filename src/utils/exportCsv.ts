@@ -8,7 +8,10 @@ export interface CsvColumn<T> {
   accessor: (item: T) => string | number | boolean | null | undefined;
 }
 
-export const FORMULA_INJECTION_TRIGGER = /^[=+\-@\t\r\n\f\v]/;
+// Leading whitespace/BOM must not hide a trigger: spreadsheet parsers trim
+// them before evaluating, so "  =cmd" is as dangerous as "=cmd".
+export const FORMULA_INJECTION_TRIGGER =
+  /^(?:[\s\uFEFF]*[=+\-@|%]|[\t\r\n\f\v])/;
 
 /**
  * Prefix a leading spreadsheet formula trigger (including LF/FF/VT, which

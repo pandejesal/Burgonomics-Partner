@@ -756,22 +756,29 @@ async function apiGet<T>(endpoint: string): Promise<T> {
   // (same recovery as apiRequest — a revoked role must not 401 forever).
   for (let attempt = 0; attempt < 2; attempt++) {
     const res = await fetch(targetUrl, { method: 'GET', headers });
-    if (res.status === 401 && attempt === 0) {
-      const user = auth.currentUser;
-      const freshToken = user ? await forceRefreshIdToken(user) : null;
-      if (freshToken && auth.currentUser === user) {
-        headers.Authorization = `Bearer ${freshToken}`;
-        continue;
+    if (res.status === 401) {
+      if (attempt === 0) {
+        const user = auth.currentUser;
+        const freshToken = user ? await forceRefreshIdToken(user) : null;
+        if (freshToken && auth.currentUser === user) {
+          headers.Authorization = `Bearer ${freshToken}`;
+          continue;
+        }
       }
+      // Terminal 401 — including a second 401 after a successful forced
+      // refresh — must emit the expiry signal (as apiRequest does), or the
+      // local session is never cleared and every GET fails in place.
       notifySessionExpired(auth.currentUser?.uid);
     }
     const text = await res.text().catch(() => '');
     let payload: any = null;
+    let parseFailed = !text;
     if (text) {
       try {
         payload = JSON.parse(text);
       } catch {
         payload = null;
+        parseFailed = true;
       }
     }
     if (!res.ok) {
@@ -782,6 +789,17 @@ async function apiGet<T>(endpoint: string): Promise<T> {
       const err: any = new Error(message);
       err.status = res.status;
       err.code = payload?.code;
+      throw err;
+    }
+    // Fail closed on a malformed success body: every apiGet endpoint returns
+    // a JSON object, so an empty/non-JSON 200 (e.g. a proxy HTML page) must
+    // surface as an error — never as a silent `null` typed as T, which
+    // callers read as an empty/absent result.
+    if (parseFailed || payload === null || typeof payload !== 'object') {
+      const err: any = new Error(
+        `Invalid response from server (${res.status}): expected JSON. Please try again.`,
+      );
+      err.status = res.status;
       throw err;
     }
     clearSessionExpiredSignal();

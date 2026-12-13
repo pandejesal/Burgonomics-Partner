@@ -61,12 +61,19 @@ export function UsersPage() {
     onEscape: closeRevokingUser,
   });
 
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+  // Phone numbers are stored formatted (e.g. "+91 98765-43210"); compare
+  // digits-only so formatted input like "98765 432" or "+91-98765" matches.
+  // Only treat the query as a phone search when it contains nothing but
+  // phone characters, otherwise its digits could false-match a phone.
+  const isPhoneQuery = /^[+\d][\d\s\-()]*$/.test(trimmedQuery);
+  const queryDigits = isPhoneQuery ? trimmedQuery.replace(/\D/g, '') : '';
   const filteredUsers = users.filter((member) => {
-    const query = searchQuery.toLowerCase();
     const matchesSearch =
-      (member.name || '').toLowerCase().includes(query) ||
-      (member.email || '').toLowerCase().includes(query) ||
-      (member.phone && member.phone.includes(searchQuery));
+      (member.name || '').toLowerCase().includes(trimmedQuery) ||
+      (member.email || '').toLowerCase().includes(trimmedQuery) ||
+      (queryDigits.length > 0 &&
+        (member.phone || '').replace(/\D/g, '').includes(queryDigits));
 
     if (!matchesSearch) return false;
 
@@ -119,6 +126,10 @@ export function UsersPage() {
     setInviteLink(null);
     setInviteLinkCopied(false);
   };
+  const inviteLinkDialogRef = useDialogFocusTrap<HTMLDivElement>({
+    active: inviteLink !== null,
+    onEscape: closeInviteLinkDialog,
+  });
 
   const handleCopyInviteLink = async () => {
     if (!inviteLink) return;
@@ -269,7 +280,7 @@ export function UsersPage() {
 
       {/* Filter & Search Toolbar */}
       <div className="bg-[#112415] p-3 rounded-2xl border border-[#1E3A24] flex flex-col md:flex-row gap-3 items-center justify-between">
-        <div className="flex flex-wrap items-center gap-1.5 w-full md:w-auto">
+        <div role="group" aria-label="Filter team members by role" className="flex flex-wrap items-center gap-1.5 w-full md:w-auto">
           {(
             [
               { key: 'all', label: 'All Team Members' },
@@ -280,6 +291,8 @@ export function UsersPage() {
           ).map(({ key, label }) => (
             <button
               key={key}
+              type="button"
+              aria-pressed={roleFilter === key}
               onClick={() => setRoleFilter(key)}
               className={`min-h-11 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                 roleFilter === key
@@ -370,6 +383,7 @@ export function UsersPage() {
       {inviteLink && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm select-none">
           <div
+            ref={inviteLinkDialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="invite-link-title"

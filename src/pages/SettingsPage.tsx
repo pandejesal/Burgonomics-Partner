@@ -38,6 +38,18 @@ export function SettingsPage() {
   // account can default; a multi-outlet owner gets no arbitrary outlet.
   const myBranch = resolveSettingsBranch(branches, user, selectedBranchId);
 
+  // A whitespace-only name (e.g. from a synced/imported profile) is truthy, so
+  // `user.name || fallback` would render a blank heading and avatar. Trim first.
+  const displayName = user?.name?.trim() || 'Store Operator';
+  const operatorInitial = user?.name?.trim()?.charAt(0).toUpperCase() || 'B';
+  const outletLabel =
+    myBranch?.name ??
+    (branchesLoading
+      ? 'Loading outlet…'
+      : user?.branchIds?.length
+        ? 'Outlet unavailable'
+        : 'Not assigned to an outlet');
+
   return (
     <div className="space-y-6 max-w-5xl mx-auto pb-16 select-none">
       {/* Top Header */}
@@ -64,10 +76,10 @@ export function SettingsPage() {
         <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:justify-between border-b border-neutral-800 pb-4">
           <div className="flex flex-wrap sm:flex-nowrap items-start sm:items-center gap-3 min-w-0">
             <div className="w-11 h-11 rounded-2xl bg-[#0E4825] border border-emerald-500/40 flex items-center justify-center text-emerald-300 font-black text-lg shrink-0">
-              {user?.name?.slice(0, 1).toUpperCase() || 'B'}
+              {operatorInitial}
             </div>
             <div className="min-w-0">
-              <h3 className="font-black text-base text-white break-words min-w-0">{user?.name || 'Store Operator'}</h3>
+              <h3 className="font-black text-base text-white break-words min-w-0">{displayName}</h3>
               <p className="text-xs text-emerald-400 font-bold break-words">
                 {roleLabels[user?.role || 'branch_staff'] || user?.role}
               </p>
@@ -87,18 +99,13 @@ export function SettingsPage() {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
           <div className="p-3 rounded-2xl bg-neutral-950 border border-neutral-850 space-y-1">
             <span className="text-neutral-500 font-bold uppercase text-[10px] block">Email</span>
-            <p className="font-semibold text-neutral-200 truncate">{user?.email || 'N/A'}</p>
+            <p className="font-semibold text-neutral-200 truncate" title={user?.email || undefined}>{user?.email || 'N/A'}</p>
           </div>
 
           <div className="p-3 rounded-2xl bg-neutral-950 border border-neutral-850 space-y-1">
             <span className="text-neutral-500 font-bold uppercase text-[10px] block">Assigned Outlet</span>
-            <p className="font-semibold text-neutral-200 truncate">
-              {myBranch?.name ??
-                (branchesLoading
-                  ? 'Loading outlet…'
-                  : user?.branchIds?.length
-                    ? 'Outlet unavailable'
-                    : 'Not assigned to an outlet')}
+            <p className="font-semibold text-neutral-200 truncate" title={outletLabel}>
+              {outletLabel}
             </p>
           </div>
 

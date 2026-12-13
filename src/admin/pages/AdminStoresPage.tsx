@@ -176,14 +176,43 @@ export interface NewStoreInput {
  */
 export const parseCoord = (
   value: string | number | null | undefined,
+  axis: "lat" | "lng" = "lng",
 ): number | null => {
   if (value === null || value === undefined) return null;
-  if (typeof value === "number") return Number.isFinite(value) ? value : null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  const parsed = Number(trimmed);
-  return Number.isFinite(parsed) ? parsed : null;
+  // Plain decimal only: Number() alone accepts hex ("0x10") and "Infinity",
+  // neither of which an operator typed as a pin.
+  const DECIMAL = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+  let parsed: number;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return null;
+    parsed = value;
+  } else {
+    const trimmed = value.trim();
+    if (!trimmed || !DECIMAL.test(trimmed)) return null;
+    parsed = Number(trimmed);
+  }
+  // Range-check per axis: 999 / 181 are finite numbers but not places on
+  // Earth — persisting them pinned the store to nowhere (radar clamped it,
+  // the customer directory dropped it) instead of honestly "not pinned".
+  const limit = axis === "lat" ? 90 : 180;
+  return Math.abs(parsed) <= limit ? parsed : null;
 };
+
+/**
+ * CSV cell escape for the directory export. Quotes per RFC 4180 (including
+ * CR, which previously split rows) and neutralises spreadsheet formula
+ * injection: a store name/address starting with =, +, -, @ (optionally after
+ * leading whitespace) would otherwise execute as a formula when the export
+ * is opened in Excel/Sheets. A leading apostrophe forces text in Excel.
+ * Pure numbers (e.g. a negative revenue) are left numeric.
+ */
+export function escapeCsvField(value: unknown): string {
+  const raw = value == null ? "" : String(value);
+  const isPlainNumber = /^-?\d+(\.\d+)?$/.test(raw);
+  const looksLikeFormula = /^[=+\-@\t\r]/.test(raw) || /^\s*[=+\-@]/.test(raw);
+  const safe = looksLikeFormula && !isPlainNumber ? `'${raw}` : raw;
+  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
 
 export function buildNewStore(
   input: NewStoreInput,
@@ -206,8 +235,8 @@ export function buildNewStore(
     address: input.address,
     city: input.city,
     area: input.area,
-    lat: parseCoord(input.lat),
-    lng: parseCoord(input.lng),
+    lat: parseCoord(input.lat, "lat"),
+    lng: parseCoord(input.lng, "lng"),
     phone: input.phone,
     imageUrl: null,
     hours: { open: openingTime, close: closingTime },
@@ -1192,10 +1221,7 @@ const AdminStoresContent: React.FC<{
         "Directory export is limited to discovery fields for your role — private finance, staff, compliance and webhook data are unavailable.",
       );
     }
-    const escapeCsv = (value: unknown): string => {
-      const s = value == null ? "" : String(value);
-      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
+    const escapeCsv = escapeCsvField;
     const headers = privateUnavailable
       ? [
           "id",

@@ -19,6 +19,7 @@ import {
   type SettlementStatement,
 } from '@/features/settlements';
 import { downloadSettlementCsv } from '@/features/settlements/settlementCsv';
+import { rupeesInputToPaise } from '@/admin/pages/refundsView';
 import { istMonthLabel } from '@/utils/analyticsMath';
 import { Spinner } from '@/components/ui/Spinner';
 import {
@@ -211,10 +212,22 @@ export function SettlementsPage({
 
   const statements = hook.statements;
   // A superseded, refreshed or now-blocked statement must close any open form.
+  // Settled-to-zero is not actionable either: a form left open at 0 would keep
+  // showing (and submit against) its stale snapshot amount.
   const targetId = paidTarget?.id ?? null;
-  const targetStillActionable = !!paidTarget && statements.some(
-    (s) => s.id === paidTarget.id && settlementOutstanding(s) !== null
-  );
+  const targetStillActionable = !!paidTarget && statements.some((s) => {
+    const outstanding = settlementOutstanding(s);
+    return s.id === paidTarget.id && outstanding !== null && outstanding !== 0;
+  });
+  // Display follows the CURRENT statement for the open target, not the
+  // snapshot taken when the form was opened; the snapshot stays in
+  // `paidTarget` so handleMarkPaid can still reject a changed balance.
+  const displayPaidTarget = paidTarget
+    ? statements.find((s) => s.id === paidTarget.id) ?? paidTarget
+    : null;
+  const displayPaidOutstanding = displayPaidTarget
+    ? settlementOutstanding(displayPaidTarget)
+    : null;
   useEffect(() => {
     if (targetId && !targetStillActionable) {
       pendingPaymentRef.current = null;
@@ -243,10 +256,10 @@ export function SettlementsPage({
   const hasBlockedStatement = totals.blockedCount > 0;
   const blockedWarningParts = [
     totals.blockedPayablePaise > 0
-      ? `${settlementMoney(totals.blockedPayablePaise)} blocked / unknown`
+      ? `${settlementMoney(totals.blockedPayablePaise)} payable blocked / unknown`
       : null,
     totals.blockedOwesBrandPaise > 0
-      ? `${settlementMoney(totals.blockedOwesBrandPaise)} blocked / unknown`
+      ? `${settlementMoney(totals.blockedOwesBrandPaise)} owed to brand blocked / unknown`
       : null,
   ].filter((part): part is string => part !== null);
 
@@ -305,14 +318,47 @@ export function SettlementsPage({
       toast.error('A payment reference is required (bank UTR, cheque or voucher number).');
       return;
     }
+    // The server refuses a paid date that is empty, not a real calendar date,
+    // or in the future; reject it here with the same honesty instead of
+    // spending a guaranteed-failed API call on it.
+    const paidOnIsRealDate =
+      /^\d{4}-\d{2}-\d{2}$/.test(paidOn) &&
+      !Number.isNaN(Date.parse(`${paidOn}T00:00:00Z`)) &&
+      new Date(`${paidOn}T00:00:00Z`).toISOString().slice(0, 10) === paidOn;
+    if (!paidOnIsRealDate || paidOn > todayIso()) {
+      toast.error('Enter a real paid date — today or earlier.', {
+        description: 'Nothing was recorded. Pick the date the payment was actually made.',
+      });
+      return;
+    }
     const outstanding = settlementOutstanding(paidTarget) ?? 0;
-    const rupees = amount.trim() === '' ? Math.abs(outstanding) / 100 : Number(amount);
-    if (!Number.isFinite(rupees) || rupees <= 0) {
-      toast.error('Enter the amount this payment is for, in rupees.');
+    // Exact rupees→paise conversion: `Number(...)*100` float-rounds sub-paise
+    // input (1.005 → 100) and silently accepts malformed strings. The shared
+    // parser rejects >2dp/zero/invalid instead.
+    const settledPaise =
+      amount.trim() === ''
+        ? Math.abs(outstanding)
+        : rupeesInputToPaise(amount);
+    if (settledPaise === null || settledPaise <= 0) {
+      toast.error('Enter the amount this payment is for, in rupees (max 2 decimals).');
+      return;
+    }
+    // A payment larger than the outstanding balance (either direction: a
+    // payout above what is owed, or a collect-back above the negative
+    // balance) is refused by the server; say so before the API call instead
+    // of letting it fail as a generic recording error.
+    if (settledPaise > Math.abs(outstanding)) {
+      toast.error(
+        `That amount is more than the ${settlementMoney(Math.abs(outstanding))} outstanding — nothing was recorded.`,
+        {
+          description:
+            'Enter the amount this payment is for, up to the outstanding balance (leave blank for the full balance).',
+        },
+      );
       return;
     }
     // The API is signed: a collect-back is negative, a payout positive.
-    const settledNetPaise = Math.round(rupees * 100) * (outstanding < 0 ? -1 : 1);
+    const settledNetPaise = settledPaise * (outstanding < 0 ? -1 : 1);
     try {
       await hook.markPaid({
         statementId: paidTarget.id,
@@ -526,6 +572,11 @@ export function SettlementsPage({
                           <div className="text-[11px] font-semibold text-amber-300">
                             {statement.unresolvedCaptures} capture
                             {Number(statement.unresolvedCaptures) === 1 ? '' : 's'} need brand review
+                          </div>
+                        )}
+                        {outstanding === null && statement.ordersTruncated === true && (
+                          <div className="text-[11px] font-semibold text-amber-300">
+                            Order scan truncated — amount unknown
                           </div>
                         )}
                       </td>
@@ -827,7 +878,7 @@ export function SettlementsPage({
           <div className="flex items-center gap-2">
             <IndianRupee className="w-4 h-4 text-accent" />
             <h2 id="record-payment-title" className="font-bold text-white">
-              Record payment · {paidTarget.branchName} · {settlementMoney(paidTarget.outstandingPaise ?? 0)}
+              Record payment · {displayPaidTarget?.branchName} · {settlementMoney(displayPaidOutstanding)}
             </h2>
           </div>
           <p className="text-xs text-zinc-400">
@@ -855,6 +906,7 @@ export function SettlementsPage({
               </span>
               <input
                 type="date"
+                max={todayIso()}
                 value={paidOn}
                 onChange={(e) => setPaidOn(e.target.value)}
                 className="min-h-11 rounded-xl bg-neutral-950 border border-neutral-700 px-3 text-white text-xs focus:outline-none focus:border-accent"
@@ -868,10 +920,11 @@ export function SettlementsPage({
                 type="number"
                 inputMode="decimal"
                 min={0.01}
+                max={(Math.abs(displayPaidOutstanding ?? 0) / 100).toFixed(2)}
                 step="0.01"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
-                placeholder={(Math.abs(paidTarget.outstandingPaise ?? 0) / 100).toFixed(2)}
+                placeholder={(Math.abs(displayPaidOutstanding ?? 0) / 100).toFixed(2)}
                 className="min-h-11 rounded-xl bg-neutral-950 border border-neutral-700 px-3 text-white text-xs focus:outline-none focus:border-accent"
               />
               <span className="text-[11px] text-zinc-500">

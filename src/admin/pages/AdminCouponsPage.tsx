@@ -37,6 +37,8 @@ interface CreateForm {
 export const MAX_DISCOUNT_UNAVAILABLE_REASON =
   "Only applies to percent coupons — choose Percent as the discount type to enter a maximum discount.";
 
+const CREATE_FORM_ID = "coupon-create-form";
+
 const EMPTY_FORM: CreateForm = {
   code: "",
   title: "",
@@ -153,6 +155,15 @@ export const AdminCouponsPage: React.FC = () => {
     if (form.discountType === "percent" && value > 100) {
       toast.error("A percentage coupon cannot exceed 100%.");
       return;
+    }
+    if (form.validTo) {
+      const validToMs = new Date(`${form.validTo}T23:59:59`).getTime();
+      if (Number.isNaN(validToMs) || validToMs < Date.now()) {
+        toast.error(
+          "Valid until cannot be in the past — choose today or a future date, or leave it blank for no end date.",
+        );
+        return;
+      }
     }
     setCreating(true);
     const totalCap = optionalInt(form.totalCap);
@@ -280,7 +291,13 @@ export const AdminCouponsPage: React.FC = () => {
         description="Live coupons validated by the server at checkout. Creating or disabling a code here changes what customers can use."
         breadcrumbs={[{ label: "Coupons" }]}
         actions={
-          <AdminButton variant="primary" size="sm" onClick={() => setShowCreate((v) => !v)}>
+          <AdminButton
+            variant="primary"
+            size="sm"
+            onClick={() => setShowCreate((v) => !v)}
+            aria-expanded={showCreate}
+            aria-controls={CREATE_FORM_ID}
+          >
             <Plus size={14} />
             <span>{showCreate ? "Close form" : "Create coupon"}</span>
           </AdminButton>
@@ -289,6 +306,7 @@ export const AdminCouponsPage: React.FC = () => {
 
       {showCreate && (
         <form
+          id={CREATE_FORM_ID}
           onSubmit={submitCreate}
           className="grid grid-cols-1 gap-3 rounded-xl border border-gray-100 bg-white p-4 dark:border-gray-800 dark:bg-[#1A1A1A] md:grid-cols-4"
         >

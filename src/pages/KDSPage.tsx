@@ -145,6 +145,26 @@ export function KDSPage() {
     windowTruncationNotice,
     audiblePendingCount,
   } = useKDSRealtimeStream();
+  // Recall double-fire guard: `bumpOrder` has a ref guard in the hook, but
+  // `recallLastOrder` does not — two taps before the stack pops would both
+  // capture the same head entry, issue duplicate mutations with the same
+  // precondition, and the loser's stale-precondition rejection would falsely
+  // report "another terminal already moved this order". The ref flips
+  // synchronously on the first tap, so a second tap in the same tick (before
+  // React re-renders `isRecalling`) is also a no-op.
+  const recallInFlightRef = useRef(false);
+  const [isRecalling, setIsRecalling] = useState(false);
+  const handleRecallLastOrder = async () => {
+    if (recallInFlightRef.current) return;
+    recallInFlightRef.current = true;
+    setIsRecalling(true);
+    try {
+      await recallLastOrder();
+    } finally {
+      recallInFlightRef.current = false;
+      setIsRecalling(false);
+    }
+  };
   // D10 (session 20261129): a kitchen tablet must not sleep mid-service. The
   // wake lock is scoped to this screen and is a no-op where the API is absent.
   useKeepAwake();
@@ -442,6 +462,12 @@ export function KDSPage() {
   const liveOrderIdsKey = activeOrders.map((o: Order) => o.id).sort().join('|');
   useEffect(() => {
     if (isLoading || streamError) return;
+    // Unverified data must never prune: before the first verified snapshot
+    // (cold start, scope switch) `activeOrders` is the fenced EMPTY list, so
+    // pruning here would wipe the persisted checklist and queued SLA
+    // announcements for orders that have not been proven gone — they would
+    // still be on the makeline when the data lands.
+    if (!dataVerified) return;
     const live = new Set(activeOrders.map((o: Order) => o.id));
     // Breach announcements are per order, not per render: drop ids that left
     // the makeline so the set (and a re-fired breach) stays truthful.
@@ -470,7 +496,7 @@ export function KDSPage() {
       return next;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLoading, streamError, liveOrderIdsKey]);
+  }, [isLoading, streamError, dataVerified, liveOrderIdsKey]);
 
   // SLA-breach announcer: each card reports its breach once (KOTTimerBadge
   // guards per mount); the page announces each breached order exactly once
@@ -888,9 +914,11 @@ export function KDSPage() {
           {canRecall && !isLoading && !streamError && (
             <button
               type="button"
-              onClick={() => void recallLastOrder()}
+              onClick={() => void handleRecallLastOrder()}
+              disabled={isRecalling}
+              aria-busy={isRecalling}
               aria-label={`Recall order #${lastBumpedOrder?.id.slice(0, 6) || ''} back to Makeline`}
-              className="min-h-11 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shadow-md transition-all active:scale-95 cursor-pointer animate-bounce whitespace-nowrap"
+              className="min-h-11 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shadow-md transition-all active:scale-95 cursor-pointer animate-bounce whitespace-nowrap disabled:opacity-60 disabled:pointer-events-none disabled:animate-none"
               title={`Recall #${lastBumpedOrder?.id.slice(0, 6) || ''} back to Makeline`}
             >
               <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />

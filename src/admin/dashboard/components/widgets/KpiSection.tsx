@@ -318,7 +318,7 @@ interface KpiSectionProps {
   storeId?: string;
 }
 
-export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange }) => {
+export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) => {
   const { user } = useAuthStore();
   const {
     data: summaryData,
@@ -327,13 +327,13 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange }) => {
     isFetching: isSummaryFetching,
     dataUpdatedAt: summaryUpdatedAt,
     refetch: refetchSummary,
-  } = useAnalyticsSummary(dateRange);
+  } = useAnalyticsSummary({ ...dateRange, storeId });
 
   // P0-4: ONE shifted-window query (same duration, ending one day
   // earlier) — every period-over-period trend below is computed from
   // this real comparison window, never from a literal.
   const prevRange = shiftRangeByOneDay(dateRange);
-  const { data: prevSummary } = useAnalyticsSummary(prevRange);
+  const { data: prevSummary } = useAnalyticsSummary({ ...prevRange, storeId });
 
   const {
     data: liveCounts,
@@ -351,11 +351,13 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange }) => {
     from: dateRange.from,
     to: dateRange.to,
     granularity,
+    storeId,
   });
   const { data: orderSeries } = useOrderSeries({
     from: dateRange.from,
     to: dateRange.to,
     granularity,
+    storeId,
   });
   const revenueSparkline =
     revenueSeries && revenueSeries.length > 1
@@ -451,7 +453,7 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange }) => {
         sparklineData={revenueSparkline}
         sparklineLabel={revenueSparkLabel}
         lastUpdated={summaryFreshness}
-        caption="Paid + completed cash, net of refunds"
+        caption="Paid + completed cash, before refunds"
         isLoading={isSummaryLoading}
         isError={isSummaryError}
         refetch={refetchSummary}

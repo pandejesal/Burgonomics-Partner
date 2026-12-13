@@ -12,7 +12,7 @@ import {
 } from "firebase/firestore";
 import { useAuthStore } from "@/stores/authStore";
 import { isBrandRole } from "@/core/auth/routePolicy";
-import { isGlobalRole, chunkOrderBranchIds, getStoreLink, resolveStoreBranchId } from "@/utils/branchScope";
+import { chunkOrderBranchIds, getStoreLink, resolveStoreBranchId } from "@/utils/branchScope";
 import { readOrderReadScope } from "@/utils/liveRegistryScope";
 import {
   isCountedSaleOrder,
@@ -213,12 +213,16 @@ export class DashboardService {
   protected async scopedOrderIds(strict = false): Promise<Set<string> | null> {
     try {
       const user = useAuthStore.getState().user;
-      if (isGlobalRole(user?.role)) return null;
-      const assigned = [
-        ...new Set(
-          (user?.branchIds ?? []).filter((b): b is string => typeof b === "string" && !!b)
-        ),
-      ];
+      // Live registry, not the login-time session claim: a regional
+      // manager is a "global" role for outlet SELECTION (isGlobalRole) but
+      // its data scope is the server-confirmed `admins/{uid}` assignment,
+      // and a demotion/relink must take effect on the very next read —
+      // the same rule fetchOrders/fetchPayments already follow. Returning
+      // null (brand-wide) or the stale session branches here would let
+      // the money ledgers intersect against the wrong scope.
+      const scope = await readOrderReadScope(user);
+      if (scope.global) return null;
+      const assigned = scope.branchIds;
       if (assigned.length === 0) return new Set<string>();
       const snapshots = await Promise.all(
         chunkOrderBranchIds(assigned).map((chunk) =>
@@ -447,11 +451,12 @@ export class DashboardService {
         // An unpaid online order is not a payment.
         if (!captured) continue;
         if (allowed && !allowed.has(id)) continue;
+        // Fall back to the same paise resolver the revenue paths use, so a
+        // canonical order carrying only `totals.grandTotal` (no
+        // capturedAmountPaise, no pricing.grandTotal) is not dropped as a
+        // zero payment.
         const capturedPaise =
-          Number(readPaymentField("capturedAmountPaise")) ||
-          (Number(data.pricing?.grandTotal) > 0
-            ? Math.round(Number(data.pricing.grandTotal) * 100)
-            : 0);
+          Number(readPaymentField("capturedAmountPaise")) || orderPaise(data);
         if (!Number.isFinite(capturedPaise) || capturedPaise <= 0) continue;
         payments.push({
           id,
@@ -567,10 +572,10 @@ export class DashboardService {
     }
   }
 
-  async getLiveCounts(): Promise<DashboardCounts> {
+  async getLiveCounts(storeId?: string): Promise<DashboardCounts> {
     const [orders, payments, refunds, stores, paymentWebhooksPending, petpoojaWebhooksPending] =
       await Promise.all([
-        this.fetchOrders(),
+        this.fetchOrders(storeId),
         this.fetchPayments(),
         this.fetchRefunds(),
         // Loop 21/120: stores directory fetch is now wrapped — if Firestore
@@ -637,12 +642,14 @@ export class DashboardService {
     statusBreakdown: OrderStatusBreakdown[];
     /** M3: orders with no usable timestamp — reported, never folded into a window. */
     undatedOrderCount: number;
+    /** Coupon-bearing orders in range, counted over the snapshot's own read. */
+    offerRedemptions: number;
   }> {
     const fromMillis = toMillis(params.from);
     const toMillisVal = toMillis(params.to) || Date.now();
 
     const [counts, allOrders, refunds] = await Promise.all([
-      this.getLiveCounts(),
+      this.getLiveCounts(params.storeId),
       this.fetchOrders(params.storeId),
       this.fetchRefunds(),
     ]);
@@ -672,8 +679,12 @@ export class DashboardService {
     const totalRevenuePaise = Math.round(countedSales.grossRevenue * 100);
     const statusMap = new Map<string, number>();
     const productAgg = new Map<string, { name: string; units: number; revenuePaise: number }>();
+    let offerRedemptions = 0;
 
     for (const order of ordersInRange) {
+      if (order.pricing?.couponDiscount && order.pricing.couponDiscount > 0) {
+        offerRedemptions++;
+      }
       const status = normalizeOrderStatus(order);
 
       statusMap.set(status, (statusMap.get(status) || 0) + 1);
@@ -740,6 +751,7 @@ export class DashboardService {
       topProducts,
       statusBreakdown,
       undatedOrderCount,
+      offerRedemptions,
     };
   }
 
@@ -780,20 +792,9 @@ export class DashboardService {
       totalActive,
     };
 
-    // Calculate offer redemptions from orders in range
-    const orders = await this.fetchOrders(params.storeId);
-    const fromMillis = toMillis(params.from);
-    const toMillisVal = toMillis(params.to) || Date.now();
-
-    let offerRedemptions = 0;
-    for (const o of orders) {
-      const m = toMillis(o.placedAt || o.createdAt);
-      if (m >= fromMillis && m <= toMillisVal) {
-        if (o.pricing?.couponDiscount && o.pricing.couponDiscount > 0) {
-          offerRedemptions++;
-        }
-      }
-    }
+    // Offer redemptions come from the snapshot's own orders read (already
+    // date- and store-scoped there) — re-fetching orders here repeated the
+    // priciest query on every analytics load for one counter.
 
     return {
       revenue: snapshot.revenue,
@@ -801,7 +802,7 @@ export class DashboardService {
       topProducts: snapshot.topProducts,
       customers,
       customersAvailable,
-      offerRedemptions,
+      offerRedemptions: snapshot.offerRedemptions,
     };
   }
 
@@ -1020,7 +1021,9 @@ export class DashboardService {
 
     const refundsInRange = refunds.filter((r) => {
       const m = toMillis(r.createdAt);
-      return m >= fromMillis && m <= toMillisVal;
+      // Only settled (COMPLETED) refunds reduce the captured total, matching
+      // getDashboardSnapshot — PENDING/FAILED never left the gateway.
+      return m >= fromMillis && m <= toMillisVal && r.status === "COMPLETED";
     });
 
     const refundedPaise = refundsInRange.reduce((acc, r) => acc + r.amountPaise, 0);

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useAuthStore } from '@/stores/authStore';
 import { useAppStore } from '@/stores/appStore';
 import { useOrders } from '@/hooks/useOrders';
@@ -20,9 +20,24 @@ import {
 import { isStoreClosedByStaff } from '@/features/stores/services/operatingGate';
 import { AlertTriangle } from 'lucide-react';
 
-function ageLabel(fromMs: number): string {
-  const s = Math.max(0, Math.round((Date.now() - fromMs) / 1000));
-  return s < 60 ? `${s}s ago` : `${Math.floor(s / 60)}m ago`;
+/** Orders refetch cadence is 30s (useOrders); 2 missed cycles = stale. */
+export const STALE_DATA_AFTER_MS = 60_000;
+
+export function ageLabel(fromMs: number, nowMs: number = Date.now()): string {
+  if (!Number.isFinite(fromMs) || fromMs <= 0) return 'unknown time';
+  const diffMs = nowMs - fromMs;
+  // Clamping masked clock skew as "0s ago" — a future stamp is not fresh data.
+  if (diffMs < -5_000) return 'timestamp in future (clock skew?)';
+  const s = Math.max(0, Math.round(diffMs / 1000));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3_600) return `${Math.floor(s / 60)}m ago`;
+  return `${Math.floor(s / 3_600)}h ago`;
+}
+
+export function isOrdersDataStale(fromMs: number, nowMs: number = Date.now()): boolean {
+  if (!Number.isFinite(fromMs) || fromMs <= 0) return true;
+  const diffMs = nowMs - fromMs;
+  return diffMs < 0 || diffMs > STALE_DATA_AFTER_MS;
 }
 
 export function DashboardPage() {
@@ -57,6 +72,31 @@ export function DashboardPage() {
     const storeVal = selectedBranchId || 'all';
     setActiveBranchId((prev) => (prev !== storeVal ? storeVal : prev));
   }, [selectedBranchId, isSuperadmin]);
+
+  // Defect fix: the auth profile resolves AFTER first render (user starts
+  // null in authStore), so the useState initializer above captured 'all'
+  // for staff whose branchIds arrived late — showing every branch's
+  // revenue/counts to single-branch staff. Re-apply the assignment default
+  // when it arrives/changes, unless this user picked a branch themselves.
+  const hasManuallySelectedBranchRef = useRef(false);
+  const assignedBranchKey = isSuperadmin ? '' : (user?.branchIds ?? []).join(',');
+  useEffect(() => {
+    if (isSuperadmin || hasManuallySelectedBranchRef.current) return;
+    const assigned = assignedBranchKey ? assignedBranchKey.split(',') : [];
+    if (assigned.length === 0) return;
+    setActiveBranchId((prev) =>
+      prev === 'all' || !assigned.includes(prev) ? assigned[0] : prev
+    );
+  }, [isSuperadmin, assignedBranchKey]);
+
+  // Defect fix: the data-age label was computed once per render, so between
+  // refetches (or when refetches silently stopped) it froze at e.g. "2s ago"
+  // forever. Tick once a second so age/staleness stay truthful.
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Filter orders by branch if selected
   const branchOrders = useMemo(() => {
@@ -163,6 +203,7 @@ export function DashboardPage() {
         selectedBranchId={activeBranchId}
         isSuperadmin={isSuperadmin}
         onSelectBranch={(id) => {
+          hasManuallySelectedBranchRef.current = true;
           setActiveBranchId(id);
           setSelectedBranchId(id);
         }}
@@ -185,10 +226,25 @@ export function DashboardPage() {
         }}
       />
 
-      {/* Honest data-age label: time since the last successful orders fetch. */}
-      <p className="text-[11px] text-zinc-500 font-mono" title="Last successful orders fetch">
-        Data {dataUpdatedAt ? ageLabel(dataUpdatedAt) : 'not yet loaded'}
-      </p>
+      {/* Honest data-age label: ticks every second (above) and flags stale
+          data instead of letting a frozen "Xs ago" pass as live. Text-only
+          (no aria-live) so the per-second tick never chatters to AT users. */}
+      {(() => {
+        const stale = dataUpdatedAt ? isOrdersDataStale(dataUpdatedAt, nowMs) : false;
+        return (
+          <p
+            className={`text-[11px] font-mono ${stale ? 'text-amber-300 font-bold' : 'text-zinc-500'}`}
+            title={
+              dataUpdatedAt
+                ? `Last successful orders fetch: ${new Date(dataUpdatedAt).toLocaleTimeString()}`
+                : 'No successful orders fetch yet'
+            }
+          >
+            Data {dataUpdatedAt ? ageLabel(dataUpdatedAt, nowMs) : 'not yet loaded'}
+            {stale && ' — Stale: refresh overdue (expected every 30s)'}
+          </p>
+        );
+      })()}
 
       {/* The orders feed hit its page bound: only the newest orders are loaded,
           so today's revenue/counts below are a window, not the full day. */}
