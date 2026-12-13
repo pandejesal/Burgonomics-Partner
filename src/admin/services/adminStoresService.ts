@@ -1187,26 +1187,48 @@ export const adminStoresService = {
       // resolver REPLACES that document, so carry the legacy private fields
       // into the private companion first — otherwise a routine directory save
       // silently destroys the roster, documents, manager contacts, media and
-      // rich hours (the open-outlet path already does this).
-      const hasLegacyPrivate =
-        Boolean(existing.email) ||
-        Boolean(existing.managerName) ||
-        Boolean(existing.managerPhone) ||
-        Boolean(existing.webhookUrl) ||
-        (Array.isArray(existing.staff) && existing.staff.length > 0) ||
-        (Array.isArray(existing.documents) && existing.documents.length > 0) ||
-        (Array.isArray(existing.media) && existing.media.length > 0) ||
-        (isObject(existing.richHours) && Object.keys(existing.richHours).length > 0);
-      if (!freshPrivateRaw && hasLegacyPrivate) {
+      // rich hours (the open-outlet path already does this). The carry must
+      // also run when an ids-only private document exists: its mere presence
+      // shadows the legacy roster (joinAdminStoreDocs falls back only when
+      // NO private document exists), so gating on absence alone lost it.
+      // Merge ONLY legacy keys the private document does not already carry —
+      // a value the private document has is never overwritten. Built from
+      // the legacy public keys directly (not a normalized join) so absent
+      // fields do not synthesize defaults that would trigger a write.
+      const legacySource: Record<string, any> = {};
+      for (const key of PRIVATE_STORE_KEYS) {
+        if (key in existing) legacySource[key] = existing[key];
+      }
+      // `features`/`location` project to `legacyMetadata` in the private half.
+      if ("features" in existing) legacySource.features = existing.features;
+      if ("location" in existing) legacySource.location = existing.location;
+      const legacyPrivateDoc = toPrivateStoreDoc(legacySource);
+      const missingLegacyPrivate: Record<string, any> = {};
+      for (const [key, value] of Object.entries(legacyPrivateDoc)) {
+        if (!freshPrivateRaw || !(key in freshPrivateRaw)) {
+          missingLegacyPrivate[key] = value;
+        }
+      }
+      if (Object.keys(missingLegacyPrivate).length > 0) {
         try {
-          const legacyPrivate = toPrivateStoreDoc(
-            joinAdminStoreDocs(storeId, existing, null) as unknown as Record<string, any>,
-          );
           await runTransaction(db, async (tx) => {
-            await tx.get(doc(db, PRIVATE_STORES_COLLECTION, storeId));
-            tx.set(doc(db, PRIVATE_STORES_COLLECTION, storeId), legacyPrivate, {
-              merge: true,
-            });
+            // Re-read inside the transaction and re-filter, so a private
+            // value written since the preflight read still wins.
+            const currentSnap = await tx.get(
+              doc(db, PRIVATE_STORES_COLLECTION, storeId),
+            );
+            const currentRaw: Record<string, any> = currentSnap.exists()
+              ? ((currentSnap.data() ?? {}) as Record<string, any>)
+              : {};
+            const stillMissing: Record<string, any> = {};
+            for (const [key, value] of Object.entries(missingLegacyPrivate)) {
+              if (!(key in currentRaw)) stillMissing[key] = value;
+            }
+            if (Object.keys(stillMissing).length > 0) {
+              tx.set(doc(db, PRIVATE_STORES_COLLECTION, storeId), stillMissing, {
+                merge: true,
+              });
+            }
           });
         } catch (err) {
           logger.error("adminStoresService.updateStore_private_carry_failed", err);

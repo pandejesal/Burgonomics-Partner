@@ -50,6 +50,30 @@ describe('partnerFunctionsApi.listRefunds', () => {
     expect(JSON.stringify(result)).not.toMatch(/paymentId|razorpayPaymentId|gatewayId/);
   });
 
+  it('sends cursor + actionable statuses and surfaces nextCursor', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ refunds: [], nextCursor: 'refund_9001' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const result = await partnerFunctionsApi.listRefunds({
+      limit: 50,
+      cursor: 'refund_9000',
+      statuses: ['PENDING', 'FAILED'],
+    });
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual({
+      limit: 50,
+      cursor: 'refund_9000',
+      statuses: ['PENDING', 'FAILED'],
+    });
+    expect(result.nextCursor).toBe('refund_9001');
+  });
+
   it('refuses an out-of-range limit or an unsupported status before any request', async () => {
     const fetchMock = vi.fn();
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -58,6 +82,10 @@ describe('partnerFunctionsApi.listRefunds', () => {
     await expect(partnerFunctionsApi.listRefunds({ status: 'UNKNOWN' as never })).rejects.toThrow(
       TypeError,
     );
+    await expect(partnerFunctionsApi.listRefunds({ statuses: ['UNKNOWN'] as never })).rejects.toThrow(
+      TypeError,
+    );
+    await expect(partnerFunctionsApi.listRefunds({ cursor: 42 as never })).rejects.toThrow(TypeError);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

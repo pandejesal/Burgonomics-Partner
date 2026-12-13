@@ -44,6 +44,7 @@ import { getStoredPrinterConfig } from "@/utils/printerConfig";
 import { PetpoojaKotResolver } from "@/features/orders/components/PetpoojaKotResolver";
 import {
   PETPOOJA_KOT_UNCONFIRMED_LABEL,
+  PETPOOJA_KOT_FAILED_LABEL,
   describePetpoojaSyncOutcome,
 } from "@/utils/orderContract";
 import { useAdmin } from "@/admin/hooks/useAdmin";
@@ -1464,16 +1465,20 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                               : "text-amber-500"
                         }`}
                         title={
-                          selectedOrder.petpoojaStatus === "Unconfirmed"
-                            ? PETPOOJA_KOT_UNCONFIRMED_LABEL
-                            : undefined
+                          selectedOrder.petpoojaKotFailed
+                            ? PETPOOJA_KOT_FAILED_LABEL
+                            : selectedOrder.petpoojaStatus === "Unconfirmed"
+                              ? PETPOOJA_KOT_UNCONFIRMED_LABEL
+                              : undefined
                         }
                       >
                         <Sliders size={12} />
                         <span>
-                          {selectedOrder.petpoojaStatus === "Unconfirmed"
-                            ? PETPOOJA_KOT_UNCONFIRMED_LABEL
-                            : selectedOrder.petpoojaStatus}
+                          {selectedOrder.petpoojaKotFailed
+                            ? PETPOOJA_KOT_FAILED_LABEL
+                            : selectedOrder.petpoojaStatus === "Unconfirmed"
+                              ? PETPOOJA_KOT_UNCONFIRMED_LABEL
+                              : selectedOrder.petpoojaStatus}
                         </span>
                       </span>
                     </div>
@@ -1487,9 +1492,11 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                         <span>KOT Number:</span>
                         <span className="text-gray-700 dark:text-gray-300">
                           {selectedOrder.petpoojaDetails?.kotId ||
-                            (selectedOrder.petpoojaKotUnconfirmed
-                              ? "Unconfirmed — check the printer"
-                              : "Pending acceptance")}
+                            (selectedOrder.petpoojaKotFailed
+                              ? "Failed — retry or print"
+                              : selectedOrder.petpoojaKotUnconfirmed
+                                ? "Unconfirmed — check the printer"
+                                : "Pending acceptance")}
                         </span>
                       </div>
                       <div className="flex justify-between">
@@ -1503,8 +1510,9 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                     {/* P1-K: the KOT print is ambiguous, so a plain re-Push is
                         deduped by the server and cannot fix it. Only a human
                         looking at the printer can settle it. */}
-                    {selectedOrder.petpoojaKotUnconfirmed && (
+                    {(selectedOrder.petpoojaKotUnconfirmed || selectedOrder.petpoojaKotFailed) && (
                       <PetpoojaKotResolver
+                        failed={selectedOrder.petpoojaKotFailed === true}
                         orderId={selectedOrder.id}
                         role={selectedRole}
                         theme="admin"
@@ -1516,15 +1524,18 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                                 ? {
                                     ...o,
                                     petpoojaKotUnconfirmed: false,
+                                    petpoojaKotFailed: false,
                                     petpoojaStatus:
-                                      o.petpoojaStatus === "Unconfirmed" ? "Pending" : o.petpoojaStatus,
+                                      o.petpoojaStatus === "Unconfirmed" || o.petpoojaStatus === "Failed"
+                                        ? "Pending"
+                                        : o.petpoojaStatus,
                                   }
                                 : o
                             )
                           );
                           setSelectedOrder((prev) =>
                             prev
-                              ? { ...prev, petpoojaKotUnconfirmed: false }
+                              ? { ...prev, petpoojaKotUnconfirmed: false, petpoojaKotFailed: false }
                               : prev
                           );
                         }}

@@ -351,11 +351,21 @@ export interface ListRefundsRequest {
   /** Optional filter only — the server re-proves branch scope on every row. */
   branchId?: string;
   status?: RefundListStatus;
+  /** Multi-status filter (e.g. actionable PENDING+FAILED). Narrows only. */
+  statuses?: RefundListStatus[];
   limit?: number;
+  /** Server-issued `nextCursor` from a previous page; omit for page one. */
+  cursor?: string;
 }
 
 export interface ListRefundsResult {
   refunds: ListedRefundRow[];
+  /**
+   * Cursor for the next page, or null when the ledger is exhausted. Absent
+   * (older backend) means the server gave no paging signal — callers must
+   * not present a full page as a complete ledger in that case.
+   */
+  nextCursor?: string | null;
 }
 
 export class ApiRequestError extends Error {
@@ -1451,6 +1461,21 @@ export const partnerFunctionsApi = {
       !(['PENDING', 'COMPLETED', 'FAILED', 'REJECTED', 'WITHDRAWN'] as const).includes(params.status)
     ) {
       throw new TypeError('Unsupported refund status filter.');
+    }
+    if (params.statuses !== undefined) {
+      if (!Array.isArray(params.statuses) || params.statuses.length === 0 || params.statuses.length > 6) {
+        throw new TypeError('Refund status filter must be 1–6 statuses.');
+      }
+      for (const status of params.statuses) {
+        if (
+          !(['PENDING', 'COMPLETED', 'FAILED', 'REJECTED', 'WITHDRAWN'] as const).includes(status)
+        ) {
+          throw new TypeError('Unsupported refund status filter.');
+        }
+      }
+    }
+    if (params.cursor !== undefined && (typeof params.cursor !== 'string' || params.cursor.length > 512)) {
+      throw new TypeError('Refund list cursor must be a short string.');
     }
     if (
       params.limit !== undefined &&

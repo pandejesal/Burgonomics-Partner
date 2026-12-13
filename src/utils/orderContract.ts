@@ -175,6 +175,18 @@ function firstNonBlank(...candidates: unknown[]): string {
  */
 export const PETPOOJA_KOT_UNCONFIRMED_LABEL = 'POS unconfirmed: check the printer';
 
+/** Dead-lettered KOT: retries exhausted, no confirmed ticket at the POS. */
+export const PETPOOJA_KOT_FAILED_LABEL = 'POS ticket failed: retry or print';
+
+/** True for a dead-lettered KOT (`failed` + server `kotSyncFailed` flag). */
+export function petpoojaKotFailed(
+  order: Order | Record<string, any> | null | undefined
+): boolean {
+  const o = order as Record<string, any> | null | undefined;
+  if (!o || o.kotSyncFailed !== true) return false;
+  return o.petpoojaStatus === 'failed' || o.petpoojaSyncStatus === 'failed';
+}
+
 const AMBIGUOUS_KOT_STATUSES = new Set(['accepted_unconfirmed', 'reconciliation_required']);
 
 export interface PetpoojaSyncOutcome {
@@ -244,10 +256,14 @@ export function petpoojaKotNeedsResolution(
   // A registered POS order id means the ticket IS at the outlet — the server
   // refuses `retry` for it, so there is nothing to reconcile.
   if (typeof o.petpoojaOrderId === 'string' && o.petpoojaOrderId.trim()) return false;
-  // A human already answered.
-  if (o.petpoojaResolution === 'printed' || o.petpoojaResolution === 'retry') return false;
   // Real print evidence: the ticket printed (any source), nothing to ask.
   if (o.kotPrinted === true) return false;
+  // Dead-lettered KOT is resolvable even after an earlier staff decision
+  // (a retry that exhausted again is a NEW decision): the server admits
+  // `failed` + `kotSyncFailed` to POST /petpooja/resolveKot for retry/confirm.
+  if (petpoojaKotFailed(o)) return true;
+  // A human already answered.
+  if (o.petpoojaResolution === 'printed' || o.petpoojaResolution === 'retry') return false;
 
   return (
     AMBIGUOUS_KOT_STATUSES.has(o.petpoojaStatus) ||
@@ -524,6 +540,9 @@ export function normalizeOrderDoc(id: string, data: Record<string, any>): Order 
     ...(data.petpoojaResolution === 'printed' || data.petpoojaResolution === 'retry'
       ? { petpoojaResolution: data.petpoojaResolution as Order['petpoojaResolution'] }
       : {}),
+    // Dead-letter flag survives normalization so the resolver prompt and the
+    // failed label can key on it (server writes `failed` + `kotSyncFailed`).
+    ...(data.kotSyncFailed === true ? { kotSyncFailed: true } : {}),
     porterOrderId: data.porterOrderId,
     deliveryStatus: data.deliveryStatus,
     // Dispatch fields are server-written and must survive normalization.

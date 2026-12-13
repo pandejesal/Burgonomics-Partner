@@ -67,12 +67,47 @@ describe('refundsData — server ledger projection', () => {
   it('reads every role\'s ledger through the endpoint and ignores malformed rows', async () => {
     const list = vi.spyOn(partnerFunctionsApi, 'listRefunds').mockResolvedValue({
       refunds: [serverRow(), null as unknown as ListedRefundRow],
+      nextCursor: null,
     });
 
-    const rows = await loadRefundsFromServer({ limit: 200 });
+    const result = await loadRefundsFromServer({ limit: 200 });
 
     expect(list).toHaveBeenCalledWith({ limit: 200 });
-    expect(rows).toHaveLength(1);
-    expect(rows[0].id).toBe('refund_cancel_BUR_UPI_9001');
+    expect(result.refunds).toHaveLength(1);
+    expect(result.refunds[0].id).toBe('refund_cancel_BUR_UPI_9001');
+    expect(result.truncated).toBe(false);
+    expect(result.nextCursor).toBeNull();
+  });
+
+  it('follows nextCursor until the ledger is exhausted', async () => {
+    const list = vi.spyOn(partnerFunctionsApi, 'listRefunds')
+      .mockResolvedValueOnce({
+        refunds: [serverRow({ id: 'refund_1', orderId: 'ord_1' })],
+        nextCursor: 'refund_1',
+      })
+      .mockResolvedValueOnce({
+        refunds: [serverRow({ id: 'refund_2', orderId: 'ord_2' })],
+        nextCursor: null,
+      });
+
+    const result = await loadRefundsFromServer({ limit: 1 });
+
+    expect(list).toHaveBeenLastCalledWith({ limit: 1, cursor: 'refund_1' });
+    expect(result.refunds.map((row) => row.id)).toEqual(['refund_1', 'refund_2']);
+    expect(result.truncated).toBe(false);
+    expect(result.pagesFetched).toBe(2);
+  });
+
+  it('discloses truncation and keeps the resume cursor when the page bound is hit', async () => {
+    vi.spyOn(partnerFunctionsApi, 'listRefunds').mockResolvedValue({
+      refunds: [serverRow({ id: 'refund_1', orderId: 'ord_1' })],
+      nextCursor: 'refund_1',
+    });
+
+    const result = await loadRefundsFromServer({ limit: 1, maxPages: 1 });
+
+    expect(result.refunds.map((row) => row.id)).toEqual(['refund_1']);
+    expect(result.truncated).toBe(true);
+    expect(result.nextCursor).toBe('refund_1');
   });
 });

@@ -59,6 +59,12 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
   const [streamError, setStreamError] = useState<string | null>(
     initialStreamError,
   );
+  // Paging state: the loader follows server pages, but its safety bound can
+  // still stop short — then the ledger is truncated and the resume cursor is
+  // kept so staff can load the remainder instead of trusting a partial total.
+  const [ledgerNextCursor, setLedgerNextCursor] = useState<string | null>(null);
+  const [ledgerTruncated, setLedgerTruncated] = useState(false);
+  const [isLoadingMoreRefunds, setIsLoadingMoreRefunds] = useState(false);
   // Bumping this re-reads the ledger after a server-confirmed return.
   const [ledgerRefreshKey, setLedgerRefreshKey] = useState(0);
   useEffect(() => {
@@ -66,9 +72,11 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
     let cancelled = false;
     void (async () => {
       try {
-        const rows = await loadRefundsFromServer({ limit: 200 });
+        const result = await loadRefundsFromServer({ limit: 200 });
         if (cancelled) return;
-        setRefunds(rows);
+        setRefunds(result.refunds);
+        setLedgerNextCursor(result.nextCursor);
+        setLedgerTruncated(result.truncated);
         setStreamError(null);
       } catch (err) {
         if (cancelled) return;
@@ -85,6 +93,26 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
       cancelled = true;
     };
   }, [initialRefunds, ledgerRefreshKey]);
+
+  const handleLoadMoreRefunds = async () => {
+    if (!ledgerNextCursor || isLoadingMoreRefunds) return;
+    setIsLoadingMoreRefunds(true);
+    try {
+      const result = await loadRefundsFromServer({ limit: 200, cursor: ledgerNextCursor });
+      setRefunds((current) => {
+        const seen = new Set(current.map((row) => row.id));
+        return [...current, ...result.refunds.filter((row) => !seen.has(row.id))];
+      });
+      setLedgerNextCursor(result.nextCursor);
+      setLedgerTruncated(result.truncated);
+    } catch (err) {
+      toast.error("Failed to load more refunds.", {
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setIsLoadingMoreRefunds(false);
+    }
+  };
 
   // UI state
   const [searchQuery, setSearchQuery] = useState("");
@@ -494,6 +522,32 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
               </p>
             </div>
           </div>
+        </div>
+      )}
+
+      {ledgerTruncated && !streamError && (
+        <div
+          role="status"
+          className="p-4 rounded-2xl bg-amber-950/30 border border-amber-800/50 text-xs text-amber-300 flex items-center justify-between gap-3 shadow-sm"
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle size={16} className="text-amber-400 shrink-0" />
+            <p>
+              Refund ledger truncated — showing {refunds.length} row
+              {refunds.length === 1 ? "" : "s"}; totals and the CSV export cover
+              only these loaded rows, not the complete ledger.
+            </p>
+          </div>
+          {ledgerNextCursor && (
+            <AdminButton
+              variant="outline"
+              size="sm"
+              onClick={handleLoadMoreRefunds}
+              disabled={isLoadingMoreRefunds}
+            >
+              {isLoadingMoreRefunds ? "Loading…" : "Load more refunds"}
+            </AdminButton>
+          )}
         </div>
       )}
 

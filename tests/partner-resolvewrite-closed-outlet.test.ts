@@ -460,4 +460,49 @@ describe("adminStoresService.updateStore closed-outlet routing", () => {
     expect(state.transactions).toBe(0);
     expect(state.writes).toHaveLength(0);
   });
+
+  it("carries legacy staff into an ids-only private doc before the server replacement, without overwriting private values", async () => {
+    const legacyStaff = [
+      {
+        id: "STF-1",
+        name: "Ravi Kumar",
+        role: "Chef",
+        phone: "+919820011224",
+        email: "ravi.personal@example.test",
+        isOnline: true,
+      },
+    ];
+    state.docs.set("admin_stores/str_shadowed", {
+      ...serverClosedPublic(),
+      staff: legacyStaff,
+      email: "legacy-manager@example.test",
+    });
+    // Ids-only companion: its presence shadows the legacy roster, and its
+    // existing email must never be overwritten by the legacy value.
+    state.docs.set("admin_stores_private/str_shadowed", {
+      id: "str_shadowed",
+      email: "private-manager@example.test",
+    });
+    api.resolveAdminStoreWrite.mockResolvedValueOnce({ ok: true });
+
+    const result = await adminStoresService.updateStore("str_shadowed", {
+      name: "Renamed shadowed outlet",
+    } as any);
+
+    expect(result.success).toBe(true);
+    // Exactly one carry transaction merging only the missing staff key.
+    expect(state.transactions).toBe(1);
+    expect(state.writes).toHaveLength(1);
+    const [carryWrite] = state.writes;
+    expect(carryWrite.collection).toBe("admin_stores_private");
+    expect(carryWrite.id).toBe("str_shadowed");
+    expect(carryWrite.options).toEqual({ merge: true });
+    expect(carryWrite.data.staff).toEqual(legacyStaff);
+    expect("email" in carryWrite.data).toBe(false);
+    // The server replacement still happens, with no private data published.
+    expect(api.resolveAdminStoreWrite).toHaveBeenCalledTimes(1);
+    const body = api.resolveAdminStoreWrite.mock.calls[0][0];
+    expect(body.publicDoc.name).toBe("Renamed shadowed outlet");
+    expectScrubbed(body.publicDoc);
+  });
 });

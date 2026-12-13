@@ -47,6 +47,15 @@ describe('admin order row — ambiguous KOT', () => {
     expect(rich.petpoojaKotUnconfirmed).toBe(true);
   });
 
+  it('maps a dead-lettered KOT to Failed and flags the retry-or-print prompt', () => {
+    const rich = toRichOrderForTest(
+      'ord_admin_dead',
+      rawOrder({ petpoojaStatus: 'failed', petpoojaSyncStatus: 'failed', kotSyncFailed: true })
+    );
+    expect(rich.petpoojaStatus).toBe('Failed');
+    expect(rich.petpoojaKotFailed).toBe(true);
+  });
+
   it('keeps a genuinely synced order Synced with no prompt', () => {
     const rich = toRichOrderForTest(
       'ord_admin_synced',

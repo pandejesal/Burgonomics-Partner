@@ -210,4 +210,36 @@ describe('AdminRefundsPage — server ledger is the only read path', () => {
     expect(container.textContent).not.toContain('Retry Release');
     expect(container.textContent).toContain('No Gateway Txn ID');
   });
+
+  it('requests further pages via nextCursor instead of stopping at page one', async () => {
+    const list = vi.spyOn(partnerFunctionsApi, 'listRefunds')
+      .mockResolvedValueOnce({
+        refunds: [row({ id: 'refund_page_1', orderId: 'ord_page_1' })],
+        nextCursor: 'refund_page_1',
+      })
+      .mockResolvedValueOnce({
+        refunds: [row({ id: 'refund_page_2', orderId: 'ord_page_2' })],
+        nextCursor: null,
+      });
+
+    await renderPage();
+
+    expect(list).toHaveBeenCalledWith({ limit: 200 });
+    expect(list).toHaveBeenCalledWith({ limit: 200, cursor: 'refund_page_1' });
+    expect(container.textContent).toContain('refund_page_1');
+    expect(container.textContent).toContain('refund_page_2');
+    expect(container.textContent).not.toContain('Refund ledger truncated');
+  });
+
+  it('discloses truncation with a Load more affordance rather than presenting a partial ledger as complete', async () => {
+    vi.spyOn(partnerFunctionsApi, 'listRefunds').mockResolvedValue({
+      refunds: [row()],
+      nextCursor: 'refund_cancel_BUR_UPI_9001',
+    });
+
+    await renderPage();
+
+    expect(container.textContent).toContain('Refund ledger truncated');
+    expect(container.textContent).toContain('Load more refunds');
+  });
 });

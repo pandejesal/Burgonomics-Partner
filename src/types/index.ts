@@ -185,6 +185,12 @@ export interface Order {
    * `printed` (the kitchen has the ticket) or `retry` (it did not print).
    */
   petpoojaResolution?: 'printed' | 'retry';
+  /**
+   * Server-written dead-letter flag: KOT retries exhausted (`failed` +
+   * `kotSyncFailed`). Staff must retry the push or confirm it printed via
+   * POST /petpooja/resolveKot; carried through normalization verbatim.
+   */
+  kotSyncFailed?: boolean;
   porterOrderId?: string;
   deliveryStatus?:
     | 'dispatched'

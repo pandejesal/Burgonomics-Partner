@@ -33,6 +33,12 @@ interface PetpoojaKotResolverProps {
   onResolved?: (result: ResolvePetpoojaKotResult) => void;
   /** Light (KDS/dark app) or admin (light canvas) shell. */
   theme?: 'admin' | 'app';
+  /**
+   * Dead-lettered ticket (`failed` + `kotSyncFailed`): no confirmed ticket
+   * exists, so the prompt reads retry-or-print instead of ambiguous-print.
+   * Same two resolveKot decisions either way.
+   */
+  failed?: boolean;
   className?: string;
 }
 
@@ -42,6 +48,7 @@ export function PetpoojaKotResolver({
   onResolve,
   onResolved,
   theme = 'admin',
+  failed = false,
   className = '',
 }: PetpoojaKotResolverProps) {
   const [pending, setPending] = useState<PetpoojaKotResolution | null>(null);
@@ -109,7 +116,7 @@ export function PetpoojaKotResolver({
           <AlertTriangle className={`h-4 w-4 shrink-0 mt-0.5 ${isAdmin ? 'text-amber-600' : 'text-amber-400'}`} />
           <div className="min-w-0">
             <p className={`text-sm font-black uppercase tracking-wide ${titleClass}`}>
-              POS unconfirmed — check the printer
+              {failed ? 'POS ticket failed — retry or print' : 'POS unconfirmed — check the printer'}
             </p>
             <p className={`mt-1 text-[11px] leading-relaxed ${bodyClass}`}>
               {KOT_RESOLVE_DENIED_COPY}
@@ -128,11 +135,12 @@ export function PetpoojaKotResolver({
         <AlertTriangle className={`h-4 w-4 shrink-0 mt-0.5 ${isAdmin ? 'text-amber-600' : 'text-amber-400'}`} />
         <div className="min-w-0">
           <p className={`text-sm font-black uppercase tracking-wide ${titleClass}`}>
-            Did the kitchen receive this order?
+            {failed ? 'POS ticket failed — retry or confirm it printed' : 'Did the kitchen receive this order?'}
           </p>
           <p className={`mt-1 text-[11px] leading-relaxed ${bodyClass}`}>
-            The POS may or may not have printed this ticket, and no API can tell us. Check the
-            Petpooja printer for this order, then record what you see.
+            {failed
+              ? 'This KOT failed after retries and no ticket is confirmed at the POS. Retry the push, or check the Petpooja printer and confirm it printed.'
+              : 'The POS may or may not have printed this ticket, and no API can tell us. Check the Petpooja printer for this order, then record what you see.'}
           </p>
         </div>
       </div>

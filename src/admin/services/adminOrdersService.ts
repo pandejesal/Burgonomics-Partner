@@ -258,7 +258,11 @@ function toRichPetpooja(raw: Record<string, any>): RichOrder["petpoojaStatus"] {
     return "Unconfirmed";
   }
   if (v === "synced") return "Synced";
-  if (v === "failed") return "Failed";
+  // Dead-lettered KOT (`failed` + `kotSyncFailed`): reads "Failed", never the
+  // plain re-pushable "Pending" — only resolveKot retry/confirm can settle it.
+  if (v === "failed" || (raw.kotSyncFailed === true && raw.petpoojaStatus === "failed")) {
+    return "Failed";
+  }
   if (v === "not_applicable") return "Bypassed";
   return "Pending";
 }
@@ -520,6 +524,13 @@ function toRichOrder(id: string, raw: Record<string, any>): RichOrder {
     // the same fields the server's `resolvable` predicate reads.
     petpoojaKotUnconfirmed:
       toRichPetpooja(raw) === "Unconfirmed" && !raw.petpoojaResolution && raw.kotPrinted !== true,
+    // Dead-lettered KOT: drives the same resolver prompt (retry-or-print) in
+    // the drawer, labelled as the failed ticket it is.
+    petpoojaKotFailed:
+      raw.kotSyncFailed === true &&
+      (raw.petpoojaStatus === "failed" || raw.petpoojaSyncStatus === "failed") &&
+      !raw.petpoojaOrderId &&
+      raw.kotPrinted !== true,
     timeline: Array.isArray(raw.timeline)
       ? raw.timeline.map((t: any) => ({
           title: String(t?.title ?? ""),

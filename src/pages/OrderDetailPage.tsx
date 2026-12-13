@@ -38,8 +38,10 @@ import { partnerFunctionsApi, dispatchProviderLabel } from '@/services/partnerFu
 import { buildCancelRefundRequest, getRemainingRefundablePaise } from '@/utils/refundRequestIdentity';
 import type { DispatchQuoteResult } from '@/services/partnerFunctionsApi';
 import {
+  PETPOOJA_KOT_FAILED_LABEL,
   PETPOOJA_KOT_UNCONFIRMED_LABEL,
   describePetpoojaSyncOutcome,
+  petpoojaKotFailed,
   petpoojaKotNeedsResolution,
 } from '@/utils/orderContract';
 import { PetpoojaKotResolver } from '@/features/orders/components/PetpoojaKotResolver';
@@ -550,7 +552,9 @@ export function OrderDetailPage() {
           {petpoojaKotNeedsResolution(order) && (
             <span className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-950/60 border border-amber-700/60 text-amber-300 font-bold text-[11px]">
               <AlertTriangle className="w-3.5 h-3.5" />
-              <span>{PETPOOJA_KOT_UNCONFIRMED_LABEL}</span>
+              <span>
+                {petpoojaKotFailed(order) ? PETPOOJA_KOT_FAILED_LABEL : PETPOOJA_KOT_UNCONFIRMED_LABEL}
+              </span>
             </span>
           )}
 
@@ -599,6 +603,7 @@ export function OrderDetailPage() {
           server accepts on POST /petpooja/resolveKot. */}
       {petpoojaKotNeedsResolution(order) && (
         <PetpoojaKotResolver
+          failed={petpoojaKotFailed(order)}
           orderId={order.id}
           role={user?.role}
           theme="app"

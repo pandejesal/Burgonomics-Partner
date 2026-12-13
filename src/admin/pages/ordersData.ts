@@ -40,6 +40,11 @@ export interface RichOrder extends Omit<Order, "status" | "petpoojaStatus"> {
    * plain re-sync in this state, so only POST /petpooja/resolveKot can settle it.
    */
   petpoojaKotUnconfirmed?: boolean;
+  /**
+   * True for a dead-lettered KOT (`failed` + `kotSyncFailed`): the POS ticket
+   * failed after retries, so the drawer offers retry-or-print via resolveKot.
+   */
+  petpoojaKotFailed?: boolean;
   petpoojaDetails?: {
     kotId?: string;
     posOrderId?: string;

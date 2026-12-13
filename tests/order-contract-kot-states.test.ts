@@ -100,6 +100,20 @@ describe('ambiguous KOT states are not plain pending', () => {
     ).toBe(false);
   });
 
+  it('surfaces a dead-lettered KOT (failed + kotSyncFailed) as resolvable retry-or-print', () => {
+    const order = normalizeOrderDoc(
+      'o',
+      doc({ petpoojaStatus: 'failed', petpoojaSyncStatus: 'failed', kotSyncFailed: true })
+    );
+    expect(order.petpoojaSyncStatus).toBe('failed');
+    expect(order.kotSyncFailed).toBe(true);
+    expect(petpoojaKotNeedsResolution(order)).toBe(true);
+    // A bare failed status without the dead-letter marker is not resolvable.
+    expect(
+      petpoojaKotNeedsResolution(normalizeOrderDoc('o', doc({ petpoojaStatus: 'failed' })))
+    ).toBe(false);
+  });
+
   it('says what the state means, not "pending"', () => {
     expect(PETPOOJA_KOT_UNCONFIRMED_LABEL).toMatch(/POS unconfirmed/i);
     expect(PETPOOJA_KOT_UNCONFIRMED_LABEL).toMatch(/printer/i);
