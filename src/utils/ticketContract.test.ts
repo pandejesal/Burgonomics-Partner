@@ -354,8 +354,39 @@ describe('mergeStaffNotes — internal note text re-attached for staff', () => {
     expect((timeline[1] as any).message).toBeUndefined();
   });
 
-  it('inserts an orphan note (no parent marker) in timestamp order', () => {
+  it('re-attaches the author from the staff note when the parent marker is author-free', () => {
     const timeline = [
+      {
+        id: 'msg_i2',
+        action: 'message_added',
+        visibility: 'internal',
+        timestamp: '2026-01-01T11:00:00.000Z',
+      },
+    ];
+    const notes = [
+      {
+        id: 'msg_i2',
+        message: 'Internal only.',
+        visibility: 'internal',
+        actorId: 'staff_9',
+        actorName: 'Operator Nine',
+        actorRole: 'support',
+        timestamp: '2026-01-01T11:00:00.000Z',
+      },
+    ];
+
+    const merged = mergeStaffNotes(timeline, notes);
+    expect(merged[0]).toMatchObject({
+      id: 'msg_i2',
+      message: 'Internal only.',
+      visibility: 'internal',
+      actorId: 'staff_9',
+      actorName: 'Operator Nine',
+      actorRole: 'support',
+    });
+  });
+
+  it('inserts an orphan note (no parent marker) in timestamp order', () => {    const timeline = [
       { id: 'a', action: 'ticket_created', timestamp: '2026-01-01T10:00:00.000Z' },
       { id: 'b', action: 'message_added', message: 'later', timestamp: '2026-01-01T10:20:00.000Z' },
     ];

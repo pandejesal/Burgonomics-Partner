@@ -101,8 +101,19 @@ export function mergeStaffNotes(timeline: unknown, staffNotes: unknown): any[] {
     if (!note) return event;
     usedNoteIds.add(id);
     const text = typeof note.message === 'string' ? note.message : event.message;
+    // The parent marker for an internal note deliberately carries no author
+    // identity (the parent ticket is customer-readable); the staff-only note
+    // does. Re-attach it here so the staff thread still shows who wrote it.
+    const author = ['actorId', 'actorName', 'actorRole'].reduce<Record<string, any>>(
+      (fields, key) => {
+        if (typeof note[key] === 'string' && note[key]) fields[key] = note[key];
+        return fields;
+      },
+      {},
+    );
     return {
       ...event,
+      ...author,
       ...(typeof text === 'string' ? { message: text } : {}),
       visibility: event.visibility ?? note.visibility ?? 'internal',
     };
