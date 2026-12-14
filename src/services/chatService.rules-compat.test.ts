@@ -662,7 +662,9 @@ describe('getOrCreate thread write contract', () => {
       participantIds: ['usr_a', 'usr_b'],
       participantNames: { usr_a: 'Agent A', usr_b: 'Agent B' },
       lastMessageText: 'Direct conversation initialized',
-      lastMessageSender: 'System',
+      // The DM preview is pinned to the caller's own name; 'System' is a
+      // channel-create seed only and is denied on DM create.
+      lastMessageSender: 'Agent A',
       lastMessageAt: expect.anything(),
       updatedAt: expect.anything(),
       createdAt: expect.anything(),
@@ -1082,7 +1084,7 @@ describe('verified sender identity (new contract)', () => {
     expect(firestore.updateDoc).not.toHaveBeenCalled();
     expect(callPayload(firestore.setDoc.mock.calls)).toMatchObject({
       lastMessageText: 'Direct conversation initialized',
-      lastMessageSender: 'System',
+      lastMessageSender: 'Agent A',
     });
   });
 });

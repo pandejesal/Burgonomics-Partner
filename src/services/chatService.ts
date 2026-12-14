@@ -1062,6 +1062,10 @@ export const chatService = {
       verifiedCaller.id === userB.id
         ? createSafeCallerParticipantName(resolvedNameB)
         : resolvedNameB;
+    // The DM preview sender is the CALLER's own resolved name, never
+    // 'System': the rules pin a DM preview to the caller (a System preview is
+    // a channel-create seed only), so a spoofed inbox row cannot be minted.
+    const callerName = verifiedCaller.id === userA.id ? resolvedNameA : resolvedNameB;
 
     await createThreadIfMissing(
       chatDocRef,
@@ -1077,7 +1081,7 @@ export const chatService = {
       },
       {
         lastMessageText: 'Direct conversation initialized',
-        lastMessageSender: 'System',
+        lastMessageSender: callerName,
         lastMessageAt: now,
         updatedAt: now,
       },
