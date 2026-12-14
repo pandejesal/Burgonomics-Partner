@@ -4,6 +4,7 @@ import { useBranches, type CreateBranchInput } from '@/hooks/useBranches';
 import { useAuthStore } from '@/stores/authStore';
 import { canReadFranchiseLeads, canPublishBranchAnnouncement, isBrandRole } from '@/core/auth/routePolicy';
 import { BranchConfigModal } from '@/features/branches/components/BranchConfigModal';
+import { BranchListUnavailable } from '@/features/branches/components/BranchListUnavailable';
 import { BranchSettingsModal } from '@/components/stores/BranchSettingsModal';
 import {
   applyStaffStoreStatus,
@@ -46,6 +47,10 @@ export function BranchesPage() {
   const {
     branches,
     isLoading,
+    isFetching: branchesFetching,
+    isError: branchesError,
+    error: branchesErrorValue,
+    refetch: refetchBranches,
     createBranch,
     broadcastLaunchAlert,
     activateStore,
@@ -266,37 +271,59 @@ export function BranchesPage() {
     await broadcastLaunchAlert.mutateAsync(data);
   };
 
+  const pageHeader = (
+    <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
+      <div>
+        <div className="flex items-center gap-2">
+          <h1 className="text-2xl font-black text-white tracking-wide">
+            Store & Branch Network
+          </h1>
+          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#0E4825] text-[#4ADE80] border border-[#4ADE80]/40 font-mono uppercase">
+            Operations Hub
+          </span>
+        </div>
+        <p className="text-xs text-zinc-400 mt-0.5">
+          Configure live restaurant outlet delivery settings, geofence radius, Razorpay Route settlements, and franchise CRM
+        </p>
+      </div>
+
+      {canCreateBranch && !branchesError && (
+        <button
+          onClick={() => {
+            setBranchInitialData(null);
+            setShowAddBranchModal(true);
+          }}
+          className="flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 bg-[#0E4825] hover:bg-[#155e32] text-white rounded-xl font-bold text-xs transition-colors shadow-md border border-[#4ADE80]/30 cursor-pointer"
+        >
+          <Plus className="w-4 h-4 text-[#4ADE80]" />
+          <span>Add New Branch</span>
+        </button>
+      )}
+    </div>
+  );
+
+  // A failed outlet read is NOT an empty network: never show the "No branches
+  // yet" state or the Add-New-Branch CTA (which invites a duplicate outlet).
+  if (branchesError) {
+    return (
+      <div className="space-y-6 select-none text-white">
+        {pageHeader}
+        <BranchListUnavailable
+          error={branchesErrorValue}
+          onRetry={() => void refetchBranches()}
+          retrying={branchesFetching}
+        >
+          The outlet list could not be read, so this is not an empty network and no
+          outlet is known to be missing. Creating a branch now could duplicate an
+          existing outlet.
+        </BranchListUnavailable>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 select-none text-white">
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-black text-white tracking-wide">
-              Store & Branch Network
-            </h1>
-            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#0E4825] text-[#4ADE80] border border-[#4ADE80]/40 font-mono uppercase">
-              Operations Hub
-            </span>
-          </div>
-          <p className="text-xs text-zinc-400 mt-0.5">
-            Configure live restaurant outlet delivery settings, geofence radius, Razorpay Route settlements, and franchise CRM
-          </p>
-        </div>
-
-        {canCreateBranch && (
-          <button
-            onClick={() => {
-              setBranchInitialData(null);
-              setShowAddBranchModal(true);
-            }}
-            className="flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 bg-[#0E4825] hover:bg-[#155e32] text-white rounded-xl font-bold text-xs transition-colors shadow-md border border-[#4ADE80]/30 cursor-pointer"
-          >
-            <Plus className="w-4 h-4 text-[#4ADE80]" />
-            <span>Add New Branch</span>
-          </button>
-        )}
-      </div>
+      {pageHeader}
 
       {/* 4-Tab Filter Bar */}
       <div className="flex items-center space-x-2 border-b border-[#1E3A24] pb-3 overflow-x-auto">

@@ -319,27 +319,32 @@ export function useBranches() {
   const queryClient = useQueryClient();
   const { user } = useAuthStore();
 
-  const { data: branches = [], isLoading } = useQuery<Branch[]>({
+  const {
+    data: branches = [],
+    isLoading,
+    isFetching,
+    isError,
+    error,
+    refetch,
+  } = useQuery<Branch[]>({
     queryKey: ['branches'],
     queryFn: async () => {
-      try {
-        const branchesSnap = await getDocs(collection(db, 'branches'));
-        const list = branchesSnap.docs.map((d) => ({
-          id: d.id,
-          ...d.data(),
-        })) as Branch[];
+      // A failed outlet read MUST reject: returning [] here was
+      // indistinguishable from "the brand has no outlets", so every surface
+      // (branch page, header switcher, settings, settlements, staff invite)
+      // invited the operator to re-create an outlet that already existed.
+      const branchesSnap = await getDocs(collection(db, 'branches'));
+      const list = branchesSnap.docs.map((d) => ({
+        id: d.id,
+        ...d.data(),
+      })) as Branch[];
 
-        if (list.length > 0) return list;
-        // Empty backend in production ⇒ no outlets (never seed fakes).
-        if (!import.meta.env.DEV) return [];
-      } catch (err) {
-        console.warn('Error fetching branches from Firestore:', err);
-      }
-
-      // Dev-only seed branches (Runbook §8) — production shows no outlets
-      // rather than invented ones when the backend is empty/unreachable.
+      if (list.length > 0) return list;
+      // Empty backend in production ⇒ no outlets (never seed fakes).
       if (!import.meta.env.DEV) return [];
 
+      // Dev-only seed branches (Runbook §8) for a SUCCESSFUL empty read only.
+      // A rejected read never reaches this point; it surfaces as an error.
       return [
         {
           id: 'branch_surat_01',
@@ -861,6 +866,10 @@ export function useBranches() {
   return {
     branches,
     isLoading,
+    isFetching,
+    isError,
+    error,
+    refetch,
     createBranch,
     broadcastLaunchAlert,
     activateStore,

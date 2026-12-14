@@ -2,11 +2,18 @@ import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useAuthStore } from '@/stores/authStore';
 import { useBranches } from '@/hooks/useBranches';
 import { useAppStore } from '@/stores/appStore';
-import { ChevronDown, Check, Search, Store, Globe, MapPin } from 'lucide-react';
+import { ChevronDown, Check, Search, Store, Globe, MapPin, RefreshCw } from 'lucide-react';
+import { branchReadErrorMessage } from '@/utils/branchReadError';
 
 export function BranchSwitcher() {
   const { user } = useAuthStore();
-  const { branches } = useBranches();
+  const {
+    branches,
+    isError: branchesError,
+    error: branchesErrorValue,
+    refetch: refetchBranches,
+    isFetching: branchesFetching,
+  } = useBranches();
   const { selectedCity, setSelectedCity, selectedBranchId, setSelectedBranchId } = useAppStore();
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -50,6 +57,30 @@ export function BranchSwitcher() {
       <div className="flex min-w-0 items-center space-x-1.5 px-2.5 py-1.5 bg-surface border border-border rounded-xl text-xs text-white">
         <Store className="w-3.5 h-3.5 shrink-0 text-accent-light" />
         <span className="truncate font-semibold">{user?.branchIds?.[0] ? 'My Outlet' : 'Branch Scope'}</span>
+      </div>
+    );
+  }
+
+  // A failed outlet read used to render as the normal "All Outlets" button
+  // with an empty city/outlet list inside. Say the list is unavailable and
+  // make the button itself the retry, instead of pretending there are none.
+  if (branchesError) {
+    return (
+      <div className="relative min-w-0">
+        <button
+          type="button"
+          onClick={() => void refetchBranches()}
+          disabled={branchesFetching}
+          title={`${branchReadErrorMessage(branchesErrorValue)} — click to retry`}
+          aria-label="Outlet list unavailable. Retry loading outlets."
+          className="w-full flex min-h-11 min-w-0 max-w-[42vw] sm:max-w-none items-center space-x-2 px-3 py-1.5 bg-rose-950/40 hover:bg-rose-900/40 border border-rose-800/60 rounded-xl text-xs text-rose-200 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait overflow-hidden"
+        >
+          <Store className="w-3.5 h-3.5 shrink-0 text-rose-300" />
+          <span className="font-semibold truncate min-w-0">
+            {branchesFetching ? 'Retrying outlets…' : 'Outlets unavailable'}
+          </span>
+          <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${branchesFetching ? 'animate-spin' : ''}`} />
+        </button>
       </div>
     );
   }

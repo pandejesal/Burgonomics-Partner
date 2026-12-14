@@ -19,6 +19,7 @@ import {
   type SettlementStatement,
 } from '@/features/settlements';
 import { downloadSettlementCsv } from '@/features/settlements/settlementCsv';
+import { BranchListUnavailable } from '@/features/branches/components/BranchListUnavailable';
 import { rupeesInputToPaise } from '@/admin/pages/refundsView';
 import { istMonthLabel } from '@/utils/analyticsMath';
 import { Spinner } from '@/components/ui/Spinner';
@@ -205,7 +206,13 @@ export function SettlementsPage({
     ...(initialStatements ? { initialStatements } : {}),
   });
 
-  const { branches } = useBranches();
+  const {
+    branches,
+    isError: branchesError,
+    error: branchesErrorValue,
+    refetch: refetchBranches,
+    isFetching: branchesFetching,
+  } = useBranches();
   const canGenerate = canGenerateSettlement(role);
   const canMarkPaid = canRecordSettlementPayment(role);
   const brandWide = seesEveryBranch(role);
@@ -463,19 +470,31 @@ export function SettlementsPage({
               : ' Ask the brand owner to generate the month.'}
           </p>
           {canGenerate && (
-            <div className="mt-4 flex flex-wrap gap-2">
-              {branches.map((branch) => (
-                <button
-                  key={branch.id}
-                  type="button"
-                  onClick={() => void handleGenerate(branch.id)}
-                  disabled={hook.isGenerating}
-                  className="min-h-11 px-3 py-2 rounded-xl bg-accent text-white text-xs font-bold disabled:opacity-50"
-                >
-                  Generate statement · {branch.name}
-                </button>
-              ))}
-            </div>
+            branchesError ? (
+              <BranchListUnavailable
+                compact
+                className="mt-4"
+                error={branchesErrorValue}
+                onRetry={() => void refetchBranches()}
+                retrying={branchesFetching}
+              >
+                A statement cannot be generated per branch until the outlet list loads.
+              </BranchListUnavailable>
+            ) : (
+              <div className="mt-4 flex flex-wrap gap-2">
+                {branches.map((branch) => (
+                  <button
+                    key={branch.id}
+                    type="button"
+                    onClick={() => void handleGenerate(branch.id)}
+                    disabled={hook.isGenerating}
+                    className="min-h-11 px-3 py-2 rounded-xl bg-accent text-white text-xs font-bold disabled:opacity-50"
+                  >
+                    Generate statement · {branch.name}
+                  </button>
+                ))}
+              </div>
+            )
           )}
         </div>
       ) : (
@@ -998,19 +1017,32 @@ export function SettlementsPage({
             A regeneration never overwrites history: it stores the next version of the
             statement.
           </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {branches.map((branch) => (
-              <button
-                key={branch.id}
-                type="button"
-                onClick={() => void handleGenerate(branch.id)}
-                disabled={hook.isGenerating}
-                className="min-h-11 px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-700 text-white text-xs font-bold disabled:opacity-50"
-              >
-                {branch.name}
-              </button>
-            ))}
-          </div>
+          {branchesError ? (
+            <BranchListUnavailable
+              compact
+              className="mt-3"
+              error={branchesErrorValue}
+              onRetry={() => void refetchBranches()}
+              retrying={branchesFetching}
+            >
+              A new statement version cannot be generated per branch until the
+              outlet list loads.
+            </BranchListUnavailable>
+          ) : (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {branches.map((branch) => (
+                <button
+                  key={branch.id}
+                  type="button"
+                  onClick={() => void handleGenerate(branch.id)}
+                  disabled={hook.isGenerating}
+                  className="min-h-11 px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-700 text-white text-xs font-bold disabled:opacity-50"
+                >
+                  {branch.name}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

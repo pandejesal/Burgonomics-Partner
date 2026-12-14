@@ -9,6 +9,7 @@ import {
   StoreOperatingToggle,
 } from '@/features/settings';
 import { resolveSettingsBranch } from '@/features/settings/branchSelection';
+import { BranchListUnavailable } from '@/features/branches/components/BranchListUnavailable';
 import { DevDiagnosticsModal } from '@/components/admin/DevDiagnosticsModal';
 import {
   LogOut,
@@ -26,7 +27,14 @@ const roleLabels: Record<string, string> = {
 
 export function SettingsPage() {
   const { user, signOut } = useAuthStore();
-  const { branches, isLoading: branchesLoading } = useBranches();
+  const {
+    branches,
+    isLoading: branchesLoading,
+    isFetching: branchesFetching,
+    isError: branchesError,
+    error: branchesErrorValue,
+    refetch: refetchBranches,
+  } = useBranches();
   const selectedBranchId = useAppStore((s) => s.selectedBranchId);
   const [showDevDiagnostics, setShowDevDiagnostics] = useState(false);
   const canViewDiagnostics = user?.role === 'developer' || user?.role === 'brand_owner';
@@ -46,9 +54,11 @@ export function SettingsPage() {
     myBranch?.name ??
     (branchesLoading
       ? 'Loading outlet…'
-      : user?.branchIds?.length
-        ? 'Outlet unavailable'
-        : 'Not assigned to an outlet');
+      : branchesError
+        ? 'Outlet list unavailable'
+        : user?.branchIds?.length
+          ? 'Outlet unavailable'
+          : 'Not assigned to an outlet');
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto pb-16 select-none">
@@ -62,8 +72,20 @@ export function SettingsPage() {
         </p>
       </div>
 
-      {/* 1. Store Operating & Surge Status */}
-      <StoreOperatingToggle branch={myBranch} />
+      {/* 1. Store Operating & Surge Status. A failed outlet read must not
+          render as "NO OUTLET" with the control defaulted to closed. */}
+      {branchesError ? (
+        <BranchListUnavailable
+          error={branchesErrorValue}
+          onRetry={() => void refetchBranches()}
+          retrying={branchesFetching}
+        >
+          Store operating status cannot be shown or changed: the outlet list could
+          not be read, so the current store state is unknown (not closed).
+        </BranchListUnavailable>
+      ) : (
+        <StoreOperatingToggle branch={myBranch} />
+      )}
 
       {/* 2. Thermal KOT Printer Setup */}
       <ThermalPrinterSettings />

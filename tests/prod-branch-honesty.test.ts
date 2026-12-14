@@ -6,9 +6,10 @@
  * green says nothing about production. This file flips the *real* hook query
  * functions to DEV=false / PROD=true and asserts the production branch:
  * - empty reads return [] (no seeded branches/users),
- * - a failed read never fabricates rows (useBranches swallows but returns [],
- *   useUsers surfaces the error),
- * - DEV=true still seeds, as an explicitly-labelled contrast case.
+ * - a failed read never fabricates rows: BOTH hooks reject (the branch query
+ *   no longer swallows the failure into a false empty list),
+ * - DEV=true still seeds a SUCCESSFUL empty read, as an explicitly-labelled
+ *   contrast case, but a failed read rejects there too.
  *
  * The query functions are captured from the real hooks; only react-query and
  * the Firestore SDK are mocked. No app source is modified.
@@ -173,26 +174,33 @@ describe('production branch (DEV=false / PROD=true)', () => {
     }
   });
 
-  it('a failed read never fabricates rows: branches fall back to empty, users surface the error', async () => {
+  it('a failed read never fabricates rows: both hooks surface the error', async () => {
     const restoreMode = setEnvMode(false);
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       getDocsMock.mockRejectedValueOnce(new Error('HERMETIC UNIT GUARD blocked http2.connect'));
-      const branches = await queryFnFor('branches')();
-      expect(branches).toEqual([]);
-      expect(JSON.stringify(branches)).not.toContain('branch_surat_01');
-      expect(warnSpy).toHaveBeenCalled();
+      await expect(queryFnFor('branches')()).rejects.toThrow(
+        'HERMETIC UNIT GUARD blocked http2.connect',
+      );
 
       getDocsMock.mockRejectedValueOnce(new Error('users backend unavailable'));
       await expect(queryFnFor('team-users')()).rejects.toThrow('users backend unavailable');
     } finally {
-      warnSpy.mockRestore();
       restoreMode();
     }
   });
 });
 
 describe('DEV branch (non-production contrast)', () => {
+  it('DEV=true never seeds a FAILED branch read', async () => {
+    const restoreMode = setEnvMode(true);
+    try {
+      getDocsMock.mockRejectedValueOnce(new Error('branches backend unavailable'));
+      await expect(queryFnFor('branches')()).rejects.toThrow('branches backend unavailable');
+    } finally {
+      restoreMode();
+    }
+  });
+
   it('DEV=true empty reads return demo fixtures — labels what the default lane covers, not production', async () => {
     const restoreMode = setEnvMode(true);
     try {

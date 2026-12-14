@@ -18,6 +18,7 @@ import {
   refreshBranchCache,
 } from '@/features/stores/services/storeOperatingStatus';
 import { isStoreClosedByStaff } from '@/features/stores/services/operatingGate';
+import { BranchListUnavailable } from '@/features/branches/components/BranchListUnavailable';
 import { AlertTriangle } from 'lucide-react';
 
 /** Orders refetch cadence is 30s (useOrders); 2 missed cycles = stale. */
@@ -54,6 +55,10 @@ export function DashboardPage() {
   const {
     branches = [],
     isLoading: isBranchesLoading,
+    isFetching: isBranchesFetching,
+    isError: isBranchesError,
+    error: branchesError,
+    refetch: refetchBranches,
   } = useBranches();
 
   const isSuperadmin = user?.role === 'brand_owner' || user?.role === 'developer';
@@ -190,41 +195,55 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-16 select-none">
-      {/* 1. Branch Switcher & Online/Offline Master Switch (wired to Firestore) */}
-      <BranchSwitcher
-        branches={branches.map((b) => ({
-          id: b.id,
-          name: b.name,
-          city: b.city,
-          // r2 A5: the staff-close override outranks both mirrors in every view.
-          isAcceptingOrders:
-            !isStoreClosedByStaff(b) && b.active !== false && b.acceptingOrdersStatus !== 'closed',
-        }))}
-        selectedBranchId={activeBranchId}
-        isSuperadmin={isSuperadmin}
-        onSelectBranch={(id) => {
-          hasManuallySelectedBranchRef.current = true;
-          setActiveBranchId(id);
-          setSelectedBranchId(id);
-        }}
-        onToggleStoreStatus={async (branchId, isAccepting) => {
-          // Rule C (fix wave 2026-11-20): the dashboard master switch is the
-          // second open/close entry point, so it takes the SAME server gate as
-          // Settings — `acceptingOrdersStatus` alone stops nobody, and a staff
-          // close must outrank a later Petpooja "open". A refusal throws, so
-          // the switcher cannot toast success on it.
-          if (branchId === 'all') {
-            throw new Error('Select a single outlet before changing its status.');
-          }
-          await applyStaffStoreStatus({
-            branchId,
-            status: isAccepting ? 'open' : 'closed',
-          });
-          // The switch renders from the ['branches'] cache; without this the
-          // button keeps showing the pre-toggle state until a remount.
-          void refreshBranchCache();
-        }}
-      />
+      {/* 1. Branch Switcher & Online/Offline Master Switch (wired to Firestore).
+          A failed outlet read is NOT "no outlets": the switcher would collapse
+          to an outlet-less shell and the master switch would disable itself as
+          if no store existed. Show the failure with a retry instead. */}
+      {isBranchesError ? (
+        <BranchListUnavailable
+          error={branchesError}
+          onRetry={() => void refetchBranches()}
+          retrying={isBranchesFetching}
+        >
+          The outlet picker and the store online/offline switch are unavailable until
+          the outlet list loads.
+        </BranchListUnavailable>
+      ) : (
+        <BranchSwitcher
+          branches={branches.map((b) => ({
+            id: b.id,
+            name: b.name,
+            city: b.city,
+            // r2 A5: the staff-close override outranks both mirrors in every view.
+            isAcceptingOrders:
+              !isStoreClosedByStaff(b) && b.active !== false && b.acceptingOrdersStatus !== 'closed',
+          }))}
+          selectedBranchId={activeBranchId}
+          isSuperadmin={isSuperadmin}
+          onSelectBranch={(id) => {
+            hasManuallySelectedBranchRef.current = true;
+            setActiveBranchId(id);
+            setSelectedBranchId(id);
+          }}
+          onToggleStoreStatus={async (branchId, isAccepting) => {
+            // Rule C (fix wave 2026-11-20): the dashboard master switch is the
+            // second open/close entry point, so it takes the SAME server gate as
+            // Settings — `acceptingOrdersStatus` alone stops nobody, and a staff
+            // close must outrank a later Petpooja "open". A refusal throws, so
+            // the switcher cannot toast success on it.
+            if (branchId === 'all') {
+              throw new Error('Select a single outlet before changing its status.');
+            }
+            await applyStaffStoreStatus({
+              branchId,
+              status: isAccepting ? 'open' : 'closed',
+            });
+            // The switch renders from the ['branches'] cache; without this the
+            // button keeps showing the pre-toggle state until a remount.
+            void refreshBranchCache();
+          }}
+        />
+      )}
 
       {/* Honest data-age label: ticks every second (above) and flags stale
           data instead of letting a frozen "Xs ago" pass as live. Text-only

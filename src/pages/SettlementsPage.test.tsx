@@ -33,6 +33,17 @@ const authState = vi.hoisted(() => ({
   user: { id: 'usr_owner', name: 'Owner', role: 'brand_owner' as const, branchIds: [] as string[], cityIds: [] as string[] },
 }));
 
+const branchState = vi.hoisted(() => ({
+  branches: [
+    { id: 'br_surat', name: 'Burgonomics - Surat', city: 'Surat' },
+    { id: 'br_ahm', name: 'Burgonomics - Ahmedabad', city: 'Ahmedabad' },
+  ] as Array<{ id: string; name: string; city: string }>,
+  isError: false,
+  error: null as unknown,
+  refetch: vi.fn(),
+  isFetching: false,
+}));
+
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: () => authState,
 }));
@@ -41,11 +52,12 @@ vi.mock('@/stores/authStore', () => ({
 // the render network-dependent, so it is stubbed with two branches.
 vi.mock('@/hooks/useBranches', () => ({
   useBranches: () => ({
-    branches: [
-      { id: 'br_surat', name: 'Burgonomics - Surat', city: 'Surat' },
-      { id: 'br_ahm', name: 'Burgonomics - Ahmedabad', city: 'Ahmedabad' },
-    ],
+    branches: branchState.branches,
     isLoading: false,
+    isFetching: branchState.isFetching,
+    isError: branchState.isError,
+    error: branchState.error,
+    refetch: branchState.refetch,
   }),
 }));
 
@@ -120,6 +132,9 @@ describe('SettlementsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     authState.user = { ...authState.user, role: 'brand_owner' };
+    branchState.isError = false;
+    branchState.error = null;
+    branchState.isFetching = false;
   });
 
   it('shows the online money, the single fee line and the net payable per branch', () => {
@@ -328,6 +343,21 @@ describe('SettlementsPage', () => {
       container.remove();
       queryClient.clear();
     }
+  });
+
+  it('never presents a failed outlet read as no branches: unavailable + Retry instead', () => {
+    branchState.isError = true;
+    branchState.error = new Error('branches down');
+
+    const emptyMonth = renderWithClient([]);
+    expect(emptyMonth).toContain('Outlet list unavailable');
+    expect(emptyMonth).toContain('branches down');
+    expect(emptyMonth).toContain('Retry');
+    expect(emptyMonth).not.toContain('Generate statement ·');
+
+    const withStatement = renderWithClient([statement()]);
+    expect(withStatement).toContain('Outlet list unavailable');
+    expect(withStatement).toContain('new statement version cannot be generated');
   });
 
   it('expands to the stored commission split and recovered cash courier, never double-deducting', async () => {

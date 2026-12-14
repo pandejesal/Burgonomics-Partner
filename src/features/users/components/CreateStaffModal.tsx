@@ -28,7 +28,13 @@ export function CreateStaffModal({
   onInvite,
   loading = false,
 }: CreateStaffModalProps) {
-  const { branches } = useBranches();
+  const {
+    branches,
+    isError: branchesError,
+    error: branchesErrorValue,
+    refetch: refetchBranches,
+    isFetching: branchesFetching,
+  } = useBranches();
   const [formData, setFormData] = useState({
     name: '',
     email: '',
@@ -52,10 +58,15 @@ export function CreateStaffModal({
       return;
     }
 
-    if (
-      (formData.role === 'branch_staff' || formData.role === 'branch_owner') &&
-      (!formData.branchIds || formData.branchIds.length === 0)
-    ) {
+    const isBranchRole =
+      formData.role === 'branch_staff' || formData.role === 'branch_owner';
+    if (isBranchRole && branchesError) {
+      setValidationError(
+        'The outlet list could not be loaded, so no outlet can be assigned. Retry the outlet read and try again.',
+      );
+      return;
+    }
+    if (isBranchRole && (!formData.branchIds || formData.branchIds.length === 0)) {
       setValidationError('Please select an assigned store outlet for this staff member.');
       return;
     }
@@ -70,8 +81,6 @@ export function CreateStaffModal({
     }
 
     try {
-      const isBranchRole =
-        formData.role === 'branch_staff' || formData.role === 'branch_owner';
       await onInvite({
         ...formData,
         // Never send a branch/city binding to a role that does not use it; the
@@ -228,27 +237,57 @@ export function CreateStaffModal({
               <label className="block text-xs font-semibold text-zinc-300 mb-1">
                 Assigned Store Outlet <span className="text-[#4ADE80]">*</span>
               </label>
-              <select
-                value={formData.branchIds[0] || ''}
-                onChange={(e) => {
-                  const branch = branches.find((b) => b.id === e.target.value);
-                  setFormData({
-                    ...formData,
-                    branchIds: e.target.value ? [e.target.value] : [],
-                    // Derive the city from the chosen outlet. The old form sent
-                    // a hardcoded 'Surat' with every invite.
-                    cityIds: branch?.city ? [branch.city] : [],
-                  });
-                }}
-                className="min-h-11 w-full px-3.5 py-2.5 text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white focus:outline-none focus:border-[#4ADE80]"
-              >
-                <option value="">Select outlet…</option>
-                {branches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name} ({b.city})
-                  </option>
-                ))}
-              </select>
+              {branchesError ? (
+                <div role="alert" className="space-y-2 rounded-xl border border-rose-800/60 bg-rose-950/40 p-3">
+                  <select
+                    disabled
+                    aria-label="Assigned store outlet unavailable"
+                    value=""
+                    className="min-h-11 w-full px-3.5 py-2.5 text-xs bg-[#0A0A0A] border border-rose-800/60 rounded-xl text-rose-200 opacity-70 cursor-not-allowed focus:outline-none"
+                  >
+                    <option value="">Outlets unavailable…</option>
+                  </select>
+                  <p className="text-[11px] text-rose-200/80">
+                    The outlet read failed, so this is not an empty outlet list and no
+                    outlet can be assigned.
+                  </p>
+                  <p className="text-[10px] font-mono text-rose-300/70 break-words">
+                    {branchesErrorValue instanceof Error
+                      ? branchesErrorValue.message
+                      : String(branchesErrorValue ?? 'The outlet list could not be read.')}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void refetchBranches()}
+                    disabled={branchesFetching}
+                    className="min-h-11 px-3 py-1.5 rounded-lg bg-rose-900/50 hover:bg-rose-900 border border-rose-700 text-rose-100 font-bold text-xs disabled:opacity-50 disabled:cursor-wait cursor-pointer"
+                  >
+                    {branchesFetching ? 'Retrying…' : 'Retry'}
+                  </button>
+                </div>
+              ) : (
+                <select
+                  value={formData.branchIds[0] || ''}
+                  onChange={(e) => {
+                    const branch = branches.find((b) => b.id === e.target.value);
+                    setFormData({
+                      ...formData,
+                      branchIds: e.target.value ? [e.target.value] : [],
+                      // Derive the city from the chosen outlet. The old form sent
+                      // a hardcoded 'Surat' with every invite.
+                      cityIds: branch?.city ? [branch.city] : [],
+                    });
+                  }}
+                  className="min-h-11 w-full px-3.5 py-2.5 text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white focus:outline-none focus:border-[#4ADE80]"
+                >
+                  <option value="">Select outlet…</option>
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name} ({b.city})
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
           )}
 
