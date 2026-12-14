@@ -9,6 +9,42 @@ import {
 } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 
+const requiredFirebaseKeys = [
+  'VITE_FIREBASE_API_KEY',
+  'VITE_FIREBASE_AUTH_DOMAIN',
+  'VITE_FIREBASE_PROJECT_ID',
+  'VITE_FIREBASE_STORAGE_BUCKET',
+  'VITE_FIREBASE_MESSAGING_SENDER_ID',
+  'VITE_FIREBASE_APP_ID',
+] as const;
+
+const missingFirebaseKeys = requiredFirebaseKeys.filter((key) => !import.meta.env[key]);
+
+/** True when every Firebase env key is present (boot diagnostics). */
+export const isFirebaseConfigured = missingFirebaseKeys.length === 0;
+
+/**
+ * Typed boot failure naming the missing variables. The partner shell catches
+ * it and renders ConfigErrorScreen instead of an opaque `auth/invalid-api-key`
+ * later, matching the customer app.
+ */
+export class FirebaseConfigMissingKeysError extends Error {
+  readonly missingKeys: readonly string[];
+
+  constructor(missingKeys: readonly string[]) {
+    super(
+      `[Firebase] Missing required environment variables: ${missingKeys.join(', ')}. ` +
+        `Set these before initializing Firebase (see .env.example for the full list).`,
+    );
+    this.name = 'FirebaseConfigMissingKeysError';
+    this.missingKeys = missingKeys;
+  }
+}
+
+if (!isFirebaseConfigured) {
+  throw new FirebaseConfigMissingKeysError(missingFirebaseKeys);
+}
+
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
   authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,

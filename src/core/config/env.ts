@@ -2,7 +2,21 @@ export type AppEnvironment = "development" | "staging" | "production";
 
 const readEnv = (key: string, fallback = ""): string => {
   const meta = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-  return meta?.[key] ?? fallback;
+  return (meta?.[key] ?? fallback).trim();
+};
+
+/** Allowlist the environment name; an unknown value must not silently disable gates. */
+const normalizeAppEnvironment = (value: string): AppEnvironment => {
+  const normalized = value.trim().toLowerCase();
+  return normalized === "production" || normalized === "staging" || normalized === "development"
+    ? normalized
+    : "development";
+};
+
+/** Bounded integer for timeouts: `Number("15s")` is NaN and aborts every request. */
+const readPositiveInt = (key: string, fallback: number): number => {
+  const value = Number(readEnv(key, ""));
+  return Number.isFinite(value) && value >= 1 ? Math.floor(value) : fallback;
 };
 
 /**
@@ -37,7 +51,7 @@ export const requireConfiguredEnv = (
   return devFallback;
 };
 
-const ENV_NAME = (readEnv("VITE_APP_ENV", "development") as AppEnvironment) || "development";
+const ENV_NAME: AppEnvironment = normalizeAppEnvironment(readEnv("VITE_APP_ENV", "development"));
 
 /** Local-development only: keeps `npm run dev` usable without a `.env` file. */
 const DEV_API_BASE_FALLBACK = "https://burgonomics.netlify.app";
@@ -84,7 +98,7 @@ export const appConfig: AppConfig = {
       import.meta.env.VITE_API_BASE,
       DEV_API_BASE_FALLBACK,
     ),
-    timeoutMs: Number(readEnv("VITE_API_TIMEOUT_MS", "15000")),
+    timeoutMs: readPositiveInt("VITE_API_TIMEOUT_MS", 15000),
     retry: { attempts: 2, backoffMs: 500 },
   },
   featureFlags: {
