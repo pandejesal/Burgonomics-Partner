@@ -42,6 +42,7 @@ const hoisted = vi.hoisted(() => ({
   loggerWarn: vi.fn((_msg: string, _ctx?: unknown): void => {}),
   vibrate: vi.fn((): boolean => true),
   navigateInApp: vi.fn((_path: string): void => {}),
+  invalidateQueries: vi.fn((_filters?: unknown): Promise<void> => Promise.resolve()),
   safeDeepLink: false,
 }));
 
@@ -106,6 +107,10 @@ vi.mock('@capacitor/haptics', () => ({
 }));
 
 vi.mock('sonner', () => ({ toast: hoisted.toast }));
+
+vi.mock('@/core/query/queryClient', () => ({
+  queryClient: { invalidateQueries: hoisted.invalidateQueries },
+}));
 
 vi.mock('@/utils/urlSafety', () => ({
   isSafeDeepLink: (): boolean => hoisted.safeDeepLink,
@@ -441,5 +446,57 @@ describe('pushNotifications — interpolated orderId/ticketId charset gated', ()
     });
     const secondOpts = hoisted.toast.mock.calls[1]?.[1] as { action?: { label: string } } | undefined;
     expect(secondOpts?.action?.label).toBe('View Order');
+  });
+});
+
+/**
+ * Staleness contract: a foreground push or a tray tap is exactly when the
+ * inbox list and the unread badge go stale, so both handlers must invalidate
+ * the two query prefixes useNotifications owns. badge_clear stays silent.
+ */
+describe('pushNotifications — inbox/badge query invalidation', () => {
+  it('foreground push invalidates the notifications and unread-count queries', async () => {
+    const push = await freshPushModule();
+    vi.stubGlobal('navigator', { vibrate: hoisted.vibrate });
+    installAudio(() => Promise.resolve());
+    await push.initPushNotifications(TEST_USER);
+    vi.clearAllMocks();
+
+    fireForeground({
+      title: 'New order',
+      body: 'KOT #45',
+      data: { orderId: 'ord_inv1', type: 'NEW_KOT' },
+    });
+
+    expect(hoisted.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['notifications'] });
+    expect(hoisted.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ['notifications-unread-count'],
+    });
+  });
+
+  it('tray tap invalidates the same queries', async () => {
+    const push = await freshPushModule();
+    await push.initPushNotifications(TEST_USER);
+    vi.clearAllMocks();
+
+    fireTrayAction({
+      notification: { data: { ticketId: 'tkt_inv1', type: 'TICKET_ESCALATION' } },
+    });
+
+    expect(hoisted.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['notifications'] });
+    expect(hoisted.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ['notifications-unread-count'],
+    });
+  });
+
+  it('badge_clear pushes stay silent: no invalidation from either handler', async () => {
+    const push = await freshPushModule();
+    await push.initPushNotifications(TEST_USER);
+    vi.clearAllMocks();
+
+    fireForeground({ data: { type: 'badge_clear', badge: '0' } });
+    fireTrayAction({ notification: { data: { type: 'badge_clear', badge: '0' } } });
+
+    expect(hoisted.invalidateQueries).not.toHaveBeenCalled();
   });
 });

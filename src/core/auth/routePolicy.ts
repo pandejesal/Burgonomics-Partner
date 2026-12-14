@@ -40,7 +40,11 @@ export function canAccessRoute(
   // Narrow exception to the /admin deny below: one path, no portal access.
   if (path === "/admin/refunds") return REFUND_CONSOLE_ROLES.includes(role);
 
-  // Kitchen staff: KDS and base order views only
+  // Kitchen staff: KDS, base order views, and the branch-scoped ticket queue.
+  // firestore.rules admits branch_staff to support_tickets/tickets through the
+  // isBranchOwner() + ownsBranch() read/update arms, and the server ticket
+  // routes scope them to their own branch, so denying the route here only
+  // bounced ticket pushes to /kds while the data layer allowed the read.
   if (role === "branch_staff") {
     const allowed = [
       "/kds",
@@ -48,6 +52,7 @@ export function canAccessRoute(
       "/dashboard",
       "/menu",
       "/delivery-queue",
+      "/tickets",
     ];
     return allowed.some((prefix) => path.startsWith(prefix));
   }

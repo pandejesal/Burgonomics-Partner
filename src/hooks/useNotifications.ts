@@ -16,7 +16,7 @@ import {
   count,
 } from 'firebase/firestore';
 import { toast } from 'sonner';
-import type { Notification } from '@/types';
+import type { Notification, NotificationType } from '@/types';
 
 // F15: every failure on this screen used to be swallowed (queryFn returned []
 // after a console.warn, markAllAsRead caught and logged, and the caller's
@@ -25,6 +25,26 @@ import type { Notification } from '@/types';
 // Errors now reject the mutation AND raise a toast; read failures surface as
 // an inline role="alert" on NotificationsPage.
 const readFailCopy = 'Notifications could not be read.';
+
+/**
+ * Collapses the server's open-ended notification vocabulary onto the four
+ * client types the inbox tabs and row icons understand.
+ *
+ * Server writers use values like NEW_KOT, ORDER_STATUS_UPDATE,
+ * TICKET_ESCALATION, support_reply, chat_message and operational. Filtering on
+ * exact `type === 'order' | 'ticket'` put nearly every real row in no tab, so
+ * the tabs read empty while the All tab was full. Matching is case-insensitive
+ * and substring-based (a new *_KOT or TICKET_* type keeps working), with
+ * ticket/support checked first so support_ticket stays a ticket. Unknown values
+ * degrade to `system`; targetId is untouched.
+ */
+export function normalizeNotificationType(raw: unknown): NotificationType {
+  const value = typeof raw === 'string' ? raw.toLowerCase() : '';
+  if (value.includes('ticket') || value.includes('support')) return 'ticket';
+  if (value.includes('order') || value.includes('kot') || value.includes('refund')) return 'order';
+  if (value.includes('chat') || value.includes('message')) return 'chat';
+  return 'system';
+}
 
 // Firestore caps a write batch at 500 operations; 400 leaves headroom and
 // keeps each commit bounded when the unread inbox is large.
@@ -74,13 +94,16 @@ export function useNotifications() {
       // The path is the ownership fact; inbox docs carry no userId field.
       // Normalise `read`: legacy/partial docs may lack the field entirely.
       // `...d.data()` alone cast those to Notification.read === undefined,
-      // violating the boolean type that the badge/page branch on.
+      // violating the boolean type that the badge/page branch on. `type` is
+      // normalised here too (see normalizeNotificationType) so every consumer
+      // downstream sees the four client types, never a raw server value.
       return notifSnap.docs.map((d) => {
         const data = d.data();
         return {
           ...data,
           id: d.id,
           userId,
+          type: normalizeNotificationType(data.type),
           read: data.read === true,
         };
       }) as Notification[];

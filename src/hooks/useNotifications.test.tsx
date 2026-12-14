@@ -285,6 +285,52 @@ describe('useNotifications — inbox collection path', () => {
     expect(readQuery.constraints.some((constraint) => constraint.kind === 'where')).toBe(false);
   });
 
+  it('normalises the server type vocabulary at the read boundary and keeps targetId', async () => {
+    const rawDoc = (id: string, type: string, targetId?: string): StoredDoc => ({
+      id,
+      data: {
+        title: id,
+        message: id,
+        type,
+        ...(targetId ? { targetId } : {}),
+        read: false,
+        createdAt: { __mockTimestamp: id },
+      },
+    });
+    seedInbox([
+      rawDoc('kot', 'NEW_KOT', 'ord_1'),
+      rawDoc('escalation', 'TICKET_ESCALATION', 'tkt_1'),
+      rawDoc('support', 'support_reply', 'tkt_2'),
+      rawDoc('refund', 'REFUND_REVIEW_REQUIRED', 'ord_2'),
+      rawDoc('ops', 'operational'),
+      rawDoc('chat', 'chat_message', 'thread_1'),
+      rawDoc('legacy_order', 'order', 'ord_3'),
+      rawDoc('unknown', 'brand_new_thing'),
+    ]);
+
+    const hook = await mount();
+    const byId = new Map(hook.notifications.map((n) => [n.id, n]));
+
+    // order/kot/refund -> order
+    expect(byId.get('kot')?.type).toBe('order');
+    expect(byId.get('refund')?.type).toBe('order');
+    expect(byId.get('legacy_order')?.type).toBe('order');
+    // ticket/support -> ticket
+    expect(byId.get('escalation')?.type).toBe('ticket');
+    expect(byId.get('support')?.type).toBe('ticket');
+    // chat/message -> chat
+    expect(byId.get('chat')?.type).toBe('chat');
+    // everything else -> system
+    expect(byId.get('ops')?.type).toBe('system');
+    expect(byId.get('unknown')?.type).toBe('system');
+
+    // targetId survives normalisation for every row that carried one.
+    expect(byId.get('kot')?.targetId).toBe('ord_1');
+    expect(byId.get('escalation')?.targetId).toBe('tkt_1');
+    expect(byId.get('support')?.targetId).toBe('tkt_2');
+    expect(byId.get('chat')?.targetId).toBe('thread_1');
+  });
+
   it('marks a single notification read at users/{uid}/notifications/{id}', async () => {
     seedInbox([notificationDoc('n1', false)]);
     const hook = await mount();

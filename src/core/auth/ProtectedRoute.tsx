@@ -27,7 +27,10 @@ export function ProtectedRoute({ allowedRoles, children }: ProtectedRouteProps) 
   }
 
   if (!isAuthenticated || !user) {
-    return <Navigate to="/login" replace />;
+    // Carry the attempted location so LoginPage can return there after a
+    // successful sign-in (a tray tap / app link while signed out used to land
+    // on /dashboard, losing the target).
+    return <Navigate to="/login" replace state={{ from: location }} />;
   }
 
   // Session Inactivity Lock Screen Overlay

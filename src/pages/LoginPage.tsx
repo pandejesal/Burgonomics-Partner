@@ -6,7 +6,8 @@ import {
   clearSessionScopedState,
   failClosedStaleSession,
 } from '@/features/auth/sessionSafety';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { isSafeInAppPath } from '@/shared/platform/deepLinkRouter';
 import {
   ShieldCheck,
   Lock,
@@ -33,6 +34,32 @@ function lockoutMsFor(failedAttempts: number): number {
   return Math.min(BASE_LOCKOUT_MS * 2 ** exp, MAX_LOCKOUT_MS);
 }
 
+/**
+ * In-app path to return to after sign-in, read from ProtectedRoute's
+ * `state.from`. Accepts a string or a Location-like object, and only follows a
+ * path that isSafeInAppPath approves: protocol-relative (`//evil.com`),
+ * absolute URLs, backslash variants and dot segments are rejected. /login is
+ * rejected too, so a stale redirect state can never loop the form.
+ */
+export function safeReturnPath(state: unknown): string | null {
+  const from = (state as { from?: unknown } | null | undefined)?.from;
+  const candidate =
+    typeof from === 'string'
+      ? from
+      : from !== null && typeof from === 'object'
+        ? (() => {
+            const loc = from as { pathname?: unknown; search?: unknown; hash?: unknown };
+            if (typeof loc.pathname !== 'string') return null;
+            const search = typeof loc.search === 'string' ? loc.search : '';
+            const hash = typeof loc.hash === 'string' ? loc.hash : '';
+            return `${loc.pathname}${search}${hash}`;
+          })()
+        : null;
+  if (!candidate || !isSafeInAppPath(candidate)) return null;
+  if (candidate.split(/[?#]/, 1)[0] === '/login') return null;
+  return candidate;
+}
+
 export function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -51,6 +78,7 @@ export function LoginPage() {
   const { signIn, loading, user, firebaseUser, signOut } = useAuthContext();
   const offlineNotice = useAuthStore((s) => s.offlineNotice);
   const navigate = useNavigate();
+  const location = useLocation();
 
   // Shared-terminal hygiene, once on mount:
   //  - a stale/unverified session (cached offline grace, or a profile with
@@ -116,7 +144,9 @@ export function LoginPage() {
       setFailedAttempts(0);
       setLockedUntil(null);
       setIsSubmitting(false);
-      navigate('/dashboard');
+      // Return to the push/app-link target that bounced through /login, but
+      // only when it validates as a safe in-app path; otherwise /dashboard.
+      navigate(safeReturnPath(location.state) ?? '/dashboard', { replace: true });
     } catch {
       // Deliberately generic: see GENERIC_LOGIN_ERROR.
       const nextFailed = failedAttempts + 1;

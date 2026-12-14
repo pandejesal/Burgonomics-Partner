@@ -8,6 +8,7 @@
 import { Capacitor } from '@capacitor/core';
 import { toast } from 'sonner';
 import { logger } from '@/core/logging/logger';
+import { queryClient } from '@/core/query/queryClient';
 import { secureStorage, SECURE_KEYS } from '@/core/storage/secureStorage';
 import { isSafeDeepLink } from '@/utils/urlSafety';
 import {
@@ -110,6 +111,23 @@ function pushActionLabel(path: string): string {
  */
 function isBadgeClearPush(data: Record<string, unknown>): boolean {
   return data.type === 'badge_clear';
+}
+
+/**
+ * Inbox freshness on push: the bell/badge reads the notifications and
+ * unread-count queries (useNotifications), and the foreground/tap handlers
+ * used to only chime/toast, leaving both stale until a manual reload.
+ * Invalidate by the two key prefixes the hook owns:
+ * ['notifications', uid] and ['notifications-unread-count', uid].
+ * Best-effort: a cache failure must never swallow the alert itself.
+ */
+function invalidateNotificationQueries(): void {
+  try {
+    void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    void queryClient.invalidateQueries({ queryKey: ['notifications-unread-count'] });
+  } catch {
+    // Invalidation is an enhancement; the chime/toast/navigation still runs.
+  }
 }
 
 /**
@@ -838,6 +856,8 @@ async function attachListeners(): Promise<void> {
       // badge_clear is a silent data-only badge reset: no chime, no toast.
       if (isBadgeClearPush(data)) return;
       logger.debug('[Push] Foreground notification received');
+      // The inbox/badge queries are stale the moment a push lands.
+      invalidateNotificationQueries();
 
       // Play chime if available. A rejected play() (missing asset on a native
       // WebView build) must not swallow the kitchen's acoustic cue: fall back
@@ -885,6 +905,8 @@ async function attachListeners(): Promise<void> {
     PushNotifications.addListener('pushNotificationActionPerformed', (action: any) => {
       const data = action?.notification?.data || {};
       if (isBadgeClearPush(data)) return;
+      // A tap is also evidence the inbox may have new rows / a stale badge.
+      invalidateNotificationQueries();
       // Id-first for EVERY server template type (NEW_KOT, TICKET_ESCALATION,
       // REFUND_REVIEW_REQUIRED, POS alerts, ...): the type list is open-ended,
       // the stable ids are not.

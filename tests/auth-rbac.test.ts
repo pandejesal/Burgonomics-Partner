@@ -9,11 +9,11 @@ import { canAccessRoute } from '@/core/auth/routePolicy';
 import { isGlobalRole, resolveScopedBranchIds } from '@/utils/branchScope';
 
 describe('Partner RBAC & Operator Authorization Suite (real policy)', () => {
-  it('kitchen staff is confined to KDS + base order views', () => {
-    for (const p of ['/kds', '/orders', '/orders/1', '/dashboard', '/menu', '/delivery-queue']) {
+  it('kitchen staff is confined to KDS, base order views and branch-scoped tickets', () => {
+    for (const p of ['/kds', '/orders', '/orders/1', '/dashboard', '/menu', '/delivery-queue', '/tickets', '/tickets/tkt_1']) {
       expect(canAccessRoute('branch_staff', p)).toBe(true);
     }
-    for (const p of ['/customers', '/chat', '/tickets', '/settings', '/branches', '/admin']) {
+    for (const p of ['/customers', '/chat', '/settings', '/branches', '/admin']) {
       expect(canAccessRoute('branch_staff', p)).toBe(false);
     }
   });

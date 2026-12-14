@@ -21,10 +21,11 @@ describe('Nav/policy parity (sidebar derives from routePolicy)', () => {
 
   it('pins the reported bounces shut: no nav entry a denied role can reach', () => {
     const byPath = new Map(navItems.map((item) => [item.path, item]));
-    // branch_staff clicked Chat Hub / Support Tickets and bounced to /kds.
-    for (const path of ['/chat', '/tickets']) {
-      expect(byPath.get(path)?.roles, path).not.toContain('branch_staff');
-    }
+    // branch_staff clicked Chat Hub and bounced to /kds; /tickets is now
+    // branch-scoped ticket staff (server + rules already allow it), so only
+    // the genuinely denied surface stays pinned shut.
+    expect(byPath.get('/chat')?.roles, '/chat').not.toContain('branch_staff');
+    expect(byPath.get('/tickets')?.roles, '/tickets').toContain('branch_staff');
     // Support clicked Settings and bounced to /dashboard.
     expect(byPath.get('/settings')?.roles, '/settings').not.toContain('support');
     // branch_staff menu access the policy grants is now actually offered.

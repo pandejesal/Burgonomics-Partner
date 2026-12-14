@@ -28,11 +28,13 @@ function renderShortcuts(role?: UserRole) {
 describe('QuickActionsBar route permissions', () => {
   beforeEach(() => { session.user = null; });
 
-  it('does not offer a Support Desk link that redirects Branch Staff to KDS', () => {
+  it('offers the Support Desk to branch staff now that /tickets is in their route policy', () => {
     const html = renderShortcuts('branch_staff');
-    expect(canAccessRoute('branch_staff', '/tickets')).toBe(false);
-    expect(html).not.toContain('Customer Support Desk');
-    expect(html).not.toContain('href="/tickets"');
+    // branch_staff is scoped ticket staff (firestore.rules isBranchOwner arm,
+    // server ticket routes scope by branch), so the page must not bounce to KDS.
+    expect(canAccessRoute('branch_staff', '/tickets')).toBe(true);
+    expect(html).toContain('Customer Support Desk');
+    expect(html).toContain('href="/tickets"');
     for (const path of ['/orders', '/menu', '/delivery-queue']) {
       expect(html).toContain(`href="${path}"`);
     }

@@ -3,11 +3,11 @@ import { canAccessRoute } from '../src/core/auth/routePolicy';
 import { isGlobalRole, resolveScopedBranchIds } from '../src/utils/branchScope';
 
 describe('Enforced route policy (routePolicy — the guard reads this, not a copy)', () => {
-  it('denies kitchen staff everything outside KDS + base order views', () => {
-    for (const p of ['/kds', '/orders', '/orders/123', '/dashboard', '/menu', '/delivery-queue']) {
+  it('denies kitchen staff everything outside KDS, base order views and branch-scoped tickets', () => {
+    for (const p of ['/kds', '/orders', '/orders/123', '/dashboard', '/menu', '/delivery-queue', '/tickets', '/tickets/tkt_1']) {
       expect(canAccessRoute('branch_staff', p)).toBe(true);
     }
-    for (const p of ['/customers', '/customers/x', '/chat', '/tickets', '/settings', '/notifications', '/branches', '/users', '/analytics', '/admin']) {
+    for (const p of ['/customers', '/customers/x', '/chat', '/settings', '/notifications', '/branches', '/users', '/analytics', '/admin']) {
       expect(canAccessRoute('branch_staff', p)).toBe(false);
     }
   });

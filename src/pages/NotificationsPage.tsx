@@ -1,6 +1,8 @@
 import React, { useState, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useNotifications } from '@/hooks/useNotifications';
+import { notificationTarget } from '@/utils/notificationTarget';
+import type { Notification } from '@/types';
 import { Spinner } from '@/components/ui/Spinner';
 import {
   Bell,
@@ -28,6 +30,15 @@ export function NotificationsPage() {
     markAllAsRead,
   } = useNotifications();
   const [activeTab, setActiveTab] = useState<NotificationTab>('all');
+  const navigate = useNavigate();
+
+  // Inbox reads clear-on-read, then land on the linked record: mark read (the
+  // same single-doc write as the tick) and follow the resolved target. Rows
+  // without a target are rendered non-interactive, never as dead buttons.
+  const openNotification = (notif: Notification, target: string) => {
+    if (!notif.read && markAsRead) markAsRead.mutate(notif.id);
+    navigate(target);
+  };
 
   const filteredNotifications = useMemo(() => {
     if (activeTab === 'all') return notifications;
@@ -214,13 +225,31 @@ export function NotificationsPage() {
 
             const isOrder = notif.type === 'order';
             const isTicket = notif.type === 'ticket';
+            const target = notificationTarget(notif.type, notif.targetId);
 
             return (
               <div
                 key={notif.id}
+                data-notification-id={notif.id}
+                role={target ? 'button' : undefined}
+                tabIndex={target ? 0 : undefined}
+                aria-label={target ? `Open ${notif.title}` : undefined}
+                onClick={target ? () => openNotification(notif, target) : undefined}
+                onKeyDown={
+                  target
+                    ? (event) => {
+                        // The tick button owns its own keyboard activation.
+                        if (event.target !== event.currentTarget) return;
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          openNotification(notif, target);
+                        }
+                      }
+                    : undefined
+                }
                 className={`flex items-start gap-4 p-4 sm:p-5 transition-colors ${
-                  !notif.read ? 'bg-emerald-950/20' : 'hover:bg-neutral-850/40'
-                }`}
+                  target ? 'cursor-pointer' : ''
+                } ${!notif.read ? 'bg-emerald-950/20' : 'hover:bg-neutral-850/40'}`}
               >
                 {!notif.read && <span className="sr-only">Unread</span>}
                 <div
@@ -259,7 +288,10 @@ export function NotificationsPage() {
                 {!notif.read && markAsRead && (
                   <button
                     type="button"
-                    onClick={() => markAsRead.mutate(notif.id)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      markAsRead.mutate(notif.id);
+                    }}
                     disabled={markAsRead.isPending}
                     className="p-2 text-neutral-400 hover:text-emerald-400 rounded-xl hover:bg-neutral-800 transition-colors cursor-pointer"
                     title="Mark as read"
