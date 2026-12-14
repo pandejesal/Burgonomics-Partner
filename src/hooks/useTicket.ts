@@ -1,8 +1,8 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { db } from '@/config/firebase';
-import { doc, getDoc, Timestamp } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, Timestamp } from 'firebase/firestore';
 import type { Ticket, TicketStatus } from '@/types';
-import { normalizeTicketDoc } from '@/utils/ticketContract';
+import { mergeStaffNotes, normalizeTicketDoc } from '@/utils/ticketContract';
 
 export function useTicket(ticketId: string) {
   const queryClient = useQueryClient();
@@ -15,6 +15,7 @@ export function useTicket(ticketId: string) {
         // Check support_tickets collection first
         let ticketRef = doc(db, 'support_tickets', ticketId);
         let ticketSnap = await getDoc(ticketRef);
+        const isSupportTicket = ticketSnap.exists();
 
         if (!ticketSnap.exists()) {
           // Fallback to legacy tickets collection
@@ -23,7 +24,36 @@ export function useTicket(ticketId: string) {
         }
 
         if (ticketSnap.exists()) {
-          return normalizeTicketDoc(ticketSnap.id, ticketSnap.data() as Record<string, any>);
+          const normalized = normalizeTicketDoc(
+            ticketSnap.id,
+            ticketSnap.data() as Record<string, any>,
+          );
+          // Legacy tickets have no staff_notes subcollection; keep that
+          // fallback exactly as it was.
+          if (!isSupportTicket) return normalized;
+
+          // Internal note text lives in a staff-only subcollection (the parent
+          // ticket document is customer-readable), so the thread is reassembled
+          // from the parent markers plus these notes. A notes read failure must
+          // not hide the whole ticket: the markers still render with their
+          // badge, and the failure is logged rather than shown as empty text.
+          let staffNotes: Record<string, any>[] = [];
+          try {
+            const notesSnap = await getDocs(
+              collection(db, 'support_tickets', ticketSnap.id, 'staff_notes'),
+            );
+            staffNotes = notesSnap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Record<string, any>),
+            }));
+          } catch (notesErr) {
+            console.warn('[useTicket] staff notes could not be read:', notesErr);
+          }
+
+          return {
+            ...normalized,
+            timeline: mergeStaffNotes((normalized as any).timeline, staffNotes),
+          } as Ticket;
         }
       } catch (e) {
         fetchError = e;

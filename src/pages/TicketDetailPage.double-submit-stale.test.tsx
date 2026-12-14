@@ -175,5 +175,15 @@ describe('TicketDetailPage — double-submit & stale drafts', () => {
         text: 'Suspected fraud — do not tell customer',
       }),
     );
+
+    // After a successful send the composer resets to the customer-visible
+    // default: the next message cannot silently go out as an internal note.
+    const tabByLabel = (label: string) =>
+      Array.from(container.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes(label),
+      ) as HTMLButtonElement;
+    expect(tabByLabel('Reply to customer').getAttribute('aria-selected')).toBe('true');
+    expect(tabByLabel('Internal note').getAttribute('aria-selected')).toBe('false');
+    expect(container.querySelector('input[aria-label="Reply to customer"]')).toBeTruthy();
   });
 });

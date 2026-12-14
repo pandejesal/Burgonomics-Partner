@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   normalizeTier,
   normalizeTimeline,
+  mergeStaffNotes,
   normalizeTicketDoc,
   normalizeSupportTicketDoc,
   normalizeTicketStatus,
@@ -311,5 +312,76 @@ describe('ticketContract — partner ticket normalization', () => {
       expect(canEscalateToTier(legacyL3, 'brand_support')).toBe(false);
       expect(canEscalateToTier(legacyL3, 'developer_team')).toBe(false);
     });
+  });
+});
+
+describe('mergeStaffNotes — internal note text re-attached for staff', () => {
+  const marker = (id: string, timestamp: string) => ({
+    id,
+    action: 'message_added',
+    actorId: 'staff_1',
+    actorName: 'Operator',
+    actorRole: 'branch_staff',
+    visibility: 'internal',
+    timestamp,
+  });
+
+  it('merges the note text into its text-free parent marker by id', () => {
+    const timeline = [
+      { id: 'msg_c1', action: 'message_added', actorRole: 'customer', message: 'Help', timestamp: '2026-01-01T10:00:00.000Z' },
+      marker('msg_i1', '2026-01-01T10:05:00.000Z'),
+    ];
+    const notes = [
+      {
+        id: 'msg_i1',
+        message: 'Suspected fraud — do not promise a refund.',
+        visibility: 'internal',
+        timestamp: '2026-01-01T10:05:00.000Z',
+      },
+    ];
+
+    const merged = mergeStaffNotes(timeline, notes);
+    expect(merged).toHaveLength(2);
+    expect(merged[1]).toMatchObject({
+      id: 'msg_i1',
+      message: 'Suspected fraud — do not promise a refund.',
+      visibility: 'internal',
+      actorRole: 'branch_staff',
+    });
+    // The customer-visible entry is untouched.
+    expect(merged[0].message).toBe('Help');
+    // The input timeline is not mutated.
+    expect((timeline[1] as any).message).toBeUndefined();
+  });
+
+  it('inserts an orphan note (no parent marker) in timestamp order', () => {
+    const timeline = [
+      { id: 'a', action: 'ticket_created', timestamp: '2026-01-01T10:00:00.000Z' },
+      { id: 'b', action: 'message_added', message: 'later', timestamp: '2026-01-01T10:20:00.000Z' },
+    ];
+    const notes = [
+      { id: 'orphan', message: 'middle note', timestamp: '2026-01-01T10:10:00.000Z' },
+    ];
+
+    const merged = mergeStaffNotes(timeline, notes);
+    expect(merged.map((e: any) => e.id)).toEqual(['a', 'orphan', 'b']);
+    expect(merged[1].visibility).toBe('internal');
+  });
+
+  it('keeps order and never invents text when timestamps are unparseable', () => {
+    const timeline = [marker('m1', 'not-a-date'), { id: 'm2', action: 'resolved_note' }];
+    const notes = [{ id: 'm1', message: 'note text' }, { id: 'z', message: 'orphan' }];
+
+    const merged = mergeStaffNotes(timeline, notes);
+    expect(merged[0]).toMatchObject({ id: 'm1', message: 'note text' });
+    expect(merged[1].id).toBe('m2');
+    // Orphan without a time goes last rather than at the top.
+    expect(merged[2].id).toBe('z');
+  });
+
+  it('tolerates a malformed parent timeline and note list', () => {
+    expect(mergeStaffNotes(undefined, undefined)).toEqual([]);
+    expect(mergeStaffNotes({ nope: true }, 'nope')).toEqual([]);
+    expect(mergeStaffNotes([null, 'x'], [{ id: 'n1', message: 'm' }])).toHaveLength(3);
   });
 });

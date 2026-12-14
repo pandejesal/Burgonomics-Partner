@@ -442,6 +442,9 @@ export function TicketDetailPage() {
         visibility: replyMode,
       });
       setReplyText('');
+      // Back to the customer-visible default: a one-off internal note must not
+      // make the NEXT message silently staff-only.
+      setReplyMode('customer');
     } catch (err) {
       toast.error('Reply NOT sent.', {
         description: err instanceof Error ? err.message : String(err),

@@ -52,6 +52,82 @@ export function normalizeTimeline(raw: unknown): any[] {
   return Array.isArray(raw) ? raw : [];
 }
 
+/** Millisecond sort key for a timeline entry / staff note, or null when unknown. */
+function timelineTimeMs(entry: Record<string, any>): number | null {
+  if (typeof entry?.atMs === 'number' && Number.isFinite(entry.atMs)) return entry.atMs;
+  if (typeof entry?.timestamp === 'string') {
+    const parsed = Date.parse(entry.timestamp);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  const createdAt = entry?.createdAt;
+  if (createdAt && typeof createdAt === 'object') {
+    if (typeof createdAt.toMillis === 'function') {
+      try {
+        const ms = createdAt.toMillis();
+        if (typeof ms === 'number' && Number.isFinite(ms)) return ms;
+      } catch {
+        // Malformed timestamp object: fall through to "unknown".
+      }
+    }
+    if (typeof createdAt.seconds === 'number') return createdAt.seconds * 1000;
+  }
+  return null;
+}
+
+/**
+ * Merges staff-only notes back into the ticket thread.
+ *
+ * Internal notes are stored in `support_tickets/{ticketId}/staff_notes` because
+ * the customer can read the whole parent ticket document; the parent timeline
+ * only carries a text-free marker (same `id`, `visibility: "internal"`). This
+ * re-attaches the note text by event id for the staff UI, keeping the badge. A
+ * note whose marker is missing (legacy doc, interrupted write) is still shown,
+ * inserted in timestamp order; otherwise the timeline order is preserved.
+ */
+export function mergeStaffNotes(timeline: unknown, staffNotes: unknown): any[] {
+  const notes = Array.isArray(staffNotes)
+    ? staffNotes.filter((note): note is Record<string, any> => !!note && typeof note === 'object')
+    : [];
+  const noteById = new Map<string, Record<string, any>>();
+  for (const note of notes) {
+    if (typeof note.id === 'string' && note.id) noteById.set(note.id, note);
+  }
+
+  const usedNoteIds = new Set<string>();
+  const merged: any[] = normalizeTimeline(timeline).map((raw) => {
+    const event = raw && typeof raw === 'object' ? { ...(raw as Record<string, any>) } : raw;
+    const id = typeof event?.id === 'string' ? event.id : '';
+    const note = id ? noteById.get(id) : undefined;
+    if (!note) return event;
+    usedNoteIds.add(id);
+    const text = typeof note.message === 'string' ? note.message : event.message;
+    return {
+      ...event,
+      ...(typeof text === 'string' ? { message: text } : {}),
+      visibility: event.visibility ?? note.visibility ?? 'internal',
+    };
+  });
+
+  for (const note of notes) {
+    const id = typeof note.id === 'string' ? note.id : '';
+    if (!id || usedNoteIds.has(id)) continue;
+    usedNoteIds.add(id);
+    const entry = { action: 'message_added', visibility: 'internal', ...note };
+    const time = timelineTimeMs(entry);
+    let insertAt = merged.length;
+    if (time !== null) {
+      const at = merged.findIndex((event) => {
+        const eventTime = timelineTimeMs(event);
+        return eventTime !== null && eventTime > time;
+      });
+      if (at !== -1) insertAt = at;
+    }
+    merged.splice(insertAt, 0, entry);
+  }
+
+  return merged;
+}
+
 /**
  * Fail-closed status normalization, consistent with the batch-4 order
  * quarantine bucket (orderContract.toPartnerStatus): an unrecognized status
