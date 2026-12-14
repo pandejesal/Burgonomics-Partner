@@ -31,6 +31,7 @@ import {
   Copy,
   Check,
   Send,
+  Lock,
   MessageSquare,
   FileCode,
   ShoppingBag,
@@ -139,6 +140,9 @@ export function TicketDetailPage() {
   const [refundAmountInput, setRefundAmountInput] = useState(defaultRefundAmount);
   const [resolutionNotes, setResolutionNotes] = useState('');
   const [replyText, setReplyText] = useState('');
+  // Explicit composer mode: a staff-only note must never be sent by accident
+  // through the customer-visible reply path (and vice versa).
+  const [replyMode, setReplyMode] = useState<'customer' | 'internal'>('customer');
   const [copiedPayload, setCopiedPayload] = useState(false);
   const [successMessage, setSuccessMessage] = useState('');
   const [actionError, setActionError] = useState('');
@@ -160,6 +164,7 @@ export function TicketDetailPage() {
     setRefundAmountInput(defaultRefundAmount);
     setResolutionNotes('');
     setReplyText('');
+    setReplyMode('customer');
     setSuccessMessage('');
     setActionError('');
     setCopiedPayload(false);
@@ -434,6 +439,7 @@ export function TicketDetailPage() {
       await addMessage.mutateAsync({
         text: replyText.trim(),
         authorName: user?.name || 'Store Staff',
+        visibility: replyMode,
       });
       setReplyText('');
     } catch (err) {
@@ -901,6 +907,11 @@ export function TicketDetailPage() {
                   <div className="flex items-center justify-between text-zinc-400">
                     <span className="font-bold text-white">
                       {event.actorName} <span className="text-[10px] text-zinc-500 capitalize">({event.actorRole})</span>
+                      {event.visibility === 'internal' && (
+                        <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-950/80 text-amber-300 border border-amber-800/60 text-[9px] font-bold uppercase tracking-wider">
+                          Internal
+                        </span>
+                      )}
                     </span>
                     <span className="text-[10px] font-mono">{event.timestamp}</span>
                   </div>
@@ -910,25 +921,81 @@ export function TicketDetailPage() {
             )}
           </div>
 
-          {/* Reply Box */}
-          <div className="flex items-center gap-2 pt-2">
-            <input
-              type="text"
-              aria-label="Reply to customer or add an internal note"
-              placeholder="Add an internal note or reply to customer..."
-              value={replyText}
-              onChange={(e) => setReplyText(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleSendReply()}
-              className="flex-1 px-4 py-2.5 bg-bg border border-border rounded-xl text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
-            />
-            <button
-              onClick={handleSendReply}
-              disabled={!replyText.trim() || addMessage.isPending}
-              className="px-4 py-2.5 bg-surface-hover hover:bg-[#284f30] text-emerald-300 border border-[#2e5e39] font-bold text-xs rounded-xl transition-colors disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
+          {/* Composer: the mode is explicit, so staff-only text and the
+              customer-visible reply can never share one ambiguous box. */}
+          <div className="space-y-2 pt-2">
+            <div
+              role="tablist"
+              aria-label="Message visibility"
+              className="inline-flex items-center gap-1 p-1 bg-bg border border-border rounded-xl"
             >
-              <Send className="w-3.5 h-3.5" />
-              <span>Send</span>
-            </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={replyMode === 'customer'}
+                onClick={() => setReplyMode('customer')}
+                className={`px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-1.5 ${
+                  replyMode === 'customer'
+                    ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-800/60'
+                    : 'text-zinc-400 hover:text-white border border-transparent'
+                }`}
+              >
+                <Send className="w-3 h-3" />
+                Reply to customer
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={replyMode === 'internal'}
+                onClick={() => setReplyMode('internal')}
+                className={`px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-1.5 ${
+                  replyMode === 'internal'
+                    ? 'bg-amber-950/80 text-amber-300 border border-amber-800/60'
+                    : 'text-zinc-400 hover:text-white border border-transparent'
+                }`}
+              >
+                <Lock className="w-3 h-3" />
+                Internal note
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                aria-label={replyMode === 'internal' ? 'Internal note (staff only)' : 'Reply to customer'}
+                placeholder={
+                  replyMode === 'internal'
+                    ? 'Add a staff-only note (the customer never sees it)...'
+                    : 'Reply to the customer...'
+                }
+                value={replyText}
+                onChange={(e) => setReplyText(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && handleSendReply()}
+                className="flex-1 px-4 py-2.5 bg-bg border border-border rounded-xl text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
+              />
+              <button
+                onClick={handleSendReply}
+                disabled={!replyText.trim() || addMessage.isPending}
+                className={`px-4 py-2.5 border font-bold text-xs rounded-xl transition-colors disabled:opacity-50 cursor-pointer flex items-center gap-1.5 ${
+                  replyMode === 'internal'
+                    ? 'bg-amber-950/60 hover:bg-amber-900/60 text-amber-300 border-amber-800/60'
+                    : 'bg-surface-hover hover:bg-[#284f30] text-emerald-300 border-[#2e5e39]'
+                }`}
+              >
+                {replyMode === 'internal' ? (
+                  <Lock className="w-3.5 h-3.5" />
+                ) : (
+                  <Send className="w-3.5 h-3.5" />
+                )}
+                <span>{replyMode === 'internal' ? 'Save note' : 'Send'}</span>
+              </button>
+            </div>
+            {replyMode === 'internal' && (
+              <p className="text-[10px] text-amber-300/80">
+                Internal notes are visible to staff only — the customer is never shown
+                this text and is never notified.
+              </p>
+            )}
           </div>
         </div>
       </div>

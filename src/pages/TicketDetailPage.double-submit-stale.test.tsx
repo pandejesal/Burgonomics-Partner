@@ -90,6 +90,9 @@ describe('TicketDetailPage — double-submit & stale drafts', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    // clearAllMocks keeps implementations: the never-settling send installed
+    // by the double-submit test would otherwise leak into later tests.
+    state.sendMessage.mockResolvedValue(undefined);
     state.ticketId = 'tkt_1';
     state.tickets = { tkt_1: makeTicket('tkt_1'), tkt_2: makeTicket('tkt_2') };
     container = document.createElement('div');
@@ -107,7 +110,7 @@ describe('TicketDetailPage — double-submit & stale drafts', () => {
   it('does not send a duplicate reply when Enter is pressed again while the first send is pending', async () => {
     // First send never settles: operator mashes Enter on the reply box.
     state.sendMessage.mockImplementation(() => new Promise(() => {}));
-    const input = container.querySelector('input[aria-label="Reply to customer or add an internal note"]') as HTMLInputElement;
+    const input = container.querySelector('input[aria-label="Reply to customer"]') as HTMLInputElement;
     await act(async () => { setValue(input, 'Working on it'); });
     await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
     await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
@@ -116,7 +119,7 @@ describe('TicketDetailPage — double-submit & stale drafts', () => {
 
   it('clears drafts and banners when the route ticket id changes without remount', async () => {
     const notes = container.querySelector('#ticket-resolution-notes') as HTMLTextAreaElement;
-    const reply = container.querySelector('input[aria-label="Reply to customer or add an internal note"]') as HTMLInputElement;
+    const reply = container.querySelector('input[aria-label="Reply to customer"]') as HTMLInputElement;
     await act(async () => {
       setValue(notes, 'notes meant for tkt_1 only');
       setValue(reply, 'reply meant for tkt_1 only');
@@ -127,9 +130,50 @@ describe('TicketDetailPage — double-submit & stale drafts', () => {
     await renderPage();
 
     const notes2 = container.querySelector('#ticket-resolution-notes') as HTMLTextAreaElement;
-    const reply2 = container.querySelector('input[aria-label="Reply to customer or add an internal note"]') as HTMLInputElement;
+    const reply2 = container.querySelector('input[aria-label="Reply to customer"]') as HTMLInputElement;
     expect(container.textContent).toContain('Incident tkt_2');
     expect(notes2.value).toBe('');
     expect(reply2.value).toBe('');
+  });
+
+  it('forwards the explicit composer mode: reply = customer, internal note = internal', async () => {
+    const replyInput = () =>
+      container.querySelector('input[aria-label="Reply to customer"]') as HTMLInputElement;
+
+    await act(async () => { setValue(replyInput(), 'On it'); });
+    await act(async () => {
+      replyInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      // Let the send handler's await/finally settle so the in-flight ref is
+      // released before the next send.
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(state.sendMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ visibility: 'customer', text: 'On it' }),
+    );
+
+    const internalTab = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Internal note'),
+    ) as HTMLButtonElement;
+    await act(async () => { internalTab.click(); });
+
+    expect(internalTab.getAttribute('aria-selected')).toBe('true');
+    const internalInput = container.querySelector(
+      'input[aria-label="Internal note (staff only)"]',
+    ) as HTMLInputElement;
+    expect(internalInput).toBeTruthy();
+    await act(async () => { setValue(internalInput, 'Suspected fraud — do not tell customer'); });
+    expect(internalInput.value).toBe('Suspected fraud — do not tell customer');
+    await act(async () => {
+      internalInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(state.sendMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        visibility: 'internal',
+        text: 'Suspected fraud — do not tell customer',
+      }),
+    );
   });
 });

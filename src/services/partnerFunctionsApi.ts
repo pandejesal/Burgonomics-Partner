@@ -1795,6 +1795,12 @@ export const partnerFunctionsApi = {
     ticketId: string;
     text: string;
     senderName?: string;
+    /**
+     * "internal" is a staff-only note: the server stores it on the timeline
+     * but never shows it to the customer and never push-notifies them.
+     * Absent = "customer" (normal reply).
+     */
+    visibility?: 'customer' | 'internal';
   }): Promise<{ success: boolean }> {
     return await apiRequest('/tickets/message', params);
   },

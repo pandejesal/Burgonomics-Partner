@@ -150,6 +150,11 @@ export function useTicket(ticketId: string) {
     mutationFn: async (messageData: {
       text: string;
       authorName: string;
+      /**
+       * "internal" = staff-only note. The customer never sees it and is never
+       * push-notified; "customer"/absent = the normal reply.
+       */
+      visibility?: 'customer' | 'internal';
     }) => {
       // Server-side thread write (POST /tickets/message): sender identity and
       // role bind to the verified caller, and the server sends the
@@ -167,6 +172,7 @@ export function useTicket(ticketId: string) {
           ticketId,
           text: messageData.text,
           senderName: messageData.authorName,
+          visibility: messageData.visibility ?? 'customer',
         });
       } catch (serverErr) {
         throw new Error(
