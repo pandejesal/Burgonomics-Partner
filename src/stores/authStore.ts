@@ -366,6 +366,22 @@ let pendingSessionExpiredMessage = false;
 let sessionExpiryInFlight: Promise<void> | null = null;
 let sessionExpiredListener: (() => void) | null = null;
 
+/**
+ * Session-end push cleanup shared by signOut, expireSession, the denied
+ * operator path and Firebase's null event. The bounded detach logic (topics,
+ * confirmed-detach-only token clear, pending replay record) lives in
+ * pushNotifications.detachPushSession so it is testable as one unit; this
+ * wrapper only guarantees it never throws into the sign-out path.
+ */
+async function endPushSession(uidHint?: string | null): Promise<void> {
+  try {
+    const { detachPushSession } = await import('@/shared/platform/pushNotifications');
+    await detachPushSession(uidHint);
+  } catch (err) {
+    console.warn('Session-end push cleanup skipped:', err);
+  }
+}
+
 /** Test seam: detach the module-level listeners so a fresh module can boot. */
 export function __resetAuthListenersForTests(): void {
   if (sessionExpiredListener && typeof window !== 'undefined') {
@@ -404,6 +420,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         pendingSessionExpiredMessage = false;
         return;
       }
+      // Release push identity while the (expired but still decodable) auth
+      // session is usable: topics first, then the token detach. Best-effort.
+      await endPushSession(expiredUid);
       try {
         await firebaseSignOut(auth);
       } catch (err) {
@@ -539,38 +558,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   signOut: async () => {
-    // Loop 46/120: detach the device token server-side BEFORE signing out
-    // (the endpoint requires auth). Best-effort — logout never fails on
-    // push cleanup. Without this, the next user on shared hardware inherits
-    // this terminal's token identity and its pushes.
-    // Topics first, while the token is still registered: release every
-    // topic this token holds (list persisted per token, so it survives a
-    // restart) or the previous outlet keeps paging this terminal after
-    // logout/account switch. Each step is independently best-effort so a
-    // missing/failing one never blocks the others or the sign-out itself.
-    // clearCachedToken also clears the persisted topic list.
-    try {
-      const { getCachedToken, clearCachedToken, unsubscribeAllTopics } = await import(
-        '@/shared/platform/pushNotifications'
-      );
-      const token = await getCachedToken();
-      if (token) {
-        try {
-          await unsubscribeAllTopics();
-        } catch (err) {
-          console.warn('SignOut topic unsubscribe failed (non-blocking):', err);
-        }
-        try {
-          const { partnerFunctionsApi } = await import('@/services/partnerFunctionsApi');
-          await partnerFunctionsApi.unregisterDeviceToken(token);
-        } catch (err) {
-          console.warn('SignOut token detach failed (non-blocking):', err);
-        }
-        await clearCachedToken();
-      }
-    } catch (err) {
-      console.warn('SignOut token cleanup skipped:', err);
-    }
+    // Release this device's push identity BEFORE signing out (the endpoints
+    // require auth). Shared helper: same bounded path as expiry/denial/null.
+    // A failed detach keeps the token and persists a replay record instead of
+    // clearing it, so the next operator is never push-dead behind a stale
+    // binding while the previous one keeps receiving.
+    await endPushSession(get().firebaseUser?.uid ?? auth.currentUser?.uid ?? null);
     try {
       await firebaseSignOut(auth);
     } catch (err) {
@@ -671,8 +664,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           }
         } else {
           // Account signed in but lacking partner/admin role (or suspended):
-          // sign out, drop every trace of the session, and surface the
-          // existing generic copy — never which of the two applied.
+          // release push identity while auth is still usable, then sign out,
+          // drop every trace of the session, and surface the existing generic
+          // copy — never which of the two applied.
+          await endPushSession(firebaseUser.uid);
           await firebaseSignOut(auth);
           clearCachedProfile();
           clearAppCaches(); // Suspended/unknown operators leave no app state behind.
@@ -692,6 +687,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         // caches too: a suspended operator's CRM/marketing/React Query data
         // must not be served to the next person on a shared terminal.
         const hadSession = get().user !== null || get().firebaseUser !== null;
+        // Firebase can end a session itself (revoked refresh token, disabled
+        // account) without running signOut(). Reuse the bounded session-end
+        // helper with the departing uid as hint (auth is already null here).
+        if (hadSession) await endPushSession(get().firebaseUser?.uid ?? null);
         clearCachedProfile();
         // A reload keeps the localStorage caches but not the in-memory session,
         // so `hadSession` alone misses a dead restored session. Purge when

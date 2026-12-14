@@ -148,7 +148,7 @@ function installAudio(play: () => Promise<void>): void {
 
 async function freshPushModule(): Promise<typeof import('@/shared/platform/pushNotifications')> {
   // Fresh module graph per test: the once-guards (listenersAttached,
-  // currentToken, lastRegisteredToken) start clean without depending on the
+  // currentToken, lastRegisteredKey) start clean without depending on the
   // test-only reset, so these assertions also run against the pre-fix source.
   vi.resetModules();
   hoisted.listeners.clear();
@@ -335,8 +335,70 @@ describe('pushNotifications — toInAppPath rejects protocol-relative derived pa
   });
 });
 
-describe('pushNotifications — interpolated orderId/ticketId charset gated', () => {
-  it.each([
+/**
+ * Contract: every `data.type` the server actually sends must land on a record
+ * (or deliberately nowhere), independent of the type string. Enumerated from
+ * the functions templates/services (templates.ts, posPendingAlerts.ts,
+ * petpooja scheduler/orderCancel, porter.service, shadowfax.reconcile,
+ * tickets notificationDispatcher). The handler resolves by ID first, so a NEW
+ * server type is routed by construction instead of becoming a dead tray tap.
+ */
+describe('pushNotifications — tray routing contract for server data.type values', () => {
+  const serverCases: Array<{ type: string; data: Record<string, unknown>; path: string }> = [
+    { type: 'NEW_KOT', data: { orderId: 'ord_kot' }, path: '/orders/ord_kot' },
+    { type: 'ORDER_STATUS_UPDATE', data: { orderId: 'ord_status' }, path: '/orders/ord_status' },
+    { type: 'payment_captured', data: { orderId: 'ord_paid' }, path: '/orders/ord_paid' },
+    { type: 'REFUND_REVIEW_REQUIRED', data: { orderId: 'ord_refund' }, path: '/orders/ord_refund' },
+    { type: 'TICKET_ESCALATION', data: { ticketId: 'tkt_upper' }, path: '/tickets/tkt_upper' },
+    { type: 'ticket_escalated', data: { ticketId: 'tkt_lower' }, path: '/tickets/tkt_lower' },
+    { type: 'ticket_reminder', data: { ticketId: 'tkt_remind' }, path: '/tickets/tkt_remind' },
+    { type: 'kot_sync_failed', data: { orderId: 'ord_pos1' }, path: '/orders/ord_pos1' },
+    { type: 'pos_pending_alert', data: { orderId: 'ord_pos2' }, path: '/orders/ord_pos2' },
+    { type: 'pos_pending_escalation', data: { orderId: 'ord_pos3' }, path: '/orders/ord_pos3' },
+    { type: 'kot_cancel_failed', data: { orderId: 'ord_pos4' }, path: '/orders/ord_pos4' },
+    { type: 'pos_originated_cancel', data: { orderId: 'ord_pos5' }, path: '/orders/ord_pos5' },
+    { type: 'porter_tracking_lost', data: { orderId: 'ord_porter' }, path: '/orders/ord_porter' },
+    { type: 'dispatch_manual_review', data: { orderId: 'ord_disp1' }, path: '/orders/ord_disp1' },
+    { type: 'dispatch_cancel_manual_required', data: { orderId: 'ord_disp2' }, path: '/orders/ord_disp2' },
+  ];
+
+  it.each(serverCases)('$type routes by id to $path', async ({ data, path }) => {
+    const push = await freshPushModule();
+    await push.initPushNotifications(TEST_USER);
+    vi.clearAllMocks();
+    fireTrayAction({ notification: { data } });
+    await vi.waitFor(() => {
+      expect(hoisted.navigateInApp).toHaveBeenCalledWith(path);
+    });
+  });
+
+  it('a ticket-typed payload carrying BOTH ids opens the ticket', async () => {
+    const push = await freshPushModule();
+    expect(push.pushTargetPath({ type: 'TICKET_ESCALATION', ticketId: 'tkt_1', orderId: 'ord_1' })).toBe(
+      '/tickets/tkt_1',
+    );
+    expect(push.pushTargetPath({ type: 'NEW_KOT', orderId: 'ord_1' })).toBe('/orders/ord_1');
+    expect(push.pushTargetPath({ type: 'badge_clear' })).toBeNull();
+  });
+});
+
+describe('pushNotifications — registration guard is keyed by uid + token', () => {
+  it('a second operator on the same device re-registers instead of inheriting the skip', async () => {
+    const push = await freshPushModule();
+    hoisted.mockUser = TEST_USER;
+    await push.initPushNotifications(TEST_USER);
+    await fireRegistration('shared-token');
+    expect(hoisted.registerDeviceToken).toHaveBeenCalledTimes(1);
+
+    // Same physical token, NEW uid: the old global guard would have skipped.
+    hoisted.mockUser = { ...TEST_USER, id: 'staff-2' };
+    await push.initPushNotifications({ ...TEST_USER, id: 'staff-2' });
+    expect(hoisted.registerDeviceToken).toHaveBeenCalledTimes(2);
+    expect(hoisted.registerDeviceToken).toHaveBeenLastCalledWith('shared-token', 'android');
+  });
+});
+
+describe('pushNotifications — interpolated orderId/ticketId charset gated', () => {  it.each([
     ['order', '//evil.com'],
     ['order', '../tickets/t1'],
     ['order', 'ord/1'],

@@ -14,18 +14,24 @@ const KEY = 'burg.partner.auth.cachedProfile';
 const h = vi.hoisted(() => {
   const store: Record<string, string> = {};
   const listeners: Array<(user: unknown) => void> = [];
+  const auth: { currentUser?: unknown } = {};
   return {
     store,
     listeners,
+    auth,
     transient: false,
-    signIn: vi.fn(async () => ({
-      user: {
+    signIn: vi.fn(async () => {
+      const user = {
         uid: 'uid_pii',
         email: 'operator@example.com',
         displayName: 'Operator PII',
         getIdToken: vi.fn(async () => 'token'),
-      },
-    })),
+      };
+      // The real SDK sets auth.currentUser on a successful sign-in; the
+      // production stale-callback guard compares against it.
+      auth.currentUser = user;
+      return { user };
+    }),
     firebaseUser: {
       uid: 'uid_pii',
       email: 'operator@example.com',
@@ -44,7 +50,7 @@ vi.mock('firebase/auth', () => ({
   },
 }));
 
-vi.mock('@/config/firebase', () => ({ auth: {}, db: {} }));
+vi.mock('@/config/firebase', () => ({ auth: h.auth, db: {} }));
 vi.mock('@/core/session/clearAppCaches', () => ({ clearAppCaches: vi.fn() }));
 
 vi.mock('firebase/firestore', () => ({
@@ -76,6 +82,7 @@ beforeEach(() => {
   for (const key of Object.keys(h.store)) delete h.store[key];
   h.listeners.length = 0;
   h.transient = false;
+  delete h.auth.currentUser;
   (globalThis as any).window = {
     localStorage: {
       getItem: (key: string) => h.store[key] ?? null,

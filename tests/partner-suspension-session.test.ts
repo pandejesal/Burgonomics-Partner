@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   clearedAppCaches: 0,
   docs: {} as Record<string, any>,
   currentUser: null as any,
+  auth: {} as Record<string, any>,
   transient: false,
 }));
 
@@ -50,6 +51,7 @@ beforeEach(() => {
   h.clearedAppCaches = 0;
   h.currentUser = null;
   h.transient = false;
+  for (const k of Object.keys(h.auth)) delete h.auth[k];
   (globalThis as any).window = {
     localStorage: {
       getItem: (k: string) => h.store[k] ?? null,
@@ -84,7 +86,7 @@ async function loadAuthStore() {
       return () => undefined;
     },
   }));
-  vi.doMock('@/config/firebase', () => ({ auth: {}, db: {} }));
+  vi.doMock('@/config/firebase', () => ({ auth: h.auth, db: {} }));
   vi.doMock('@/core/session/clearAppCaches', () => ({
     clearAppCaches: vi.fn(() => {
       h.clearedAppCaches += 1;
@@ -143,6 +145,7 @@ describe('Suspension at session-establishing paths', () => {
       active: false,
     };
     h.currentUser = makeFirebaseUser('uid_suspended');
+    h.auth.currentUser = h.currentUser;
     const mod = await loadAuthStore();
 
     await expect(
@@ -186,6 +189,7 @@ describe('Suspension at session-establishing paths', () => {
       active: true,
     };
     h.currentUser = makeFirebaseUser('uid_active');
+    h.auth.currentUser = h.currentUser;
     const mod = await loadAuthStore();
 
     await mod.useAuthStore.getState().signIn('owner@example.com', 'correct-password');
