@@ -17,7 +17,7 @@ import {
   computeTrend,
   formatFreshness,
   roundOneDecimal,
-  shiftRangeByOneDay,
+  shiftRangeByRangeDuration,
   granularityForRange,
 } from "./KpiSection";
 
@@ -82,17 +82,26 @@ describe("P0-4: freshness label from dataUpdatedAt", () => {
 });
 
 describe("P0-4: shifted comparison window and series bucketing", () => {
-  it("(d) shifts the range by exactly one day, same duration", () => {
+  it("(d) shifts a sub-day range by exactly one day, same duration", () => {
     expect(
-      shiftRangeByOneDay({
+      shiftRangeByRangeDuration({
         from: "2026-10-08T00:00:00.000Z",
         to: "2026-10-08T14:30:00.000Z",
       }),
     ).toEqual({ from: "2026-10-07T00:00:00.000Z", to: "2026-10-07T14:30:00.000Z" });
   });
 
+  it("(d) shifts a 7-day range by 7 days instead of overlapping it by one day", () => {
+    expect(
+      shiftRangeByRangeDuration({
+        from: "2026-10-01T18:30:00.000Z", // 2026-10-02 00:00 IST
+        to: "2026-10-08T14:30:00.000Z",
+      }),
+    ).toEqual({ from: "2026-09-24T18:30:00.000Z", to: "2026-10-01T14:30:00.000Z" });
+  });
+
   it("(d) an unparseable range disables the comparison query instead of guessing", () => {
-    expect(shiftRangeByOneDay({ from: "", to: "" })).toEqual({ from: "", to: "" });
+    expect(shiftRangeByRangeDuration({ from: "", to: "" })).toEqual({ from: "", to: "" });
   });
 
   it("(d) buckets short ranges by hour and long ranges by day", () => {

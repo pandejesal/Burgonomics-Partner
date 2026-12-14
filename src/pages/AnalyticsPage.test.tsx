@@ -39,13 +39,14 @@ const analytics: AnalyticsResult = {
 
 const hookState = vi.hoisted(() => ({
   statements: [] as SettlementStatement[],
+  error: false,
 }));
 
 vi.mock('@/hooks/useAnalytics', () => ({
   useAnalytics: () => ({
-    data: analytics,
+    data: hookState.error ? undefined : analytics,
     isLoading: false,
-    isError: false,
+    isError: hookState.error,
     refetch: vi.fn(),
   }),
 }));
@@ -138,5 +139,19 @@ describe('AnalyticsPage — franchise payout section', () => {
     expect(html).toContain('₹12,800');
     expect(html).toContain('₹11,717');
     expect(html).toContain('0 paid · 1 unpaid');
+  });
+
+  it('renders the error panel with Retry, and no KPI or CSV surface, when the read failed', () => {
+    hookState.error = true;
+    try {
+      const html = render();
+
+      expect(html).toContain('Analytics unavailable');
+      expect(html).toContain('Retry');
+      expect(html).not.toContain('Export Financial Report');
+      expect(html).not.toContain('Total Net Revenue');
+    } finally {
+      hookState.error = false;
+    }
   });
 });

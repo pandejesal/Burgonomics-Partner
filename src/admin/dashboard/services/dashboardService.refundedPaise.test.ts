@@ -30,7 +30,7 @@ vi.mock('@/stores/authStore', () => ({
 }));
 
 import { DashboardService } from './dashboardService';
-import type { PaymentStats, RefundStats } from '../types';
+import type { BoundedRead, PaymentStats, RefundStats } from '../types';
 
 class TestService extends DashboardService {
   constructor(
@@ -42,11 +42,11 @@ class TestService extends DashboardService {
   protected canReadBrandOnly(): boolean {
     return false;
   }
-  protected async fetchPayments(): Promise<PaymentStats[]> {
-    return this.payments;
+  protected async fetchPayments(): Promise<BoundedRead<PaymentStats>> {
+    return { rows: this.payments, available: true, capped: false };
   }
-  protected async fetchRefunds(): Promise<RefundStats[]> {
-    return this.refunds;
+  protected async fetchRefunds(): Promise<BoundedRead<RefundStats>> {
+    return { rows: this.refunds, available: true, capped: false };
   }
 }
 

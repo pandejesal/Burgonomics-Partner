@@ -91,14 +91,14 @@ import { validatePartnerFinancials } from '../src/admin/pages/AdminSettingsPage'
 const dateRange = { from: '2026-10-01', to: '2026-10-31' };
 
 class TestDashboard extends DashboardService {
-  protected async fetchOrders() {
-    return state.rows;
+  protected async fetchOrdersRead() {
+    return { orders: state.rows, capped: false };
   }
   protected async fetchPayments() {
-    return [];
+    return { rows: [], available: true, capped: false };
   }
   protected async fetchRefunds() {
-    return [];
+    return { rows: [], available: true, capped: false };
   }
   protected async scopedOrderIds() {
     return state.allowed;
@@ -176,13 +176,15 @@ describe('M2 — payment discrepancies are not all duplicates', () => {
       },
     ];
 
-    expect(await service.getDuplicatePayments(60)).toEqual([{ orderId: 'dup', count: 2 }]);
+    expect((await service.getDuplicatePayments(60)).rows).toEqual([
+      { orderId: 'dup', count: 2 },
+    ]);
 
     // No identities recorded => no count is manufactured, no duplicate claimed.
     state.rows = [
       { orderId: 'noid', reason: 'SECOND_CAPTURE_MISMATCH', status: 'needs_review', createdAt: nowIso },
     ];
-    expect(await service.getDuplicatePayments(60)).toEqual([]);
+    expect((await service.getDuplicatePayments(60)).rows).toEqual([]);
   });
 });
 

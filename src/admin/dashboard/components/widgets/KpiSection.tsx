@@ -74,21 +74,28 @@ export function formatFreshness(
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * The shifted comparison window: same duration as `range`, ending one
- * day earlier (today-so-far vs yesterday-same-period). An unparseable
- * range degrades to { from: "", to: "" }, which disables the comparison
- * query — both trend sides then read as unavailable and no chip renders.
+ * The shifted comparison window: same shape as `range`, moved back by the
+ * number of whole calendar days the range spans (7-day range → previous 7
+ * days, today-so-far → yesterday same period). The old code always shifted by
+ * ONE day, so a 7-day trend compared against a window overlapping six of its
+ * own days. An unparseable range degrades to { from: "", to: "" }, which
+ * disables the comparison query.
  */
-export function shiftRangeByOneDay(range: {
+export function shiftRangeByRangeDuration(range: {
   from: string;
   to: string;
 }): { from: string; to: string } {
   const fromMs = Date.parse(range.from);
   const toMs = Date.parse(range.to);
   if (Number.isNaN(fromMs) || Number.isNaN(toMs)) return { from: "", to: "" };
+  // Ranges start at IST midnight (multi-day) or span exactly one day
+  // (yesterday), so floor(duration/day)+1 is the calendar-day count:
+  // 6.04 days → 7, 0.99 days → 1, 0.6 days → 1.
+  const days = Math.max(1, Math.floor(Math.max(0, toMs - fromMs) / ONE_DAY_MS) + 1);
+  const shift = days * ONE_DAY_MS;
   return {
-    from: new Date(fromMs - ONE_DAY_MS).toISOString(),
-    to: new Date(toMs - ONE_DAY_MS).toISOString(),
+    from: new Date(fromMs - shift).toISOString(),
+    to: new Date(toMs - shift).toISOString(),
   };
 }
 
@@ -332,7 +339,7 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
   // P0-4: ONE shifted-window query (same duration, ending one day
   // earlier) — every period-over-period trend below is computed from
   // this real comparison window, never from a literal.
-  const prevRange = shiftRangeByOneDay(dateRange);
+  const prevRange = shiftRangeByRangeDuration(dateRange);
   const { data: prevSummary } = useAnalyticsSummary({ ...prevRange, storeId });
 
   const {
@@ -379,6 +386,11 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
     orderSparkTotal === undefined
       ? undefined
       : `Orders trend, total ${orderSparkTotal} orders across ${orderSparkline!.length} periods`;
+
+  // Bounded-read disclosure: the orders page is capped at 1000, so a capped
+  // read is a lower bound. The value is prefixed and the caption says so.
+  const ordersCapped = summaryData?.revenue?.ordersCapped === true;
+  const cappedPrefix = ordersCapped ? "≥ " : "";
 
   // Metrics details
   const todayRevenue = summaryData?.revenue?.totalRevenuePaise
@@ -447,13 +459,17 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
       {/* Today's Revenue */}
       <KpiCard
         title="Today's Revenue"
-        value={todayRevenue}
+        value={`${cappedPrefix}${todayRevenue}`}
         icon={IndianRupee}
         trend={revenueTrend}
         sparklineData={revenueSparkline}
         sparklineLabel={revenueSparkLabel}
         lastUpdated={summaryFreshness}
-        caption="Paid + completed cash, before refunds"
+        caption={
+          ordersCapped
+            ? "Paid + completed cash, before refunds · bounded read, at least this total"
+            : "Paid + completed cash, before refunds"
+        }
         isLoading={isSummaryLoading}
         isError={isSummaryError}
         refetch={refetchSummary}
@@ -463,13 +479,17 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
       {/* Today's Orders */}
       <KpiCard
         title="Today's Orders"
-        value={todayOrders}
+        value={`${cappedPrefix}${todayOrders}`}
         icon={ShoppingBag}
         trend={ordersTrend}
         sparklineData={orderSparkline}
         sparklineLabel={orderSparkLabel}
         lastUpdated={summaryFreshness}
-        caption="Paid + completed cash orders"
+        caption={
+          ordersCapped
+            ? "Paid + completed cash orders · bounded read, at least this count"
+            : "Paid + completed cash orders"
+        }
         isLoading={isSummaryLoading}
         isError={isSummaryError}
         refetch={refetchSummary}
@@ -479,7 +499,7 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
       {/* Live Orders */}
       <KpiCard
         title="Live Orders"
-        value={liveOrders}
+        value={liveCounts?.ordersCapped ? `≥ ${liveOrders}` : liveOrders}
         icon={Radio}
         lastUpdated={liveFreshness}
         isLoading={isLiveLoading}
@@ -491,7 +511,7 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
       {/* Completed Orders */}
       <KpiCard
         title="Completed Orders"
-        value={completedCount}
+        value={`${cappedPrefix}${completedCount}`}
         icon={CheckCircle}
         trend={completedTrend}
         lastUpdated={summaryFreshness}
@@ -504,7 +524,7 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
       {/* Cancelled Orders */}
       <KpiCard
         title="Cancelled Orders"
-        value={cancelledCount}
+        value={`${cappedPrefix}${cancelledCount}`}
         icon={XCircle}
         trend={cancelledTrend}
         lastUpdated={summaryFreshness}
@@ -517,7 +537,7 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
       {/* Average Order Value */}
       <KpiCard
         title="Avg Order Value"
-        value={aov}
+        value={`${cappedPrefix}${aov}`}
         icon={Calculator}
         trend={aovTrend}
         lastUpdated={summaryFreshness}

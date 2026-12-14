@@ -247,6 +247,9 @@ export const AdminReconciliationPage: React.FC = () => {
     filteredCount: filteredDiscrepancies.length,
   });
 
+  // A KPI is a fact only after a delivered, error-free snapshot.
+  const queueMeasured = !isLoadingDiscrepancies && !discrepancyLoadError;
+
   // Actions — Loop 25/120: resolutions record server-side via POST
   // /discrepancies/resolve. The old local-only clears faked ops review while
   // server-parked rows sat unread. Failures stay loud with no state change
@@ -356,10 +359,14 @@ export const AdminReconciliationPage: React.FC = () => {
             UNRESOLVED DISCREPANCIES
           </span>
           <span className="block text-2xl font-black font-mono tracking-tight text-gray-900 mt-1 dark:text-white">
-            {discrepancies.filter((d) => d.status === "UNRESOLVED").length}
+            {queueMeasured ? discrepancies.filter((d) => d.status === "UNRESOLVED").length : "—"}
           </span>
           <span className="block text-[10px] text-gray-400 font-mono mt-1">
-            Pending manual clearing & audits
+            {discrepancyLoadError
+              ? "Unavailable — the live queue listener failed"
+              : isLoadingDiscrepancies
+                ? "Loading the live queue…"
+                : "Pending manual clearing & audits"}
           </span>
         </AdminCard>
 
@@ -382,10 +389,14 @@ export const AdminReconciliationPage: React.FC = () => {
             RESOLVED ALERTS
           </span>
           <span className="block text-2xl font-black font-mono tracking-tight text-gray-900 mt-1 dark:text-white">
-            {resolvedCount}
+            {queueMeasured ? resolvedCount : "—"}
           </span>
           <span className="block text-[10px] text-gray-400 font-mono mt-1">
-            Resolved rows in the live discrepancy queue
+            {discrepancyLoadError
+              ? "Unavailable — the live queue listener failed"
+              : isLoadingDiscrepancies
+                ? "Loading the live queue…"
+                : "Resolved rows in the live discrepancy queue"}
           </span>
         </AdminCard>
 

@@ -337,8 +337,9 @@ describe('DashboardService regional scoping', () => {
     const payments = await service.readPayments();
 
     expectAllBranchScoped(builtQueries(), ['b1', 'b2']);
-    expect(payments.map((p) => p.orderId)).toEqual(['ord_b1']);
-    expect(payments[0].amountPaise).toBe(26000);
+    expect(payments.rows.map((p) => p.orderId)).toEqual(['ord_b1']);
+    expect(payments.rows[0].amountPaise).toBe(26000);
+    expect(payments.available).toBe(true);
   });
 
   it('regional_manager with zero branches: fetchPayments issues no query and returns empty', async () => {
@@ -346,7 +347,7 @@ describe('DashboardService regional scoping', () => {
 
     const payments = await service.readPayments();
 
-    expect(payments).toEqual([]);
+    expect(payments).toEqual({ rows: [], available: true, capped: false });
     expect(fake.getDocs).toHaveBeenCalledTimes(0);
   });
 
@@ -367,7 +368,7 @@ describe('DashboardService regional scoping', () => {
 
     expect(fake.where).toHaveBeenCalledTimes(0);
     expect(fake.orderBy).toHaveBeenCalledWith('createdAt', 'desc');
-    expect(payments.map((p) => p.orderId)).toEqual(['ord_any']);
+    expect(payments.rows.map((p) => p.orderId)).toEqual(['ord_any']);
   });
 });
 
@@ -528,17 +529,22 @@ describe('DashboardService brand-only ledger gates', () => {
 
     const refunds = await service.readRefunds();
 
-    expect(refunds).toEqual([]);
+    expect(refunds.rows).toEqual([]);
+    // Brand-only ledger: unreadable for this role is unavailable, not ₹0.
+    expect(refunds.available).toBe(false);
     expect(fake.getDocs).toHaveBeenCalledTimes(0);
     expect(queriedCollections()).not.toContain('refunds');
   });
 
-  it('regional_manager: unmatched backlog gauges are 0 without reading brand-only parking', async () => {
+  it('regional_manager: unmatched backlog gauges are unavailable without reading brand-only parking', async () => {
     asRegional(['b1']);
 
     const counts = await service.readUnmatchedCounts();
 
-    expect(counts).toEqual([0, 0]);
+    expect(counts).toEqual([
+      { count: 0, available: false, capped: false },
+      { count: 0, available: false, capped: false },
+    ]);
     expect(fake.getDocs).toHaveBeenCalledTimes(0);
     expect(queriedCollections()).not.toContain('unmatched_payments');
     expect(queriedCollections()).not.toContain('unmatched_petpooja_orders');
@@ -549,7 +555,8 @@ describe('DashboardService brand-only ledger gates', () => {
 
     const duplicates = await service.readDuplicates(60);
 
-    expect(duplicates).toEqual([]);
+    expect(duplicates.rows).toEqual([]);
+    expect(duplicates.available).toBe(false);
     expect(fake.getDocs).toHaveBeenCalledTimes(0);
     expect(queriedCollections()).not.toContain('payment_discrepancies');
   });
@@ -570,8 +577,8 @@ describe('DashboardService brand-only ledger gates', () => {
     // rules deny it exactly like regional_manager.
     session.user = { role: 'support', branchIds: [] };
 
-    await expect(service.readRefunds()).resolves.toEqual([]);
-    await expect(service.readDuplicates(60)).resolves.toEqual([]);
+    await expect(service.readRefunds()).resolves.toMatchObject({ rows: [], available: false });
+    await expect(service.readDuplicates(60)).resolves.toMatchObject({ rows: [], available: false });
     expect(fake.getDocs).toHaveBeenCalledTimes(0);
   });
 
@@ -587,7 +594,7 @@ describe('DashboardService brand-only ledger gates', () => {
     const refunds = await service.readRefunds();
 
     expect(queriedCollections()).toContain('refunds');
-    expect(refunds.map((r) => r.id)).toEqual(['ref_1']);
+    expect(refunds.rows.map((r) => r.id)).toEqual(['ref_1']);
   });
 
   it('brand_owner: duplicate detection keeps the discrepancy query', async () => {
@@ -609,7 +616,7 @@ describe('DashboardService brand-only ledger gates', () => {
     const duplicates = await service.readDuplicates(60);
 
     expect(queriedCollections()).toContain('payment_discrepancies');
-    expect(duplicates).toEqual([{ orderId: 'ord_1', count: 2 }]);
+    expect(duplicates.rows).toEqual([{ orderId: 'ord_1', count: 2 }]);
   });
 
   it('brand_owner: unmatched backlog gauges still read the parking collections', async () => {
@@ -618,7 +625,8 @@ describe('DashboardService brand-only ledger gates', () => {
 
     const counts = await service.readUnmatchedCounts();
 
-    expect(counts).toEqual([2, 2]);
+    expect(counts.map((c) => c.count)).toEqual([2, 2]);
+    expect(counts.every((c) => c.available)).toBe(true);
     expect(queriedCollections()).toContain('unmatched_payments');
     expect(queriedCollections()).toContain('unmatched_petpooja_orders');
   });

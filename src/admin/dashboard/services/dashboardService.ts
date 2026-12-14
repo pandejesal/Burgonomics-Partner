@@ -16,11 +16,17 @@ import { chunkOrderBranchIds, getStoreLink, resolveStoreBranchId } from "@/utils
 import { readOrderReadScope } from "@/utils/liveRegistryScope";
 import {
   isCountedSaleOrder,
+  istDayKey,
+  istHourKey,
+  istMonthKey,
+  orderNetRevenue,
   summarizeCountedSales,
   type OrderRevenueShape,
 } from "@/utils/analyticsMath";
 import { logger } from "@/core/logging/logger";
 import {
+  BoundedCount,
+  BoundedRead,
   DashboardCounts,
   RevenueSummary,
   OrderStatusBreakdown,
@@ -64,37 +70,6 @@ function normalizeOrderStatus(order: any): string {
   // for review instead of fabricating a "Completed" that never happened.
   // (Recognised strings are returned unchanged — only absent shapes fall here.)
   return "Unknown";
-}
-
-/**
- * Formats a Date/timestamp into ISO-like date string (YYYY-MM-DD)
- */
-function toDayBucket(millis: number): string {
-  const d = new Date(millis);
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-/**
- * Formats a Date/timestamp into Hour string (YYYY-MM-DD HH:00)
- */
-function toHourBucket(millis: number): string {
-  const d = new Date(millis);
-  const dayStr = toDayBucket(millis);
-  const hour = String(d.getHours()).padStart(2, "0");
-  return `${dayStr} ${hour}:00`;
-}
-
-/**
- * Formats a Date/timestamp into Month string (YYYY-MM)
- */
-function toMonthBucket(millis: number): string {
-  const d = new Date(millis);
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, "0");
-  return `${year}-${month}`;
 }
 
 /**
@@ -295,10 +270,16 @@ export class DashboardService {
    * documents the same split ("where('branchId','in',…) never matches Delivery
    * docs"). So a linked outlet reads BOTH single-field equalities and merges by
    * doc id: nothing currently counted is dropped, and branch-only history is
-   * picked up. Neither predicate needs a composite index, and both are clamped
-   * to the outlet's own link — the scope never widens to another outlet.
+   * picked up. Both are clamped to the outlet's own link.
+   *
+   * Every read is bounded AND ordered newest-first where an index exists, so a
+   * capped page keeps the newest orders (the ones period totals are about)
+   * instead of an arbitrary slice. `capped` travels with the page: a saturated
+   * read is a lower bound, never an exact total.
    */
-  protected async fetchOrders(storeId?: string): Promise<any[]> {
+  protected async fetchOrdersRead(
+    storeId?: string,
+  ): Promise<{ orders: any[]; capped: boolean }> {
     // Loop 15/120: orders is the highest-volume collection — never pull it
     // unbounded (same class as the Loop 3/11 fixes). 1000 keeps live
     // counts exact at real scale while capping catastrophe.
@@ -319,25 +300,37 @@ export class DashboardService {
     // branch assignment is the unit of a scoped dashboard read.
     if (!scope.global) {
       // Fail closed: no branches, no query — never an unfiltered read.
-      if (scope.branchIds.length === 0) return [];
+      if (scope.branchIds.length === 0) return { orders: [], capped: false };
       const snapshots = await Promise.all(
         chunkOrderBranchIds(scope.branchIds).map((chunk) =>
           getDocs(
             query(
               collection(db, "orders"),
               where("branchId", "in", chunk),
+              // (branchId ASC, createdAt DESC) is a deployed composite index.
+              orderBy("createdAt", "desc"),
               limit(ORDER_LIMIT),
             ),
           ),
         ),
       );
       const merged = new Map<string, any>();
+      let capped = false;
       for (const snap of snapshots) {
+        if (snap.size >= ORDER_LIMIT) capped = true;
         snap.forEach((doc) => {
           merged.set(doc.id, { id: doc.id, ...doc.data() });
         });
       }
-      return Array.from(merged.values()).slice(0, ORDER_LIMIT);
+      // Merge order is chunk order, not global recency: sort before the cap so
+      // the newest orders survive across chunks.
+      const orders = Array.from(merged.values())
+        .sort(
+          (a, b) =>
+            toMillis(b.createdAt ?? b.placedAt) - toMillis(a.createdAt ?? a.placedAt),
+        )
+        .slice(0, ORDER_LIMIT);
+      return { orders, capped: capped || merged.size > ORDER_LIMIT };
     }
 
     const filterStoreId = storeId && storeId !== "all" ? storeId : null;
@@ -347,46 +340,79 @@ export class DashboardService {
     // as two single-field equality queries and merged by doc id. "all"/absent
     // keeps the unfiltered path. A failed store or orders read rejects to the
     // caller's error path instead of being masked as an empty dashboard.
-    const scopeFilters: Array<[field: string, value: string] | null> = [];
-    if (filterStoreId) {
-      if (branchId) scopeFilters.push(["branchId", branchId]);
-      scopeFilters.push(["store.id", filterStoreId]);
+    //
+    // Ordering per read, following the deployed indexes: the unfiltered read
+    // and the branchId equality both have a createdAt index; `store.id` has no
+    // (store.id, createdAt) composite, so that leg stays equality-only and its
+    // cap is disclosed rather than hidden.
+    const reads: Array<
+      Promise<{ size: number; forEach: (callback: (doc: any) => void) => void }>
+    > = [];
+    if (!filterStoreId) {
+      reads.push(
+        getDocs(
+          query(collection(db, "orders"), orderBy("createdAt", "desc"), limit(ORDER_LIMIT)),
+        ),
+      );
     } else {
-      scopeFilters.push(null);
-    }
-
-    const snapshots = await Promise.all(
-      scopeFilters.map((filter) =>
+      if (branchId) {
+        reads.push(
+          getDocs(
+            query(
+              collection(db, "orders"),
+              where("branchId", "==", branchId),
+              orderBy("createdAt", "desc"),
+              limit(ORDER_LIMIT),
+            ),
+          ),
+        );
+      }
+      reads.push(
         getDocs(
           query(
             collection(db, "orders"),
-            ...(filter ? [where(filter[0], "==", filter[1])] : []),
+            where("store.id", "==", filterStoreId),
             limit(ORDER_LIMIT),
           ),
         ),
-      ),
-    );
+      );
+    }
+
+    const snapshots = await Promise.all(reads);
 
     const merged = new Map<string, any>();
+    let capped = false;
     for (const snap of snapshots) {
+      if (snap.size >= ORDER_LIMIT) capped = true;
       snap.forEach((doc) => {
         merged.set(doc.id, { id: doc.id, ...doc.data() });
       });
     }
-    return Array.from(merged.values());
+    return { orders: Array.from(merged.values()), capped };
+  }
+
+  /** Array-only view kept for callers that do not render a bounded-read label. */
+  protected async fetchOrders(storeId?: string): Promise<any[]> {
+    return (await this.fetchOrdersRead(storeId)).orders;
   }
 
   /**
    * Helper: Retrieve payments from Firestore (branch-scoped for non-global
    * roles via the linked order id).
+   *
+   * Returns a bounded-read result: a failed read is `available: false` (never
+   * an empty list that renders as ₹0.00) and a saturated page is `capped: true`
+   * (the newest 200 captures are a lower bound on the period total).
    */
-  protected async fetchPayments(): Promise<PaymentStats[]> {
+  protected async fetchPayments(): Promise<BoundedRead<PaymentStats>> {
     try {
       const scope = await readOrderReadScope(useAuthStore.getState().user);
       // Fail closed: a scoped session with no branches issues no query.
       // An unfiltered `orders` read is denied for these roles, so issuing
       // it would only surface permission-denied where an empty board belongs.
-      if (!scope.global && scope.branchIds.length === 0) return [];
+      if (!scope.global && scope.branchIds.length === 0) {
+        return { rows: [], available: true, capped: false };
+      }
       // Reads CAPTURES from `orders` - the server's capture source of truth.
       // There is no production `payments` collection (the backend never writes
       // one), so the old read made every payment KPI a permanent zero.
@@ -396,11 +422,14 @@ export class DashboardService {
       // (branchId, createdAt) composite index exists, so each branch chunk is
       // read unordered and newest-first is restored client-side; the page
       // stays bounded at the same 200 the brand-wide read uses.
+      const PAGE_LIMIT = 200;
+      let capped = false;
       const orderedDocs: Array<{ id: string; data: Record<string, any> }> = [];
       if (scope.global) {
         const snap = await getDocs(
-          query(collection(db, "orders"), orderBy("createdAt", "desc"), limit(200)),
+          query(collection(db, "orders"), orderBy("createdAt", "desc"), limit(PAGE_LIMIT)),
         );
+        capped = snap.size >= PAGE_LIMIT;
         snap.forEach((doc) => {
           orderedDocs.push({ id: doc.id, data: doc.data() as Record<string, any> });
         });
@@ -408,21 +437,23 @@ export class DashboardService {
         const snaps = await Promise.all(
           chunkOrderBranchIds(scope.branchIds).map((chunk) =>
             getDocs(
-              query(collection(db, "orders"), where("branchId", "in", chunk), limit(200)),
+              query(collection(db, "orders"), where("branchId", "in", chunk), limit(PAGE_LIMIT)),
             ),
           ),
         );
         const merged = new Map<string, Record<string, any>>();
         for (const snap of snaps) {
+          if (snap.size >= PAGE_LIMIT) capped = true;
           snap.forEach((doc) => {
             if (!merged.has(doc.id)) merged.set(doc.id, doc.data() as Record<string, any>);
           });
         }
+        if (merged.size > PAGE_LIMIT) capped = true;
         for (const [id, data] of [...merged.entries()].sort(
           ([, a], [, b]) =>
             toMillis(b.createdAt ?? b.placedAt) - toMillis(a.createdAt ?? a.placedAt),
         )) {
-          if (orderedDocs.length >= 200) break;
+          if (orderedDocs.length >= PAGE_LIMIT) break;
           orderedDocs.push({ id, data });
         }
       }
@@ -458,6 +489,17 @@ export class DashboardService {
         const capturedPaise =
           Number(readPaymentField("capturedAmountPaise")) || orderPaise(data);
         if (!Number.isFinite(capturedPaise) || capturedPaise <= 0) continue;
+        // Attribution timestamp: the server's capture verification time
+        // (`payment.verifiedAt`), then the settlement capture stamp, then the
+        // order creation time as the last recorded fallback.
+        const verifiedAt = readPaymentField("verifiedAt");
+        const settlementMs = Number(data.settlementEffectiveAtMs);
+        const capturedAt =
+          verifiedAt !== undefined && verifiedAt !== null && verifiedAt !== ""
+            ? (verifiedAt as string)
+            : Number.isFinite(settlementMs) && settlementMs > 0
+              ? new Date(settlementMs).toISOString()
+              : data.createdAt || new Date().toISOString();
         payments.push({
           id,
           orderId: id,
@@ -467,17 +509,16 @@ export class DashboardService {
           gatewayPaymentId: (readPaymentField("razorpayPaymentId") as string) || "",
           status:
             data.refundStatus === "refunded" ? "REFUNDED" : "CAPTURED",
-          capturedAt:
-            (readPaymentField("verifiedAt") as string) ||
-            data.createdAt ||
-            new Date().toISOString(),
+          capturedAt,
           createdAt: data.createdAt || new Date().toISOString(),
         });
       }
-      return payments;
+      return { rows: payments, available: true, capped };
     } catch (err) {
-      console.warn("dashboardService.fetchPayments failed:", err);
-      return [];
+      logger.warn("dashboardService.fetchPayments_failed", {
+        message: err instanceof Error ? err.message : String(err),
+      });
+      return { rows: [], available: false, capped: false };
     }
   }
 
@@ -487,10 +528,18 @@ export class DashboardService {
    *
    * `refunds` is a brand-only collection (`allow read: if isBrandOwner()`),
    * so a non-brand caller gets the honest empty ledger without a query —
-   * never a denied read rendered as an error board.
+   * never a denied read rendered as an error board. The result carries
+   * availability and truncation: the 100 newest rows are a lower bound, and a
+   * failed read is not an empty ledger.
+   *
+   * Attribution: `createdAt` is the REQUEST time; `completedAt` is when the
+   * gateway settled the refund. Period totals must use `completedAt` for
+   * COMPLETED rows (settlement-month attribution), so it is carried through.
    */
-  protected async fetchRefunds(): Promise<RefundStats[]> {
-    if (!this.canReadBrandOnly()) return [];
+  protected async fetchRefunds(): Promise<BoundedRead<RefundStats>> {
+    if (!this.canReadBrandOnly()) {
+      return { rows: [], available: false, capped: false };
+    }
     try {
       const snap = await getDocs(
         query(collection(db, "refunds"), orderBy("createdAt", "desc"), limit(100)),
@@ -507,12 +556,15 @@ export class DashboardService {
           status: data.status || "PENDING",
           reason: data.reason || "",
           createdAt: data.createdAt || new Date().toISOString(),
+          completedAt: data.completedAt || data.settledAt || undefined,
         });
       });
-      return refunds;
+      return { rows: refunds, available: true, capped: snap.size >= 100 };
     } catch (err) {
-      console.warn("dashboardService.fetchRefunds failed:", err);
-      return [];
+      logger.warn("dashboardService.fetchRefunds_failed", {
+        message: err instanceof Error ? err.message : String(err),
+      });
+      return { rows: [], available: false, capped: false };
     }
   }
 
@@ -542,40 +594,45 @@ export class DashboardService {
   /**
    * 1. Live Operations Counts (Firestore client-side aggregation)
    *
-   * Loop 15/120: the "Payment/Petpooja Pending" gauges were hardcoded to 0 —
-   * stuck gauges hiding real webhook backlogs. They now count the actual
-   * unmatched parking docs (server-owned, brand-readable). Unreadable
-   * (role/denied) degrades to 0 with a loud warn, like siblings.
+   * Loop 15/120: the "Payment/Petpooja Pending" gauges were hardcoded to 0.
+   * They now count the actual unmatched parking docs (server-owned,
+   * brand-readable). Each source reports availability separately: a failed or
+   * role-denied read is `available: false`, never a measured zero, and a
+   * saturated page is `capped: true` (a lower bound).
    */
-  protected async fetchUnmatchedWebhookCount(): Promise<number> {
+  protected async fetchUnmatchedWebhookCount(): Promise<BoundedCount> {
     // `unmatched_payments` is brand-only; a scoped session has no readable
-    // backlog here, so report 0 without a denied query.
-    if (!this.canReadBrandOnly()) return 0;
+    // backlog here, so report unavailable without a denied query.
+    if (!this.canReadBrandOnly()) return { count: 0, available: false, capped: false };
     try {
       const snap = await getDocs(query(collection(db, "unmatched_payments"), limit(100)));
-      return snap.size;
+      return { count: snap.size, available: true, capped: snap.size >= 100 };
     } catch (err) {
-      console.warn("dashboardService.fetchUnmatchedWebhookCount failed:", err);
-      return 0;
+      logger.warn("dashboardService.unmatched_payments_failed", {
+        message: err instanceof Error ? err.message : String(err),
+      });
+      return { count: 0, available: false, capped: false };
     }
   }
 
-  protected async fetchUnmatchedPetpoojaCount(): Promise<number> {
+  protected async fetchUnmatchedPetpoojaCount(): Promise<BoundedCount> {
     // `unmatched_petpooja_orders` is brand-only (same fail-closed rule).
-    if (!this.canReadBrandOnly()) return 0;
+    if (!this.canReadBrandOnly()) return { count: 0, available: false, capped: false };
     try {
       const snap = await getDocs(query(collection(db, "unmatched_petpooja_orders"), limit(100)));
-      return snap.size;
+      return { count: snap.size, available: true, capped: snap.size >= 100 };
     } catch (err) {
-      console.warn("dashboardService.fetchUnmatchedPetpoojaCount failed:", err);
-      return 0;
+      logger.warn("dashboardService.unmatched_petpooja_failed", {
+        message: err instanceof Error ? err.message : String(err),
+      });
+      return { count: 0, available: false, capped: false };
     }
   }
 
   async getLiveCounts(storeId?: string): Promise<DashboardCounts> {
-    const [orders, payments, refunds, stores, paymentWebhooksPending, petpoojaWebhooksPending] =
+    const [ordersRead, paymentsRead, refundsRead, stores, paymentBacklog, petpoojaBacklog] =
       await Promise.all([
-        this.fetchOrders(storeId),
+        this.fetchOrdersRead(storeId),
         this.fetchPayments(),
         this.fetchRefunds(),
         // Loop 21/120: stores directory fetch is now wrapped — if Firestore
@@ -592,6 +649,7 @@ export class DashboardService {
         this.fetchUnmatchedPetpoojaCount(),
       ]);
 
+    const orders = ordersRead.orders;
     const now = Date.now();
     const oneDayAgo = now - 24 * 60 * 60 * 1000;
 
@@ -610,14 +668,14 @@ export class DashboardService {
     }
 
     let paymentsCapturedLast24h = 0;
-    for (const payment of payments) {
+    for (const payment of paymentsRead.rows) {
       const createdMillis = toMillis(payment.capturedAt || payment.createdAt);
       if (createdMillis >= oneDayAgo && payment.status === "CAPTURED") {
         paymentsCapturedLast24h++;
       }
     }
 
-    const refundsPendingCount = refunds.filter((r) => r.status === "PENDING").length;
+    const refundsPendingCount = refundsRead.rows.filter((r) => r.status === "PENDING").length;
     const storesActive = stores.filter((s) => s.status === "OPEN").length;
 
     return {
@@ -625,10 +683,19 @@ export class DashboardService {
       ordersActive,
       paymentsCapturedLast24h,
       refundsPendingCount,
-      petpoojaWebhooksPending,
-      paymentWebhooksPending,
+      petpoojaWebhooksPending: petpoojaBacklog.count,
+      paymentWebhooksPending: paymentBacklog.count,
       realtimeSessionsActive: storesActive,
       storesActive,
+      paymentsAvailable: paymentsRead.available,
+      refundsAvailable: refundsRead.available,
+      paymentBacklogAvailable: paymentBacklog.available,
+      petpoojaBacklogAvailable: petpoojaBacklog.available,
+      paymentsCapped: paymentsRead.capped,
+      refundsCapped: refundsRead.capped,
+      paymentBacklogCapped: paymentBacklog.capped,
+      petpoojaBacklogCapped: petpoojaBacklog.capped,
+      ordersCapped: ordersRead.capped,
     };
   }
 
@@ -648,11 +715,12 @@ export class DashboardService {
     const fromMillis = toMillis(params.from);
     const toMillisVal = toMillis(params.to) || Date.now();
 
-    const [counts, allOrders, refunds] = await Promise.all([
+    const [counts, ordersRead, refundsRead] = await Promise.all([
       this.getLiveCounts(params.storeId),
-      this.fetchOrders(params.storeId),
+      this.fetchOrdersRead(params.storeId),
       this.fetchRefunds(),
     ]);
+    const allOrders = ordersRead.orders;
 
     // M3: an invalid/missing timestamp cannot be placed in a bounded window.
     // It used to return `true` from the filter, so the same order inflated
@@ -710,11 +778,15 @@ export class DashboardService {
       }
     }
 
-    // Refunds in range
+    // Refunds in range, attributed to the SETTLEMENT time (completedAt): a
+    // refund requested on the 28th and settled on the 2nd belongs to the month
+    // the money actually left the gateway. createdAt is the documented fallback
+    // only for legacy COMPLETED rows with no completion stamp.
     let refundsPaise = 0;
-    for (const refund of refunds) {
-      const rMillis = toMillis(refund.createdAt);
-      if (rMillis >= fromMillis && rMillis <= toMillisVal && refund.status === "COMPLETED") {
+    for (const refund of refundsRead.rows) {
+      if (refund.status !== "COMPLETED") continue;
+      const rMillis = toMillis(refund.completedAt || refund.createdAt);
+      if (rMillis >= fromMillis && rMillis <= toMillisVal) {
         refundsPaise += refund.amountPaise;
       }
     }
@@ -734,6 +806,9 @@ export class DashboardService {
       refundsPaise,
       orderCount,
       aov,
+      ordersCapped: ordersRead.capped,
+      refundsAvailable: refundsRead.available,
+      refundsCapped: refundsRead.capped,
     };
 
     const statusBreakdown: OrderStatusBreakdown[] = Array.from(statusMap.entries()).map(
@@ -813,6 +888,13 @@ export class DashboardService {
 
   /**
    * 4. Revenue Time Series (Bucketed by day/hour/month)
+   *
+   * Same money rule as the snapshot KPI: one net figure per counted order
+   * (`orderNetRevenue`, i.e. after partial/full refunds), bucketed on the IST
+   * calendar with the analyticsMath helpers so a non-IST device cannot split
+   * the Indian business day. The old series summed gross order totals while
+   * the KPI beside it was net-of-refund, so the sparkline could not match its
+   * own card.
    */
   async getRevenueSeries(params: {
     from: string;
@@ -831,17 +913,19 @@ export class DashboardService {
       if (orderMillis >= fromMillis && orderMillis <= toMillisVal) {
         // The sparkline sits inside the same KPI card as the total, so it must
         // obey the same counted-sale rule (no unpaid online order, no void).
-        if (!isCountedSaleOrder(toRevenueShape(order))) continue;
+        const shape = toRevenueShape(order);
+        if (!isCountedSaleOrder(shape)) continue;
         let bucket: string;
         if (params.granularity === "hour") {
-          bucket = toHourBucket(orderMillis);
+          bucket = istHourKey(orderMillis);
         } else if (params.granularity === "month") {
-          bucket = toMonthBucket(orderMillis);
+          bucket = istMonthKey(orderMillis);
         } else {
-          bucket = toDayBucket(orderMillis);
+          bucket = istDayKey(orderMillis);
         }
+        if (!bucket) continue;
 
-        const totalPaise = orderPaise(order);
+        const totalPaise = Math.round(orderNetRevenue(shape) * 100);
 
         bucketMap.set(bucket, (bucketMap.get(bucket) || 0) + totalPaise);
       }
@@ -853,7 +937,7 @@ export class DashboardService {
 
     // If empty, return at least current day with 0 to render cleanly
     if (series.length === 0) {
-      return [{ bucket: toDayBucket(Date.now()), value: 0 }];
+      return [{ bucket: istDayKey(Date.now()), value: 0 }];
     }
 
     return series;
@@ -861,6 +945,9 @@ export class DashboardService {
 
   /**
    * 5. Order Count Time Series (Bucketed by day/hour/month)
+   *
+   * IST buckets, matching getRevenueSeries: the Analytics page merges both
+   * series by bucket key, so they must agree on where a day starts.
    */
   async getOrderSeries(params: {
     from: string;
@@ -881,12 +968,13 @@ export class DashboardService {
         if (!isCountedSaleOrder(toRevenueShape(order))) continue;
         let bucket: string;
         if (params.granularity === "hour") {
-          bucket = toHourBucket(orderMillis);
+          bucket = istHourKey(orderMillis);
         } else if (params.granularity === "month") {
-          bucket = toMonthBucket(orderMillis);
+          bucket = istMonthKey(orderMillis);
         } else {
-          bucket = toDayBucket(orderMillis);
+          bucket = istDayKey(orderMillis);
         }
+        if (!bucket) continue;
 
         bucketMap.set(bucket, (bucketMap.get(bucket) || 0) + 1);
       }
@@ -897,7 +985,7 @@ export class DashboardService {
       .sort((a, b) => a.bucket.localeCompare(b.bucket));
 
     if (series.length === 0) {
-      return [{ bucket: toDayBucket(Date.now()), value: 0 }];
+      return [{ bucket: istDayKey(Date.now()), value: 0 }];
     }
 
     return series;
@@ -914,22 +1002,24 @@ export class DashboardService {
       from?: string;
       to?: string;
     } = {},
-  ): Promise<{ results: PaymentStats[]; total: number }> {
-    const payments = await this.fetchPayments();
-    let filtered = payments;
+  ): Promise<{ results: PaymentStats[]; total: number; available: boolean; capped: boolean }> {
+    const read = await this.fetchPayments();
+    let filtered = read.rows;
 
     if (params.status) {
       filtered = filtered.filter((p) => p.status.toUpperCase() === params.status?.toUpperCase());
     }
 
+    // Period filters follow the capture/verification time, the same basis the
+    // reconciliation uses, not the order creation time.
     if (params.from) {
       const fromM = toMillis(params.from);
-      filtered = filtered.filter((p) => toMillis(p.createdAt) >= fromM);
+      filtered = filtered.filter((p) => toMillis(p.capturedAt || p.createdAt) >= fromM);
     }
 
     if (params.to) {
       const toM = toMillis(params.to);
-      filtered = filtered.filter((p) => toMillis(p.createdAt) <= toM);
+      filtered = filtered.filter((p) => toMillis(p.capturedAt || p.createdAt) <= toM);
     }
 
     const total = filtered.length;
@@ -938,15 +1028,15 @@ export class DashboardService {
     const start = (page - 1) * pageSize;
     const results = filtered.slice(start, start + pageSize);
 
-    return { results, total };
+    return { results, total, available: read.available, capped: read.capped };
   }
 
   /**
    * 7. Recent Refunds List from Firestore
    */
-  async getRecentRefunds(limitCount = 50): Promise<RefundStats[]> {
+  async getRecentRefunds(limitCount = 50): Promise<BoundedRead<RefundStats>> {
     const refunds = await this.fetchRefunds();
-    return refunds.slice(0, limitCount);
+    return { ...refunds, rows: refunds.rows.slice(0, limitCount) };
   }
 
   /**
@@ -959,10 +1049,10 @@ export class DashboardService {
    * mismatches and uncaptured checkouts are NOT duplicates, and a count is
    * never manufactured when the identity evidence is absent.
    */
-  async getDuplicatePayments(windowMinutes = 60): Promise<DuplicatePayment[]> {
+  async getDuplicatePayments(windowMinutes = 60): Promise<BoundedRead<DuplicatePayment>> {
     // `payment_discrepancies` is brand-only: no readable duplicate queue for a
     // scoped role, and an unqueryable denial is not evidence of "no duplicates".
-    if (!this.canReadBrandOnly()) return [];
+    if (!this.canReadBrandOnly()) return { rows: [], available: false, capped: false };
     try {
       const snap = await getDocs(query(collection(db, "payment_discrepancies"), limit(200)));
       const allowed = await this.scopedOrderIds();
@@ -994,14 +1084,29 @@ export class DashboardService {
           duplicates.set(d.orderId, { orderId: d.orderId, count: identities.size });
         }
       });
-      return Array.from(duplicates.values());
-    } catch (_err) {
-      return [];
+      return {
+        rows: Array.from(duplicates.values()),
+        available: true,
+        capped: snap.size >= 200,
+      };
+    } catch (err) {
+      logger.warn("dashboardService.duplicate_payments_failed", {
+        message: err instanceof Error ? err.message : String(err),
+      });
+      return { rows: [], available: false, capped: false };
     }
   }
 
   /**
    * 9. Payment Reconciliation
+   *
+   * Period attribution (settlement basis):
+   *  - payments are bucketed by their captured/verified time
+   *    (`capturedAt`, from `payment.verifiedAt`), not the order creation time;
+   *  - COMPLETED refunds are bucketed by `completedAt` (settlement), not the
+   *    request's `createdAt`.
+   * Availability and cap flags travel with the money so a failed or truncated
+   * read can never render as an exact ₹0.00 total.
    */
   async getPaymentReconciliation(
     from: string,
@@ -1012,23 +1117,31 @@ export class DashboardService {
     refundedPaise: number;
     reconciliationStatus: "clear" | "needs_review" | "unavailable";
     discrepancies: Array<{ paymentId: string; reason: string }>;
+    paymentsAvailable: boolean;
+    refundsAvailable: boolean;
+    paymentsCapped: boolean;
+    refundsCapped: boolean;
   }> {
-    const [payments, refunds] = await Promise.all([this.fetchPayments(), this.fetchRefunds()]);
+    const [paymentsRead, refundsRead] = await Promise.all([
+      this.fetchPayments(),
+      this.fetchRefunds(),
+    ]);
     const fromMillis = toMillis(from);
     const toMillisVal = toMillis(to) || Date.now();
 
-    const paymentsInRange = payments.filter((p) => {
-      const m = toMillis(p.createdAt);
+    const paymentsInRange = paymentsRead.rows.filter((p) => {
+      const m = toMillis(p.capturedAt || p.createdAt);
       return m >= fromMillis && m <= toMillisVal;
     });
 
     const totalPaise = paymentsInRange.reduce((acc, p) => acc + p.amountPaise, 0);
 
-    const refundsInRange = refunds.filter((r) => {
-      const m = toMillis(r.createdAt);
+    const refundsInRange = refundsRead.rows.filter((r) => {
       // Only settled (COMPLETED) refunds reduce the captured total, matching
       // getDashboardSnapshot — PENDING/FAILED never left the gateway.
-      return m >= fromMillis && m <= toMillisVal && r.status === "COMPLETED";
+      if (r.status !== "COMPLETED") return false;
+      const m = toMillis(r.completedAt || r.createdAt);
+      return m >= fromMillis && m <= toMillisVal;
     });
 
     const refundedPaise = refundsInRange.reduce((acc, r) => acc + r.amountPaise, 0);
@@ -1076,6 +1189,10 @@ export class DashboardService {
       refundedPaise,
       reconciliationStatus,
       discrepancies,
+      paymentsAvailable: paymentsRead.available,
+      refundsAvailable: refundsRead.available,
+      paymentsCapped: paymentsRead.capped,
+      refundsCapped: refundsRead.capped,
     };
   }
 

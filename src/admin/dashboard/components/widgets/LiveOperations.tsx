@@ -17,6 +17,8 @@ interface OperationMetricProps {
   value: number | string;
   icon: React.ComponentType<any>;
   colorClass: string;
+  /** A bounded read: the value is a lower bound, not an exact total. */
+  bounded?: boolean;
 }
 
 const OperationMetric: React.FC<OperationMetricProps> = ({
@@ -24,6 +26,7 @@ const OperationMetric: React.FC<OperationMetricProps> = ({
   value,
   icon: Icon,
   colorClass,
+  bounded,
 }) => {
   return (
     <div className="rounded-2xl border border-gray-100 dark:border-gray-800 p-4 bg-gray-50/50 dark:bg-gray-900/30 flex items-center justify-between gap-4">
@@ -35,10 +38,20 @@ const OperationMetric: React.FC<OperationMetricProps> = ({
           {label}
         </span>
       </div>
-      <span className="text-xl font-black font-mono text-gray-900 dark:text-white">{value}</span>
+      <span
+        className="text-xl font-black font-mono text-gray-900 dark:text-white"
+        title={bounded ? "Bounded read: at least this value" : undefined}
+      >
+        {value}
+      </span>
     </div>
   );
 };
+
+/** A count from a bounded read renders as a lower bound, never as exact. */
+function boundedCount(value: number, capped: boolean): number | string {
+  return capped ? `≥${value}` : value;
+}
 
 export const LiveOperations: React.FC<{ dateRange: { from: string; to: string } }> = ({
   dateRange,
@@ -72,7 +85,7 @@ export const LiveOperations: React.FC<{ dateRange: { from: string; to: string } 
           <div className="h-4 w-24 bg-gray-100 dark:bg-gray-800 rounded" />
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-          {[...Array(7)].map((_, i) => (
+          {[...Array(8)].map((_, i) => (
             <div key={i} className="h-[68px] bg-gray-100 dark:bg-gray-800 rounded-2xl" />
           ))}
         </div>
@@ -118,20 +131,52 @@ export const LiveOperations: React.FC<{ dateRange: { from: string; to: string } 
   const completed = getCountByStatus(["COMPLETED", "DELIVERED"]);
   const cancelled = getCountByStatus(["CANCELLED", "REJECTED"]);
 
-  const paymentPending = liveData?.paymentWebhooksPending ?? 0;
-  const refundPending = liveData?.refundsPendingCount ?? 0;
+  // A source that failed (or that this role cannot read) is NOT zero: its
+  // gauge renders "—" and the header stops claiming a green live state.
+  const paymentsUnavailable = liveData?.paymentsAvailable === false;
+  const refundsUnavailable = liveData?.refundsAvailable === false;
+  const paymentBacklogUnavailable = liveData?.paymentBacklogAvailable === false;
+  const petpoojaBacklogUnavailable = liveData?.petpoojaBacklogAvailable === false;
+  const sourcesDegraded =
+    paymentsUnavailable ||
+    refundsUnavailable ||
+    paymentBacklogUnavailable ||
+    petpoojaBacklogUnavailable;
+
+  const paymentPending = paymentsUnavailable
+    ? "—"
+    : boundedCount(liveData?.paymentWebhooksPending ?? 0, liveData?.paymentBacklogCapped === true);
+  const petpoojaPending = petpoojaBacklogUnavailable
+    ? "—"
+    : boundedCount(liveData?.petpoojaWebhooksPending ?? 0, liveData?.petpoojaBacklogCapped === true);
+  const refundPending = refundsUnavailable
+    ? "—"
+    : boundedCount(liveData?.refundsPendingCount ?? 0, liveData?.refundsCapped === true);
+
+  // Status totals come from the bounded orders read: label them when capped.
+  const summaryCapped = analyticsData?.revenue?.ordersCapped === true;
+  const statusValue = (count: number) => boundedCount(count, summaryCapped);
 
   return (
     <div className="rounded-[20px] border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] p-6 shadow-[0_4px_20px_rgba(0,0,0,0.02)]">
       <div className="flex items-center justify-between pb-4 border-b border-gray-50 dark:border-gray-800/50 mb-5">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-2.5 w-2.5 items-center justify-center rounded-full bg-[#10B981] animate-ping" />
+          {sourcesDegraded ? (
+            <div
+              className="flex h-2.5 w-2.5 items-center justify-center rounded-full bg-amber-500"
+              title="Some live sources are unavailable"
+            />
+          ) : (
+            <div className="flex h-2.5 w-2.5 items-center justify-center rounded-full bg-[#10B981] animate-ping" />
+          )}
           <div>
             <h4 className="text-sm font-black text-gray-900 dark:text-white font-sans uppercase">
               Live Operations Monitoring
             </h4>
             <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mt-0.5">
-              Refreshes continuously every 10 seconds via operational webhook pooling
+              {sourcesDegraded
+                ? "Partial live view — payment, refund or backlog source unavailable; “—” is not zero"
+                : "Refreshes continuously every 10 seconds via operational webhook pooling"}
             </p>
           </div>
         </div>
@@ -147,31 +192,31 @@ export const LiveOperations: React.FC<{ dateRange: { from: string; to: string } 
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
         <OperationMetric
           label="Incoming Orders"
-          value={incoming}
+          value={statusValue(incoming)}
           icon={Radio}
           colorClass="bg-blue-50 text-[#2563EB] dark:bg-blue-950/20 dark:text-blue-400"
         />
         <OperationMetric
           label="Preparing"
-          value={preparing}
+          value={statusValue(preparing)}
           icon={Clock}
           colorClass="bg-amber-50 text-[#D97706] dark:bg-amber-950/20 dark:text-amber-400"
         />
         <OperationMetric
           label="Ready for Dispatch"
-          value={ready}
+          value={statusValue(ready)}
           icon={ShoppingBag}
           colorClass="bg-emerald-50 text-[#16A34A] dark:bg-emerald-950/20 dark:text-emerald-400"
         />
         <OperationMetric
           label="Completed"
-          value={completed}
+          value={statusValue(completed)}
           icon={CheckCircle2}
           colorClass="bg-primary/5 text-primary dark:bg-primary/10 dark:text-emerald-400"
         />
         <OperationMetric
           label="Cancelled"
-          value={cancelled}
+          value={statusValue(cancelled)}
           icon={XCircle}
           colorClass="bg-red-50 text-[#DC2626] dark:bg-red-950/20 dark:text-red-400"
         />
@@ -180,12 +225,21 @@ export const LiveOperations: React.FC<{ dateRange: { from: string; to: string } 
           value={paymentPending}
           icon={CreditCard}
           colorClass="bg-orange-50 text-[#EF6124] dark:bg-orange-950/20 dark:text-orange-400"
+          bounded={liveData?.paymentBacklogCapped === true}
+        />
+        <OperationMetric
+          label="Petpooja Pending"
+          value={petpoojaPending}
+          icon={Radio}
+          colorClass="bg-teal-50 text-teal-600 dark:bg-teal-950/20 dark:text-teal-400"
+          bounded={liveData?.petpoojaBacklogCapped === true}
         />
         <OperationMetric
           label="Refund Pending"
           value={refundPending}
           icon={RefreshCcw}
           colorClass="bg-purple-50 text-[#7C3AED] dark:bg-purple-950/20 dark:text-purple-400"
+          bounded={liveData?.refundsCapped === true}
         />
       </div>
     </div>

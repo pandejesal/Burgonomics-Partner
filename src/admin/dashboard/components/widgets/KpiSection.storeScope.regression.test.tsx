@@ -241,7 +241,8 @@ describe("DashboardService live registry + paise fallback", () => {
 
     const payments = await service.readPayments();
 
-    expect(payments).toHaveLength(1);
-    expect(payments[0].amountPaise).toBe(25000);
+    expect(payments.rows).toHaveLength(1);
+    expect(payments.rows[0].amountPaise).toBe(25000);
+    expect(payments.available).toBe(true);
   });
 });

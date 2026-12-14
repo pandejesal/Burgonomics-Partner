@@ -1,3 +1,22 @@
+/**
+ * Outcome of one bounded Firestore read. Failure and truncation are states of
+ * their own: an empty `rows` list with `available: false` is NOT a measured
+ * zero, and `capped: true` means the page hit its limit so any total derived
+ * from it is a lower bound.
+ */
+export interface BoundedRead<T> {
+  rows: T[];
+  available: boolean;
+  capped: boolean;
+}
+
+/** Same contract for a single bounded count. */
+export interface BoundedCount {
+  count: number;
+  available: boolean;
+  capped: boolean;
+}
+
 export interface DashboardCounts {
   ordersLast24h: number;
   ordersActive: number;
@@ -7,6 +26,17 @@ export interface DashboardCounts {
   paymentWebhooksPending: number;
   realtimeSessionsActive: number;
   storesActive: number;
+  /** false = the source read failed (or this role cannot read it): the value is not a measured zero. */
+  paymentsAvailable: boolean;
+  refundsAvailable: boolean;
+  paymentBacklogAvailable: boolean;
+  petpoojaBacklogAvailable: boolean;
+  /** true = the source page hit its cap: the value is a lower bound. */
+  paymentsCapped: boolean;
+  refundsCapped: boolean;
+  paymentBacklogCapped: boolean;
+  petpoojaBacklogCapped: boolean;
+  ordersCapped: boolean;
 }
 
 export interface RevenueSummary {
@@ -15,6 +45,12 @@ export interface RevenueSummary {
   refundsPaise: number;
   orderCount: number;
   aov: number;
+  /** true = the orders page hit its cap: every figure here is a lower bound. */
+  ordersCapped: boolean;
+  /** false = the refund ledger read failed: refundsPaise is not a measured zero. */
+  refundsAvailable: boolean;
+  /** true = the refund page hit its cap: refundsPaise is a lower bound. */
+  refundsCapped: boolean;
 }
 
 export interface OrderStatusBreakdown {
@@ -130,7 +166,10 @@ export interface RefundStats {
   amountPaise: number;
   status: "PENDING" | "COMPLETED" | "FAILED";
   reason?: string;
+  /** Request time (the row was created). */
   createdAt: string;
+  /** Settlement time, written when the gateway finishes the refund. */
+  completedAt?: string;
 }
 
 export interface DuplicatePayment {

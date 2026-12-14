@@ -48,6 +48,23 @@ export function countUnresolvedDiscrepancies(rows: ReadonlyArray<{ status?: unkn
   }).length;
 }
 
+/**
+ * What the retry-queue action may claim right now. A queue that has not
+ * delivered a snapshot (loading) or whose listener failed (error) measured
+ * nothing, so it must never answer "already empty".
+ */
+export type RetryQueueAction = "denied" | "not-measured" | "empty" | "remaining";
+
+export function resolveRetryQueueAction(input: {
+  canModify: boolean;
+  state: "loading" | "ready" | "error";
+  count: number;
+}): RetryQueueAction {
+  if (!input.canModify) return "denied";
+  if (input.state !== "ready") return "not-measured";
+  return input.count === 0 ? "empty" : "remaining";
+}
+
 export const AdminPaymentHealthPage: React.FC = () => {
   const { role } = useAdmin();
 
@@ -56,6 +73,10 @@ export const AdminPaymentHealthPage: React.FC = () => {
     "CLOSED" | "OPEN" | "HALF_OPEN" | "UNKNOWN"
   >("UNKNOWN");
   const [retryQueueCount, setRetryQueueCount] = useState(0);
+  // The queue starts unmeasured: 0 items is only a fact after a snapshot.
+  const [discrepancyState, setDiscrepancyState] = useState<"loading" | "ready" | "error">(
+    "loading",
+  );
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [apiPing, setApiPing] = useState<number | null>(null);
   const [discrepancies, setDiscrepancies] = useState<any[]>([]);
@@ -70,8 +91,13 @@ export const AdminPaymentHealthPage: React.FC = () => {
       (data) => {
         setDiscrepancies(data);
         setRetryQueueCount(countUnresolvedDiscrepancies(data));
+        setDiscrepancyState("ready");
       },
-      (err) => console.error("Discrepancy listener error", err),
+      (err) => {
+        console.error("Discrepancy listener error", err);
+        // The count below is now unmeasured, not zero.
+        setDiscrepancyState("error");
+      },
     );
     return () => {
       if (typeof unsubscribe === "function") unsubscribe();
@@ -119,12 +145,28 @@ export const AdminPaymentHealthPage: React.FC = () => {
   // (the listener would even restore the count on next snapshot). This now
   // re-reports the live count with resolution directions.
   const handleClearRetryQueue = () => {
-    if (!canModifyInfrastructure) {
+    const action = resolveRetryQueueAction({
+      canModify: canModifyInfrastructure,
+      state: discrepancyState,
+      count: retryQueueCount,
+    });
+
+    if (action === "denied") {
       toast.error("Access Denied: Your administrative role is unauthorized to clear queues.");
       return;
     }
 
-    if (retryQueueCount === 0) {
+    if (action === "not-measured") {
+      toast.error("Retry queue not measured — nothing to claim.", {
+        description:
+          discrepancyState === "error"
+            ? "The live discrepancy listener failed, so the queue count is unknown, not zero."
+            : "Waiting for the first live queue snapshot.",
+      });
+      return;
+    }
+
+    if (action === "empty") {
       toast.success("Retry queue already empty — nothing to resolve.");
       return;
     }
@@ -222,10 +264,18 @@ export const AdminPaymentHealthPage: React.FC = () => {
             BULLMQ RETRY QUEUE
           </span>
           <span className="block text-2xl font-black font-mono tracking-tight text-gray-900 dark:text-white mt-1">
-            {retryQueueCount} items
+            {discrepancyState === "ready"
+              ? `${retryQueueCount} items`
+              : discrepancyState === "error"
+                ? "Unavailable"
+                : "…"}
           </span>
           <span className="block text-[10px] text-gray-400 font-mono mt-1">
-            Failed webhooks awaiting retry loop
+            {discrepancyState === "error"
+              ? "Live queue listener failed — count unknown, not zero"
+              : discrepancyState === "loading"
+                ? "Waiting for the first live queue snapshot"
+                : "Failed webhooks awaiting retry loop"}
           </span>
         </AdminCard>
       </div>

@@ -445,7 +445,12 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
           });
       } catch (err) {
         console.warn('Error querying orders for analytics:', err);
-        warnings.push('Order data failed to load — figures below are incomplete.');
+        // The orders read is the report itself: swallowing it rendered zero
+        // KPIs and an exportable CSV as if the period had no sales. Rethrow so
+        // react-query surfaces the error panel (with Retry) and the page
+        // suppresses KPIs/CSV while the data is incomplete. Alias-degradation
+        // stays a warning above: that path is partial, not failed.
+        throw err;
       }
 
       // Dev-only benchmark seed model (Runbook §8) — production with sparse

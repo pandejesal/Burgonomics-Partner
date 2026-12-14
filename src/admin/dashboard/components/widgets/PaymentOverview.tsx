@@ -76,10 +76,26 @@ export const PaymentOverview: React.FC<{ dateRange: { from: string; to: string }
     );
   }
 
-  const dupCount = duplicates?.length ?? 0;
+  const dupRead = duplicates;
+  const dupCount = dupRead?.rows.length ?? 0;
+  const duplicatesUnavailable = dupRead?.available === false;
+  const duplicatesCapped = dupRead?.capped === true;
   const discrepancies = reconcile?.discrepancies || [];
   const hasDiscrepancies = discrepancies.length > 0;
   const isReconciliationUnavailable = !reconcile || reconcile.reconciliationStatus === "unavailable";
+  // A failed money source is not ₹0.00: the cards say Unavailable instead.
+  const paymentsUnavailable = !!reconcile && reconcile.paymentsAvailable === false;
+  const refundsUnavailable = !!reconcile && reconcile.refundsAvailable === false;
+  const moneyUnavailable = paymentsUnavailable || refundsUnavailable;
+  // A capped page is a lower bound; label it instead of presenting it as exact.
+  const moneyCapped = reconcile?.paymentsCapped === true || reconcile?.refundsCapped === true;
+  const refundsListUnavailable = refunds?.available === false;
+
+  const formatPaise = (paise: number) =>
+    `₹${(paise / 100).toLocaleString(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
 
   return (
     <div className="rounded-[20px] border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] p-6 shadow-[0_4px_20px_rgba(0,0,0,0.02)] h-full flex flex-col justify-between">
@@ -103,8 +119,20 @@ export const PaymentOverview: React.FC<{ dateRange: { from: string; to: string }
           </button>
         </div>
 
-        {/* Major duplicate alert box if duplicate payment exists */}
-        {dupCount > 0 && (
+        {/* Duplicate queue: a failed read is unavailable, never "no duplicates". */}
+        {duplicatesUnavailable ? (
+          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 dark:bg-amber-950/20 dark:border-amber-900/50 dark:text-amber-400 mb-4 flex items-start gap-3">
+            <AlertTriangle className="shrink-0 mt-0.5" size={18} />
+            <div>
+              <span className="block font-black text-xs uppercase tracking-wider">
+                Duplicate payment queue unavailable
+              </span>
+              <p className="text-[11px] font-medium mt-1 leading-relaxed">
+                The discrepancy queue could not be read, so duplicates are unknown — not zero.
+              </p>
+            </div>
+          </div>
+        ) : dupCount > 0 ? (
           <div className="p-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 dark:bg-red-950/30 dark:border-red-900/60 dark:text-red-400 mb-4 flex items-start gap-3 animate-bounce">
             <AlertTriangle className="shrink-0 text-red-500 mt-0.5 animate-pulse" size={18} />
             <div>
@@ -112,41 +140,55 @@ export const PaymentOverview: React.FC<{ dateRange: { from: string; to: string }
                 CRITICAL: DUPLICATE TRANSACTIONS ENCOUNTERED
               </span>
               <p className="text-[11px] font-medium mt-1 leading-relaxed">
-                Found {dupCount} order(s) with multiple captured payment locks within the 60-minute
+                Found {duplicatesCapped ? "at least " : ""}
+                {dupCount} order(s) with multiple captured payment locks within the 60-minute
                 transaction gateway window. Immediate audit required.
               </p>
             </div>
           </div>
-        )}
+        ) : null}
 
         {/* Reconciliation overview */}
-        <div className="grid grid-cols-2 gap-4 mb-5">
+        <div className="grid grid-cols-2 gap-4 mb-2">
           <div className="p-3.5 rounded-2xl border border-gray-50 dark:border-gray-900 bg-gray-50/20 dark:bg-gray-900/10">
             <span className="block text-[8px] font-black text-gray-400 uppercase tracking-wider">
               Recorded Payments Less Refunds
             </span>
-            <span className="block text-base font-black font-mono text-primary dark:text-emerald-400 mt-1">
-              ₹
-              {(
-                ((reconcile?.totalPaise ?? 0) - (reconcile?.refundedPaise ?? 0)) /
-                100
-              ).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </span>
+            {moneyUnavailable ? (
+              <span className="block text-base font-black font-mono text-gray-400 mt-1">
+                Unavailable
+              </span>
+            ) : (
+              <span className="block text-base font-black font-mono text-primary dark:text-emerald-400 mt-1">
+                {moneyCapped ? "≥ " : ""}
+                {formatPaise((reconcile?.totalPaise ?? 0) - (reconcile?.refundedPaise ?? 0))}
+              </span>
+            )}
           </div>
 
           <div className="p-3.5 rounded-2xl border border-gray-50 dark:border-gray-900 bg-gray-50/20 dark:bg-gray-900/10">
             <span className="block text-[8px] font-black text-gray-400 uppercase tracking-wider">
               Refunded Ledger
             </span>
-            <span className="block text-base font-black font-mono text-accent dark:text-accent-light mt-1">
-              ₹
-              {((reconcile?.refundedPaise ?? 0) / 100).toLocaleString(undefined, {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}
-            </span>
+            {refundsUnavailable ? (
+              <span className="block text-base font-black font-mono text-gray-400 mt-1">
+                Unavailable
+              </span>
+            ) : (
+              <span className="block text-base font-black font-mono text-accent dark:text-accent-light mt-1">
+                {reconcile?.refundsCapped ? "≥ " : ""}
+                {formatPaise(reconcile?.refundedPaise ?? 0)}
+              </span>
+            )}
           </div>
         </div>
+        {moneyCapped && !moneyUnavailable && (
+          <p className="text-[9px] font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wider mb-4">
+            Bounded read — payments/refunds hit their page cap, so totals are at least the shown
+            amount.
+          </p>
+        )}
+        {!moneyCapped && <div className="mb-4" />}
 
         {/* Ledger discrepancies logs */}
         <div className="space-y-3 mb-5 text-xs">
@@ -193,8 +235,12 @@ export const PaymentOverview: React.FC<{ dateRange: { from: string; to: string }
           </div>
 
           <div className="space-y-2">
-            {refunds && refunds.length > 0 ? (
-              refunds.map((ref) => {
+            {refundsListUnavailable ? (
+              <span className="block py-2 text-[10px] font-bold text-amber-600 dark:text-amber-400 uppercase text-center">
+                Refund ledger unavailable — the read failed, so this is not “no refunds”.
+              </span>
+            ) : refunds && refunds.rows.length > 0 ? (
+              refunds.rows.map((ref) => {
                 const isSuccess = ref.status === "COMPLETED";
                 const isPending = ref.status === "PENDING";
 

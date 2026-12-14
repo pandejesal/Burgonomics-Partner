@@ -15,7 +15,9 @@ vi.mock('@/services/partnerFunctionsApi', () => ({ partnerFunctionsApi: { resolv
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock('@/admin/components/Utilities', () => ({ ConfirmDialog: () => null }));
 vi.mock('@/admin/dashboard/hooks/useDashboardData', () => ({
-  useDuplicatePayments: () => ({ data: [] }), useRecentRefunds: () => ({ data: [] }), usePaymentReconciliation: () => ({ data: state.reconciliation }),
+  useDuplicatePayments: () => ({ data: { rows: [], available: true, capped: false } }),
+  useRecentRefunds: () => ({ data: { rows: [], available: true, capped: false } }),
+  usePaymentReconciliation: () => ({ data: state.reconciliation }),
 }));
 import { AdminReconciliationPage } from '../src/admin/pages/AdminReconciliationPage';
 import { AdminRefundsPage } from '../src/admin/pages/AdminRefundsPage';
@@ -53,7 +55,14 @@ describe('H4 failure diagnostics use evidence', () => {
 });
 describe('H2 reconciliation presentation', () => {
   it.each(['unavailable', 'clear', 'needs_review'])('shows honest %s queue status', (status) => {
-    state.reconciliation = { reconciliationStatus: status, discrepancies: status === 'needs_review' ? [{ paymentId: 'pay1', reason: 'AMOUNT_MISMATCH' }] : [] };
+    state.reconciliation = {
+      reconciliationStatus: status,
+      discrepancies: status === 'needs_review' ? [{ paymentId: 'pay1', reason: 'AMOUNT_MISMATCH' }] : [],
+      paymentsAvailable: true,
+      refundsAvailable: true,
+      paymentsCapped: false,
+      refundsCapped: false,
+    };
     const html = renderToStaticMarkup(<PaymentOverview dateRange={{ from: '2026-10-01', to: '2026-10-31' }} />);
     expect(html).not.toContain('ledger green');
     expect(html).not.toContain('All payment logs balance');

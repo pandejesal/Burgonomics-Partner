@@ -57,8 +57,11 @@ export function computeDashboardRange(
       : range === "yesterday"
         ? istMidnightMs - DAY_MS
         : range === "7days"
-          ? istMidnightMs - 7 * DAY_MS
-          : istMidnightMs - 30 * DAY_MS;
+          ? // Inclusive calendar convention, matching AdminAnalyticsPage:
+            // "7 Days" is today plus the six prior IST days (7 days total),
+            // not midnight-7d (which spans 8 calendar days).
+            istMidnightMs - 6 * DAY_MS
+          : istMidnightMs - 29 * DAY_MS;
   const toMs = range === "yesterday" ? istMidnightMs - 1 : nowMs;
   return { from: new Date(fromMs).toISOString(), to: new Date(toMs).toISOString() };
 }

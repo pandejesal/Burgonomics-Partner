@@ -151,7 +151,7 @@ describe('DashboardService live admin registry scope', () => {
     expect(scopesInQueries()).toEqual([['branch_live'], ['branch_new']]);
 
     const payments = await service.readPayments();
-    expect(payments.map((payment) => payment.orderId)).toEqual(['ord_b2']);
+    expect(payments.rows.map((payment) => payment.orderId)).toEqual(['ord_b2']);
     expect(scopesInQueries().slice(-1)).toEqual([['branch_new']]);
     expect(scopesInQueries().flat()).not.toContain('stale_session');
   });
@@ -168,7 +168,7 @@ describe('DashboardService live admin registry scope', () => {
     session.registry = { role: 'branch_owner', branchIds: ['branch_live'] };
 
     expect(await service.readOrders()).toEqual([]);
-    expect(await service.readPayments()).toEqual([]);
+    expect((await service.readPayments()).rows).toEqual([]);
     expect(fake.getDocs).toHaveBeenCalledTimes(0);
   });
 
@@ -178,7 +178,7 @@ describe('DashboardService live admin registry scope', () => {
     expect(fake.getDocs).toHaveBeenCalledTimes(0);
 
     session.registryMeta = { fromCache: false, hasPendingWrites: true };
-    expect(await service.readPayments()).toEqual([]);
+    expect((await service.readPayments()).rows).toEqual([]);
     expect(fake.getDocs).toHaveBeenCalledTimes(0);
   });
 
@@ -186,7 +186,7 @@ describe('DashboardService live admin registry scope', () => {
     session.registry = { role: 'regional_manager', branchIds: [] };
 
     expect(await service.readOrders()).toEqual([]);
-    expect(await service.readPayments()).toEqual([]);
+    expect((await service.readPayments()).rows).toEqual([]);
     expect(fake.getDocs).toHaveBeenCalledTimes(0);
   });
 

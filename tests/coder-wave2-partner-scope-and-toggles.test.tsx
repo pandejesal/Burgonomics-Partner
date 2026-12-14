@@ -518,7 +518,7 @@ describe('M4 - regional-manager scope fails closed on the registry', () => {
     expect(state.queries.filter((q) => q.__collection === 'orders')).toHaveLength(0);
   });
 
-  it('useAnalytics: a missing composite index reports incomplete data, never unordered totals', async () => {
+  it('useAnalytics: a missing composite index surfaces the error, never unordered totals', async () => {
     vi.stubEnv('DEV', false as unknown as string);
     state.role = 'brand_owner';
     state.selectedBranchId = 'branch_surat_01';
@@ -544,11 +544,9 @@ describe('M4 - regional-manager scope fails closed on the registry', () => {
     });
 
     useAnalytics('month');
-    const result = await state.capturedQuery.queryFn();
-
-    expect(result.totalOrders).toBe(0);
-    expect(result.totalRevenue).toBe(0);
-    expect(result.warnings.join(' ')).toMatch(/incomplete/i);
+    // The read failed: the hook rejects so the page shows its error+Retry
+    // panel, instead of resolving zeroed KPIs from an unordered fallback.
+    await expect(state.capturedQuery.queryFn()).rejects.toThrow(/index/i);
     const orderQueries = state.queries.filter((q) => q.__collection === 'orders');
     // The period query and the monthly-statement query are both ordered; no
     // unordered fallback page is ever presented as period totals.

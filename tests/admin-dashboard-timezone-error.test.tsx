@@ -109,8 +109,19 @@ describe("computeDashboardRange (Asia/Kolkata business day)", () => {
     });
   });
 
-  it("7days starts at IST midnight seven days back", () => {
-    expect(computeDashboardRange("7days", newYearIst).from).toBe("2025-12-24T18:30:00.000Z");
+  it("7days starts at IST midnight six days back (7 calendar days inclusive)", () => {
+    expect(computeDashboardRange("7days", newYearIst).from).toBe("2025-12-25T18:30:00.000Z");
+  });
+
+  it("7days and 30days span exactly 7 / 30 IST calendar days", () => {
+    const noonIst = Date.parse("2026-01-05T06:30:00.000Z"); // 12:00 IST
+    const calendarDays = (range: { from: string; to: string }) =>
+      Math.floor((Date.parse(range.to) - Date.parse(range.from)) / 86_400_000) + 1;
+
+    expect(calendarDays(computeDashboardRange("7days", noonIst))).toBe(7);
+    expect(calendarDays(computeDashboardRange("30days", noonIst))).toBe(30);
+    expect(calendarDays(computeDashboardRange("today", noonIst))).toBe(1);
+    expect(calendarDays(computeDashboardRange("yesterday", noonIst))).toBe(1);
   });
 
   it("20:00Z is already the next IST day", () => {

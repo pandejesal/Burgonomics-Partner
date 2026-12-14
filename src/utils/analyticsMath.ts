@@ -115,6 +115,27 @@ export function istDayKey(value: unknown): string {
   return year && month && day ? `${year}-${month}-${day}` : '';
 }
 
+/** `yyyy-MM-dd HH:00` for the Asia/Kolkata hour containing `value`. */
+const IST_HOUR_FORMAT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  hourCycle: 'h23',
+});
+
+export function istHourKey(value: unknown): string {
+  const ms = toMillis(value);
+  if (!Number.isFinite(ms)) return '';
+  const parts = IST_HOUR_FORMAT.formatToParts(new Date(ms));
+  const year = parts.find((p) => p.type === 'year')?.value;
+  const month = parts.find((p) => p.type === 'month')?.value;
+  const day = parts.find((p) => p.type === 'day')?.value;
+  const hour = parts.find((p) => p.type === 'hour')?.value;
+  return year && month && day && hour ? `${year}-${month}-${day} ${hour}:00` : '';
+}
+
 /**
  * The last `days` IST calendar days ending on the day that contains `now`,
  * oldest first. Anchor arithmetic runs on the date string at UTC midnight so

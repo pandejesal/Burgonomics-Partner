@@ -58,8 +58,8 @@ const capturedOrder = (over: Record<string, unknown> = {}) => ({
 });
 
 const payments = async () => {
-  const privateSvc = svc as unknown as { fetchPayments: () => Promise<any[]> };
-  return privateSvc.fetchPayments();
+  const privateSvc = svc as unknown as { fetchPayments: () => Promise<{ rows: any[] }> };
+  return (await privateSvc.fetchPayments()).rows;
 };
 
 describe("dashboard payments read real capture truth from orders", () => {

@@ -68,14 +68,14 @@ const refunded = row({
 });
 
 class TestDashboard extends DashboardService {
-  protected async fetchOrders() {
-    return state.rows;
+  protected async fetchOrdersRead() {
+    return { orders: state.rows, capped: false };
   }
   protected async fetchPayments() {
-    return [];
+    return { rows: [], available: true, capped: false };
   }
   protected async fetchRefunds() {
-    return [];
+    return { rows: [], available: true, capped: false };
   }
   protected async scopedOrderIds() {
     return null;

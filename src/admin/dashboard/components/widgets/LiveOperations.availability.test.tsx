@@ -1,0 +1,103 @@
+/** @vitest-environment jsdom */
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const state = vi.hoisted(() => ({
+  live: {} as Record<string, unknown>,
+  analytics: {} as Record<string, unknown>,
+}));
+
+vi.mock("../../hooks/useDashboardData", () => ({
+  useLiveCounts: () => ({
+    data: state.live,
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
+  useAnalyticsSummary: () => ({
+    data: state.analytics,
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
+}));
+
+import { LiveOperations } from "./LiveOperations";
+
+const range = { from: "2026-01-01T00:00:00.000Z", to: "2026-01-02T00:00:00.000Z" };
+
+const render = () => renderToStaticMarkup(<LiveOperations dateRange={range} />);
+
+beforeEach(() => {
+  state.live = {};
+  state.analytics = { statusBreakdown: [], revenue: {} };
+});
+
+describe("LiveOperations source availability", () => {
+  it("renders Unavailable instead of 0, and no green Live pulse, when a money source failed", () => {
+    state.live = {
+      paymentsAvailable: false,
+      refundsAvailable: false,
+      paymentBacklogAvailable: false,
+      petpoojaBacklogAvailable: false,
+      paymentWebhooksPending: 0,
+      petpoojaWebhooksPending: 0,
+      refundsPendingCount: 0,
+    };
+
+    const html = render();
+
+    expect(html).toContain("Partial live view");
+    expect(html).toContain(">—<");
+    // The green animated pulse is the "everything is live" claim; it must go.
+    expect(html).not.toContain("animate-ping");
+    expect(html).not.toContain("Refreshes continuously every 10 seconds");
+  });
+
+  it("keeps the green Live pulse and a real zero when every source succeeded", () => {
+    state.live = {
+      paymentsAvailable: true,
+      refundsAvailable: true,
+      paymentBacklogAvailable: true,
+      petpoojaBacklogAvailable: true,
+      paymentWebhooksPending: 0,
+      petpoojaWebhooksPending: 0,
+      refundsPendingCount: 0,
+    };
+
+    const html = render();
+
+    expect(html).toContain("animate-ping");
+    expect(html).not.toContain("Partial live view");
+    expect(html).not.toContain(">—<");
+  });
+
+  it("labels a capped backlog as a lower bound", () => {
+    state.live = {
+      paymentsAvailable: true,
+      refundsAvailable: true,
+      paymentBacklogAvailable: true,
+      petpoojaBacklogAvailable: true,
+      paymentWebhooksPending: 100,
+      paymentBacklogCapped: true,
+      petpoojaWebhooksPending: 0,
+      refundsPendingCount: 0,
+    };
+
+    const html = render();
+
+    expect(html).toContain("≥100");
+  });
+
+  it("labels status counts from a capped orders read", () => {
+    state.analytics = {
+      statusBreakdown: [{ status: "PLACED", count: 12 }],
+      revenue: { ordersCapped: true },
+    };
+
+    const html = render();
+
+    expect(html).toContain("≥12");
+  });
+});

@@ -15,9 +15,9 @@ import { DashboardService } from '../src/admin/dashboard/services/dashboardServi
 
 const dateRange = { from: '2026-10-01', to: '2026-10-31' };
 class TestDashboard extends DashboardService {
-  protected async fetchOrders() { return state.rows; }
-  protected async fetchPayments() { return []; }
-  protected async fetchRefunds() { return []; }
+  protected async fetchOrdersRead() { return { orders: state.rows, capped: false }; }
+  protected async fetchPayments() { return { rows: [], available: true, capped: false }; }
+  protected async fetchRefunds() { return { rows: [], available: true, capped: false }; }
   protected async scopedOrderIds() {
     if (state.scopeDenied) throw new Error('scope unavailable');
     return state.allowed;
