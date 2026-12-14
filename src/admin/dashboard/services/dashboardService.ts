@@ -720,7 +720,12 @@ export class DashboardService {
     }
 
     const orderCount = countedSales.orderCount;
-    const netRevenuePaise = Math.max(0, totalRevenuePaise - refundsPaise);
+    // `countedSales.grossRevenue` is NOT gross: `orderNetRevenue` already
+    // subtracts each order's `refundedTotalPaise`/`refundAmount`. Subtracting
+    // the refund ledger again double-counted every partial refund (and made a
+    // fully refunded order subtract its full amount from other orders).
+    // `refundsPaise` stays as the separate refund-outflow figure.
+    const netRevenuePaise = Math.max(0, totalRevenuePaise);
     const aov = countedSales.averageOrderValue * 100;
 
     const revenue: RevenueSummary = {

@@ -76,7 +76,7 @@ export function evaluateWalkInEligibility(
     return { eligible: false, reason: 'invalid_name' };
   }
 
-  if (raw.inStock !== true) {
+  if (raw.inStock !== true || raw.isAvailable === false || raw.available === false) {
     return { eligible: false, reason: 'out_of_stock' };
   }
 
