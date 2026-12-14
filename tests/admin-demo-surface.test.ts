@@ -32,21 +32,26 @@ describe("demo admin surfaces are dev-only (E9)", () => {
     }
   });
 
-  it("the payment-details board fails closed in production", () => {
+  it("the payment-details board fails closed in production before interpreting the lookup", () => {
     const src = readFileSync(
       resolve(process.cwd(), "src/admin/pages/AdminPaymentDetailsPage.tsx"),
       "utf8",
     );
     expect(src).toContain("if (!demoFixturesAllowed(import.meta.env.PROD)) {");
-    expect(src).toContain('return <DemoSurfaceUnavailable what="Payment detail" />;');
+    expect(src).toContain('<DemoSurfaceUnavailable');
+    expect(src).toContain('what="Payment detail"');
+    expect(src).toContain('backTo="/admin/payments"');
     // The guard must sit AFTER the last hook and BEFORE the fixture UI.
-    const guardAt = src.indexOf("if (!demoFixturesAllowed(import.meta.env.PROD))");
+    const guardAt = src.indexOf('what="Payment detail"');
     const lastHook = Math.max(
       src.lastIndexOf("useState("),
       src.lastIndexOf("useEffect("),
       src.lastIndexOf("useAdmin()"),
     );
     expect(guardAt).toBeGreaterThan(lastHook);
+    // A real payment id must never be reported as missing just because the
+    // DEV-only fixture store is empty in production.
+    expect(guardAt).toBeLessThan(src.indexOf("Transaction Not Found"));
     expect(src.indexOf('className="space-y-6 font-sans"')).toBeGreaterThan(guardAt);
   });
 });

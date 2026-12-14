@@ -42,8 +42,12 @@ export const AdminPaymentDetailsPage: React.FC = () => {
   const [refundReason, setRefundReason] = useState("");
   const [isSubmittingRefund, setIsSubmittingRefund] = useState(false);
 
-  // Load and subscribe to real-time storage
+  // Load and subscribe to the demo fixture store. Outside a dev build there is
+  // no fixture ledger at all, so the store is never consulted (and a real
+  // payment id can never be mistaken for a missing fixture).
   useEffect(() => {
+    if (!demoFixturesAllowed(import.meta.env.PROD)) return;
+
     const data = paymentStorage.getTransactionById(id);
     setTxn(data);
 
@@ -149,6 +153,22 @@ export const AdminPaymentDetailsPage: React.FC = () => {
     return;
   };
 
+  // E9 (session 20261129) + payment-detail honesty fix: this board is an
+  // in-memory fixture ledger with NO live payment-detail source. A production
+  // bundle must not render fabricated payments at all, and must not tell a
+  // brand admin that a real gateway payment id "does not exist" just because it
+  // is absent from the DEV-only fixture store. The guard therefore runs before
+  // the lookup result is interpreted; every hook above still runs in order.
+  if (!demoFixturesAllowed(import.meta.env.PROD)) {
+    return (
+      <DemoSurfaceUnavailable
+        what="Payment detail"
+        backTo="/admin/payments"
+        backLabel="Return to Payments"
+      />
+    );
+  }
+
   if (!txn) {
     return (
       <div className="flex flex-col items-center justify-center py-12 text-center font-sans">
@@ -182,14 +202,6 @@ export const AdminPaymentDetailsPage: React.FC = () => {
   else if (txn.status === "REFUNDED" || txn.status === "PARTIALLY_REFUNDED") statusType = "warning";
 
   const totalRefundedPaise = txn.refunds.reduce((sum, r) => sum + r.amountPaise, 0);
-
-  // E9 (session 20261129): this board is an in-memory fixture ledger. A
-  // production bundle must not render fabricated payments at all. The guard sits
-  // after every hook (so hook order never changes) and before the fixture UI;
-  // `import.meta.env.PROD` is inlined by Vite, so this branch is what ships.
-  if (!demoFixturesAllowed(import.meta.env.PROD)) {
-    return <DemoSurfaceUnavailable what="Payment detail" />;
-  }
 
   return (
     <div className="space-y-6 font-sans">

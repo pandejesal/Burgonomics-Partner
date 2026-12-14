@@ -149,6 +149,10 @@ export const AdminReconciliationPage: React.FC = () => {
   // blocked with `DemoSurfaceUnavailable` outside a dev build. The LIVE
   // discrepancy queue on this page is a real server ledger and is untouched.
   const duplicatesAvailable = demoFixturesAllowed(import.meta.env.PROD);
+  // The payment-detail route is a demo fixture board (no live source), so a
+  // production build must not send an operator into it from a live
+  // discrepancy row. DEV keeps the fixture inspection link.
+  const paymentDetailFixturesAvailable = demoFixturesAllowed(import.meta.env.PROD);
   const [duplicates, setDuplicates] = useState<DuplicateAttempt[]>(() =>
     duplicatesAvailable ? paymentStorage.getDuplicates() : [],
   );
@@ -548,13 +552,34 @@ export const AdminReconciliationPage: React.FC = () => {
 
                       {/* Resolve actions */}
                       <div className="flex items-center justify-between pt-3 border-t border-gray-50 dark:border-gray-800/40">
-                        <Link
-                          to={`/admin/payments/${d.paymentId}`}
-                          className="text-[10px] font-black uppercase text-primary dark:text-emerald-400 hover:underline font-mono inline-flex items-center gap-1"
-                        >
-                          <Link2 size={10} />
-                          <span>Audit Payment Flow</span>
-                        </Link>
+                        {paymentDetailFixturesAvailable ? (
+                          <Link
+                            to={`/admin/payments/${d.paymentId}`}
+                            className="text-[10px] font-black uppercase text-primary dark:text-emerald-400 hover:underline font-mono inline-flex items-center gap-1"
+                          >
+                            <Link2 size={10} />
+                            <span>Audit Payment Flow</span>
+                          </Link>
+                        ) : (
+                          <button
+                            type="button"
+                            aria-disabled="true"
+                            title="Payment detail has no live source in this build"
+                            onClick={() =>
+                              toast.info(
+                                "Payment detail is disabled: its route renders demo fixtures, not this discrepancy's live payment.",
+                                {
+                                  description:
+                                    "Reconciliation and refunds are handled server-side, not from this board.",
+                                },
+                              )
+                            }
+                            className="text-[10px] font-black uppercase text-gray-400 font-mono inline-flex items-center gap-1 cursor-not-allowed"
+                          >
+                            <Link2 size={10} />
+                            <span>Audit Payment Flow (unavailable)</span>
+                          </button>
+                        )}
 
                         {!isResolved && (
                           <div className="flex items-center gap-2">

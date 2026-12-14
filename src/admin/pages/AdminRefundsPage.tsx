@@ -41,6 +41,7 @@ import {
   canRetryRefund,
 } from "./refundRoles";
 import { useDialogFocusTrap } from "@/components/ui/useDialogFocusTrap";
+import { demoFixturesAllowed } from "../demoSurface";
 import { toast } from "sonner";
 
 /**
@@ -79,6 +80,12 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
   initialStreamError = null,
 }) => {
   const { role } = useAdmin();
+
+  // The payment-detail route is a demo fixture board with no live source. In a
+  // production bundle it renders an unavailable notice, so sending an operator
+  // there from a real refund row would dead-end reconciliation. DEV keeps the
+  // fixture inspection link.
+  const paymentDetailFixturesAvailable = demoFixturesAllowed(import.meta.env.PROD);
 
   // Server-ledger state. EVERY role — brand included — reads the same
   // branch-scoped POST /refunds/list projection; there is no Firestore
@@ -1016,12 +1023,32 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                   {/* Actions footer */}
                   <div className="flex items-center justify-between pt-3 border-t border-gray-50 dark:border-gray-800/40 gap-2">
                     {r.paymentId ? (
-                      <Link
-                        to={`/admin/payments/${r.paymentId}`}
-                        className="text-[10px] font-black uppercase text-primary dark:text-emerald-400 hover:underline font-mono"
-                      >
-                        View Original Txn ID
-                      </Link>
+                      paymentDetailFixturesAvailable ? (
+                        <Link
+                          to={`/admin/payments/${r.paymentId}`}
+                          className="text-[10px] font-black uppercase text-primary dark:text-emerald-400 hover:underline font-mono"
+                        >
+                          View Original Txn ID
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          aria-disabled="true"
+                          title="Payment detail has no live source in this build"
+                          onClick={() =>
+                            toast.info(
+                              "Payment detail is disabled: its route renders demo fixtures, not this refund's live payment.",
+                              {
+                                description:
+                                  "Reconciliation and refunds are handled server-side, not from this board.",
+                              },
+                            )
+                          }
+                          className="text-[10px] font-black uppercase text-gray-400 font-mono cursor-not-allowed"
+                        >
+                          View Original Txn ID (unavailable)
+                        </button>
+                      )
                     ) : (
                       <span className="text-[10px] font-mono text-gray-400 uppercase">
                         No Gateway Txn ID
