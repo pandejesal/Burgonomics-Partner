@@ -396,6 +396,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
     const expiredUid = before.firebaseUser?.uid ?? null;
     sessionExpiryInFlight = (async () => {
+      // A newer login may already have replaced the expired session (another
+      // tab, or a fast re-login). Signing out "the current user" would then
+      // destroy the live session instead of the expired one.
+      const sessionToExpire = auth.currentUser;
+      if (expiredUid && sessionToExpire && sessionToExpire.uid !== expiredUid) {
+        pendingSessionExpiredMessage = false;
+        return;
+      }
       try {
         await firebaseSignOut(auth);
       } catch (err) {
@@ -479,7 +487,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // writing it would overwrite the newer identity while Firebase is the
       // other user. Abort without touching state.
       const liveSignInUid = auth.currentUser?.uid ?? null;
-      if (liveSignInUid && liveSignInUid !== result.user.uid) {
+      // Treat a null session as a dead attempt too: another tab may have
+      // signed out (or the token may have been revoked) while the profile
+      // read was in flight. Writing the profile then would mint a signed-in
+      // store on top of a session that no longer exists.
+      if (liveSignInUid !== result.user.uid) {
         throw new Error(GENERIC_AUTH_ERROR);
       }
 
