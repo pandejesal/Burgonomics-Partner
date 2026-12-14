@@ -207,6 +207,117 @@ function localDayKey(value: string | null | undefined): string | null {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
+/**
+ * Gateway statuses where money was captured. A later refund does not
+ * un-capture the payment: the revenue basis is GROSS CAPTURED, so a partially
+ * or fully refunded capture stays in revenue while the Refunds Outflow card
+ * reports the refunded money separately (never subtracted twice).
+ */
+const CAPTURED_BASIS_STATUSES: readonly TransactionDetails["status"][] = [
+  "CAPTURED",
+  "PARTIALLY_REFUNDED",
+  "REFUNDED",
+];
+
+function isCapturedBasis(t: Pick<TransactionDetails, "status">): boolean {
+  return CAPTURED_BASIS_STATUSES.includes(t.status);
+}
+
+export interface PaymentMetrics {
+  todayRevenue: number;
+  yesterdayRevenue: number;
+  /** Captured-basis rows; the SAME set is the success-rate numerator. */
+  successfulCount: number;
+  pendingCount: number;
+  failedCount: number;
+  refundedAmt: number | null;
+  refundedRowsCount: number;
+  refundRequestsCount: number;
+  failedRefundRowsCount: number;
+  totalAttempts: number;
+  gatewaySuccessRate: string;
+  revenueDeltaPct: string | null;
+}
+
+/**
+ * KPI figures for the payments board.
+ *
+ * Revenue basis is GROSS CAPTURED: CAPTURED + PARTIALLY_REFUNDED + REFUNDED.
+ * A capture that was partially or fully refunded is still a capture, and the
+ * Refunds Outflow card carries the refunded money, so revenue is never
+ * netted twice. The captured count and the success-rate numerator use the
+ * SAME set, so the card and the rate cannot disagree about what "captured"
+ * means.
+ *
+ * Day figures use the LOCAL calendar day of `createdAt`, the same day the
+ * date filter compares against.
+ */
+export function computePaymentMetrics(
+  list: readonly TransactionDetails[],
+  days: { today: string; yesterday: string },
+): PaymentMetrics {
+  const captured = list.filter(isCapturedBasis);
+
+  const todayRevenue =
+    captured
+      .filter((t) => localDayKey(t.createdAt) === days.today)
+      .reduce((sum, t) => sum + t.amountPaise, 0) / 100;
+
+  const yesterdayRevenue =
+    captured
+      .filter((t) => localDayKey(t.createdAt) === days.yesterday)
+      .reduce((sum, t) => sum + t.amountPaise, 0) / 100;
+
+  const successfulCount = captured.length;
+  const pendingCount = list.filter(
+    (t) => t.status === "PENDING" || t.status === "AUTHORIZED",
+  ).length;
+  const failedCount = list.filter((t) => t.status === "FAILED").length;
+
+  // Null = a refunded row's amount is not derivable from its refund
+  // total/status; the card renders "Unknown", never ₹0 for that case.
+  // Settled refunds only: pending/failed refunds are labelled explicitly
+  // below and excluded from the outflow total.
+  const refundBreakdown = describeRefundOutflow(list);
+  const refundOutflowPaise = refundBreakdown.settledPaise;
+  const refundedAmt =
+    refundOutflowPaise === null ? null : refundOutflowPaise / 100;
+  const refundedRowsCount = list.filter(rowIndicatesRefund).length;
+
+  const refundRequestsCount = refundBreakdown.pendingRows;
+  const failedRefundRowsCount = refundBreakdown.failedRows;
+
+  const totalAttempts = list.length;
+  const gatewaySuccessRate =
+    totalAttempts > 0
+      ? ((successfulCount / totalAttempts) * 100).toFixed(1)
+      : "—";
+
+  // Honest day-over-day delta: null when there is no prior-day data to
+  // compare against (no fabricated "+14.2%").
+  const revenueDeltaPct =
+    yesterdayRevenue > 0
+      ? (((todayRevenue - yesterdayRevenue) / yesterdayRevenue) * 100).toFixed(
+          1,
+        )
+      : null;
+
+  return {
+    todayRevenue,
+    yesterdayRevenue,
+    successfulCount,
+    pendingCount,
+    failedCount,
+    refundedAmt,
+    refundedRowsCount,
+    refundRequestsCount,
+    failedRefundRowsCount,
+    totalAttempts,
+    gatewaySuccessRate,
+    revenueDeltaPct,
+  };
+}
+
 export interface AdminPaymentsPageProps {
   initialTxns?: TransactionDetails[];
   initialStreamError?: string | null;
@@ -483,81 +594,27 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
     allowedStoreIds,
   ]);
 
-  // Aggregate Metrics based on filtered list
-  const metrics = useMemo(() => {
-    const list = filteredTxns;
+  // Aggregate Metrics. These are the current view's figures: every filter and
+  // the search box narrow the set, so the cards are labelled as a filtered
+  // view whenever one is active (see `isViewFiltered` below).
+  const metrics = useMemo(
+    () =>
+      computePaymentMetrics(filteredTxns, {
+        today: todayStr,
+        yesterday: yesterdayStr,
+      }),
+    [filteredTxns, todayStr, yesterdayStr],
+  );
 
-    const todayRevenue =
-      list
-        .filter(
-          (t) => t.status === "CAPTURED" && localDayKey(t.createdAt) === todayStr,
-        )
-        .reduce((sum, t) => sum + t.amountPaise, 0) / 100;
-
-    const yesterdayRevenue =
-      list
-        .filter(
-          (t) =>
-            t.status === "CAPTURED" && localDayKey(t.createdAt) === yesterdayStr,
-        )
-        .reduce((sum, t) => sum + t.amountPaise, 0) / 100;
-
-    const successfulCount = list.filter((t) => t.status === "CAPTURED").length;
-    const pendingCount = list.filter(
-      (t) => t.status === "PENDING" || t.status === "AUTHORIZED",
-    ).length;
-    const failedCount = list.filter((t) => t.status === "FAILED").length;
-
-    // Null = a refunded row's amount is not derivable from its refund
-    // total/status; the card renders "Unknown", never ₹0 for that case.
-    // Settled refunds only: pending/failed refunds are labelled explicitly
-    // below and excluded from the outflow total.
-    const refundBreakdown = describeRefundOutflow(list);
-    const refundOutflowPaise = refundBreakdown.settledPaise;
-    const refundedAmt = refundOutflowPaise === null ? null : refundOutflowPaise / 100;
-    const refundedRowsCount = list.filter(rowIndicatesRefund).length;
-
-    const refundRequestsCount = refundBreakdown.pendingRows;
-    const failedRefundRowsCount = refundBreakdown.failedRows;
-
-    const totalAttempts = list.length;
-    const gatewaySuccessRate =
-      totalAttempts > 0
-        ? (
-            (list.filter(
-              (t) =>
-                t.status === "CAPTURED" ||
-                t.status === "REFUNDED" ||
-                t.status === "PARTIALLY_REFUNDED",
-            ).length /
-              totalAttempts) *
-            100
-          ).toFixed(1)
-        : "—";
-
-    // Honest day-over-day delta: null when there is no prior-day data to
-    // compare against (no fabricated "+14.2%").
-    const revenueDeltaPct =
-      yesterdayRevenue > 0
-        ? (
-            ((todayRevenue - yesterdayRevenue) / yesterdayRevenue) *
-            100
-          ).toFixed(1)
-        : null;
-
-    return {
-      todayRevenue,
-      successfulCount,
-      pendingCount,
-      failedCount,
-      refundedAmt,
-      refundedRowsCount,
-      refundRequestsCount,
-      failedRefundRowsCount,
-      gatewaySuccessRate,
-      revenueDeltaPct,
-    };
-  }, [filteredTxns, todayStr, yesterdayStr]);
+  // True when the operator narrowed the ledger. The KPI cards then describe
+  // this view, not the whole day/ledger, and say so on every card title.
+  const isViewFiltered =
+    searchQuery.length > 0 ||
+    selectedStore !== "all" ||
+    selectedStatus !== "all" ||
+    selectedGateway !== "all" ||
+    selectedDate !== "all" ||
+    amountRange !== "all";
 
   // F10: the drill-down route (/admin/payments/:id) resolves its record from
   // the local demo fixture store, never from the live row rendered above — so
@@ -714,7 +771,7 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
         <AdminCard className="relative overflow-hidden">
           <div className="absolute top-0 right-0 w-32 h-32 bg-primary/5 rounded-full blur-3xl -mr-8 -mt-8" />
           <span className="block text-[10px] font-bold text-gray-400 uppercase tracking-widest font-mono">
-            TODAY'S GATEWAY REVENUE
+            TODAY'S GATEWAY REVENUE{isViewFiltered ? " · FILTERED VIEW" : ""}
           </span>
           <span className="block text-3xl font-black font-mono tracking-tight text-gray-900 dark:text-white mt-1">
             {streamError
@@ -734,19 +791,22 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
                   : `${Number(metrics.revenueDeltaPct) >= 0 ? "+" : ""}${metrics.revenueDeltaPct}% vs yesterday`}
             </span>
           </div>
+          <span className="block text-[9px] font-mono text-gray-400 mt-1">
+            Gross captured
+          </span>
         </AdminCard>
 
         <AdminCard className="relative overflow-hidden">
           <div className="absolute top-0 right-0 w-32 h-32 bg-amber-500/5 rounded-full blur-3xl -mr-8 -mt-8" />
           <span className="block text-[10px] font-bold text-gray-400 uppercase tracking-widest font-mono">
-            GATEWAY STATUS
+            GATEWAY STATUS{isViewFiltered ? " · FILTERED VIEW" : ""}
           </span>
           <div className="flex items-baseline gap-2 mt-1">
             <span className="text-3xl font-black font-mono tracking-tight text-gray-900 dark:text-white">
               {streamError ? "—" : metrics.successfulCount}
             </span>
             <span className="text-xs font-semibold text-gray-400">
-              {streamError ? "" : "Captured"}
+              {streamError ? "" : "Captured incl. refunded"}
             </span>
           </div>
           <div className="flex items-center gap-3 text-[10px] font-bold text-gray-400 mt-3 font-mono">
@@ -768,7 +828,7 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
         <AdminCard className="relative overflow-hidden">
           <div className="absolute top-0 right-0 w-32 h-32 bg-accent/5 rounded-full blur-3xl -mr-8 -mt-8" />
           <span className="block text-[10px] font-bold text-gray-400 uppercase tracking-widest font-mono">
-            REFUNDS OUTFLOW
+            REFUNDS OUTFLOW{isViewFiltered ? " · FILTERED VIEW" : ""}
           </span>
           <span className="block text-3xl font-black font-mono tracking-tight text-gray-900 dark:text-white mt-1">
             {streamError
@@ -793,7 +853,7 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
         <AdminCard className="relative overflow-hidden bg-gradient-to-br from-primary to-[#082915] text-white">
           <div className="absolute top-0 right-0 w-24 h-24 bg-white/5 rounded-full blur-2xl" />
           <span className="block text-[10px] font-bold text-green-200 uppercase tracking-widest font-mono">
-            KPI SUCCESS RATE
+            KPI SUCCESS RATE{isViewFiltered ? " · FILTERED VIEW" : ""}
           </span>
           <span className="block text-3xl font-black font-mono tracking-tight text-white mt-1">
             {streamError ? "—" : `${metrics.gatewaySuccessRate}%`}
@@ -803,8 +863,22 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
               {streamError ? "Stream Unavailable" : "Live from Firestore"}
             </span>
           </div>
+          <span className="block text-[9px] font-mono text-green-200/80 mt-1">
+            {streamError
+              ? ""
+              : `${metrics.successfulCount} of ${metrics.totalAttempts} attempts captured`}
+          </span>
         </AdminCard>
       </div>
+
+      {/* Basis disclosure: the revenue figure is gross, refunds are separate. */}
+      {!streamError && (
+        <p className="text-[10px] font-mono text-gray-400 -mt-2">
+          Revenue is gross captured (CAPTURED + PARTIALLY_REFUNDED + REFUNDED)
+          on the local calendar day; settled refunds appear only in Refunds
+          Outflow and are never subtracted from revenue.
+        </p>
+      )}
 
       {/* Filters Area */}
       <AdminCard className="bg-white dark:bg-[#1A1A1A] p-5">

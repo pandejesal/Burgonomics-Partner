@@ -75,6 +75,17 @@ export interface AdminRefundsPageProps {
   initialStreamError?: string | null;
 }
 
+/**
+ * Rupee figure for a metric card. An unknown volume (a bucket containing a
+ * row with no specified amount) reads "Unknown" — never a partial ₹ sum and
+ * never ₹0.
+ */
+function moneyVolume(value: number | null): string {
+  return value === null
+    ? "Unknown"
+    : `₹${value.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`;
+}
+
 export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
   initialRefunds,
   initialStreamError = null,
@@ -628,15 +639,25 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
             TOTAL REFUNDS
           </span>
           <span className="block text-2xl font-black font-mono tracking-tight text-gray-900 mt-1 dark:text-white">
-            {streamError
-              ? "—"
-              : `₹${metrics.totalVolume.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
+            {streamError ? "—" : moneyVolume(metrics.totalVolume)}
           </span>
           <span className="block text-[10px] text-gray-400 font-mono mt-1">
             {streamError
               ? "Stream Unavailable"
               : `${metrics.totalCount} overall claims filed`}
           </span>
+          {!streamError &&
+            (metrics.rejectedCount > 0 ||
+              metrics.failedCount > 0 ||
+              metrics.unspecifiedAmountCount > 0) && (
+              <span className="block text-[10px] text-gray-400 font-mono mt-0.5">
+                {metrics.rejectedCount} rejected · {metrics.failedCount} failed
+                claims excluded from money volume
+                {metrics.unspecifiedAmountCount > 0
+                  ? ` · ${metrics.unspecifiedAmountCount} amount unspecified`
+                  : ""}
+              </span>
+            )}
         </AdminCard>
 
         <AdminCard className="relative overflow-hidden border-l-4 border-l-accent">
@@ -645,14 +666,14 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
             AWAITING RELEASE
           </span>
           <span className="block text-2xl font-black font-mono tracking-tight text-gray-900 mt-1 dark:text-white">
-            {streamError
-              ? "—"
-              : `₹${metrics.pendingVolume.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
+            {streamError ? "—" : moneyVolume(metrics.pendingVolume)}
           </span>
           <span className="block text-[10px] text-accent dark:text-accent-light font-mono mt-1">
             {streamError
               ? "Unavailable"
-              : `${metrics.pendingCount} pending authorization`}
+              : `${metrics.pendingCount} pending authorization${
+                  metrics.pendingVolume === null ? " · amount unspecified" : ""
+                }`}
           </span>
         </AdminCard>
 
@@ -662,15 +683,20 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
             GATEWAY ACCEPTED
           </span>
           <span className="block text-2xl font-black font-mono tracking-tight text-gray-900 mt-1 dark:text-white">
-            {streamError
-              ? "—"
-              : `₹${metrics.completedVolume.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
+            {streamError ? "—" : moneyVolume(metrics.completedVolume)}
           </span>
           <span className="block text-[10px] text-gray-400 font-mono mt-1">
             {streamError
               ? "Unavailable"
-              : `${metrics.completedCount} accepted by the gateway — bank credit takes 5–7 working days`}
+              : `${metrics.gatewayAcceptedCount} accepted by the gateway — bank credit takes 5–7 working days`}
           </span>
+          {!streamError && metrics.counterReturnedCount > 0 && (
+            <span className="block text-[10px] text-amber-600 dark:text-amber-400 font-mono mt-0.5">
+              Counter returns: {moneyVolume(metrics.counterReturnedVolume)}{" "}
+              returned · {moneyVolume(metrics.counterOutstandingVolume)} still
+              owed
+            </span>
+          )}
         </AdminCard>
 
         <AdminCard className="relative overflow-hidden border-l-4 border-l-red-600">
@@ -679,9 +705,7 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
             FAILED RE-QUEUES
           </span>
           <span className="block text-2xl font-black font-mono tracking-tight text-gray-900 mt-1 dark:text-white">
-            {streamError
-              ? "—"
-              : `₹${metrics.failedVolume.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
+            {streamError ? "—" : moneyVolume(metrics.failedVolume)}
           </span>
           <span className="block text-[10px] text-gray-400 font-mono mt-1">
             {streamError

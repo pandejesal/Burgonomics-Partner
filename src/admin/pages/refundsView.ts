@@ -198,72 +198,151 @@ export function getWithdrawReasonExplanation(
 
 export interface RefundMetrics {
   totalCount: number;
-  totalVolume: number;
+  /**
+   * Money still owed or already returned: pending claims + gateway-accepted
+   * refunds + counter returns. Null when any included claim has an
+   * unspecified amount (never a partial sum presented as the total).
+   */
+  totalVolume: number | null;
   pendingCount: number;
-  pendingVolume: number;
+  pendingVolume: number | null;
+  /** Every COMPLETED row, including counter returns (audit count). */
   completedCount: number;
-  completedVolume: number;
+  /** Gateway-accepted money only: COMPLETED rows with no counter return. */
+  completedVolume: number | null;
+  gatewayAcceptedCount: number;
+  /** COMPLETED rows whose money was (partly) returned at the counter. */
+  counterReturnedCount: number;
+  /** Money actually returned at the counter: claim - outstanding. */
+  counterReturnedVolume: number | null;
+  /** Still owed on those rows, per the server's outstanding balance. */
+  counterOutstandingVolume: number | null;
   failedCount: number;
-  failedVolume: number;
+  failedVolume: number | null;
   rejectedCount: number;
-  rejectedVolume: number;
+  rejectedVolume: number | null;
   withdrawnCount: number;
   unknownCount: number;
+  /** Rows in a money bucket whose amount is missing; never counted as ₹0. */
+  unspecifiedAmountCount: number;
+}
+
+/** A finite row amount in paise, or null when the amount is missing/unusable. */
+function knownAmountPaise(r: RefundDetails): number | null {
+  const amount = r.amountPaise;
+  return typeof amount === "number" && Number.isFinite(amount) ? amount : null;
+}
+
+/**
+ * Paise sum for a bucket, or null when ANY row's amount is unknown. Unknown is
+ * strictly null (see `normalizeRefundAmountPaise`), so a partial sum would
+ * silently understate the bucket.
+ */
+function sumPaise(rows: readonly RefundDetails[]): number | null {
+  let sum = 0;
+  for (const row of rows) {
+    const amount = knownAmountPaise(row);
+    if (amount === null) return null;
+    sum += amount;
+  }
+  return sum;
+}
+
+/** Sum of already-derived paise values; null propagates, an empty list is 0. */
+function addPaise(values: ReadonlyArray<number | null>): number | null {
+  let sum = 0;
+  for (const value of values) {
+    if (value === null) return null;
+    sum += value;
+  }
+  return sum;
+}
+
+function toRupees(paise: number | null): number | null {
+  return paise === null ? null : paise / 100;
 }
 
 /**
  * Aggregate metrics over a refund list.
  *
  * Money-safety contract:
- * - Excludes BOTH UNKNOWN (quarantined) and WITHDRAWN (inactive review) amounts from
- *   Total, Pending, and Completed volume calculations.
- * - Preserves coverage and audit count: totalCount includes every row.
+ * - Excludes UNKNOWN (quarantined), WITHDRAWN (inactive review), REJECTED and
+ *   FAILED claim amounts from the Total money volume: a rejected claim will
+ *   never pay out, and a failed release is not evidence that money moved.
+ *   Their counts are still reported (and the failed bucket keeps its own
+ *   claim volume).
+ * - A missing amount is never folded to 0: a bucket containing one reads
+ *   null (Unknown in the UI), and `unspecifiedAmountCount` discloses how many.
+ * - Counter returns are not gateway payouts: a COMPLETED counter-return row
+ *   contributes only `claim - outstanding` to returned money, and the
+ *   remaining outstanding balance is surfaced as still owed.
+ * - Preserves coverage and audit counts: `totalCount` includes every row.
  */
 export function calculateRefundMetrics(refunds: readonly RefundDetails[]): RefundMetrics {
   const totalCount = refunds.length;
 
-  // Exclude BOTH UNKNOWN and WITHDRAWN amounts from money calculations
-  const countableMoneyRows = refunds.filter(
-    (r) => r.status !== "UNKNOWN" && r.status !== "WITHDRAWN",
-  );
-  const totalVolume =
-    countableMoneyRows.reduce((sum, r) => sum + (r.amountPaise ?? 0), 0) / 100;
-
   const pendingList = refunds.filter((r) => r.status === "PENDING");
-  const pendingCount = pendingList.length;
-  const pendingVolume =
-    pendingList.reduce((sum, r) => sum + (r.amountPaise ?? 0), 0) / 100;
-
   const completedList = refunds.filter((r) => r.status === "COMPLETED");
-  const completedCount = completedList.length;
-  const completedVolume =
-    completedList.reduce((sum, r) => sum + (r.amountPaise ?? 0), 0) / 100;
-
   const failedList = refunds.filter((r) => r.status === "FAILED");
-  const failedCount = failedList.length;
-  const failedVolume =
-    failedList.reduce((sum, r) => sum + (r.amountPaise ?? 0), 0) / 100;
-
   const rejectedList = refunds.filter((r) => r.status === "REJECTED");
-  const rejectedCount = rejectedList.length;
-  const rejectedVolume =
-    rejectedList.reduce((sum, r) => sum + (r.amountPaise ?? 0), 0) / 100;
 
-  const withdrawnCount = countWithdrawnRefunds(refunds);
-  const unknownCount = countQuarantinedRefunds(refunds);
+  // A counter return is settled at the till, not by the gateway. Its claim
+  // amount must never appear as "accepted by the gateway".
+  const counterReturnList = completedList.filter((r) => r.counterReturn != null);
+  const gatewayAcceptedList = completedList.filter((r) => r.counterReturn == null);
+
+  const counterReturnedPaise = addPaise(
+    counterReturnList.map((r) => {
+      const claim = knownAmountPaise(r);
+      const outstanding = r.counterReturn?.outstandingPaise;
+      if (claim === null) return null;
+      if (typeof outstanding !== "number" || !Number.isFinite(outstanding)) return null;
+      // Never negative money: a malformed outstanding > claim contributes 0
+      // returned, and the outstanding figure below still shows the discrepancy.
+      return Math.max(0, claim - outstanding);
+    }),
+  );
+
+  const counterOutstandingPaise = addPaise(
+    counterReturnList.map((r) => {
+      const outstanding = r.counterReturn?.outstandingPaise;
+      return typeof outstanding === "number" && Number.isFinite(outstanding)
+        ? outstanding
+        : null;
+    }),
+  );
+
+  const pendingPaise = sumPaise(pendingList);
+  const gatewayAcceptedPaise = sumPaise(gatewayAcceptedList);
+  const failedPaise = sumPaise(failedList);
+  const rejectedPaise = sumPaise(rejectedList);
+
+  // Money returned or awaiting return through a live claim. Rejected/failed
+  // claims are excluded; counter money already returned is included once (its
+  // outstanding remainder is surfaced separately, never counted as returned).
+  const totalPaise = addPaise([
+    pendingPaise,
+    gatewayAcceptedPaise,
+    counterReturnedPaise,
+  ]);
 
   return {
     totalCount,
-    totalVolume,
-    pendingCount,
-    pendingVolume,
-    completedCount,
-    completedVolume,
-    failedCount,
-    failedVolume,
-    rejectedCount,
-    rejectedVolume,
-    withdrawnCount,
-    unknownCount,
+    totalVolume: toRupees(totalPaise),
+    pendingCount: pendingList.length,
+    pendingVolume: toRupees(pendingPaise),
+    completedCount: completedList.length,
+    completedVolume: toRupees(gatewayAcceptedPaise),
+    gatewayAcceptedCount: gatewayAcceptedList.length,
+    counterReturnedCount: counterReturnList.length,
+    counterReturnedVolume: toRupees(counterReturnedPaise),
+    counterOutstandingVolume: toRupees(counterOutstandingPaise),
+    failedCount: failedList.length,
+    failedVolume: toRupees(failedPaise),
+    rejectedCount: rejectedList.length,
+    rejectedVolume: toRupees(rejectedPaise),
+    withdrawnCount: countWithdrawnRefunds(refunds),
+    unknownCount: countQuarantinedRefunds(refunds),
+    unspecifiedAmountCount: refunds.filter((r) => knownAmountPaise(r) === null).length,
   };
 }

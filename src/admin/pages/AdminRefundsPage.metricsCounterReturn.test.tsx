@@ -91,6 +91,14 @@ function tabButton(label: string): Element {
   return el;
 }
 
+/** Text of the four KPI cards only (the first four AdminCards), never rows. */
+function metricCardsText(): string {
+  return Array.from(container.querySelectorAll('[class*="rounded-[20px]"]'))
+    .slice(0, 4)
+    .map((card) => card.textContent ?? "")
+    .join(" | ");
+}
+
 beforeEach(() => {
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -112,8 +120,9 @@ describe("AdminRefundsPage — overall metrics and counter-return labelling", ()
       makeRefund({ id: "refund_3", paymentId: "pay_3", orderId: "ORD_3", customerName: "Carol", amountPaise: 20000, status: "FAILED" }),
     ]);
 
-    // Unfiltered: total ₹800.00 over 3 claims.
-    expect(container.textContent).toContain("₹800.00");
+    // Unfiltered: total money ₹600.00 (pending ₹100 + gateway accepted ₹500;
+    // the failed ₹200 claim is excluded), over 3 claims.
+    expect(container.textContent).toContain("₹600.00");
     expect(container.textContent).toContain("3 overall claims filed");
 
     // Tab narrows the visible rows to Alice (PENDING) only …
@@ -121,9 +130,9 @@ describe("AdminRefundsPage — overall metrics and counter-return labelling", ()
     expect(container.textContent).toContain("Alice");
     expect(container.textContent).not.toContain("Bob");
     // … but the overall cards must still describe the full ledger:
-    // gateway-accepted ₹500.00 (Bob, filtered out) and total ₹800.00 / 3 claims.
+    // gateway-accepted ₹500.00 (Bob, filtered out) and total ₹600.00 / 3 claims.
     expect(container.textContent).toContain("₹500.00");
-    expect(container.textContent).toContain("₹800.00");
+    expect(container.textContent).toContain("₹600.00");
     expect(container.textContent).toContain("3 overall claims filed");
 
     // Back to ALL, then search narrows to Bob only — totals stay overall.
@@ -135,9 +144,61 @@ describe("AdminRefundsPage — overall metrics and counter-return labelling", ()
     await typeInto(search, "Bob");
     expect(container.textContent).toContain("Bob");
     expect(container.textContent).not.toContain("Alice");
-    expect(container.textContent).toContain("₹800.00");
+    expect(container.textContent).toContain("₹600.00");
     expect(container.textContent).toContain("3 overall claims filed");
     expect(container.textContent).toContain("₹100.00");
+  });
+
+  it("renders Unknown (never ₹0 or a partial sum) when a money bucket has no specified amount", async () => {
+    await render([
+      makeRefund({ id: "refund_known", amountPaise: 10000, status: "PENDING" }),
+      makeRefund({ id: "refund_unknown_amount", amountPaise: null, status: "PENDING" }),
+    ]);
+
+    const cards = metricCardsText();
+    expect(cards).toContain("Unknown");
+    expect(cards).toContain("1 amount unspecified");
+    // The pending bucket is unknown; the cards must not present ₹100.00 as a total.
+    expect(cards).not.toContain("₹100.00");
+  });
+
+  it("keeps rejected claims out of the total money volume and reports them separately", async () => {
+    await render([
+      makeRefund({ id: "refund_pending", amountPaise: 10000, status: "PENDING" }),
+      makeRefund({ id: "refund_rejected", amountPaise: 30000, status: "REJECTED" }),
+    ]);
+
+    const cards = metricCardsText();
+    expect(cards).toContain("₹100.00");
+    expect(cards).toContain("1 rejected");
+    expect(cards).not.toContain("₹400.00");
+  });
+
+  it("shows counter-returned money and the outstanding balance instead of the full claim as gateway-accepted", async () => {
+    await render([
+      makeRefund({
+        id: "refund_counter",
+        paymentId: "",
+        amountPaise: 35000,
+        status: "COMPLETED",
+        channel: "counter_upi",
+        counterReturn: {
+          returnedPaise: 12500,
+          outstandingBeforePaise: 35000,
+          outstandingPaise: 22500,
+          fullyReturned: false,
+          returnMethod: "upi",
+        },
+      }),
+    ]);
+
+    const cards = metricCardsText();
+    // Gateway accepted must not claim the ₹350.00 claim.
+    expect(cards).toContain("0 accepted by the gateway");
+    expect(cards).not.toContain("₹350.00 accepted by the gateway");
+    // Returned money and the still-owed remainder are both surfaced.
+    expect(cards).toContain("Counter returns: ₹125.00 returned");
+    expect(cards).toContain("₹225.00 still owed");
   });
 
   it("labels counterReturn.returnedPaise as the latest segment, not the total returned", async () => {
