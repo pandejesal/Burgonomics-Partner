@@ -135,15 +135,27 @@ vi.mock('@/hooks/useAuth', () => ({
 vi.mock('@/stores/appStore', () => ({
   useAppStore: () => ({ selectedBranchId: 'branch_1' }),
 }));
+// useMenu imports useAuthStore from here; the real store pulls the push
+// notification/query-client graph, which this node harness does not provide.
+vi.mock('@/stores/authStore', () => ({
+  useAuthStore: () => ({ user: { id: 'uid_1', role: 'branch_owner', branchIds: ['branch_1'] } }),
+}));
 
 const MENU_ITEMS = [
   { id: 'prod_paneer', name: 'Paneer Burst Burger', petpoojaItemId: 'pp_paneer', inStock: true },
   { id: 'prod_unlinked', name: 'House Sauce Dip', inStock: true },
   { id: 'combo_1', name: 'Combo Meal', isCombo: true, petpoojaItemId: 'pp_combo', inStock: true },
 ];
-vi.mock('@/hooks/useMenu', () => ({
-  useMenu: () => ({ items: MENU_ITEMS, categories: [], isLoading: false, error: null }),
-}));
+// Partial mock: useMenu is stubbed, but the pure helpers useBranchMenu imports
+// from the same module (resolveMenuBranchSelection, comboIsVegFromRawProducts)
+// stay the real implementation.
+vi.mock('@/hooks/useMenu', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/hooks/useMenu')>();
+  return {
+    ...actual,
+    useMenu: () => ({ items: MENU_ITEMS, categories: [], isLoading: false, error: null }),
+  };
+});
 
 vi.mock('@/services/partnerFunctionsApi', () => ({
   partnerFunctionsApi: {

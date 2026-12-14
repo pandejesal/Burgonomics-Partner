@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * F21 — the ticket reply path has NO client-side timeline fallback.
  *
@@ -11,9 +12,12 @@
  * The contract now: a rejected send stays rejected, nothing is written to either
  * collection, and the caller is told the draft is kept.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const state = vi.hoisted(() => ({
   role: 'support' as string,
@@ -22,10 +26,33 @@ const state = vi.hoisted(() => ({
   sendTicketMessage: vi.fn(async (_payload: unknown) => {
     throw new Error('permission-denied');
   }),
+  errorToast: vi.fn(),
 }));
 
 vi.mock('@tanstack/react-query', () => ({
-  useQuery: () => ({ data: null, isLoading: false, error: null }),
+  // The ticket screen reads its ticket through this hook. The reply cases below
+  // drive the REAL useTicket mutation, so they only need a renderable ticket.
+  useQuery: (options: { queryKey?: unknown[] }) =>
+    options?.queryKey?.[0] === 'ticket'
+      ? {
+          data: {
+            id: 'tkt_1',
+            ticketNumber: 'TICK-0001',
+            status: 'open',
+            title: 'Burger missing from delivery order',
+            message: 'Customer says the burger was missing.',
+            branchId: 'branch_1',
+            branchName: 'Branch One',
+            raisedById: 'cust_1',
+            raisedByName: 'Customer',
+            assignedTo: { tier: 'branch' },
+            timeline: [],
+            attachments: [],
+          },
+          isLoading: false,
+          error: null,
+        }
+      : { data: null, isLoading: false, error: null },
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
   useMutation: (options: any) => ({
     mutateAsync: (vars: any) => options.mutationFn(vars),
@@ -50,17 +77,39 @@ vi.mock('@/stores/authStore', () => ({
     getState: () => ({ user: { role: state.role } }),
   }),
 }));
+vi.mock('sonner', () => ({
+  toast: {
+    error: state.errorToast,
+    success: vi.fn(),
+    info: vi.fn(),
+    warning: vi.fn(),
+  },
+}));
 
 import { canWriteTicketTimelineDirectly } from '@/core/auth/routePolicy';
 import { useTicket } from '@/hooks/useTicket';
+import { TicketDetailPage } from '@/pages/TicketDetailPage';
 
 const DRAFT_KEPT = /draft is kept/i;
+
+let container: HTMLDivElement;
+let root: Root;
 
 beforeEach(() => {
   state.role = 'support';
   state.updateDoc.mockClear();
   state.setDoc.mockClear();
   state.sendTicketMessage.mockClear();
+  state.errorToast.mockClear();
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  document.body.innerHTML = '';
 });
 
 describe('useTicket.addMessage — no direct-timeline fallback, for any role', () => {
@@ -117,23 +166,79 @@ describe('useTicket.addMessage — no direct-timeline fallback, for any role', (
 });
 
 describe('the ticket screen keeps the typed draft when a send rejects', () => {
-  it('clears the draft only after the send resolves', () => {
-    const source = readFileSync(
-      resolve(process.cwd(), 'src/pages/TicketDetailPage.tsx'),
-      'utf8'
+  async function renderPage() {
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/tickets/tkt_1']}>
+          <Routes>
+            <Route path="/tickets/:id" element={<TicketDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      );
+    });
+  }
+
+  function replyInput(): HTMLInputElement {
+    const input = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Reply to customer"]'
     );
-    const handlerStart = source.indexOf('const handleSendReply = async () => {');
-    expect(handlerStart).toBeGreaterThan(-1);
-    const handler = source.slice(handlerStart, handlerStart + 700);
+    expect(input).not.toBeNull();
+    return input!;
+  }
 
-    const awaitSend = handler.indexOf('await addMessage.mutateAsync(');
-    const clearDraft = handler.indexOf("setReplyText('')");
-    const rejection = handler.indexOf('catch (err)');
+  async function typeDraft(value: string) {
+    const input = replyInput();
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value'
+    )!.set!;
+    await act(async () => {
+      setValue.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
 
-    expect(awaitSend).toBeGreaterThan(-1);
-    expect(clearDraft).toBeGreaterThan(awaitSend);
-    // The clear sits inside `try`, AFTER the await: a rejection skips it.
-    expect(clearDraft).toBeLessThan(rejection);
+  async function sendDraft() {
+    const send = Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent?.trim() === 'Send'
+    );
+    expect(send).toBeDefined();
+    await act(async () => {
+      send!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    // Let the async handler (await + catch) settle before asserting.
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  }
+
+  it('keeps the typed reply when the send rejects', async () => {
+    await renderPage();
+    await typeDraft('typed reply');
+
+    await sendDraft();
+
+    // The server refused: the draft is still in the box for a retry …
+    expect(replyInput().value).toBe('typed reply');
+    // … and the operator is told so, instead of a silent no-op.
+    expect(state.errorToast).toHaveBeenCalledWith(
+      'Reply NOT sent.',
+      expect.objectContaining({ description: expect.stringMatching(DRAFT_KEPT) })
+    );
+  });
+
+  it('clears the typed reply once the send resolves', async () => {
+    state.sendTicketMessage.mockResolvedValueOnce({ action: 'message_added' });
+    await renderPage();
+    await typeDraft('typed reply');
+
+    await sendDraft();
+
+    expect(state.sendTicketMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ ticketId: 'tkt_1', text: 'typed reply' })
+    );
+    expect(replyInput().value).toBe('');
+    expect(state.errorToast).not.toHaveBeenCalled();
   });
 });
-

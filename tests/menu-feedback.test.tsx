@@ -73,10 +73,19 @@ vi.mock('@tanstack/react-query', async (original) => {
     },
   };
 });
-vi.mock('@/hooks/useMenu', () => ({ useMenu: () => ({
-  items: [item], categories: [], isLoading: false,
-  syncPetpooja: { mutateAsync: harness.sync },
-}) }));
+// Partial mock: the hook is stubbed, but the module's pure helpers
+// (resolveMenuBranchSelection, comboIsVegFromRawProducts) stay real because
+// useBranchMenu imports them from this module.
+vi.mock('@/hooks/useMenu', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/hooks/useMenu')>();
+  return {
+    ...actual,
+    useMenu: () => ({
+      items: [item], categories: [], isLoading: false,
+      syncPetpooja: { mutateAsync: harness.sync },
+    }),
+  };
+});
 vi.mock('@/stores/appStore', () => ({ useAppStore: () => ({ selectedBranchId: 'branch' }) }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { branchIds: ['branch'] } }) }));
 vi.mock('@/config/firebase', () => ({ db: {} }));
