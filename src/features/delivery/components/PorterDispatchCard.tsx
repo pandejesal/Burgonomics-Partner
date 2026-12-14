@@ -1,12 +1,12 @@
 import React, { useEffect } from 'react';
 import {
-  Bike,
   Phone,
   MapPin,
   Clock,
   ExternalLink,
   UserCheck,
   RotateCcw,
+  RefreshCw,
   CheckCircle2,
   AlertTriangle,
   Zap,
@@ -26,7 +26,9 @@ import {
   readPendingDispatchCancel,
 } from '@/features/delivery/dispatchPendingCancel';
 import { hasAssignedRider, hasLiveCourierBooking } from '@/features/delivery/riderEvidence';
-import { isSafeTelNumber, isSafeTrackingUrl } from '@/utils/urlSafety';
+import { isDispatchQuoteExpired } from '@/features/delivery/utils/dispatchability';
+import { RiderTrackingCard } from '@/features/delivery/components/RiderTrackingCard';
+import { isSafeTelNumber } from '@/utils/urlSafety';
 import { playKDSChime } from '@/utils/kdsAudio';
 import { ConfirmDialog } from '../../../admin/components/Utilities';
 
@@ -282,22 +284,34 @@ export function PorterDispatchCard({
   // DR8 manual lane inputs (Porter order id pasted from the Porter app).
   const [pastePorterOrderId, setPastePorterOrderId] = React.useState('');
   const [pasteTrackingUrl, setPasteTrackingUrl] = React.useState('');
+
+  const riderMeta = getRiderStatusMeta(order);
+  const quoteRouteStatus = (order.status || '').toLowerCase();
+  // Quotes cost real provider calls: skip them for states that hide all
+  // booking actions anyway (manual review, cancelled-with-rebook, a terminal
+  // delivered order, or a released booking whose cancellation is still
+  // unconfirmed — nothing may be booked in any of those).
+  const quoteBlocked =
+    riderMeta.isManualReview ||
+    quoteRouteStatus === 'delivered' ||
+    isDispatchCancelBlocking(order);
+  // Readiness inputs: the hook refuses to quote until BOTH pins are real, so
+  // a fetch that ran too early must be retried once the branch/address
+  // coordinates arrive. Scalars keep the effect from re-running on every
+  // snapshot churn of the order object.
+  const quotePickupLat = (order as any).branchCoordinates?.lat ?? (order as any).store?.lat;
+  const quotePickupLng = (order as any).branchCoordinates?.lng ?? (order as any).store?.lng;
+  const quoteDropLat = order.deliveryAddress?.lat;
+  const quoteDropLng = order.deliveryAddress?.lng;
+
   useEffect(() => {
-    const meta = getRiderStatusMeta(order);
-    const routeStatus = (order.status || '').toLowerCase();
-    // Quotes cost real provider calls: skip them for states that hide all
-    // booking actions anyway (manual review, cancelled-with-rebook, a
-    // terminal delivered order, or a released booking whose cancellation is
-    // still unconfirmed — nothing may be booked in any of those).
-    if (
-      meta.isManualReview ||
-      routeStatus === 'delivered' ||
-      isDispatchCancelBlocking(order)
-    ) {
-      return;
-    }
+    if (quoteBlocked) return;
     onFetchQuote(order);
-  }, [order.id]);
+    // onFetchQuote is intentionally not a dependency: the hook recreates it on
+    // every quote-state change, and chasing that identity would re-run this
+    // effect on its own output. The inputs below are the real retry reasons:
+    // a new order, coordinates becoming ready, or leaving a blocked state.
+  }, [order.id, quoteBlocked, quotePickupLat, quotePickupLng, quoteDropLat, quoteDropLng]);
 
   const shortCode =
     (order as any).shortCode ||
@@ -306,7 +320,6 @@ export function PorterDispatchCard({
       ? order.id.slice(-6).toUpperCase()
       : 'ORDER');
 
-  const riderMeta = getRiderStatusMeta(order);
   const isDispatched = order.status === 'out_for_delivery' || hasLiveCourierBooking(order);
 
   // §4 No-Driver Rebook state (mirrors the pill logic in getRiderStatusMeta).
@@ -368,9 +381,8 @@ export function PorterDispatchCard({
   // the directions URL needs the branch/store kitchen as `origin` to plot
   // the real pickup→drop route. Absent/malformed coords = no origin param
   // (Google falls back to asking the rider where they are).
-  const rawOrder = order as any;
-  const branchLat = rawOrder.branchCoordinates?.lat ?? rawOrder.store?.lat;
-  const branchLng = rawOrder.branchCoordinates?.lng ?? rawOrder.store?.lng;
+  const branchLat = quotePickupLat;
+  const branchLng = quotePickupLng;
   const hasBranchOrigin =
     typeof branchLat === 'number' &&
     typeof branchLng === 'number' &&
@@ -393,6 +405,9 @@ export function PorterDispatchCard({
     quote && typeof quote.estimatedPickupMinutes === 'number'
       ? `${quote.estimatedPickupMinutes}m pickup`
       : null;
+  // A quote is a timed offer: past expiresAt the fare is no longer what the
+  // provider will charge, so it cannot be booked or shown as current.
+  const quoteExpired = isDispatchQuoteExpired(quote);
   // Provider that owns the live booking (for cancel copy). Porter only on
   // explicit Porter evidence: the provider field, a pasted Porter order id,
   // or the driver_allocated status (Porter-era webhook only). A bare rider
@@ -460,13 +475,35 @@ export function PorterDispatchCard({
               ? 'Estimating...'
               : zoneOut
                 ? 'Outside delivery zone'
-                : (fareEstimate ?? 'Quote unavailable')}
+                : quoteExpired
+                  ? 'Quote expired'
+                  : (fareEstimate ?? 'Quote unavailable')}
           </span>
           <span className="text-[10px] text-neutral-500 block">
-            {zoneOut ? 'Not serviced' : (pickupTime ?? '—')}
+            {zoneOut ? 'Not serviced' : quoteExpired ? 'Refresh before booking' : (pickupTime ?? '—')}
           </span>
+          {!loadingQuote && (
+            <button
+              type="button"
+              onClick={() => onFetchQuote(order)}
+              className="mt-1 inline-flex min-h-8 items-center gap-1 text-[10px] font-bold text-neutral-400 hover:text-white transition-colors cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Refresh quote</span>
+            </button>
+          )}
         </div>
       </div>
+
+      {quoteExpired && !zoneOut && (
+        <div className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-950/40 border border-amber-700/60 text-[11px] font-semibold text-amber-200">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+          <span>
+            This courier quote has expired. Refresh it before booking so the fare you confirm is
+            the fare that is charged.
+          </span>
+        </div>
+      )}
 
       {/* Per-provider fan-out strip (DR2/DR3) — every quote verdict shown */}
       {quote && !zoneOut && quote.providers && quote.providers.length > 0 && (
@@ -826,50 +863,14 @@ export function PorterDispatchCard({
         )}
       </div>
 
-      {/* Assigned Rider Info (if dispatched) */}
-      {!needsRebook && !manualReview && !cancelBlocked && (order.riderName || riderMeta.isInHouse) && (
-        <div className="p-3 rounded-2xl bg-neutral-950 border border-neutral-800 space-y-1.5 text-xs">
-          <div className="flex items-center justify-between">
-            <span className="font-bold text-white flex items-center gap-1.5">
-              <Bike className="w-4 h-4 text-cyan-400" />
-              <span>{order.riderName || 'In-House Staff'}</span>
-            </span>
-            {order.riderVehicleNumber && (
-              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-300 font-bold">
-                {order.riderVehicleNumber}
-              </span>
-            )}
-          </div>
-
-          {order.riderPhone && (
-            <div className="flex items-center justify-between pt-1">
-              {isSafeTelNumber(order.riderPhone) ? (
-                <a
-                  href={`tel:${order.riderPhone}`}
-                  className="min-h-11 text-emerald-400 font-bold text-[11px] flex items-center gap-1 hover:underline"
-                >
-                  <Phone className="w-3 h-3" />
-                  <span>Call Courier ({order.riderPhone})</span>
-                </a>
-              ) : (
-                <span className="text-[11px] font-bold text-neutral-500">{order.riderPhone}</span>
-              )}
-
-              {(order as any).delivery?.trackingUrl &&
-                (isSafeTrackingUrl((order as any).delivery.trackingUrl) ? (
-                  <a
-                    href={(order as any).delivery.trackingUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-cyan-400 font-bold text-[11px] flex items-center gap-1 hover:underline"
-                  >
-                    <span>Live GPS Tracking</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                ) : null)}
-            </div>
-          )}
-        </div>
+      {/* Rider identity + live tracking. Gated on real rider evidence, not a
+          bare riderName (a stale name left by a cancelled booking is not a
+          rider), and tracking renders even when no phone is on record. */}
+      {!needsRebook && !manualReview && !cancelBlocked && (
+        <RiderTrackingCard
+          order={order}
+          riderAssigned={hasAssignedRider(order) || riderMeta.isInHouse}
+        />
       )}
 
       {/* Action Triggers (hidden while the §4 rebook or manual-review alert
@@ -883,7 +884,7 @@ export function PorterDispatchCard({
                 (confirmed — real paid booking, DR1) */}
             <button
               type="button"
-              disabled={isDispatching || zoneOut}
+              disabled={isDispatching || zoneOut || quoteExpired}
               onClick={() => setConfirmDispatch(true)}
               className="flex-1 py-2.5 rounded-xl bg-[#FF6600] hover:bg-[#e05a00] text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50 min-h-[44px]"
             >
@@ -893,7 +894,9 @@ export function PorterDispatchCard({
                   ? 'Booking...'
                   : zoneOut
                     ? 'Outside Delivery Zone'
-                    : `Call ${winnerLabel ?? 'Courier'}${fareEstimate ? ` (${fareEstimate})` : ''}`}
+                    : quoteExpired
+                      ? 'Quote Expired — Refresh'
+                      : `Call ${winnerLabel ?? 'Courier'}${fareEstimate ? ` (${fareEstimate})` : ''}`}
               </span>
             </button>
             {confirmDispatch && (
@@ -902,6 +905,12 @@ export function PorterDispatchCard({
                 onClose={() => setConfirmDispatch(false)}
                 onConfirm={() => {
                   setConfirmDispatch(false);
+                  // The clock can cross expiresAt between render and confirm:
+                  // never book a fare the quote no longer stands behind.
+                  if (isDispatchQuoteExpired(quote)) {
+                    onFetchQuote(order);
+                    return;
+                  }
                   onDispatchPorter(order);
                 }}
                 title={`Book ${winnerLabel ?? 'courier'}?`}

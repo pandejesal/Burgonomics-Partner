@@ -16,7 +16,7 @@ import {
 } from '@/services/partnerFunctionsApi';
 import { toast } from 'sonner';
 import { logger } from '@/core/logging/logger';
-import { isActiveDeliveryOrder } from '@/features/delivery/utils/dispatchability';
+import { isActiveDeliveryOrder, isDispatchQuoteExpired } from '@/features/delivery/utils/dispatchability';
 import type { Order } from '@/types';
 
 export interface InHouseRiderInfo {
@@ -253,9 +253,18 @@ export function usePorterLogistics() {
   // and may come back with needsFareConfirm instead of a booking.
   const dispatchPorter = useCallback(
     async (order: Order) => {
+      const q = quotes[order.id];
+      // A quote is a timed offer. The card disables booking once it expires,
+      // but the click can land after that moment (or another tab refreshed
+      // nothing at all): refuse to spend money on a fare the provider no
+      // longer stands behind, and force a fresh quote instead.
+      if (isDispatchQuoteExpired(q)) {
+        toast.error('Courier quote expired — refreshing it before booking.');
+        void fetchOrderQuote(order);
+        return;
+      }
       setDispatchingOrderIds((prev) => ({ ...prev, [order.id]: true }));
       try {
-        const q = quotes[order.id];
         const quotedFare =
           q && q.serviceable !== false && typeof q.estimatedFare === 'number'
             ? q.estimatedFare
@@ -279,7 +288,7 @@ export function usePorterLogistics() {
         setDispatchingOrderIds((prev) => ({ ...prev, [order.id]: false }));
       }
     },
-    [quotes, staffName, applyDispatchResult],
+    [quotes, staffName, applyDispatchResult, fetchOrderQuote],
   );
 
   // DR7 confirm: re-book at the NEW fare the staff just approved. The

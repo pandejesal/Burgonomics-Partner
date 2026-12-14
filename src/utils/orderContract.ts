@@ -576,7 +576,15 @@ export function normalizeOrderDoc(id: string, data: Record<string, any>): Order 
     riderName: data.riderName,
     riderPhone: data.riderPhone,
     riderVehicleNumber: data.riderVehicleNumber,
-    riderTrackingUrl: data.riderTrackingUrl,
+    // Tracking truth from either writer: the server stamps the top-level
+    // riderTrackingUrl AND the nested delivery.trackingUrl. Keeping only the
+    // top-level field left "Live GPS Tracking" dark whenever the nested one
+    // was the one set. The nested value is normalized into the same field.
+    riderTrackingUrl:
+      firstNonBlank(
+        data.riderTrackingUrl,
+        (data.delivery as Record<string, any> | undefined)?.trackingUrl
+      ) || undefined,
     kotPrinted: data.kotPrinted,
     kotPrintedAt: data.kotPrintedAt,
     cancellationReason: data.cancellationReason,
@@ -589,6 +597,23 @@ export function normalizeOrderDoc(id: string, data: Record<string, any>): Order 
     createdAt,
     updatedAt,
   };
+}
+
+/**
+ * The courier tracking link an order can prove, from the normalized
+ * `riderTrackingUrl` or a raw nested `delivery.trackingUrl` (docs read before
+ * normalization, seed data). Callers must still gate the result through
+ * isSafeTrackingUrl before rendering it as a link.
+ */
+export function resolveOrderTrackingUrl(
+  order: Order | Record<string, any> | null | undefined,
+): string | null {
+  const o = order as Record<string, any> | null | undefined;
+  if (!o) return null;
+  for (const candidate of [o.riderTrackingUrl, o.delivery?.trackingUrl]) {
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+  }
+  return null;
 }
 
 /** True only for a server-attested completed/captured/paid payment status. */

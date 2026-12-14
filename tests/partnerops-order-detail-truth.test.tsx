@@ -39,8 +39,9 @@ describe('P2-F — quote display is server-authoritative (structural pins)', () 
     // Out-of-zone speaks the server reason, not a success:
     expect(source).toMatch(/porterQuote\?\.serviceable === false/);
     expect(source).toMatch(/porterQuote\.message \|\| porterQuote\.reason/);
-    // Missing/failed quote says unavailable — the old bare 'Available' is gone:
-    expect(source).toMatch(/Quote unavailable — dispatch from the Delivery Queue/);
+    // Missing/failed quote says unavailable and offers an explicit refresh:
+    expect(source).toMatch(/Quote unavailable/);
+    expect(source).toMatch(/Refresh quote/);
     expect(source).not.toMatch(/: 'Available'/);
   });
 

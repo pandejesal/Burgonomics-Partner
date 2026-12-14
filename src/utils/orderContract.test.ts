@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   normalizeOrderDoc,
   orderDocTimeMs,
+  resolveOrderTrackingUrl,
   toDeliveryStatusMeta,
   toPartnerStatus,
 } from './orderContract';
@@ -231,5 +232,50 @@ describe('orderContract — kitchen customizations survive normalization', () =>
     });
 
     expect(order.items[0].modifiers).toEqual(['Extra Cheese']);
+  });
+});
+
+describe('orderContract — courier tracking survives normalization', () => {
+  it('keeps the top-level riderTrackingUrl the server writes', () => {
+    const order = normalizeOrderDoc('ord_track_1', {
+      items: [],
+      riderTrackingUrl: 'https://borzo.in/track/1',
+    });
+    expect(order.riderTrackingUrl).toBe('https://borzo.in/track/1');
+  });
+
+  it('normalizes the nested delivery.trackingUrl when the top-level field is absent', () => {
+    const order = normalizeOrderDoc('ord_track_2', {
+      items: [],
+      delivery: { trackingUrl: 'https://shadowfax.in/track/2' },
+    });
+    expect(order.riderTrackingUrl).toBe('https://shadowfax.in/track/2');
+  });
+
+  it('prefers the top-level field and skips a blank one', () => {
+    const preferred = normalizeOrderDoc('ord_track_3', {
+      items: [],
+      riderTrackingUrl: 'https://porter.in/track/3',
+      delivery: { trackingUrl: 'https://borzo.in/track/3' },
+    });
+    expect(preferred.riderTrackingUrl).toBe('https://porter.in/track/3');
+
+    const blankTopLevel = normalizeOrderDoc('ord_track_4', {
+      items: [],
+      riderTrackingUrl: '   ',
+      delivery: { trackingUrl: 'https://borzo.in/track/4' },
+    });
+    expect(blankTopLevel.riderTrackingUrl).toBe('https://borzo.in/track/4');
+  });
+
+  it('resolveOrderTrackingUrl reads either shape and trims it', () => {
+    expect(
+      resolveOrderTrackingUrl({ id: 'a', riderTrackingUrl: ' https://borzo.in/t/a ' } as any),
+    ).toBe('https://borzo.in/t/a');
+    expect(
+      resolveOrderTrackingUrl({ id: 'b', delivery: { trackingUrl: 'https://shadowfax.in/t/b' } } as any),
+    ).toBe('https://shadowfax.in/t/b');
+    expect(resolveOrderTrackingUrl({ id: 'c' } as any)).toBeNull();
+    expect(resolveOrderTrackingUrl(null)).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isActiveDeliveryOrder } from './dispatchability';
+import { isActiveDeliveryOrder, isDispatchQuoteExpired } from './dispatchability';
 import type { Order } from '@/types';
 
 function order(overrides: Partial<Order> & Record<string, unknown> = {}): Order {
@@ -57,5 +57,30 @@ describe('isActiveDeliveryOrder', () => {
   it('rejects terminal statuses', () => {
     expect(isActiveDeliveryOrder(order({ status: 'cancelled' }))).toBe(false);
     expect(isActiveDeliveryOrder(order({ status: 'delivered' }))).toBe(false);
+  });
+});
+
+describe('isDispatchQuoteExpired', () => {
+  const now = 1_700_000_000_000;
+
+  it('keeps a serviceable quote only while expiresAt is in the future', () => {
+    expect(isDispatchQuoteExpired({ serviceable: true, expiresAt: now + 1 }, now)).toBe(false);
+    expect(isDispatchQuoteExpired({ serviceable: true, expiresAt: now }, now)).toBe(true);
+    expect(isDispatchQuoteExpired({ serviceable: true, expiresAt: now - 1 }, now)).toBe(true);
+  });
+
+  it('fails closed for a serviceable quote with no expiry', () => {
+    expect(isDispatchQuoteExpired({ serviceable: true }, now)).toBe(true);
+  });
+
+  it('expires an out-of-zone cached answer after a minute', () => {
+    expect(isDispatchQuoteExpired({ serviceable: false, quotedAt: now - 30_000 }, now)).toBe(false);
+    expect(isDispatchQuoteExpired({ serviceable: false, quotedAt: now - 60_000 }, now)).toBe(true);
+    expect(isDispatchQuoteExpired({ serviceable: false }, now)).toBe(true);
+  });
+
+  it('does not call a missing quote expired', () => {
+    expect(isDispatchQuoteExpired(undefined, now)).toBe(false);
+    expect(isDispatchQuoteExpired(null, now)).toBe(false);
   });
 });

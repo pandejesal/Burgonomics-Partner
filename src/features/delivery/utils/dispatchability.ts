@@ -1,5 +1,6 @@
 import { orderPaymentChannel } from '@/utils/analyticsMath';
 import type { Order } from '@/types';
+import type { DispatchQuoteResult } from '@/services/partnerFunctionsApi';
 
 const ACTIVE_DELIVERY_STATUSES = new Set([
   'ready',
@@ -35,4 +36,30 @@ export function isActiveDeliveryOrder(
 
   const status = String(order.status || '').toLowerCase();
   return ACTIVE_DELIVERY_STATUSES.has(status);
+}
+
+/** Cached lifetime of an out-of-zone ("not serviceable") quote answer. */
+export const UNSERVICEABLE_QUOTE_TTL_MS = 60_000;
+
+/**
+ * Whether a courier quote is too old to book at.
+ *
+ * A serviceable quote is a priced offer with a server `expiresAt`; once that
+ * passes, the fare on screen is no longer the fare the provider will charge.
+ * An out-of-zone answer is a 60s cached answer and carries no expiresAt.
+ * A missing quote is NOT "expired": "no quote" has its own honest copy and the
+ * booking dialog already says the fare is confirmed at booking.
+ */
+export function isDispatchQuoteExpired(
+  quote: DispatchQuoteResult | null | undefined,
+  now: number = Date.now(),
+): boolean {
+  if (!quote) return false;
+  if (quote.serviceable === false) {
+    const quotedAt = typeof quote.quotedAt === 'number' ? quote.quotedAt : 0;
+    return quotedAt + UNSERVICEABLE_QUOTE_TTL_MS <= now;
+  }
+  // Fail closed: a serviceable quote without a timestamp cannot prove it is
+  // still valid, so it must be refreshed rather than booked.
+  return typeof quote.expiresAt !== 'number' || quote.expiresAt <= now;
 }

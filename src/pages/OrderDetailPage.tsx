@@ -9,13 +9,12 @@ import {
   OrderStatusBadge,
   PetpoojaTestRunnerModal,
   DeliveryFeeUnverifiedWarning,
+  CustomerContactActions,
 } from '@/features/orders';
 import {
   ArrowLeft,
   Printer,
   Bike,
-  Phone,
-  MessageCircle,
   MapPin,
   ExternalLink,
   AlertTriangle,
@@ -45,6 +44,11 @@ import {
   petpoojaKotNeedsResolution,
 } from '@/utils/orderContract';
 import { PetpoojaKotResolver } from '@/features/orders/components/PetpoojaKotResolver';
+import { RiderTrackingCard } from '@/features/delivery/components/RiderTrackingCard';
+import { hasAssignedRider } from '@/features/delivery/riderEvidence';
+import { isDispatchQuoteExpired } from '@/features/delivery/utils/dispatchability';
+import { resolveOrderTrackingUrl } from '@/utils/orderContract';
+import { isSafeTrackingUrl } from '@/utils/urlSafety';
 
 /**
  * The server reports a possibly-money-moved refund failure with code
@@ -101,6 +105,10 @@ export function OrderDetailPage() {
   // presented it as a live Porter quote.
   const [porterQuote, setPorterQuote] = useState<DispatchQuoteResult | null>(null);
   const [loadingQuote, setLoadingQuote] = useState(false);
+  // Bumped by the explicit "Refresh quote" action; part of the quote effect's
+  // dependencies so a failed or expired fetch can be retried on demand.
+  const [quoteRefreshNonce, setQuoteRefreshNonce] = useState(0);
+  const quoteExpired = isDispatchQuoteExpired(porterQuote);
   const { branches } = useBranches();
   const [isDispatchingPorter, setIsDispatchingPorter] = useState(false);
   // Loop: dispatch books a real paid courier — confirm first (same as the
@@ -163,7 +171,7 @@ export function OrderDetailPage() {
       stale = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orderIdForQuote, dropLat, dropLng, pickupLat, pickupLng, isDeliveryOrder]);
+  }, [orderIdForQuote, dropLat, dropLng, pickupLat, pickupLng, isDeliveryOrder, quoteRefreshNonce]);
 
   if (isLoading) {
     return (
@@ -429,6 +437,12 @@ export function OrderDetailPage() {
       toast.error('No live courier quote. Refresh the quote or dispatch from the Delivery Queue.');
       return;
     }
+    // The quote is a timed offer: the button is disabled at render, but the
+    // clock can cross expiresAt before the confirm lands.
+    if (isDispatchQuoteExpired(porterQuote)) {
+      toast.error('The courier quote has expired. Refresh it before dispatching.');
+      return;
+    }
     // The confirmation dialog shows the multi-provider quote; book that same
     // quote (cheapest serviceable provider), not the legacy Porter-only rail.
     setIsDispatchingPorter(true);
@@ -462,7 +476,9 @@ export function OrderDetailPage() {
       }
       const providerLabel = dispatchProviderLabel(result.provider ?? porterQuote.winner ?? 'porter');
       toast.success(`${providerLabel} rider ${result.riderName || 'assigned'}`, {
-        description: result.trackingUrl ? 'Live tracking is available on the order.' : undefined,
+        description: result.trackingUrl
+          ? 'Rider details and tracking were recorded on the order.'
+          : undefined,
       });
       void queryClient.invalidateQueries({ queryKey: ['order', order.id] });
       void queryClient.invalidateQueries({ queryKey: ['orders'] });
@@ -522,6 +538,13 @@ export function OrderDetailPage() {
     Number.isFinite(branchLat) &&
     Number.isFinite(branchLng);
   const mapsOriginParam = hasBranchOrigin ? `&origin=${branchLat},${branchLng}` : '';
+
+  // Rider truth for the tracking section: a stale riderName is not a rider,
+  // and an unsafe tracking URL is never rendered as a link.
+  const riderAssigned = hasAssignedRider(order);
+  const orderTrackingUrl = resolveOrderTrackingUrl(order);
+  const safeOrderTrackingUrl =
+    orderTrackingUrl && isSafeTrackingUrl(orderTrackingUrl) ? orderTrackingUrl : null;
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-16">
@@ -767,29 +790,14 @@ export function OrderDetailPage() {
 
             <div>
               <p className="font-bold text-white text-sm">{order.customerName}</p>
-              <p className="font-mono text-xs text-neutral-400 mt-0.5">{order.customerPhone}</p>
+              <p className="font-mono text-xs text-neutral-400 mt-0.5">
+                {order.customerPhone?.trim() || 'No customer number yet'}
+              </p>
             </div>
 
-            {/* 1-Tap Quick Contact */}
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              <a
-                href={`tel:${order.customerPhone}`}
-                className="min-h-11 py-2 px-3 rounded-xl bg-neutral-950 hover:bg-neutral-800 border border-neutral-700 text-neutral-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
-              >
-                <Phone className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Call Client</span>
-              </a>
-
-              <a
-                href={`https://wa.me/${order.customerPhone.replace(/[^0-9]/g, '')}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="min-h-11 py-2 px-3 rounded-xl bg-emerald-950/60 hover:bg-emerald-900 border border-emerald-800/60 text-emerald-300 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
-              >
-                <MessageCircle className="w-3.5 h-3.5" />
-                <span>WhatsApp</span>
-              </a>
-            </div>
+            {/* 1-Tap Quick Contact — only real numbers, and wa.me gets the
+                country prefix a bare 10-digit Indian number needs. */}
+            <CustomerContactActions phone={order.customerPhone} />
           </div>
 
           {/* Fulfillment & Delivery Card */}
@@ -845,26 +853,50 @@ export function OrderDetailPage() {
                     The client-side Porter rate card (fabricated ₹40 + ₹10/km)
                     has been removed — anything that is not a server-backed
                     number renders as unavailable, never "Available". */}
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="font-bold text-neutral-400">Courier Quote:</span>
-                  <span className="font-mono text-emerald-400 font-bold">
-                    {loadingQuote
-                      ? 'Fetching quote...'
-                      : porterQuote?.serviceable === true &&
-                        typeof porterQuote.estimatedFare === 'number'
-                      ? [
-                          `₹${porterQuote.estimatedFare} via ${dispatchProviderLabel(porterQuote.winner)}`,
-                          typeof porterQuote.estimatedPickupMinutes === 'number'
-                            ? `(${porterQuote.estimatedPickupMinutes}m)`
-                            : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' ')
-                      : porterQuote?.serviceable === false
-                      ? porterQuote.message || porterQuote.reason || 'Out of dispatch zone'
-                      : 'Quote unavailable — dispatch from the Delivery Queue'}
-                  </span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-mono text-emerald-400 font-bold text-right">
+                      {loadingQuote
+                        ? 'Fetching quote...'
+                        : quoteExpired
+                          ? `Quote expired${
+                              typeof porterQuote?.estimatedFare === 'number'
+                                ? ` (was ₹${porterQuote.estimatedFare})`
+                                : ''
+                            }`
+                          : porterQuote?.serviceable === true &&
+                              typeof porterQuote.estimatedFare === 'number'
+                            ? [
+                                `₹${porterQuote.estimatedFare} via ${dispatchProviderLabel(porterQuote.winner)}`,
+                                typeof porterQuote.estimatedPickupMinutes === 'number'
+                                  ? `(${porterQuote.estimatedPickupMinutes}m)`
+                                  : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' ')
+                            : porterQuote?.serviceable === false
+                              ? porterQuote.message || porterQuote.reason || 'Out of dispatch zone'
+                              : 'Quote unavailable'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setQuoteRefreshNonce((n) => n + 1)}
+                      disabled={loadingQuote}
+                      className="shrink-0 inline-flex min-h-8 items-center gap-1 px-2 rounded-lg border border-neutral-700 text-[10px] font-bold text-neutral-300 hover:text-white hover:bg-neutral-800 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${loadingQuote ? 'animate-spin' : ''}`} />
+                      <span>Refresh quote</span>
+                    </button>
+                  </div>
                 </div>
+
+                {quoteExpired && (
+                  <p className="text-[11px] font-semibold text-amber-300">
+                    This quote has expired. Refresh it before dispatching so the fare you confirm
+                    is the fare that is charged.
+                  </p>
+                )}
 
                 <button
                   type="button"
@@ -879,7 +911,8 @@ export function OrderDetailPage() {
                         order.shadowfaxOrderId ||
                         order.dispatchOrderId,
                     ) ||
-                    porterQuote?.serviceable !== true
+                    porterQuote?.serviceable !== true ||
+                    quoteExpired
                   }
                   onClick={() => setConfirmPorterDispatch(true)}
                   className="w-full py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md transition-all cursor-pointer disabled:opacity-50 min-h-[44px]"
@@ -894,9 +927,11 @@ export function OrderDetailPage() {
                           order.shadowfaxOrderId ||
                           order.dispatchOrderId
                         ? 'Courier already booked'
-                        : porterQuote?.serviceable === true
-                          ? `Dispatch via ${dispatchProviderLabel(porterQuote.winner ?? 'porter')}`
-                          : 'Courier quote unavailable'}
+                        : quoteExpired
+                          ? 'Quote expired — refresh'
+                          : porterQuote?.serviceable === true
+                            ? `Dispatch via ${dispatchProviderLabel(porterQuote.winner ?? 'porter')}`
+                            : 'Courier quote unavailable'}
                   </span>
                 </button>
                 {confirmPorterDispatch && (
@@ -915,6 +950,18 @@ export function OrderDetailPage() {
               </div>
             )}
           </div>
+
+          {/* Rider & Tracking: the tracking promise in the dispatch toast has
+              to land somewhere. The link only renders when the URL passes the
+              courier-host allowlist, and it is independent of the phone. */}
+          {isDelivery && (riderAssigned || safeOrderTrackingUrl) && (
+            <div className="p-5 rounded-2xl bg-neutral-900 border border-neutral-800 space-y-3">
+              <h3 className="text-xs font-black uppercase tracking-wider text-neutral-400">
+                Rider &amp; Tracking
+              </h3>
+              <RiderTrackingCard order={order} riderAssigned={riderAssigned} />
+            </div>
+          )}
         </div>
       </div>
 

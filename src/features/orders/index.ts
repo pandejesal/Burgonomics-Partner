@@ -7,4 +7,5 @@ export * from './components/OrderStatusStepper';
 export * from './components/OrderCancelRefundModal';
 export * from './components/PetpoojaTestRunnerModal';
 export * from './components/DeliveryFeeUnverifiedWarning';
+export * from './components/CustomerContactActions';
 export * from './services/thermalPrinterService';
