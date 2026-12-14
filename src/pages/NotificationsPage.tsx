@@ -222,6 +222,7 @@ export function NotificationsPage() {
                   !notif.read ? 'bg-emerald-950/20' : 'hover:bg-neutral-850/40'
                 }`}
               >
+                {!notif.read && <span className="sr-only">Unread</span>}
                 <div
                   className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 border ${
                     isOrder

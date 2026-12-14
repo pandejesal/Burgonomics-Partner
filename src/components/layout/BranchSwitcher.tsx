@@ -89,6 +89,7 @@ export function BranchSwitcher() {
               <input
                 type="text"
                 placeholder="Filter outlets or cities..."
+                aria-label="Filter outlets or cities"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="w-full pl-8 pr-3 py-1.5 bg-bg border border-border rounded-lg text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-accent"

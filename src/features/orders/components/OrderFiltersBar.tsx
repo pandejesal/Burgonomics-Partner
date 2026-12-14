@@ -85,6 +85,7 @@ export function OrderFiltersBar({
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Search by Order #, Customer Name, or Phone..."
+            aria-label="Search orders by order number, customer name, or phone"
             className="min-h-11 w-full pl-10 pr-12 py-2.5 rounded-xl bg-neutral-950 border border-neutral-700 text-white placeholder-neutral-500 text-xs sm:text-sm font-medium focus:outline-none focus:border-[#FF6600] transition-colors"
           />
           {searchQuery && (

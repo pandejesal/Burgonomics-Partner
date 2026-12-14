@@ -186,7 +186,7 @@ export function TicketResolutionModal({
             type="button"
             onClick={requestClose}
             disabled={isSubmitting}
-            className="p-1.5 text-neutral-400 hover:text-white rounded-lg hover:bg-neutral-800 cursor-pointer disabled:opacity-50"
+            className="h-11 w-11 flex items-center justify-center text-neutral-400 hover:text-white rounded-lg hover:bg-neutral-800 cursor-pointer disabled:opacity-50"
             aria-label="Close"
           >
             <X className="w-5 h-5" />

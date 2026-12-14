@@ -136,7 +136,7 @@ export function CreateStaffModal({
         {/* Form */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4 max-h-[calc(100vh-14rem)] overflow-y-auto">
           {validationError && (
-            <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-800/60 text-rose-300 text-xs">
+            <div role="alert" className="p-3 rounded-xl bg-rose-950/60 border border-rose-800/60 text-rose-300 text-xs">
               {validationError}
             </div>
           )}

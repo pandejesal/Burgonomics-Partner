@@ -75,7 +75,7 @@ export function DeliveryOtpModal({
             type="button"
             onClick={onClose}
             aria-label="Close handover OTP dialog"
-            className="p-1 hover:bg-primary/5 rounded-lg text-text-secondary cursor-pointer"
+            className="h-11 w-11 flex items-center justify-center hover:bg-primary/5 rounded-lg text-text-secondary cursor-pointer"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
