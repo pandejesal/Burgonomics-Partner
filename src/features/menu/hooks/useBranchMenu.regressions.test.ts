@@ -1,9 +1,43 @@
 import { describe, it, expect } from 'vitest';
 import {
+  resolveBranchMenuWriteTarget,
   resolveRetryPosPush,
   rollbackOptimisticAvailability,
   type AvailabilityRow,
 } from './useBranchMenu';
+
+describe("resolveBranchMenuWriteTarget ('all' never reaches a write)", () => {
+  const multiOwner = { role: 'branch_owner' as const, branchIds: ['branch_a', 'branch_b'] };
+  const singleStaff = { role: 'branch_staff' as const, branchIds: ['branch_a'] };
+  const brandOwner = { role: 'brand_owner' as const, branchIds: [] };
+
+  it("treats 'all' as the aggregate: null for multi-outlet, the only outlet otherwise", () => {
+    expect(resolveBranchMenuWriteTarget(undefined, 'all', multiOwner)).toBeNull();
+    expect(resolveBranchMenuWriteTarget(undefined, 'all', singleStaff)).toBe('branch_a');
+    expect(resolveBranchMenuWriteTarget(undefined, 'all', brandOwner)).toBeNull();
+  });
+
+  it('treats null/blank as the aggregate too', () => {
+    expect(resolveBranchMenuWriteTarget(undefined, null, multiOwner)).toBeNull();
+    expect(resolveBranchMenuWriteTarget('', null, multiOwner)).toBeNull();
+  });
+
+  it('clamps a forged stored selection to the scoped registry', () => {
+    expect(resolveBranchMenuWriteTarget(undefined, 'branch_z', multiOwner)).toBeNull();
+    expect(resolveBranchMenuWriteTarget(undefined, 'branch_z', singleStaff)).toBe('branch_a');
+  });
+
+  it('keeps a valid explicit selection and a brand-wide explicit outlet', () => {
+    expect(resolveBranchMenuWriteTarget(undefined, 'branch_b', multiOwner)).toBe('branch_b');
+    expect(resolveBranchMenuWriteTarget(undefined, 'branch_z', brandOwner)).toBe('branch_z');
+  });
+
+  it('an explicit override wins over the stored aggregate, still scope-validated', () => {
+    expect(resolveBranchMenuWriteTarget('branch_b', 'all', multiOwner)).toBe('branch_b');
+    expect(resolveBranchMenuWriteTarget('branch_z', 'branch_a', multiOwner)).toBeNull();
+    expect(resolveBranchMenuWriteTarget(null, 'branch_a', multiOwner)).toBeNull();
+  });
+});
 
 const entry = { branchId: 'branch_1', itemId: 'pp_1', wantInStock: false };
 

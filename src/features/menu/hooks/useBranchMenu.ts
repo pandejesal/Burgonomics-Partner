@@ -1,5 +1,9 @@
 import { useState } from "react";
-import { useMenu, comboIsVegFromRawProducts } from "@/hooks/useMenu";
+import {
+  useMenu,
+  comboIsVegFromRawProducts,
+  resolveMenuBranchSelection,
+} from "@/hooks/useMenu";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { db } from "@/config/firebase";
 import {
@@ -28,7 +32,7 @@ import {
   type PosSyncDivergence,
 } from "../services/posSyncDivergence";
 import type { EightSixDuration } from "../components/Instant86ingModal";
-import type { MenuItem } from "@/types";
+import type { MenuItem, User } from "@/types";
 
 /** POS push outcome — 'skipped' (no POS identity) is NOT a failure. */
 type StockPushStatus = "synced" | "skipped" | "failed";
@@ -313,6 +317,25 @@ async function pushStock(
   }
 }
 
+/**
+ * The ONE outlet a menu/86 write may target.
+ *
+ * `'all'` (and a blank id) is the aggregate view, never a branch: it resolves
+ * to null. A specific selection is scope-validated by
+ * `resolveMenuBranchSelection` (localStorage is user-writable), and when the
+ * aggregate covers exactly one authorised outlet that outlet is unambiguous —
+ * a multi-outlet aggregate stays null and callers must refuse. Never falls
+ * back to `branchIds[0]` of several outlets.
+ */
+export function resolveBranchMenuWriteTarget(
+  overrideBranchId: string | null | undefined,
+  selectedBranchId: string | null | undefined,
+  user: Pick<User, "role" | "branchIds"> | null | undefined,
+): string | null {
+  const selection = resolveMenuBranchSelection(overrideBranchId, selectedBranchId, user);
+  return selection.branchId ?? (selection.branchIds.length === 1 ? selection.branchIds[0] : null);
+}
+
 export function useBranchMenu(branchIdOverride?: string | null) {
   const baseMenu = useMenu(branchIdOverride);
   const queryClient = useQueryClient();
@@ -325,14 +348,9 @@ export function useBranchMenu(branchIdOverride?: string | null) {
   // (the KDS board). Without it, every 86 write landed on the session's first
   // branch: a two-outlet owner looking at "all outlets" 86'd outlet A's paneer
   // while outlet B — the one that actually ran out — kept selling it.
-  const branchId =
-    branchIdOverride === undefined
-      ? // "All Outlets" is a real selection, not "pick the first one". A
-        // multi-outlet owner must choose an outlet before editing; only a
-        // single-outlet account can safely default.
-        selectedBranchId ||
-        (user?.branchIds?.length === 1 ? user.branchIds[0] : null)
-      : branchIdOverride;
+  // `'all'` is the aggregate view, not a write target: it is normalised to
+  // null (or the single authorised outlet) here, before any Firestore/POS call.
+  const branchId = resolveBranchMenuWriteTarget(branchIdOverride, selectedBranchId, user);
 
   // Divergences where the app truth landed but the POS push did not. The record
   // is SERVER-SIDE (pos_sync_divergences) so every device at the outlet sees the

@@ -3,6 +3,7 @@ import { useAuthStore } from '@/stores/authStore';
 import { useAppStore } from '@/stores/appStore';
 import { useBranches } from '@/hooks/useBranches';
 import { useStrictWalkInMenu, type WalkInIneligibilityReason } from '@/hooks/useMenu';
+import { resolveScopedBranchIds } from '@/utils/branchScope';
 import { resolveWalkInBranchName } from '@/utils/walkInBranch';
 import { useWalkInQuote } from '@/features/orders/hooks/useWalkInQuote';
 import { ApiRequestError, partnerFunctionsApi, type WalkInReceipt, type WalkInTender } from '@/services/partnerFunctionsApi';
@@ -28,7 +29,14 @@ function newRequestId(): string {
 export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: ManualOrderCreateModalProps) {
   const { user } = useAuthStore();
   const { selectedBranchId } = useAppStore();
-  const branchId = selectedBranchId || user?.branchIds?.[0];
+  // `'all'` is the dashboard's aggregate VIEW, never a till: a walk-in sale is
+  // booked to ONE authorised outlet. resolveScopedBranchIds treats 'all' as no
+  // selection and clamps the (localStorage-forgeable) stored id to the session's
+  // assigned branches, so only a scope that resolves to exactly one outlet can
+  // book; a multi-outlet aggregate stays null and the form is disabled below
+  // instead of booking to 'all' or branchIds[0].
+  const scopedBranchIds = resolveScopedBranchIds(user, selectedBranchId);
+  const branchId = scopedBranchIds.length === 1 ? scopedBranchIds[0] : null;
   const menu = useStrictWalkInMenu(branchId);
   const { branches } = useBranches();
   // The outlet this sale is booked to. Read from the branch registry, never
@@ -81,7 +89,7 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
   // One pricing builder on the server now feeds both the preview and the
   // booking, so what the cashier reads is what the customer is charged.
   const quoteState = useWalkInQuote({
-    branchId,
+    branchId: branchId ?? undefined,
     orderType,
     items: cart,
     enabled: isOpen && !!branchId && cart.length > 0,
@@ -182,7 +190,7 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
           : 'Cash tender · Payment pending'}
       </p>
       <p className="text-sm text-neutral-400" data-testid="walk-in-branch">
-        Booking to: <strong>{branchName ?? branchId ?? 'no branch selected'}</strong>
+        Booking to: <strong>{branchName ?? branchId ?? 'no outlet selected'}</strong>
       </p>
       <form onSubmit={submit} className="space-y-4 mt-4">
         <fieldset><legend>Fulfillment mode</legend><div className="flex gap-2">
@@ -217,7 +225,7 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
         </section>
         {error && <p role="alert">{error}</p>}
         {confirmedPrice && <p role="alert">Server total is ₹{confirmedPrice.total}. Review and submit again to confirm this price.</p>}
-        {!branchId && <p role="alert">Select a branch before creating an order.</p>}
+        {!branchId && <p role="alert">Select one outlet to continue.</p>}
         <button type="submit" className="bg-emerald-800 rounded p-3 disabled:opacity-50" disabled={!branchId || !validCart || submitting || quotePending || quoteState.isLoading || expectedTotalPaise === null}>{submitLabel}</button>
       </form>
     </div>

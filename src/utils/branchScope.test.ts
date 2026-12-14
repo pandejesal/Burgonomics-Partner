@@ -15,6 +15,8 @@ import {
   resolveStoreBranchId,
   resolveStoreRestId,
   clearStoreLinkCache,
+  normalizeBranchTargetId,
+  resolveScopedBranchIds,
 } from './branchScope';
 
 describe('scopeTruncationNotice (F6)', () => {
@@ -31,6 +33,36 @@ describe('scopeTruncationNotice (F6)', () => {
     const notice = scopeTruncationNotice(ids);
     expect(notice).toContain(`first ${FIRESTORE_IN_LIMIT} of 12`);
     expect(notice).toMatch(/narrow the outlet filter/i);
+  });
+});
+
+describe('normalizeBranchTargetId (aggregate is never a write target)', () => {
+  it("maps 'all', blank and whitespace to null", () => {
+    expect(normalizeBranchTargetId('all')).toBeNull();
+    expect(normalizeBranchTargetId('')).toBeNull();
+    expect(normalizeBranchTargetId('   ')).toBeNull();
+    expect(normalizeBranchTargetId(null)).toBeNull();
+    expect(normalizeBranchTargetId(undefined)).toBeNull();
+  });
+
+  it('trims a concrete outlet id', () => {
+    expect(normalizeBranchTargetId(' branch_a ')).toBe('branch_a');
+  });
+});
+
+describe('resolveScopedBranchIds (persisted selection)', () => {
+  const owner = { role: 'branch_owner' as const, branchIds: ['branch_a', 'branch_b'] };
+
+  it("treats a persisted 'all' as the full assigned scope, not a branch", () => {
+    expect(resolveScopedBranchIds(owner, 'all')).toEqual(['branch_a', 'branch_b']);
+  });
+
+  it('clamps a forged selection to the assigned scope', () => {
+    expect(resolveScopedBranchIds(owner, 'branch_z')).toEqual(['branch_a', 'branch_b']);
+  });
+
+  it('honours a selection inside the assigned scope', () => {
+    expect(resolveScopedBranchIds(owner, 'branch_b')).toEqual(['branch_b']);
   });
 });
 

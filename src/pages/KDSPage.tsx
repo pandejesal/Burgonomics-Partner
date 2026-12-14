@@ -277,8 +277,13 @@ export function KDSPage() {
   };
   // The outlet the 86 drawer writes to: toolbar pick first, then the app-wide
   // selection / single-assignment fallback — never a guessed first branch.
-  const drawerBranchId =
-    selectedOutletId ?? resolveKds86BranchId(selectedBranchId, user?.branchIds);
+  // The resolver also treats 'all' as no selection and clamps a forged id
+  // against this session's assigned outlets, so the drawer can only ever
+  // receive a real authorised branch (or null = refuse).
+  const drawerBranchId = resolveKds86BranchId(
+    selectedOutletId ?? selectedBranchId,
+    user?.branchIds,
+  );
 
   // Item bump checklist state: key = `${orderId}_${itemIndex}`.
   // Persisted per order in this device's localStorage so a refresh or a

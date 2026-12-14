@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import { useBranchMenu } from '@/features/menu/hooks/useBranchMenu';
+import { normalizeBranchTargetId } from '@/utils/branchScope';
 import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
 import { ModalPortal } from '@/components/ui/ModalPortal';
 import type { MenuItem } from '@/types';
@@ -62,12 +63,14 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName, branch
   const { items, toggleAvailability, markItem86 } = useBranchMenu(branchId);
   void markItem86;
 
-  // `undefined` = caller does not scope this drawer; `null` = caller scopes it
-  // to "more than one outlet", which has no valid write target.
-  const unscopedOutlet = branchId === null;
+  // `undefined` = caller does not scope this drawer; `null` (or the persisted
+  // 'all'/blank aggregate sentinel) = no single outlet, which has no valid
+  // write target. Both mean the drawer must refuse.
+  const writeBranchId = normalizeBranchTargetId(branchId);
+  const unscopedOutlet = branchId !== undefined && writeBranchId === null;
   const targetLabel = unscopedOutlet
     ? 'No single outlet'
-    : branchName || branchId || 'Session outlet';
+    : branchName || writeBranchId || 'Session outlet';
 
   const filtered = useMemo(
     () => filter86Items(items ?? [], query),

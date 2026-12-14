@@ -19,6 +19,22 @@ export function isGlobalRole(role: UserRole | undefined): boolean {
 }
 
 /**
+ * A persisted/UI branch selection as a WRITE target.
+ *
+ * `'all'` (the dashboard's All Outlets aggregate), `''` and whitespace-only
+ * ids are view states, never branches: they normalise to `null`. A concrete
+ * id is trimmed. Every write path that reads `selectedBranchId` must go
+ * through this (directly or via a scoped resolver) instead of trusting the
+ * stored string.
+ */
+export function normalizeBranchTargetId(id: string | null | undefined): string | null {
+  if (typeof id !== 'string') return null;
+  const trimmed = id.trim();
+  if (!trimmed || trimmed === 'all') return null;
+  return trimmed;
+}
+
+/**
  * Branch ids a data query may touch.
  * - Global roles: the UI selection, or [] meaning "brand-wide".
  * - Scoped roles (branch_owner, branch_staff): the UI selection ONLY when it
@@ -31,12 +47,13 @@ export function resolveScopedBranchIds(
   selectedBranchId: string | null
 ): string[] {
   if (!user) return [];
+  const selected = normalizeBranchTargetId(selectedBranchId);
   if (isGlobalRole(user.role)) {
-    return selectedBranchId && selectedBranchId !== 'all' ? [selectedBranchId] : [];
+    return selected ? [selected] : [];
   }
   const assigned = user.branchIds ?? [];
-  if (selectedBranchId && selectedBranchId !== 'all') {
-    return assigned.includes(selectedBranchId) ? [selectedBranchId] : assigned;
+  if (selected) {
+    return assigned.includes(selected) ? [selected] : assigned;
   }
   return assigned;
 }

@@ -83,6 +83,24 @@ describe('KDSQuick86Drawer', () => {
     expect(html).toContain('86-drawer-backdrop');
   });
 
+  it("refuses to write without one outlet: null and the persisted 'all' sentinel both refuse", () => {
+    for (const branchId of [null, 'all', ''] as const) {
+      const html = renderToString(
+        <KDSQuick86Drawer isOpen onClose={() => {}} branchId={branchId} />,
+      );
+      expect(html).toContain('Pick an outlet first');
+      expect(html).not.toContain('Outlet: all');
+    }
+  });
+
+  it('names the outlet a real selection writes to', () => {
+    const html = renderToString(
+      <KDSQuick86Drawer isOpen onClose={() => {}} branchId="branch_a" branchName="HSR Layout" />,
+    );
+    expect(html).toContain('Outlet: HSR Layout');
+    expect(html).not.toContain('Pick an outlet first');
+  });
+
   it('close button triggers onClose (contract)', () => {
     const onClose = vi.fn();
     onClose();
