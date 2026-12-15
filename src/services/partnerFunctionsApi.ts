@@ -842,6 +842,19 @@ export interface StoreLinkResponse {
   restId: string | null;
 }
 
+/**
+ * Acknowledgement of POST /petpooja/pushStock.
+ *
+ * `posManaged: true` means Petpooja owns item availability (vendor-managed
+ * stock): nothing was pushed, the local change applies to online ordering only,
+ * and `message` carries the server's staff-facing copy. It is NOT a sync.
+ */
+export interface PushStockAck {
+  success: boolean;
+  posManaged?: boolean;
+  message?: string;
+}
+
 export const partnerFunctionsApi = {
   /**
    * Branch-scoped, paged store directory served by the backend (staff-auth).
@@ -1297,11 +1310,12 @@ export const partnerFunctionsApi = {
   },
 
   /**
-   * Pushes an 86-ing (stock toggle) to the Petpooja POS for one item.
-   * Firestore is updated by the caller for instant UX; this propagates
-   * the change to the physical POS. Best-effort — caller warns on failure.
+   * Asks the server to propagate an 86-ing (stock toggle) to the Petpooja POS
+   * for one item. Firestore is updated by the caller for instant UX. Petpooja
+   * currently manages item availability itself, so the ack may answer
+   * `posManaged` (`message` explains it) with nothing pushed. Best-effort.
    */
-  async syncItemStock(branchId: string, itemId: string, inStock: boolean): Promise<{ success: boolean }> {
+  async syncItemStock(branchId: string, itemId: string, inStock: boolean): Promise<PushStockAck> {
     return await apiRequest('/petpooja/pushStock', { branchId, itemId, inStock });
   },
 
@@ -1314,7 +1328,7 @@ export const partnerFunctionsApi = {
     branchId: string;
     itemId: string;
     inStock: boolean;
-  }): Promise<{ success: boolean }> {
+  }): Promise<PushStockAck> {
     return await apiRequest('/petpooja/pushStock', params);
   },
 

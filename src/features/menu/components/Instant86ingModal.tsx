@@ -74,7 +74,7 @@ export function Instant86ingModal({
             </div>
             <div>
               <h2 id="instant-86-title" className="text-sm font-black text-white">86 Item (Mark Out of Stock)</h2>
-              <p className="text-[11px] text-zinc-400">Syncs immediately with POS & Customer App</p>
+              <p className="text-[11px] text-zinc-400">Saves for online ordering &bull; POS availability is toggled at the Petpooja POS</p>
             </div>
           </div>
           <button
@@ -129,6 +129,10 @@ export function Instant86ingModal({
                 ))}
               </div>
             </fieldset>
+            <p className="text-[10px] text-zinc-500">
+              These timers apply to online ordering. Item availability on the
+              Petpooja POS is managed at the POS itself.
+            </p>
           </div>
 
           <div className="space-y-1.5">

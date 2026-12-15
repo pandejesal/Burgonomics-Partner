@@ -20,7 +20,7 @@ import {
 } from "firebase/firestore";
 import { useAppStore } from "@/stores/appStore";
 import { useAuth } from "@/hooks/useAuth";
-import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
+import { partnerFunctionsApi, type PushStockAck } from "@/services/partnerFunctionsApi";
 import { fetchAppliedStockVersion } from "@/services/petpoojaSync";
 import { toast } from "sonner";
 import { usePosSyncDivergences } from "./usePosSyncDivergences";
@@ -34,8 +34,13 @@ import {
 import type { EightSixDuration } from "../components/Instant86ingModal";
 import type { MenuItem, User } from "@/types";
 
-/** POS push outcome — 'skipped' (no POS identity) is NOT a failure. */
-type StockPushStatus = "synced" | "skipped" | "failed";
+/**
+ * POS push outcome.
+ *
+ * `skipped` (no POS identity) and `pos-managed` (Petpooja owns availability,
+ * nothing was pushed) are NOT failures and must never create a divergence row.
+ */
+export type StockPushStatus = "synced" | "skipped" | "failed" | "pos-managed";
 
 /**
  * Firestore `writeBatch` accepts at most 500 writes. A category can hold
@@ -85,6 +90,33 @@ interface StockPushOutcome {
    * preserves the staff 86 instead of re-listing the item.
    */
   stockVersion?: number;
+}
+
+/**
+ * What the POS divergence ledger must do for one push outcome:
+ *  - `report` a row only for a genuine FAILURE (the app truth landed, the POS
+ *    did not);
+ *  - `clear` an older row after a successful sync;
+ *  - `none` for `skipped` (no POS identity) and `pos-managed` (Petpooja owns
+ *    availability) — neither is a divergence and neither has a POS ACK.
+ */
+export function posPushLedgerAction(
+  status: StockPushStatus,
+): "report" | "clear" | "none" {
+  if (status === "failed") return "report";
+  if (status === "synced") return "clear";
+  return "none";
+}
+
+/**
+ * Map a /petpooja/pushStock acknowledgement onto the POS push status.
+ * `posManaged` is a first-class outcome: Petpooja owns availability, so the
+ * ack is neither a sync nor a failure and no stockVersion was committed.
+ */
+export function stockPushStatusFromAck(
+  ack: PushStockAck | null | undefined,
+): "pos-managed" | "synced" {
+  return ack?.posManaged === true ? "pos-managed" : "synced";
 }
 
 export type RetryPosDecision =
@@ -247,8 +279,11 @@ function stockVersionFromAck(payload: unknown): number | undefined {
 
 /**
  * All mutations target the canonical `products` collection (one menu source
- * for both apps). Availability changes also propagate to the physical
- * Petpooja POS best-effort — Firestore state is the instant UX either way.
+ * for both apps). Availability changes are also sent to the physical Petpooja
+ * POS best-effort, but item availability there is POS-MANAGED: the server
+ * answers `posManaged` and nothing is pushed, so the outcome is never treated
+ * as a sync and never opens a divergence row. Firestore state is the instant
+ * UX either way.
  */
 async function pushStock(
   branchId: string,
@@ -282,6 +317,12 @@ async function pushStock(
       itemId: petpoojaItemId,
       inStock,
     });
+    // POS-MANAGED (Petpooja owns item availability): nothing was pushed, so
+    // there is no ACKed stockVersion to resolve and this is NOT a sync. The
+    // caller tells staff to toggle availability at the POS instead.
+    if (stockPushStatusFromAck(ack) === "pos-managed") {
+      return { status: "pos-managed", petpoojaItemId };
+    }
     // SUCCESSFUL push only: resolve the server's `stockVersion`. Prefer a
     // version carried on the ACK itself; otherwise re-read the product doc
     // the ACK just committed (the ACK is server-side, so this reflects the
@@ -380,7 +421,8 @@ export function useBranchMenu(branchIdOverride?: string | null) {
     inStock: boolean,
     outcome: StockPushOutcome,
   ): Promise<DivergenceSaveTarget | null> => {
-    if (outcome.status === "failed" && outcome.petpoojaItemId) {
+    const action = posPushLedgerAction(outcome.status);
+    if (action === "report" && outcome.petpoojaItemId) {
       const target = await reportPosStockDivergence({
         branchId: outletId,
         itemId: outcome.petpoojaItemId,
@@ -391,7 +433,10 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       if (target === "device") setLedgerVersion((v) => v + 1);
       return target;
     }
-    if (outcome.status === "synced" && outcome.petpoojaItemId) {
+    // `pos-managed` deliberately falls through to `none`: Petpooja owns the
+    // item's availability, so there is no POS divergence to report and no ACK
+    // to clear.
+    if (action === "clear" && outcome.petpoojaItemId) {
       // Always ask for the clear, not only when this device lists the row: the
       // divergence may have been recorded by ANOTHER till at this outlet, and
       // this device's listener may not have delivered it yet. The clear is
@@ -538,7 +583,8 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       queryClient.invalidateQueries({ queryKey: ["menuItems", branchId] });
       // Non-blocking POS warning: Firestore (the app truth) already took the
       // change — only the physical Petpooja POS is stale. 'skipped' (combos
-      // /unlinked items) is by design and stays silent.
+      // /unlinked items) and 'pos-managed' (Petpooja owns availability) are by
+      // design and stay silent here; their callers own the honest copy.
       if (result?.posStatus === "failed") {
         toast.warning("Item updated in app — Petpooja POS sync failed.", {
           description:
@@ -694,11 +740,11 @@ export function useBranchMenu(branchIdOverride?: string | null) {
           ...(entry.productId ? { productId: entry.productId } : {}),
         });
         setLedgerVersion((v) => v + 1);
-        return { entry, cleared, stale: true, refreshed: false };
+        return { entry, cleared, stale: true, refreshed: false, posManaged: false };
       }
       const pushItemId = decision.petpoojaItemId;
       const pushInStock = decision.inStock;
-      let ack: unknown;
+      let ack: Awaited<ReturnType<typeof partnerFunctionsApi.toggle86Item>>;
       try {
         ack = await partnerFunctionsApi.toggle86Item({
           branchId,
@@ -723,6 +769,31 @@ export function useBranchMenu(branchIdOverride?: string | null) {
         });
         if (target === "device") setLedgerVersion((v) => v + 1);
         throw new Error(`POS sync still failing — ${message}`, { cause: err });
+      }
+      if (ack?.posManaged === true) {
+        // Petpooja owns availability: this row can never converge by pushing.
+        // Clear it everywhere (idempotent) and say so honestly — never claim
+        // the POS was synced, and never fetch a stockVersion nothing committed.
+        const cleared = await clearPosStockDivergenceEverywhere({
+          branchId,
+          itemId: pushItemId,
+          ...(resolvedProductId ? { productId: resolvedProductId } : {}),
+        });
+        if (pushItemId !== entry.itemId) {
+          await clearPosStockDivergenceEverywhere({
+            branchId,
+            itemId: entry.itemId,
+            ...(resolvedProductId ? { productId: resolvedProductId } : {}),
+          });
+        }
+        setLedgerVersion((v) => v + 1);
+        return {
+          entry,
+          cleared,
+          stale: false,
+          refreshed: decision.refreshed,
+          posManaged: true,
+        };
       }
       const cleared = await clearPosStockDivergenceEverywhere({
         branchId,
@@ -767,9 +838,15 @@ export function useBranchMenu(branchIdOverride?: string | null) {
         }
       }
       setLedgerVersion((v) => v + 1);
-      return { entry, cleared, stale: false, refreshed: decision.refreshed };
+      return {
+        entry,
+        cleared,
+        stale: false,
+        refreshed: decision.refreshed,
+        posManaged: false,
+      };
     },
-    onSuccess: ({ cleared, stale, refreshed }) => {
+    onSuccess: ({ cleared, stale, refreshed, posManaged }) => {
       if (stale) {
         // `server-error` means the shared row survived the clear: warn that
         // it may still be listed elsewhere instead of claiming it dropped.
@@ -779,6 +856,14 @@ export function useBranchMenu(branchIdOverride?: string | null) {
         } else {
           toast.info(copy.title, { description: copy.description });
         }
+        return;
+      }
+      if (posManaged) {
+        // Not a sync: nothing was pushed. Never claim the POS was updated.
+        toast.info("Saved for online ordering.", {
+          description:
+            "Item availability is managed at the Petpooja POS. Toggle it there to change what the counter can sell — the sync row was cleared.",
+        });
         return;
       }
       toast.success("Petpooja POS stock synced.", {

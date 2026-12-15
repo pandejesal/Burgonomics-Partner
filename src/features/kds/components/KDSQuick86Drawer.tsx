@@ -106,7 +106,7 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName, branch
     if (args.available === false && typeof window !== 'undefined') {
       const confirmed =
         window.confirm(
-          `Mark "${item.name}" out of stock at ${branchName ?? 'this outlet'}? Customers will not be able to order it until it is restored.`
+          `Mark "${item.name}" out of stock at ${branchName ?? 'this outlet'}? Customers will not be able to order it online until it is restored. POS availability is managed at the Petpooja POS.`
         ) !== false;
       if (!confirmed) return;
     }
@@ -140,7 +140,10 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName, branch
           <div className="min-w-0">
             <h2 id="kds-quick86-title" className="text-sm font-black uppercase tracking-wider">86 / Stock</h2>
             <p className="text-[11px] text-neutral-400 font-medium">
-              1-tap out-of-stock toggle &bull; {inStockCount} in stock &bull; {outCount} 86&rsquo;d
+              1-tap online-ordering toggle &bull; {inStockCount} in stock &bull; {outCount} 86&rsquo;d
+            </p>
+            <p className="text-[10px] text-neutral-500">
+              POS availability is toggled at the Petpooja POS.
             </p>
             {/* A7 #5: name the outlet these writes actually land on. */}
             <p

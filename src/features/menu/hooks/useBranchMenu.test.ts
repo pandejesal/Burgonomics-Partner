@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { resolveRetryPosPush } from './useBranchMenu';
+import {
+  posPushLedgerAction,
+  resolveRetryPosPush,
+  stockPushStatusFromAck,
+} from './useBranchMenu';
 
 const entry = { branchId: 'branch_1', itemId: 'pp_1', wantInStock: false };
 
@@ -47,5 +51,31 @@ describe('resolveRetryPosPush (retry re-reads current product, never the stale r
     expect(resolveRetryPosPush(entry, {
       branchId: 'branch_2', petpoojaItemId: 'pp_1', inStock: false,
     })).toEqual({ kind: 'drop' });
+  });
+
+  describe('POS-managed acknowledgements (Petpooja owns availability)', () => {
+    it('a posManaged ack yields pos-managed, never synced', () => {
+      expect(stockPushStatusFromAck({ success: true, posManaged: true })).toBe('pos-managed');
+      expect(stockPushStatusFromAck({
+        success: true,
+        posManaged: true,
+        message: 'Item availability is managed on the Petpooja POS.',
+      })).toBe('pos-managed');
+    });
+
+    it('a normal enabled ack is still synced', () => {
+      expect(stockPushStatusFromAck({ success: true })).toBe('synced');
+      expect(stockPushStatusFromAck({ success: true, posManaged: false })).toBe('synced');
+    });
+
+    it('records NO divergence row for pos-managed (it is not a failure)', () => {
+      expect(posPushLedgerAction('pos-managed')).toBe('none');
+    });
+
+    it('keeps the existing ledger rules: failure reports, sync clears, skip does nothing', () => {
+      expect(posPushLedgerAction('failed')).toBe('report');
+      expect(posPushLedgerAction('synced')).toBe('clear');
+      expect(posPushLedgerAction('skipped')).toBe('none');
+    });
   });
 });

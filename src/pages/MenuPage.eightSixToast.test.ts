@@ -25,6 +25,16 @@ describe('86ing toast honesty (MenuPage.describeEightSixToast)', () => {
     expect(toast.message).toContain('POS-sync panel');
   });
 
+  it('pos-managed: saved for online ordering, points at the POS, never claims a sync', () => {
+    const toast = describeEightSixToast('Paneer Burger', '2_hours', 'pos-managed');
+    expect(toast.severity).toBe('warning');
+    expect(toast.message).toContain('Paneer Burger');
+    expect(toast.message).toMatch(/online ordering/i);
+    expect(toast.message).toMatch(/Petpooja POS/);
+    expect(toast.message).not.toContain('customer app & POS');
+    expect(toast.message).not.toContain('POS-sync panel');
+  });
+
   it('synced: claims customer app & POS', () => {
     const toast = describeEightSixToast('Paneer Burger', 'rest_of_day', 'synced');
     expect(toast.severity).toBe('success');

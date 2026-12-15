@@ -23,10 +23,10 @@ type MenuFeedback = { message: string; severity: 'success' | 'warning' | 'error'
 
 /**
  * POS outcome of one 86 push. `skipped` (combo or item with no
- * `petpoojaItemId`) records NO divergence row — there is no POS item id to
- * retry against, so the ledger schema has nothing to hold.
+ * `petpoojaItemId`) and `pos-managed` (Petpooja owns item availability)
+ * record NO divergence row: neither is a failure.
  */
-export type EightSixPosStatus = 'synced' | 'skipped' | 'failed';
+export type EightSixPosStatus = 'synced' | 'skipped' | 'failed' | 'pos-managed';
 
 /**
  * The honest 86 toast for one POS outcome.
@@ -40,6 +40,9 @@ export type EightSixPosStatus = 'synced' | 'skipped' | 'failed';
  *   ledger row needs the POS item id as its retry target, and an unlinked
  *   item has none (a row would offer a retry that pushes nothing). Link the
  *   item in Petpooja, then re-toggle to converge the physical POS.
+ * - `pos-managed` → saved for online ordering only. Petpooja owns item
+ *   availability on the POS, so staff must toggle it there; never claim a
+ *   POS sync and never mention the POS-sync panel (no row is recorded).
  */
 export function describeEightSixToast(
   itemName: string,
@@ -57,6 +60,12 @@ export function describeEightSixToast(
   if (posStatus === 'failed') {
     return {
       message: `${name} marked 86ed on customer app — POS sync failed, listed in the POS-sync panel above`,
+      severity: 'warning',
+    };
+  }
+  if (posStatus === 'pos-managed') {
+    return {
+      message: `${name} marked 86ed (${label}) for online ordering only — POS availability must be toggled at the Petpooja POS.`,
       severity: 'warning',
     };
   }
@@ -175,6 +184,13 @@ export function MenuPage() {
       const { posStatus } = await toggleAvailability.mutateAsync({ itemId: item.id, isAvailable: true, notifyError: false });
       // The hook already announces app success / POS failure via Sonner.
       if (posStatus === 'failed') return;
+      if (posStatus === 'pos-managed') {
+        showToast(
+          `${item.name} is back IN STOCK for online ordering — POS availability is managed at the Petpooja POS.`,
+          'warning'
+        );
+        return;
+      }
       showToast(
         posStatus === 'synced'
           ? `${item.name} is now back IN STOCK on customer app & POS`
