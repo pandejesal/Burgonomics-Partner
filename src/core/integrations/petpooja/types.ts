@@ -167,7 +167,23 @@ export interface GatewayHealthService {
   details: string;
 }
 
+/** Which call path a circuit breaker guards. */
+export type CircuitBreakerKind = "menu" | "push" | "global";
+
+/**
+ * One breaker as the override matrix sees it.
+ *
+ * W6-R3-F1: `key` is the ACTUAL map key the gateway uses (`menu:<branchId>`,
+ * `push:<restId>`, `global`). The matrix used to pass `storeId` back to
+ * `tripBreaker`, which re-prefixed it (`menu:menu:<branchId>`) and created a
+ * phantom breaker — so the button toasted success and changed nothing. The
+ * UI now hands `key` back verbatim, and `storeName`/`restId` are operator
+ * labels, never the raw internal key.
+ */
 export interface CircuitBreakerOverride {
+  /** The gateway's existing breaker key — pass this back to trip/reset. */
+  key: string;
+  kind: CircuitBreakerKind;
   storeId: string;
   storeName: string;
   restId: string;
@@ -277,8 +293,12 @@ export interface PetpoojaGateway {
     onError?: (err: Error) => void,
   ): () => void;
   replayWebhook(id: string): Promise<{ acknowledged: boolean }>;
-  tripBreaker(storeId: string): Promise<void>;
-  resetBreaker(storeId: string): Promise<void>;
+  /**
+   * Trip/reset a breaker by its real key (`push:<restId>`, `menu:<branchId>`,
+   * `global`) or by a store id (legacy shorthand: both call paths).
+   */
+  tripBreaker(target: string): Promise<void>;
+  resetBreaker(target: string): Promise<void>;
   flushCache(): Promise<{ flushed: boolean; message: string }>;
   getMetrics(): Promise<GatewayMetrics>;
   getAlerts(): Promise<GatewayAlert[]>;

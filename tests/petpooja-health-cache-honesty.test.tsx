@@ -97,6 +97,15 @@ describe("Petpooja health cache metrics", () => {
     const text = await renderPage();
     expect(text).toContain("No cache layer (Redis or otherwise) is deployed for this backend.");
   });
+
+  it("names the two probes the gateway really reports, not cluster nodes (W6-R3-F12)", async () => {
+    const text = await renderPage();
+    expect(text).toContain("Gateway & Outbox Status");
+    expect(text).toContain("Petpooja bridge reachability and order-push outbox depth");
+    // The card never reported database/queue/API-gateway node handshakes.
+    expect(text).not.toContain("Cluster Endpoint Handshakes");
+    expect(text).not.toContain("database, queue, and API gateway nodes");
+  });
 });
 
 describe("Petpooja health source guard", () => {

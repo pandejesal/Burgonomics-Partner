@@ -56,7 +56,9 @@ export function PetpoojaHealthPage() {
 
   const [confirmFlush, setConfirmFlush] = useState(false);
   const [confirmBreaker, setConfirmBreaker] = useState<{
-    storeId: string;
+    /** The gateway's real breaker key — passed back verbatim, never re-prefixed. */
+    key: string;
+    scopeLabel: string;
     targetState: "closed" | "open";
   } | null>(null);
 
@@ -85,26 +87,31 @@ export function PetpoojaHealthPage() {
   }, []);
 
   const handleManualTripToggle = (
-    storeId: string,
-    currentState: "closed" | "open" | "half-open",
+    breaker: CircuitBreakerOverride,
   ) => {
-    const targetState = currentState === "closed" ? "open" : "closed";
-    setConfirmBreaker({ storeId, targetState });
+    const targetState = breaker.state === "closed" ? "open" : "closed";
+    setConfirmBreaker({
+      // W6-R3-F1: the row's ACTUAL key. Handing the display id back made the
+      // gateway re-prefix it (menu:menu:…) and trip a breaker nothing uses.
+      key: breaker.key,
+      scopeLabel: breaker.storeName,
+      targetState,
+    });
   };
 
   const executeBreakerToggle = async () => {
     if (!confirmBreaker) return;
-    const { storeId, targetState } = confirmBreaker;
+    const { key, scopeLabel, targetState } = confirmBreaker;
 
     if (targetState === "open") {
-      await petpoojaGateway.tripBreaker(storeId);
+      await petpoojaGateway.tripBreaker(key);
     } else {
-      await petpoojaGateway.resetBreaker(storeId);
+      await petpoojaGateway.resetBreaker(key);
     }
 
     setCircuitBreakers((prev) =>
       prev.map((cb) =>
-        cb.storeId === storeId
+        cb.key === key
           ? {
               ...cb,
               state: targetState,
@@ -115,7 +122,7 @@ export function PetpoojaHealthPage() {
     );
 
     toast.success(
-      `Circuit breaker manually updated. Status for ${storeId} is now ${targetState.toUpperCase()}`,
+      `Circuit breaker manually updated. ${scopeLabel} is now ${targetState.toUpperCase()}`,
     );
     // The dialog closes itself only after this resolves (see ConfirmDialog);
     // on failure it stays open and shows the error instead of a false success.
@@ -142,8 +149,8 @@ export function PetpoojaHealthPage() {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
         {/* Connection status panels */}
         <AdminCard
-          title="Cluster Endpoint Handshakes"
-          subtitle="Status on database, queue, and API gateway nodes"
+          title="Gateway & Outbox Status"
+          subtitle="Petpooja bridge reachability and order-push outbox depth — the only two probes the gateway reports"
           extra={
             <AdminButton variant="outline" size="sm" onClick={handleTestHandshake}>
               <RefreshCw size={12} className="mr-1" />
@@ -186,6 +193,7 @@ export function PetpoojaHealthPage() {
                     {h.service.includes("API") && <Server size={16} />}
                     {h.service.includes("Webhook") && <Network size={16} />}
                     {h.service.includes("Sync") && <Clock size={16} />}
+                    {h.service.includes("Outbox") && <Clock size={16} />}
                   </div>
 
                   <div>
@@ -295,8 +303,8 @@ export function PetpoojaHealthPage() {
           <table className="w-full text-left border-collapse font-sans text-xs">
             <thead>
               <tr className="border-b border-gray-100 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-900/40 text-[10px] font-black uppercase tracking-wider text-gray-400 font-mono">
-                <th className="py-3 px-4">Merchant Outlet</th>
-                <th className="py-3 px-4">Terminal REST ID</th>
+                <th className="py-3 px-4">Breaker Scope</th>
+                <th className="py-3 px-4">Outlet / Terminal Identity</th>
                 <th className="py-3 px-4">State</th>
                 <th className="py-3 px-4 text-center">Failure Registry</th>
                 <th className="py-3 px-4 text-right">Emergency Overrides</th>
@@ -304,12 +312,12 @@ export function PetpoojaHealthPage() {
             </thead>
             <tbody className="divide-y divide-gray-100 dark:divide-gray-800/40 font-medium">
               {circuitBreakers.map((cb) => (
-                <tr key={cb.storeId} className="hover:bg-gray-50/20 transition-colors">
+                <tr key={cb.key} className="hover:bg-gray-50/20 transition-colors">
                   <td className="py-4 px-4 font-black text-gray-900 dark:text-white">
                     {cb.storeName}
                   </td>
-                  <td className="py-4 px-4 font-mono font-bold text-gray-400 uppercase">
-                    {cb.restId}
+                  <td className="py-4 px-4 font-mono font-bold text-gray-400">
+                    {cb.restId === "—" ? "—" : cb.restId}
                   </td>
                   <td className="py-4 px-4">
                     {cb.state === "closed" && (
@@ -345,7 +353,7 @@ export function PetpoojaHealthPage() {
                     <AdminButton
                       variant={cb.state === "closed" ? "outline" : "primary"}
                       size="sm"
-                      onClick={() => handleManualTripToggle(cb.storeId, cb.state)}
+                      onClick={() => handleManualTripToggle(cb)}
                       className={
                         cb.state === "closed"
                           ? "border-red-200 text-red-500 hover:bg-red-50"
@@ -387,8 +395,8 @@ export function PetpoojaHealthPage() {
           }
           description={
             confirmBreaker.targetState === "open"
-              ? "Manually opening the connection breaker forces the circuit into an open (tripped) state."
-              : "This resets the breaker back to closed (healthy) status."
+              ? `Manually opening ${confirmBreaker.scopeLabel} forces that circuit into an open (tripped) state — calls on this path fail fast.`
+              : `This resets ${confirmBreaker.scopeLabel} back to closed (healthy) status.`
           }
           confirmLabel="Execute State Transition"
         />

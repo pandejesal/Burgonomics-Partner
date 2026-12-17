@@ -14,7 +14,7 @@ import { AdminCard } from "../components/Cards";
 import { AdminButton } from "../components/Buttons";
 import { useAdmin } from "../hooks/useAdmin";
 import { toast } from "sonner";
-import { adminPaymentsService } from "../services/adminPaymentsService";
+import { adminPaymentsService, DISCREPANCY_PAGE_LIMIT } from "../services/adminPaymentsService";
 import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
 import {
   AreaChart,
@@ -110,6 +110,12 @@ export const AdminPaymentHealthPage: React.FC = () => {
     "CLOSED" | "OPEN" | "HALF_OPEN" | "UNKNOWN"
   >("UNKNOWN");
   const [retryQueueCount, setRetryQueueCount] = useState(0);
+  // W6-R3-F3: the listener reads a bounded page; `capped` says the page was
+  // full, so the count is a lower bound ("100+"), never a total.
+  const [discrepancyCoverage, setDiscrepancyCoverage] = useState<{
+    limit: number;
+    capped: boolean;
+  }>({ limit: DISCREPANCY_PAGE_LIMIT, capped: false });
   // The queue starts unmeasured: 0 items is only a fact after a snapshot.
   const [discrepancyState, setDiscrepancyState] = useState<"loading" | "ready" | "error">(
     "loading",
@@ -135,6 +141,8 @@ export const AdminPaymentHealthPage: React.FC = () => {
         // The count below is now unmeasured, not zero.
         setDiscrepancyState("error");
       },
+      DISCREPANCY_PAGE_LIMIT,
+      (coverage) => setDiscrepancyCoverage(coverage),
     );
     return () => {
       if (typeof unsubscribe === "function") unsubscribe();
@@ -302,7 +310,9 @@ export const AdminPaymentHealthPage: React.FC = () => {
           </span>
           <span className="block text-2xl font-black font-mono tracking-tight text-gray-900 dark:text-white mt-1">
             {discrepancyState === "ready"
-              ? `${retryQueueCount} items`
+              ? discrepancyCoverage.capped
+                ? `${retryQueueCount}+ items (capped page of ${discrepancyCoverage.limit})`
+                : `${retryQueueCount} items`
               : discrepancyState === "error"
                 ? "Unavailable"
                 : "…"}
@@ -312,7 +322,9 @@ export const AdminPaymentHealthPage: React.FC = () => {
               ? "Live discrepancy listener failed — count unknown, not zero"
               : discrepancyState === "loading"
                 ? "Waiting for the first live discrepancy snapshot"
-                : `Read live from the ${DISCREPANCY_SOURCE} collection`}
+                : discrepancyCoverage.capped
+                  ? `Newest ${discrepancyCoverage.limit} ${DISCREPANCY_SOURCE} documents were read — older unresolved rows may exist`
+                  : `Read live from the ${DISCREPANCY_SOURCE} collection`}
           </span>
         </AdminCard>
       </div>
@@ -422,15 +434,16 @@ export const AdminPaymentHealthPage: React.FC = () => {
             <div className="space-y-4 font-sans text-xs leading-normal text-gray-500">
               <div>
                 <span className="block text-[9px] font-black text-gray-400 uppercase tracking-wider font-mono">
-                  SHA256 Webhook Signature Secrets
+                  Webhook Signature Verification
                 </span>
                 <div className="flex items-center gap-1.5 mt-1 text-gray-600 font-bold">
                   <ShieldCheck size={14} />
-                  <span>CONFIGURED</span>
+                  <span>Not probed from this console</span>
                 </div>
                 <p className="text-[10px] text-gray-400 mt-1 leading-normal">
-                  Webhook signature verification is configured for Razorpay endpoints. Live
-                  verification status is reported by the gateway.
+                  Razorpay webhook signatures are verified server-side in the Cloud
+                  Functions handler. This console sends no signed probe, so it cannot
+                  report a live verification status.
                 </p>
               </div>
 
@@ -440,11 +453,12 @@ export const AdminPaymentHealthPage: React.FC = () => {
                 </span>
                 <div className="flex items-center gap-1.5 mt-1 text-gray-600 font-bold">
                   <ShieldCheck size={14} />
-                  <span>TLS 1.3 CONFIGURED</span>
+                  <span>Not probed from this console</span>
                 </div>
                 <p className="text-[10px] text-gray-400 mt-1 leading-normal">
-                  HTTPS is enforced by the hosting platform; TLS version negotiation is managed by
-                  the edge configuration.
+                  HTTPS and TLS negotiation are terminated by the hosting platform.
+                  This console opens no handshake of its own and does not measure the
+                  negotiated version.
                 </p>
               </div>
 

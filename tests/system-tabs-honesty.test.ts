@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createElement, type ComponentType } from 'react';
+import { readFileSync, readdirSync } from 'node:fs';
 
 import { SystemQueueTab } from '../src/admin/pages/system/SystemQueueTab';
 import { SystemFeatureFlagsTab } from '../src/admin/pages/system/SystemFeatureFlagsTab';
@@ -64,6 +65,10 @@ describe('system diagnostic tabs — honesty copy is rendered, not merely commen
     const html = renderTab(SystemQueueTab);
     expect(html).toContain('No Queue Telemetry');
     expect(html).toMatch(/no server-side queue executor/i);
+    // W6-R3-F9: no product name in the heading, and no product claim at all.
+    expect(html).toContain('QUEUE EXECUTOR — NOT DEPLOYED');
+    expect(html).not.toMatch(/bullmq/i);
+    expect(html).not.toContain('EXECUTOR REGISTRY');
   });
 
   it('SystemFeatureFlagsTab renders the no-flag-service standby', () => {
@@ -115,5 +120,37 @@ describe('cache / database tabs offer no controls over an unwired source (W1-R3-
     expect(html).toMatch(/Unavailable/i);
     expect(html).not.toContain('<table');
     expect(html).not.toContain('<input');
+  });
+});
+
+describe('W6-R3-F13: dashboard telemetry names the backend that exists', () => {
+  it('has no PostgreSQL or Redis strings anywhere under src/admin/dashboard', () => {
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = `${dir}/${entry.name}`;
+        if (entry.isDirectory()) {
+          walk(full);
+          continue;
+        }
+        if (!/\.(ts|tsx)$/.test(entry.name)) continue;
+        if (entry.name.includes('.test.')) continue;
+        const source = readFileSync(full, 'utf8');
+        if (/postgres|redis/i.test(source)) offenders.push(full);
+      }
+    };
+    walk('src/admin/dashboard');
+    expect(offenders).toEqual([]);
+  });
+
+  it('SystemHealth labels the datastore as Firestore and the cache as not deployed', () => {
+    const source = readFileSync(
+      'src/admin/dashboard/components/widgets/SystemHealth.tsx',
+      'utf8',
+    );
+    expect(source).toContain('Firestore Datastore');
+    expect(source).toContain('Cache Layer');
+    expect(source).toContain('No cache service is deployed');
+    expect(source).toContain('● Not deployed');
   });
 });

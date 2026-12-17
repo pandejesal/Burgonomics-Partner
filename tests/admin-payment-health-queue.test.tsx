@@ -42,6 +42,7 @@ vi.mock("@/admin/hooks/useAdmin", () => ({
   useAdmin: () => ({ role: "brand_owner", isDeveloper: true, admin: { fullName: "Dev" } }),
 }));
 vi.mock("@/admin/services/adminPaymentsService", () => ({
+  DISCREPANCY_PAGE_LIMIT: 100,
   adminPaymentsService: {
     listenLiveDiscrepancies: (cb: (rows: any[]) => void) => {
       cb(captured.rows);

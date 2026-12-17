@@ -57,6 +57,21 @@ const REFUND_PENDING_WORDS = new Set([
 const REFUND_FAILED_WORDS = new Set(["failed", "failure", "refund_failed", "rejected"]);
 
 /**
+ * W6-R3-F3: the discrepancy listener reads a bounded page, so its consumer
+ * needs to know when that page was full. Without this, a 100-row cap was
+ * rendered as the exact total.
+ */
+export const DISCREPANCY_SOURCE = "payment_discrepancies" as const;
+export const DISCREPANCY_PAGE_LIMIT = 100;
+
+export interface DiscrepancyPageCoverage {
+  source: typeof DISCREPANCY_SOURCE;
+  limit: number;
+  /** True when the snapshot held the full page limit — older rows may exist. */
+  capped: boolean;
+}
+
+/**
  * Classifies one raw refund-status word. Money-safety: an unrecognized word is
  * UNKNOWN, never promoted to settled or pending.
  */
@@ -894,11 +909,18 @@ export const adminPaymentsService = {
 
   /**
    * Listen for live discrepancies.
+   *
+   * W6-R3-F3: the query is a bounded page (`limit(limitCount)`), so a snapshot
+   * holding exactly `limitCount` rows proves only that the page is full — older
+   * unresolved rows may exist. `onCoverage` is an OPTIONAL fourth argument so
+   * existing two/three-argument callers keep working; callers that render a
+   * total should use it to say "N+ (capped page)" instead of N.
    */
   listenLiveDiscrepancies(
     onUpdate: (discrepancies: DiscrepancyDetails[]) => void,
     onError: (err: Error) => void,
-    limitCount = 100,
+    limitCount = DISCREPANCY_PAGE_LIMIT,
+    onCoverage?: (coverage: DiscrepancyPageCoverage) => void,
   ) {
     const q = query(
       collection(db, "payment_discrepancies"),
@@ -916,6 +938,11 @@ export const adminPaymentsService = {
           liveDiscrepancies.push({ id: docSnap.id, ...(docSnap.data() as any) } as DiscrepancyDetails);
         });
         onUpdate(liveDiscrepancies);
+        onCoverage?.({
+          source: DISCREPANCY_SOURCE,
+          limit: limitCount,
+          capped: snapshot.size >= limitCount,
+        });
       },
       (error) => onError(error),
     );

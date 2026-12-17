@@ -19,9 +19,15 @@ import { AdminButton } from "../components/Buttons";
 import { CustomerAvatar } from "../components/CustomerAvatar";
 import { customerStorage, SavedSegment, CustomerProfile } from "./customersData";
 import { marketingStorage, MarketingCampaign } from "./marketingData";
+import { useAdmin } from "../hooks/useAdmin";
+import { actorLabelFor } from "./AdminCustomersPage";
 
 export const AdminCreateCampaignPage: React.FC = () => {
   const navigate = useNavigate();
+  const { role, admin } = useAdmin();
+  // W6-R3-F2: the draft records the ACTING operator, mirroring the customer
+  // board. The store used to stamp a hardcoded person's name on every draft.
+  const actorLabel = actorLabelFor(admin?.fullName, role);
   const [step, setStep] = useState(1);
   const [segments, setSegments] = useState<SavedSegment[]>([]);
   const [customers, setCustomers] = useState<CustomerProfile[]>([]);
@@ -98,7 +104,7 @@ export const AdminCreateCampaignPage: React.FC = () => {
 
   const [linkError, setLinkError] = useState("");
 
-  const handleLaunch = () => {
+  const handleSaveDraft = () => {
     // Deep links + images persist into push payloads: reject non-allowlisted
     // schemes/hosts here, not at tap time on a customer's phone.
     if (deepLink.trim() && !isSafeDeepLink(deepLink)) {
@@ -122,12 +128,17 @@ export const AdminCreateCampaignPage: React.FC = () => {
       audienceVal = `${selectedCustomerIds.length} profiles`;
     }
 
-    const payload: Omit<MarketingCampaign, "id" | "createdAt" | "createdBy" | "stats"> = {
+    const payload: Omit<MarketingCampaign, "id" | "createdAt" | "stats"> = {
       name: campaignName,
       description: campaignDesc || `Campaign pushing ${msgTitle}`,
       objective,
       channels,
-      status: scheduleType === "now" ? "Active" : "Scheduled",
+      // A new campaign is always a device-local DRAFT. The previous code wrote
+      // "Active"/"Scheduled", which claimed a live send or a queued job that no
+      // provider or scheduler in this stack can perform.
+      status: "Draft",
+      // Acting operator, never a hardcoded identity; blank becomes "Unknown operator".
+      createdBy: actorLabel,
       audienceType,
       audienceFilterValue: audienceVal,
       messageTitle: msgTitle,
@@ -156,8 +167,8 @@ export const AdminCreateCampaignPage: React.FC = () => {
     "Core Details & Objectives",
     "Target Audience Segment",
     "Composed Message Builder",
-    "Delivery Scheduling",
-    "Final Review & Launch",
+    "Draft Timing",
+    "Final Review & Save",
   ];
 
   return (
@@ -171,8 +182,8 @@ export const AdminCreateCampaignPage: React.FC = () => {
           <ArrowLeft size={16} />
         </button>
         <PageHeader
-          title="Create Marketing Campaign"
-          description="Design multi-channel growth runs, segment profiles, draft messages, and configure delivery parameters."
+          title="Create Campaign Draft"
+          description="Draft a campaign for this device's local list. No send provider, queue or scheduler is wired, so nothing leaves this browser."
           breadcrumbs={[
             { label: "Marketing Hub", to: "/admin/marketing" },
             { label: "Campaigns", to: "/admin/campaigns" },
@@ -269,7 +280,7 @@ export const AdminCreateCampaignPage: React.FC = () => {
 
                 <div className="space-y-2">
                   <label className="text-xs font-bold text-gray-500 uppercase tracking-wider block">
-                    Gateway Channels (Multi-Select)
+                    Channels Recorded on the Draft (Multi-Select)
                   </label>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     {([
@@ -315,7 +326,7 @@ export const AdminCreateCampaignPage: React.FC = () => {
                       {
                         id: "Entire Base",
                         label: "Entire Customer Base",
-                        desc: "Dispatch to all registered profiles",
+                        desc: "Records all profiles on this device as the audience",
                       },
                       {
                         id: "Custom Segment",
@@ -545,12 +556,12 @@ export const AdminCreateCampaignPage: React.FC = () => {
               </div>
             )}
 
-            {/* STEP 4: DELIVERY SCHEDULING */}
+            {/* STEP 4: DRAFT TIMING */}
             {step === 4 && (
               <div className="space-y-6">
                 <div className="space-y-2">
                   <label className="text-xs font-bold text-gray-500 uppercase tracking-wider block">
-                    Dispatch Time Slot
+                    Draft Timing
                   </label>
                   <div className="flex gap-4">
                     <button
@@ -564,10 +575,10 @@ export const AdminCreateCampaignPage: React.FC = () => {
                     >
                       <Sparkles size={18} className="text-accent dark:text-accent-light" />
                       <span className="text-xs font-black uppercase tracking-wider">
-                        Send Instantly
+                        Save Immediately
                       </span>
                       <p className="text-[10px] text-gray-400 font-medium">
-                        Broadcasts instantly over active gateways
+                        Records the draft now — nothing is sent
                       </p>
                     </button>
 
@@ -582,10 +593,10 @@ export const AdminCreateCampaignPage: React.FC = () => {
                     >
                       <Calendar size={18} className="text-primary" />
                       <span className="text-xs font-black uppercase tracking-wider">
-                        Schedule Ahead
+                        Record a Target Date
                       </span>
                       <p className="text-[10px] text-gray-400 font-medium">
-                        Queue delivery for optimal time slot
+                        Stores a requested slot on this device — no scheduler fires
                       </p>
                     </button>
                   </div>
@@ -594,7 +605,7 @@ export const AdminCreateCampaignPage: React.FC = () => {
                 {scheduleType === "later" && (
                   <div className="space-y-2 p-4 rounded-2xl bg-gray-50 dark:bg-gray-900 border border-gray-100 dark:border-gray-800 animate-fadeIn">
                     <label className="text-xs font-bold text-gray-500 uppercase tracking-wider block">
-                      Target Broadcast Date & Time
+                      Requested Target Date & Time (stored only)
                     </label>
                     <input
                       type="datetime-local"
@@ -612,8 +623,8 @@ export const AdminCreateCampaignPage: React.FC = () => {
                         Enable A/B Subject split testing
                       </span>
                       <p className="text-[10px] text-gray-400 font-medium">
-                        Dispatches split subjects to 20% test audience, sending winner variant to
-                        the remainder.
+                        Records two subject variants on this draft; no split delivery
+                        runs and no winner is sent.
                       </p>
                     </div>
                     <button
@@ -665,7 +676,7 @@ export const AdminCreateCampaignPage: React.FC = () => {
               </div>
             )}
 
-            {/* STEP 5: REVIEW & LAUNCH */}
+            {/* STEP 5: REVIEW & SAVE */}
             {step === 5 && (
               <div className="space-y-6">
                 <div className="rounded-2xl border border-primary/20 bg-primary/5 p-5 space-y-4">
@@ -674,12 +685,13 @@ export const AdminCreateCampaignPage: React.FC = () => {
                       <Check size={16} />
                     </span>
                     <h4 className="font-bold text-sm text-primary dark:text-emerald-400 uppercase tracking-wider">
-                      Ready to Broadcast
+                      Ready to Save as Local Draft
                     </h4>
                   </div>
                   <p className="text-xs text-gray-500">
-                    Your campaign structures are validated. Proceeding to launch will queue
-                    dispatches on the active providers immediately.
+                    Your campaign structure is validated. Saving records a draft in
+                    this browser only — no provider is connected, so nothing is sent
+                    or queued on any gateway.
                   </p>
                 </div>
 
@@ -713,7 +725,7 @@ export const AdminCreateCampaignPage: React.FC = () => {
 
                   <div className="flex justify-between py-3">
                     <span className="text-gray-400 font-bold uppercase tracking-wider">
-                      Delivery Channels:
+                      Channels (recorded):
                     </span>
                     <span className="font-extrabold text-primary dark:text-emerald-400">
                       {channels.join(", ")}
@@ -733,12 +745,12 @@ export const AdminCreateCampaignPage: React.FC = () => {
 
                   <div className="flex justify-between py-3">
                     <span className="text-gray-400 font-bold uppercase tracking-wider">
-                      Dispatch timing:
+                      Requested timing:
                     </span>
                     <span className="font-extrabold text-gray-800 dark:text-gray-200">
                       {scheduleType === "now"
-                        ? "Immediate Delivery"
-                        : `Scheduled for ${scheduledDateTime}`}
+                        ? "Save now (no send)"
+                        : `Target ${scheduledDateTime} (stored only — not scheduled)`}
                     </span>
                   </div>
                 </div>
@@ -769,11 +781,11 @@ export const AdminCreateCampaignPage: React.FC = () => {
                 <AdminButton
                   variant="primary"
                   size="sm"
-                  onClick={handleLaunch}
+                  onClick={handleSaveDraft}
                   className="bg-gradient-to-r from-primary to-accent"
                 >
                   <Megaphone size={14} />
-                  <span>Launch Broadcast Campaign</span>
+                  <span>Save Local Draft</span>
                 </AdminButton>
               )}
             </div>

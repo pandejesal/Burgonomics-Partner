@@ -9,9 +9,25 @@ import {
 } from 'recharts';
 import type { DailyRevenue } from '@/hooks/useAnalytics';
 import { TrendingUp } from 'lucide-react';
+import { istDateLabel, istShortDayLabel } from '@/utils/istDay';
 
 interface RevenueChartProps {
   data: DailyRevenue[];
+}
+
+/**
+ * W6-R3-F7 — `DailyRevenue.date` is an IST day key (`yyyy-MM-dd` from
+ * `istDayKey`). Formatting it with a device-local Date + locale formatter
+ * reads the date-only string as UTC midnight and then renders it in the
+ * DEVICE timezone, so on a device west of UTC the axis showed the previous
+ * day. Both helpers format in Asia/Kolkata and are device-independent.
+ */
+export function revenueAxisDayLabel(value: string): string {
+  return istShortDayLabel(value) ?? value;
+}
+
+export function revenueTooltipDayLabel(value: string): string {
+  return istDateLabel(value) ?? value;
 }
 
 export function RevenueChart({ data }: RevenueChartProps) {
@@ -53,17 +69,7 @@ export function RevenueChart({ data }: RevenueChartProps) {
                 dataKey="date"
                 stroke="#6B7280"
                 tick={{ fontSize: 11, fill: '#9CA3AF' }}
-                tickFormatter={(value) => {
-                  try {
-                    const date = new Date(value);
-                    return date.toLocaleDateString('en-IN', {
-                      day: 'numeric',
-                      month: 'short',
-                    });
-                  } catch {
-                    return value;
-                  }
-                }}
+                tickFormatter={(value) => revenueAxisDayLabel(String(value))}
               />
               <YAxis
                 stroke="#6B7280"
@@ -72,18 +78,7 @@ export function RevenueChart({ data }: RevenueChartProps) {
               />
               <Tooltip
                 formatter={(value: any) => [`₹${Number(value || 0).toLocaleString()}`, 'Gross Sales']}
-                labelFormatter={(label: any) => {
-                  try {
-                    return new Date(String(label)).toLocaleDateString('en-IN', {
-                      weekday: 'short',
-                      year: 'numeric',
-                      month: 'short',
-                      day: 'numeric',
-                    });
-                  } catch {
-                    return String(label);
-                  }
-                }}
+                labelFormatter={(label: any) => revenueTooltipDayLabel(String(label))}
                 contentStyle={{
                   backgroundColor: '#0D0F0D',
                   borderRadius: '12px',

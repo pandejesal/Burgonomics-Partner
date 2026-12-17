@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const listener = vi.hoisted(() => ({
   onUpdate: null as null | ((rows: any[]) => void),
   onError: null as null | ((err: Error) => void),
+  onCoverage: null as null | ((coverage: { limit: number; capped: boolean }) => void),
 }));
 
 const toastMock = vi.hoisted(() => ({
@@ -24,10 +25,17 @@ vi.mock("@/admin/hooks/useAdmin", () => ({
 vi.mock("sonner", () => ({ toast: toastMock }));
 vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => false } }));
 vi.mock("@/admin/services/adminPaymentsService", () => ({
+  DISCREPANCY_PAGE_LIMIT: 100,
   adminPaymentsService: {
-    listenLiveDiscrepancies: (onUpdate: (rows: any[]) => void, onError: (err: Error) => void) => {
+    listenLiveDiscrepancies: (
+      onUpdate: (rows: any[]) => void,
+      onError: (err: Error) => void,
+      _limit?: number,
+      onCoverage?: (coverage: { limit: number; capped: boolean }) => void,
+    ) => {
       listener.onUpdate = onUpdate;
       listener.onError = onError;
+      listener.onCoverage = onCoverage ?? null;
       return () => undefined;
     },
   },
@@ -64,6 +72,7 @@ async function renderPage() {
 beforeEach(() => {
   listener.onUpdate = null;
   listener.onError = null;
+  listener.onCoverage = null;
   vi.clearAllMocks();
 });
 
@@ -126,6 +135,60 @@ describe("AdminPaymentHealthPage retry queue state", () => {
         description: expect.stringContaining("unknown, not zero"),
       }),
     );
+  });
+});
+
+describe("W6-R3-F3: a capped discrepancy page is never rendered as the total", () => {
+  function rows(count: number) {
+    return Array.from({ length: count }, (_, i) => ({
+      id: `dis_${i}`,
+      status: "needs_review",
+    }));
+  }
+
+  async function snapshot(count: number) {
+    await act(async () => {
+      listener.onUpdate?.(rows(count));
+      listener.onCoverage?.({ limit: 100, capped: count >= 100 });
+    });
+    return (container.textContent ?? "").replace(/\s+/g, " ");
+  }
+
+  it("renders an exact 0 items for an empty page", async () => {
+    await renderPage();
+    const text = await snapshot(0);
+    expect(text).toContain("0 items");
+    expect(text).not.toContain("capped page");
+  });
+
+  it("renders an exact 99 items when the page is not full", async () => {
+    await renderPage();
+    const text = await snapshot(99);
+    expect(text).toContain("99 items");
+    expect(text).not.toContain("99+");
+    expect(text).not.toContain("capped page");
+  });
+
+  it("renders 100+ items (capped page of 100) when the snapshot hits the limit", async () => {
+    await renderPage();
+    const text = await snapshot(100);
+    expect(text).toContain("100+ items (capped page of 100)");
+    expect(text).not.toContain("100 items");
+    expect(text).toContain("older unresolved rows may exist");
+  });
+});
+
+describe("W6-R3-F11: unmeasured security config is not badged CONFIGURED", () => {
+  it("labels webhook signature and TLS state as not probed, with no CONFIGURED badge", async () => {
+    await renderPage();
+    const text = (container.textContent ?? "").replace(/\s+/g, " ");
+    expect(text).not.toContain("CONFIGURED");
+    expect(text).not.toContain("TLS 1.3");
+    expect(
+      (text.match(/Not probed from this console/g) ?? []).length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(text).toContain("Webhook Signature Verification");
+    expect(text).toContain("SSL / TLS Configuration");
   });
 });
 

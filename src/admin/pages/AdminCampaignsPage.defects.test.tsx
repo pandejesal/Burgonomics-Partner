@@ -2,6 +2,7 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
+import { readFileSync, readdirSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MarketingCampaign } from "./marketingData";
 
@@ -76,9 +77,9 @@ function buttonByLabel(label: string): HTMLButtonElement {
 
 function dialogConfirmButton(): HTMLButtonElement {
   const btn = Array.from(container.querySelectorAll("button")).find((b) =>
-    (b.textContent ?? "").trim().startsWith("Activate Campaign"),
+    (b.textContent ?? "").trim().startsWith("Activate Locally"),
   );
-  expect(btn, "Activate Campaign confirm").toBeTruthy();
+  expect(btn, "Activate Locally confirm").toBeTruthy();
   return btn as HTMLButtonElement;
 }
 
@@ -164,5 +165,49 @@ describe("defect 2 — empty audience/channel cannot be activated", () => {
     await click(buttonByLabel("Resume campaign Winter Sale"));
     await click(dialogConfirmButton());
     expect(mocks.updateCampaignStatus).toHaveBeenCalledWith("CAM-1", "Active");
+  });
+});
+
+describe("W6-R3-F2 — campaign attribution names the acting operator", () => {
+  const read = (path: string) => readFileSync(path, "utf8");
+
+  it("requires createdBy and never stores a hardcoded identity", () => {
+    const marketing = read("src/admin/pages/marketingData.ts");
+    // Payload type no longer omits createdBy: every caller must supply it.
+    expect(marketing).not.toContain(
+      'Omit<MarketingCampaign, "id" | "createdAt" | "createdBy" | "stats">',
+    );
+    expect(marketing).toContain('campaign.createdBy?.trim() || "Unknown operator"');
+  });
+
+  it("passes the acting admin label from the create wizard", () => {
+    const create = read("src/admin/pages/AdminCreateCampaignPage.tsx");
+    expect(create).toContain("const actorLabel = actorLabelFor(admin?.fullName, role);");
+    expect(create).toContain("createdBy: actorLabel,");
+    expect(create).toContain('} from "./AdminCustomersPage"');
+  });
+
+  it("keeps a person's name out of every src/admin source file", () => {
+    // Assembled from code points so the retired name is not itself a literal
+    // in src/admin/** — only the absence check remains.
+    const retiredFirstName = String.fromCharCode(74, 101, 115, 97, 108);
+    const retiredName = new RegExp(retiredFirstName, "i");
+    const root = "src/admin";
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = `${dir}/${entry.name}`;
+        if (entry.isDirectory()) {
+          walk(full);
+          continue;
+        }
+        if (!/\.(ts|tsx)$/.test(entry.name)) continue;
+        // Test files may name the historical literal as an assertion target.
+        if (entry.name.includes(".test.")) continue;
+        if (retiredName.test(read(full))) offenders.push(full);
+      }
+    };
+    walk(root);
+    expect(offenders).toEqual([]);
   });
 });

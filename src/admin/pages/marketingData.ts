@@ -321,13 +321,22 @@ class MarketingDataStorage {
   }
 
   // Campaign Actions
-  createCampaign(campaign: Omit<MarketingCampaign, "id" | "createdAt" | "createdBy" | "stats">) {
+  /**
+   * W6-R3-F2: `createdBy` is REQUIRED in the payload and comes from the acting
+   * admin (see AdminCreateCampaignPage). The store used to stamp every draft
+   * with a hardcoded person's name, attributing one operator's work to another.
+   * A blank value is recorded as "Unknown operator" — never a name.
+   */
+  createCampaign(
+    campaign: Omit<MarketingCampaign, "id" | "createdAt" | "stats">,
+  ) {
     const id = `CAM-${Date.now().toString().slice(-4)}`;
+    const createdBy = campaign.createdBy?.trim() || "Unknown operator";
     const newCampaign: MarketingCampaign = {
       ...campaign,
       id,
       createdAt: new Date().toISOString().slice(0, 19).replace("T", " "),
-      createdBy: "Jesal Pande (Super Admin)",
+      createdBy,
       stats: {
         sent: 0,
         delivered: 0,
@@ -385,7 +394,8 @@ class MarketingDataStorage {
 
   deleteCampaign(id: string) {
     this.campaigns = this.campaigns.filter((c) => c.id !== id);
-    toast.info("Campaign removed from repository.");
+    // W6-R3-F10: local drafts only — nothing server-side is deleted.
+    toast.info("Campaign draft removed from this device — no server record existed.");
     this.notify();
     return true;
   }
@@ -425,7 +435,7 @@ class MarketingDataStorage {
 
   deleteOffer(id: string) {
     this.offers = this.offers.filter((o) => o.id !== id);
-    toast.info("Offer deleted.");
+    toast.info("Offer draft removed from this device — not active at checkout.");
     this.notify();
     return true;
   }
@@ -446,7 +456,7 @@ class MarketingDataStorage {
 
   deleteTemplate(id: string) {
     this.templates = this.templates.filter((t) => t.id !== id);
-    toast.info("Message template deleted.");
+    toast.info("Message template removed from this device — not provider-connected.");
     this.notify();
     return true;
   }
@@ -481,7 +491,7 @@ class MarketingDataStorage {
 
   deleteAutomation(id: string) {
     this.automations = this.automations.filter((a) => a.id !== id);
-    toast.info("Journey flow deleted.");
+    toast.info("Journey flow draft removed from this device — no runtime existed.");
     this.notify();
     return true;
   }

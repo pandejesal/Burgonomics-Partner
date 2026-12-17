@@ -10,6 +10,7 @@ import {
 } from "firebase/firestore";
 import { mapOrderToPetpoojaSaveOrder, type PetpoojaSaveOrderPayload } from "./mapper";
 import type {
+  CircuitBreakerKind,
   GatewayAlert,
   GatewayHealth,
   GatewayMetrics,
@@ -109,6 +110,39 @@ export class PetpoojaOutboxFullError extends Error {
  */
 function kotIdempotencyKey(orderId: string): string {
   return `kot-${orderId}`;
+}
+
+/**
+ * W6-R3-F1 — breaker identity is the map key, and the map key is the only
+ * thing trip/reset may mutate. `menu:<branchId>` and `push:<restId>` are two
+ * independent breakers with different identity values; re-prefixing one of
+ * those keys (`menu:menu:<id>`) minted a breaker nothing ever consults.
+ */
+function breakerKindOfKey(key: string): CircuitBreakerKind | null {
+  if (key === "global") return "global";
+  const separator = key.indexOf(":");
+  if (separator <= 0 || separator === key.length - 1) return null;
+  const prefix = key.slice(0, separator);
+  return prefix === "menu" || prefix === "push" ? prefix : null;
+}
+
+/** The outlet/branch identity a breaker key guards (`global` for the shared one). */
+function breakerIdentityOfKey(key: string): string {
+  if (key === "global") return "global";
+  const separator = key.indexOf(":");
+  return separator > 0 ? key.slice(separator + 1) : key;
+}
+
+/**
+ * Operator-facing scope label. A menu breaker is keyed by the server branch id
+ * and an order-push breaker by the Petpooja terminal restID — they are NOT the
+ * same outlet identifier, so the label must say which one it is.
+ */
+function breakerScopeLabel(kind: CircuitBreakerKind, identity: string): string {
+  if (kind === "global") return "Shared gateway requests (all outlets)";
+  return kind === "menu"
+    ? `Menu sync — branch ${identity}`
+    : `Order push — REST ${identity}`;
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -389,6 +423,26 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
       this.breakers.set(key, b);
     }
     return b;
+  }
+
+  /**
+   * Resolve a caller-supplied target to the breaker keys trip/reset may set.
+   *
+   * W6-R3-F1: a full key (`push:20412`, `menu:branch_1`, `global`) is used
+   * EXACTLY as given — re-prefixing it was the bug. A bare store id keeps the
+   * legacy store-level behaviour (both call paths for that outlet) and is
+   * matched against existing breaker identities first, so a storefront id
+   * still reaches a branch-keyed breaker.
+   */
+  private breakerKeysFor(target: string): string[] {
+    if (breakerKindOfKey(target)) return [target];
+    const identities = new Set([target, this.resolveBranchId(target)]);
+    const known = [...this.breakers.keys()].filter(
+      (key) => breakerKindOfKey(key) !== null && identities.has(breakerIdentityOfKey(key)),
+    );
+    if (known.length > 0) return known;
+    const branchId = this.resolveBranchId(target);
+    return [`menu:${branchId}`, `push:${branchId}`];
   }
 
   /**
@@ -896,14 +950,23 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
           details: `${outboxDepth} queued order(s)`,
         },
       ],
-      circuitBreakers: [...this.breakers.entries()].map(([storeId, b]) => ({
-        storeId,
-        storeName: storeId,
-        restId: storeId,
-        state: b.state,
-        failureCount: b.failures,
-        maxFailures: this.breakerThreshold,
-      })),
+      circuitBreakers: [...this.breakers.entries()].map(([key, b]) => {
+        const kind = breakerKindOfKey(key) ?? "global";
+        const identity = breakerIdentityOfKey(key);
+        return {
+          // The real map key — the override matrix hands this back verbatim.
+          key,
+          kind,
+          storeId: identity,
+          // Human scope label; never the raw `menu:`/`push:` key.
+          storeName: breakerScopeLabel(kind, identity),
+          // Only an order-push breaker is keyed by the Petpooja terminal ID.
+          restId: kind === "push" ? identity : "—",
+          state: b.state,
+          failureCount: b.failures,
+          maxFailures: this.breakerThreshold,
+        };
+      }),
       cacheMetrics: {
         sizeBytes: 0,
         sizeFormatted: `${this.cache.size} keys`,
@@ -1045,18 +1108,24 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
     return { acknowledged: remaining.length === 0 };
   }
 
-  async tripBreaker(storeId: string): Promise<void> {
-    this.breakerFor(`menu:${storeId}`).state = "open";
-    this.breakerFor(`push:${storeId}`).state = "open";
+  /**
+   * Manually open the breaker(s) behind `target`. A full breaker key
+   * (`push:<restId>`, `menu:<branchId>`, `global`) is mutated exactly — no
+   * re-prefixing; a bare store id is the legacy store-level shorthand.
+   */
+  async tripBreaker(target: string): Promise<void> {
+    for (const key of this.breakerKeysFor(target)) {
+      this.breakerFor(key).state = "open";
+    }
   }
 
-  async resetBreaker(storeId: string): Promise<void> {
-    const m = this.breakerFor(`menu:${storeId}`);
-    m.state = "closed";
-    m.failures = 0;
-    const p = this.breakerFor(`push:${storeId}`);
-    p.state = "closed";
-    p.failures = 0;
+  /** Close and zero the breaker(s) behind `target` (same identity rules). */
+  async resetBreaker(target: string): Promise<void> {
+    for (const key of this.breakerKeysFor(target)) {
+      const breaker = this.breakerFor(key);
+      breaker.state = "closed";
+      breaker.failures = 0;
+    }
   }
 
   async flushCache(): Promise<{ flushed: boolean; message: string }> {

@@ -7,7 +7,7 @@
  * for ONE real person's address — the address itself therefore shipped in the
  * production bundle and in the demo fixtures. This helper strips ANY trailing
  * parenthesised contact that contains an `@`, so:
- *   - `Jesal Pande (a@b.com)` -> `Jesal Pande`
+ *   - `Operator Name (a@b.com)` -> `Operator Name`
  *   - `Store Manager (Mansi Circle)` -> unchanged (no `@`, it is a post label)
  *   - `System Automated Rule` -> unchanged
  * Normalising here means a page never needs to know a specific address, and a

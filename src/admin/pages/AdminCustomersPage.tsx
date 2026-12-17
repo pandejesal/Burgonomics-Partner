@@ -29,6 +29,7 @@ import {
 import { useAdmin } from "../hooks/useAdmin";
 import { demoFixturesAllowed } from "../demoSurface";
 import { IST_OFFSET_MS } from "@/utils/istDay";
+import { istDayKey } from "@/utils/analyticsMath";
 import { toast } from "sonner";
 
 // Loop 9/120: audit attribution names the ACTING admin — never a hardcoded identity.
@@ -65,6 +66,63 @@ export function isInactiveForAtLeast(
   if (!Number.isFinite(minDays)) return false;
   const elapsedDays = elapsedDaysSince(lastOrderDate, nowMs);
   return elapsedDays !== null && elapsedDays >= minDays;
+}
+
+/**
+ * W6-R3-F4 — "ordered today" must mean the IST calendar day, not a rolling
+ * 24-hour window. The old card counted `lastOrderDate >= now - 24h`, so an
+ * order at 21:00 yesterday still read as "today" all morning, and the window
+ * shifted with the clock instead of flipping at IST midnight.
+ */
+export function orderedOnIstDay(
+  lastOrderDate: string | undefined | null,
+  nowMs: number,
+): boolean {
+  if (!lastOrderDate) return false;
+  const orderKey = istDayKey(lastOrderDate);
+  const todayKey = istDayKey(nowMs);
+  return orderKey !== "" && orderKey === todayKey;
+}
+
+/** Profiles whose last order falls on the IST day containing `nowMs`. */
+export function countOrderedOnIstDay(
+  customers: ReadonlyArray<{ lastOrderDate?: string | null }>,
+  nowMs: number,
+): number {
+  return customers.filter((c) => orderedOnIstDay(c.lastOrderDate, nowMs)).length;
+}
+
+/**
+ * W6-R3-F5: recipient ids for the local campaign draft. The submit path and
+ * the button's profile count share this one rule set, so the number on the
+ * button is exactly the number of local drafts written.
+ */
+export function resolveCampaignTargets(
+  customers: ReadonlyArray<CustomerProfile>,
+  segments: ReadonlyArray<SavedSegment>,
+  segmentFilter: string,
+): string[] {
+  if (segmentFilter === "all") return customers.map((c) => c.id);
+  const segment = segments.find((s) => s.id === segmentFilter);
+  if (!segment) return [];
+  return customers
+    .filter((c) => {
+      const { city, minSpend, minOrders, lastOrderDays, loyaltyTier } =
+        segment.filters;
+      if (city && c.city !== city) return false;
+      if (minSpend && c.totalSpent < minSpend) return false;
+      if (minOrders && c.ordersCount < minOrders) return false;
+      if (loyaltyTier && c.loyaltyTier !== loyaltyTier) return false;
+      // Same rule as the table preview: "Inactive >= N days". The campaign
+      // builder used to drop this silently, so an inactivity segment broadcast
+      // to recently active customers.
+      if (lastOrderDays) {
+        if (!isInactiveForAtLeast(c.lastOrderDate, lastOrderDays))
+          return false;
+      }
+      return true;
+    })
+    .map((c) => c.id);
 }
 
 /** IST is UTC+05:30 year-round, so a month key needs no DST handling. */
@@ -161,10 +219,32 @@ export function directoryEmptyState(customerCount: number): {
 
 export const AdminCustomersPage: React.FC = () => {
   const { role, admin } = useAdmin();
-  // Loop 9/120: audit attribution must name the ACTING admin. The hardcoded
-  // "Super Admin (Jesal Pande)" stamped every loyalty/block/campaign record
-  // with the wrong identity for any other operator.
+  // Loop 9/120: audit attribution must name the ACTING admin. A hardcoded
+  // "Super Admin" identity once stamped every loyalty/block/campaign record
+  // with the wrong operator.
   const actorLabel = actorLabelFor(admin?.fullName, role);
+
+  // W6-R3-F4: "ordered today (IST)" needs a clock that advances without a data
+  // mutation, and flips at IST midnight. A frozen `Date.now()` in a memo kept
+  // yesterday's count on screen until the list changed; a per-minute tick plus
+  // visibility re-read keeps the KPI honest while the tab is open.
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const tick = () => setNowMs(Date.now());
+    const timer = setInterval(tick, 60_000);
+    const onVisibility = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") tick();
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
+    };
+  }, []);
 
   // Storage Subscription
   const [customers, setCustomers] = useState<CustomerProfile[]>(
@@ -228,14 +308,10 @@ export const AdminCustomersPage: React.FC = () => {
   // Aggregate Metrics (HubSpot / McDonald's Level Intelligence)
   const stats = useMemo(() => {
     const total = customers.length;
-    // Loop: was Math.round(total * 0.4) fiction. Count real profiles with
-    // an order in the last 24h from lastOrderDate (may be missing → skip).
-    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
-    const activeToday = customers.filter((c) => {
-      if (!c.lastOrderDate) return false;
-      const t = new Date(c.lastOrderDate).getTime();
-      return Number.isFinite(t) && t >= dayAgo;
-    }).length;
+    // W6-R3-F4: real profiles whose last order falls on the current IST
+    // calendar day (may be missing, so skipped). Replaces a rolling 24h window
+    // that the card labelled as live activity "today".
+    const orderedTodayIst = countOrderedOnIstDay(customers, nowMs);
     const goldOrAbove = customers.filter((c) =>
       ["Gold", "Platinum", "VIP"].includes(c.loyaltyTier),
     ).length;
@@ -250,7 +326,7 @@ export const AdminCustomersPage: React.FC = () => {
 
     return {
       total,
-      activeToday,
+      orderedTodayIst,
       goldOrAbove,
       returningPercent:
         total > 0 ? Math.round((returningCustCount / total) * 100) : 0,
@@ -261,7 +337,7 @@ export const AdminCustomersPage: React.FC = () => {
       // W5-R3-F2: real join growth from `joinedAt`, never a constant.
       joinsGrowth: monthlyJoinGrowth(customers),
     };
-  }, [customers]);
+  }, [customers, nowMs]);
 
   // Filters logic
   const filteredCustomers = useMemo(() => {
@@ -363,6 +439,13 @@ export const AdminCustomersPage: React.FC = () => {
     setConfirmBlockCust(null);
   };
 
+  // W6-R3-F5: the modal writes local drafts, so the button states exactly how
+  // many profiles on this device will receive one.
+  const campaignTargetCount = useMemo(
+    () => resolveCampaignTargets(customers, segments, campaignSegmentFilter).length,
+    [customers, segments, campaignSegmentFilter],
+  );
+
   const handleCampaignSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!campaignTitle.trim() || !campaignBody.trim()) {
@@ -370,33 +453,11 @@ export const AdminCustomersPage: React.FC = () => {
       return;
     }
 
-    // Determine target recipient IDs
-    let targets: string[] = [];
-    if (campaignSegmentFilter === "all") {
-      targets = customers.map((c) => c.id);
-    } else {
-      const segment = segments.find((s) => s.id === campaignSegmentFilter);
-      if (segment) {
-        targets = customers
-          .filter((c) => {
-            const { city, minSpend, minOrders, loyaltyTier, lastOrderDays } =
-              segment.filters;
-            if (city && c.city !== city) return false;
-            if (minSpend && c.totalSpent < minSpend) return false;
-            if (minOrders && c.ordersCount < minOrders) return false;
-            if (loyaltyTier && c.loyaltyTier !== loyaltyTier) return false;
-            // Same rule as the table preview: "Inactive >= N days". The
-            // campaign builder used to drop this silently, so an inactivity
-            // segment broadcast to recently active customers.
-            if (lastOrderDays) {
-              if (!isInactiveForAtLeast(c.lastOrderDate, lastOrderDays))
-                return false;
-            }
-            return true;
-          })
-          .map((c) => c.id);
-      }
-    }
+    const targets = resolveCampaignTargets(
+      customers,
+      segments,
+      campaignSegmentFilter,
+    );
 
     if (targets.length === 0) {
       toast.error("The selected segment has 0 customers matching these rules.");
@@ -523,7 +584,7 @@ export const AdminCustomersPage: React.FC = () => {
             onClick={() => setShowCampaignModal(true)}
           >
             <Mail size={13} className="mr-1.5" />
-            <span>Broadcast Campaign</span>
+            <span>Draft Local Campaign</span>
           </AdminButton>
         </div>
       </div>
@@ -601,7 +662,7 @@ export const AdminCustomersPage: React.FC = () => {
             ₹{stats.avgOrderValue.toFixed(2)}
           </span>
           <div className="flex items-center gap-1.5 text-[10px] text-gray-400 font-mono mt-1">
-            <span>{stats.activeToday} online active today</span>
+            <span>{stats.orderedTodayIst} ordered today (IST)</span>
           </div>
         </AdminCard>
       </div>
@@ -1053,7 +1114,7 @@ export const AdminCustomersPage: React.FC = () => {
                     className="text-accent dark:text-accent-light"
                   />
                   <h3 className="text-xs font-black text-gray-900 dark:text-white uppercase tracking-tight">
-                    Broadcast Marketing Campaign
+                    Local Campaign Draft
                   </h3>
                 </div>
               </div>
@@ -1094,7 +1155,7 @@ export const AdminCustomersPage: React.FC = () => {
                     className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-150 dark:border-gray-800 rounded-xl py-2 px-3 focus:outline-none"
                   >
                     <option value="all">
-                      Entire Customer Database (All Profiles)
+                      All {customers.length} profiles on this device
                     </option>
                     {segments.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -1147,7 +1208,10 @@ export const AdminCustomersPage: React.FC = () => {
                     className="flex-1 py-2 rounded-xl"
                   >
                     <Send size={11} className="mr-1 inline" />
-                    <span>Launch Campaign</span>
+                    <span>
+                      Draft for {campaignTargetCount} profile
+                      {campaignTargetCount === 1 ? "" : "s"}
+                    </span>
                   </AdminButton>
                 </div>
               </form>

@@ -511,7 +511,7 @@ const INITIAL_TRANSACTIONS: TransactionDetails[] = import.meta.env.DEV ? [
     auditLogs: [
       {
         id: "aud_2",
-        admin: "Jesal Pande (jesal.pande@burgonomics.test)",
+        admin: "Demo Operator (demo fixture)",
         action: "INITIATE_REFUND",
         timestamp: "2026-07-19 11:24:55",
         oldValue: "CAPTURED",
@@ -670,7 +670,7 @@ const INITIAL_TRANSACTIONS: TransactionDetails[] = import.meta.env.DEV ? [
     auditLogs: [
       {
         id: "aud_3",
-        admin: "Jesal Pande (jesal.pande@burgonomics.test)",
+        admin: "Demo Operator (demo fixture)",
         action: "INITIATE_PARTIAL_REFUND",
         timestamp: "2026-07-19 10:10:00",
         oldValue: "CAPTURED",
@@ -803,7 +803,7 @@ const INITIAL_REFUNDS: RefundDetails[] = import.meta.env.DEV ? [
     amountPaise: 21500,
     reason: "Duplicate payment made at checkout",
     status: "COMPLETED",
-    processedBy: "Jesal Pande (jesal.pande@burgonomics.test)",
+    processedBy: "Demo Operator (demo fixture)",
     gatewayStatus: "processed",
     createdAt: "2026-07-19 11:25:00",
     completedAt: "2026-07-19 11:25:30",
@@ -817,7 +817,7 @@ const INITIAL_REFUNDS: RefundDetails[] = import.meta.env.DEV ? [
     amountPaise: 15000,
     reason: "Customer cancelled part of order before kitchen prep",
     status: "COMPLETED",
-    processedBy: "Jesal Pande (jesal.pande@burgonomics.test)",
+    processedBy: "Demo Operator (demo fixture)",
     gatewayStatus: "processed",
     createdAt: "2026-07-19 10:10:00",
     completedAt: "2026-07-19 10:10:20",

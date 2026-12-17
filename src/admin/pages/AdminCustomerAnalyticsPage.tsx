@@ -24,6 +24,7 @@ import { PageHeader } from "../components/Headers";
 import { StatCard, AdminCard } from "../components/Cards";
 import { AdminButton } from "../components/Buttons";
 import { customerStorage, CustomerProfile } from "./customersData";
+import { istDayKey } from "@/utils/analyticsMath";
 
 // M7: this console reads the browser-local customer directory
 // (customerStorage.getCustomers() → localStorage "burg_crm_customers"). It is
@@ -61,6 +62,49 @@ function readLocalDirectoryState(): DirectorySourceState {
   }
 }
 
+/**
+ * W6-R3-F8 — ISO-8601 week (Monday-start) containing `instant`, resolved in
+ * IST. The old growth loop read `new Date(joinedAt)` device-local parts and
+ * used a week-of-year formula anchored to Jan 1, so the SAME profile landed in
+ * different cohorts on a UTC, IST or US device, and a Sunday join could share
+ * a bucket with the following Monday. Weeks here are ISO weeks: Monday 00:00
+ * IST through Sunday 23:59:59.999 IST. Returns null for an unparseable value.
+ */
+export function istIsoWeekKey(instant: unknown): string | null {
+  const dayKey = istDayKey(instant);
+  if (!dayKey) return null;
+  const [year, month, day] = dayKey.split("-").map(Number);
+  if (![year, month, day].every((part) => Number.isFinite(part))) return null;
+  // Work on an IST calendar date as a UTC-midnight anchor: the ISO week is a
+  // date fact, so no device timezone may participate.
+  const anchor = new Date(Date.UTC(year, month - 1, day));
+  const isoWeekday = anchor.getUTCDay() || 7; // Mon=1 … Sun=7
+  // The Thursday of this week decides both the ISO year and week number.
+  anchor.setUTCDate(anchor.getUTCDate() + 4 - isoWeekday);
+  const isoYear = anchor.getUTCFullYear();
+  const yearStart = Date.UTC(isoYear, 0, 1);
+  const week = Math.ceil(((anchor.getTime() - yearStart) / 86400000 + 1) / 7);
+  return `${isoYear}-W${String(week).padStart(2, "0")}`;
+}
+
+/** New joins per IST ISO week, oldest first, with a running total. */
+export function bucketGrowthByIstIsoWeek(
+  customers: ReadonlyArray<{ joinedAt?: string | null }>,
+): Array<{ week: string; newCustomers: number; cumulative: number }> {
+  const byWeek = new Map<string, number>();
+  for (const c of customers) {
+    const key = istIsoWeekKey(c.joinedAt);
+    if (!key) continue;
+    byWeek.set(key, (byWeek.get(key) ?? 0) + 1);
+  }
+  const sorted = [...byWeek.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  let cumulative = 0;
+  return sorted.map(([week, count]) => {
+    cumulative += count;
+    return { week, newCustomers: count, cumulative };
+  });
+}
+
 export const AdminCustomerAnalyticsPage: React.FC = () => {
   const [customers] = useState<CustomerProfile[]>(customerStorage.getCustomers());
   const [sourceState] = useState<DirectorySourceState>(readLocalDirectoryState);
@@ -85,25 +129,9 @@ export const AdminCustomerAnalyticsPage: React.FC = () => {
     };
   }, [customers]);
 
-  // Chart Data 1: Customer Growth (real signup timeline bucketed by join week)
-  const growthData = useMemo(() => {
-    const byWeek = new Map<string, number>();
-    for (const c of customers) {
-      const d = new Date(c.joinedAt);
-      if (isNaN(d.getTime())) continue;
-      const year = d.getFullYear();
-      const start = new Date(year, 0, 1);
-      const week = Math.ceil(((d.getTime() - start.getTime()) / 86400000 + start.getDay() + 1) / 7);
-      const key = `${year}-W${String(week).padStart(2, "0")}`;
-      byWeek.set(key, (byWeek.get(key) || 0) + 1);
-    }
-    const sorted = Array.from(byWeek.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-    let cumulative = 0;
-    return sorted.map(([key, count]) => {
-      cumulative += count;
-      return { week: key, newCustomers: count, cumulative };
-    });
-  }, [customers]);
+  // Chart Data 1: Customer Growth (real signup timeline bucketed by ISO week
+  // in IST — device-timezone independent; see bucketGrowthByIstIsoWeek)
+  const growthData = useMemo(() => bucketGrowthByIstIsoWeek(customers), [customers]);
 
   // Chart Data 3: Geographic Distribution
   const cityDistributionData = useMemo(() => {

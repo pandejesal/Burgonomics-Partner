@@ -32,6 +32,7 @@ import {
   escapeCsvValue,
   neutralizeFormulaInjection,
 } from "@/utils/exportCsv";
+import { istDayKey } from "@/utils/analyticsMath";
 
 /**
  * Escape a value for an HTML-table (.xls) cell: HTML-escape it so customer /
@@ -194,17 +195,17 @@ export function deriveRefundOutflowPaise(
 }
 
 /**
- * LOCAL calendar day (YYYY-MM-DD) of a row timestamp. Normalized rows carry
- * UTC ISO (`...Z`); slicing the string compared a UTC date against a local
- * "today", so every payment between 00:00 and 05:29 IST was counted in
- * yesterday's revenue and excluded from today's filter.
+ * IST calendar day (YYYY-MM-DD) of a row timestamp.
+ *
+ * W6-R3-F6: this used the DEVICE calendar day. The payments backend stamps
+ * UTC ISO instants and a business day in this product is Asia/Kolkata, so on a
+ * non-IST (or UTC) device every payment between 00:00 and 05:29 IST fell into
+ * the previous day's revenue and out of the "today" filter. `istDayKey`
+ * formats in Asia/Kolkata and is device-timezone independent.
  */
-function localDayKey(value: string | null | undefined): string | null {
+function paymentIstDayKey(value: string | null | undefined): string | null {
   if (typeof value !== "string" || !value) return null;
-  const ms = Date.parse(value);
-  if (!Number.isFinite(ms)) return null;
-  const date = new Date(ms);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  return istDayKey(value) || null;
 }
 
 /**
@@ -249,8 +250,8 @@ export interface PaymentMetrics {
  * SAME set, so the card and the rate cannot disagree about what "captured"
  * means.
  *
- * Day figures use the LOCAL calendar day of `createdAt`, the same day the
- * date filter compares against.
+ * Day figures use the IST calendar day of `createdAt`, the same day the date
+ * filter compares against.
  */
 export function computePaymentMetrics(
   list: readonly TransactionDetails[],
@@ -260,12 +261,12 @@ export function computePaymentMetrics(
 
   const todayRevenue =
     captured
-      .filter((t) => localDayKey(t.createdAt) === days.today)
+      .filter((t) => paymentIstDayKey(t.createdAt) === days.today)
       .reduce((sum, t) => sum + t.amountPaise, 0) / 100;
 
   const yesterdayRevenue =
     captured
-      .filter((t) => localDayKey(t.createdAt) === days.yesterday)
+      .filter((t) => paymentIstDayKey(t.createdAt) === days.yesterday)
       .reduce((sum, t) => sum + t.amountPaise, 0) / 100;
 
   const successfulCount = captured.length;
@@ -371,11 +372,12 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
   const [selectedDate, setSelectedDate] = useState("all");
   const [amountRange, setAmountRange] = useState("all");
 
-  // Dynamic date bounds for filters/metrics — never hardcoded.
+  // Dynamic date bounds for filters/metrics — never hardcoded. W6-R3-F6: both
+  // bounds are IST calendar days (`istDayKey`), matching how ledger rows are
+  // bucketed, whatever the device timezone is.
   const now = new Date();
-  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  const yesterdayDate = new Date(now.getTime() - 86400000);
-  const yesterdayStr = `${yesterdayDate.getFullYear()}-${String(yesterdayDate.getMonth() + 1).padStart(2, "0")}-${String(yesterdayDate.getDate()).padStart(2, "0")}`;
+  const todayStr = istDayKey(now);
+  const yesterdayStr = istDayKey(new Date(now.getTime() - 86400000));
 
   // Live Auto Refresh state (UI only, data is real-time now)
   const [isLiveActive, setIsLiveActive] = useState(true);
@@ -562,10 +564,10 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
           return false;
       }
 
-      // Date Filter — compare the LOCAL calendar day of the UTC timestamp,
-      // the same day the KPI cards use (never the raw UTC date prefix).
+      // Date Filter — compare the IST calendar day of the UTC timestamp, the
+      // same day the KPI cards use (never the raw UTC date prefix).
       if (selectedDate !== "all") {
-        const datePart = localDayKey(t.createdAt);
+        const datePart = paymentIstDayKey(t.createdAt);
         if (selectedDate === "today" && datePart !== todayStr) return false;
         if (selectedDate === "yesterday" && datePart !== yesterdayStr)
           return false;
@@ -771,7 +773,7 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
         <AdminCard className="relative overflow-hidden">
           <div className="absolute top-0 right-0 w-32 h-32 bg-primary/5 rounded-full blur-3xl -mr-8 -mt-8" />
           <span className="block text-[10px] font-bold text-gray-400 uppercase tracking-widest font-mono">
-            TODAY'S GATEWAY REVENUE{isViewFiltered ? " · FILTERED VIEW" : ""}
+            TODAY'S GATEWAY REVENUE (IST){isViewFiltered ? " · FILTERED VIEW" : ""}
           </span>
           <span className="block text-3xl font-black font-mono tracking-tight text-gray-900 dark:text-white mt-1">
             {streamError
@@ -875,7 +877,7 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
       {!streamError && (
         <p className="text-[10px] font-mono text-gray-400 -mt-2">
           Revenue is gross captured (CAPTURED + PARTIALLY_REFUNDED + REFUNDED)
-          on the local calendar day; settled refunds appear only in Refunds
+          on the IST calendar day; settled refunds appear only in Refunds
           Outflow and are never subtracted from revenue.
         </p>
       )}

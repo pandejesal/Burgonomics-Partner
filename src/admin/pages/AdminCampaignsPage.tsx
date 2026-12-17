@@ -226,7 +226,10 @@ export const AdminCampaignsPage: React.FC = () => {
         let badgeStatus: "active" | "inactive" | "pending" = "inactive";
         if (row.status === "Active") badgeStatus = "active";
         else if (row.status === "Scheduled") badgeStatus = "pending";
-        return <StatusBadge status={badgeStatus} label={row.status} />;
+        // W6-R3-F10: every status here is a device-local draft state. No send
+        // channel, scheduler or analytics pipeline is wired, so an unqualified
+        // "Active"/"Scheduled" would claim a broadcast that never existed.
+        return <StatusBadge status={badgeStatus} label={`${row.status} · local`} />;
       },
     },
     {
@@ -296,8 +299,8 @@ export const AdminCampaignsPage: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Campaigns Repository"
-        description="Review past and active marketing runs, pause checkouts, copy successful templates, and audit direct conversions."
+        title="Campaign Drafts (this device)"
+        description="Review campaign drafts kept in this browser. No send channel, scheduler or analytics pipeline is wired: pausing, activating or archiving only changes this device's list."
         breadcrumbs={[{ label: "Marketing Hub", to: "/admin/marketing" }, { label: "Campaigns" }]}
         actions={
           <AdminButton
@@ -306,7 +309,7 @@ export const AdminCampaignsPage: React.FC = () => {
             onClick={() => void navigate("/admin/campaigns/create" )}
           >
             <Plus size={14} />
-            <span>Create Campaign Wizard</span>
+            <span>Create Campaign Draft</span>
           </AdminButton>
         }
       />
@@ -371,31 +374,31 @@ export const AdminCampaignsPage: React.FC = () => {
           onConfirm={handleConfirmAction}
           title={
             dialogAction === "pause"
-              ? "Pause Active Campaign?"
+              ? "Pause This Local Campaign?"
               : dialogAction === "resume"
-                ? "Resume Campaign Broadcast?"
+                ? "Activate This Local Draft?"
                 : dialogAction === "archive"
-                  ? "Archive Completed Campaign?"
-                  : "Permanently Delete Campaign?"
+                  ? "Archive This Local Draft?"
+                  : "Delete This Local Draft?"
           }
           description={
             dialogAction === "pause"
-              ? `Are you sure you want to pause "${selectedCampaign.name}"? This stops live recipient checkouts and prevents promotional notifications from reaching further queues.`
+              ? `Mark "${selectedCampaign.name}" Paused in this device's list? Nothing is broadcasting from this console, so no recipient, provider dispatch or checkout is affected.`
               : dialogAction === "resume"
                 ? (getCampaignActivationBlockReason(selectedCampaign) ??
-                  `Confirm activating/resuming "${selectedCampaign.name}". This will queue notifications and register any active coupons with our billing router.`)
+                  `Mark "${selectedCampaign.name}" Active in this device's list? No send channel or scheduler is wired, so no notification is queued and no coupon is registered with any billing router.`)
                 : dialogAction === "archive"
-                  ? `Are you sure you want to archive "${selectedCampaign.name}"? It will be filed in your history under the Archived tab, leaving its reports active but blocking further dispatches.`
-                  : `WARNING: Deleting "${selectedCampaign.name}" is completely irreversible. All delivery stats, clicks, and associated localized analytics reports will be wiped from this workspace.`
+                  ? `Move "${selectedCampaign.name}" to the local Archived tab? It is a device-local draft; nothing is dispatched either way and no report changes.`
+                  : `Remove "${selectedCampaign.name}" from this device's local draft list? There is no server record and no delivery/click/revenue report behind it, so nothing downstream is wiped.`
           }
           confirmLabel={
             dialogAction === "pause"
-              ? "Pause Broadcast"
+              ? "Pause Locally"
               : dialogAction === "resume"
-                ? "Activate Campaign"
+                ? "Activate Locally"
                 : dialogAction === "archive"
-                  ? "Archive"
-                  : "Confirm Delete"
+                  ? "Archive Locally"
+                  : "Remove Local Draft"
           }
         />
       )}

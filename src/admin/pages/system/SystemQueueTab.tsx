@@ -23,10 +23,10 @@ export const SystemQueueTab: React.FC = () => {
             No Queue Telemetry — No Backend Endpoint
           </span>
           <p className="mt-1 leading-relaxed text-amber-200">
-            No BullMQ queue executor is deployed for this console and no queue
-            endpoint exists on the API. Queue depth, failed-job inspection, and
-            pause / retry / DLQ controls are unavailable — nothing here is
-            measured or acted on.
+            No queue executor is deployed for this console and no queue endpoint
+            exists on the API. Queue depth, failed-job inspection, and pause /
+            retry / DLQ controls are unavailable — nothing here is measured or
+            acted on.
           </p>
         </div>
       </div>
@@ -34,10 +34,10 @@ export const SystemQueueTab: React.FC = () => {
       <div className="p-6 rounded-[24px] bg-[#0c130e] border border-gray-800 shadow-xl space-y-4">
         <div className="border-b border-gray-800 pb-4">
           <h3 className="text-sm font-black tracking-wider text-white font-mono uppercase">
-            BULLMQ EXECUTOR REGISTRY
+            QUEUE EXECUTOR — NOT DEPLOYED
           </h3>
           <p className="text-[10px] text-gray-500 font-mono mt-0.5">
-            Standby — queues will be listed once a server-side executor is deployed
+            No server-side executor exists to list — this registry stays empty until one is deployed
           </p>
         </div>
 

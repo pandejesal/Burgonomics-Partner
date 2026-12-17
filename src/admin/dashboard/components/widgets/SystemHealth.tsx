@@ -82,9 +82,6 @@ export const SystemHealth: React.FC = () => {
   const dbStatus = health?.details?.database?.status || health?.info?.database?.status || "unknown";
   const dbLatency = health?.details?.database?.latency ?? health?.info?.database?.latency ?? null;
 
-  const redisStatus = health?.details?.redis?.status || health?.info?.redis?.status || "unknown";
-  const redisLatency = health?.details?.redis?.latency ?? health?.info?.redis?.latency ?? null;
-
   const petpoojaApiStatus =
     health?.details?.petpooja?.status || health?.info?.petpooja?.status || "unknown";
   const razorpayApiStatus =
@@ -190,7 +187,7 @@ export const SystemHealth: React.FC = () => {
               </div>
               <div>
                 <span className="block text-[10px] font-bold text-gray-500 uppercase">
-                  PostgreSQL Database
+                  Firestore Datastore
                 </span>
                 <span className="block text-[9px] font-mono text-gray-400">
                   Latency {dbLatency == null ? "—" : `${dbLatency}ms`}
@@ -211,17 +208,15 @@ export const SystemHealth: React.FC = () => {
               </div>
               <div>
                 <span className="block text-[10px] font-bold text-gray-500 uppercase">
-                  Redis Memory Cache
+                  Cache Layer
                 </span>
                 <span className="block text-[9px] font-mono text-gray-400">
-                  Latency {redisLatency == null ? "—" : `${redisLatency}ms`}
+                  No cache service is deployed
                 </span>
               </div>
             </div>
-            <span
-              className={`text-[10px] font-black uppercase ${redisStatus === "up" ? "text-emerald-500" : redisStatus === "unknown" ? "text-gray-400" : "text-red-500"}`}
-            >
-              ● {redisStatus === "up" ? "Online" : redisStatus === "unknown" ? "Unknown" : "Offline"}
+            <span className="text-[10px] font-black uppercase text-gray-400">
+              ● Not deployed
             </span>
           </div>
 
