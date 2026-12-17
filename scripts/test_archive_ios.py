@@ -539,9 +539,12 @@ class OwnershipTest(ArchiveIosHarness):
         flags = []
         real_open = os.open
 
-        def recording_open(path, flag, mode=0o777):
+        def recording_open(path, flag, *args, **kwargs):
+            # tempfile/shutil may call os.open with dir_fd=... while tearing
+            # down the signing tempdir (on POSIX); record the flags and pass
+            # every other argument through unchanged.
             flags.append(flag)
-            return real_open(path, flag, mode)
+            return real_open(path, flag, *args, **kwargs)
 
         with mock.patch.object(archive_ios.os, 'open', recording_open):
             self.run_main(FakeRunner(), self.signed_env())
