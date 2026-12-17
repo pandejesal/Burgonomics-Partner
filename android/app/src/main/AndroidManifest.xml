@@ -4,6 +4,7 @@
 
     <application
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -11,6 +12,15 @@
         android:theme="@style/AppTheme">
 
         <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_burgonomics" />
+        <!-- Default channel for FCM notifications that carry no channelId.
+             Must name a channel this app actually creates
+             (pushNotifications.ts attachListeners: burgonomics_orders_channel
+             importance 5 / burgonomics_updates_channel importance 4, matching
+             the server templates' channelId values). Without this meta those
+             payloads land on FCM's implicit default (importance NONE on
+             Android 8+ = silent tray entry). Pinned by
+             tests/partner-native-config.pins.test.ts. -->
+        <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="burgonomics_updates_channel" />
 
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
@@ -47,9 +57,16 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="burgonomics.com" />
-                <data android:scheme="https" android:host="partner.burgonomics.com" />
-                <data android:scheme="https" android:host="burgonomics.netlify.app" />
+                <!-- Path-segmented to the partner AASA paths
+                     (scripts/generate-aasa.mjs: /orders/*, /tickets/*) so
+                     this app never claims customer-only paths (/menu/*,
+                     /profile/*) on the shared hosts. -->
+                <data android:scheme="https" android:host="burgonomics.com" android:pathPrefix="/orders/" />
+                <data android:scheme="https" android:host="partner.burgonomics.com" android:pathPrefix="/orders/" />
+                <data android:scheme="https" android:host="burgonomics.netlify.app" android:pathPrefix="/orders/" />
+                <data android:scheme="https" android:host="burgonomics.com" android:pathPrefix="/tickets/" />
+                <data android:scheme="https" android:host="partner.burgonomics.com" android:pathPrefix="/tickets/" />
+                <data android:scheme="https" android:host="burgonomics.netlify.app" android:pathPrefix="/tickets/" />
             </intent-filter>
 
         </activity>

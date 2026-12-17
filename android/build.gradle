@@ -24,6 +24,11 @@ allprojects {
     }
 }
 
-task clean(type: Delete) {
-    delete rootProject.buildDir
+// Gradle 8+: `rootProject.buildDir` is deprecated and resolves via the legacy
+// Project.getBuildDir() accessor. The task-provider form below reads the same
+// layout value the rest of the build writes to (resolved to a File so `delete`
+// gets a plain path, not a provider), so `./gradlew clean` still removes the
+// root build directory without a deprecation warning under --warning-mode=fail.
+tasks.register('clean', Delete) {
+    delete rootProject.layout.buildDirectory.get().asFile
 }

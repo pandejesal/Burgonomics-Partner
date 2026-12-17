@@ -54,8 +54,12 @@
 		<string>burgonomics.com</string>
 		<string>partner.burgonomics.com</string>
 		<string>burgonomics.netlify.app</string>
-		<!-- Auth/reCAPTCHA and payment subresources loaded inside the shell. -->
-		<string>burgonomics-7faa8.firebaseapp.com</string>
+		<!-- Auth/reCAPTCHA and payment subresources loaded inside the shell.
+		     Production auth host only: the staging project's
+		     burgonomics-7faa8.firebaseapp.com is deliberately absent from the
+		     RELEASE plist. Nine entries + Apple's cap of ten leaves exactly one
+		     slot of headroom; a staging host here would spend it on a project
+		     the App Store build never talks to. -->
 		<string>burgonomics-prod.firebaseapp.com</string>
 		<string>checkout.razorpay.com</string>
 		<string>api.razorpay.com</string>
@@ -68,8 +72,10 @@
 		<string>arm64</string>
 	</array>
 	<key>UIBackgroundModes</key>
+	<!-- No "fetch": no background-fetch/upload code ships, and declaring an
+	     unused background mode invites App Review rejection. FCM kitchen
+	     pushes use remote-notification only. -->
 	<array>
-		<string>fetch</string>
 		<string>remote-notification</string>
 	</array>
 	<key>UISupportedInterfaceOrientations</key>

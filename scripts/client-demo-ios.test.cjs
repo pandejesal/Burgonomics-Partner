@@ -6,12 +6,15 @@ const path = require('node:path');
 // YAML syntax itself is also checked by Actions and the local Python validation.
 const source = fs.readFileSync(path.join(__dirname, '../.github/workflows/ios-build.yml'), 'utf8');
 const step = (name, text = source) => text.replace(/\r\n/g, '\n').split(`      - name: ${name}\n`)[1]?.split('\n      - ')[0] || '';
-test('partner real staging is explicit and excludes compile fixture', () => {
-  assert.match(source, /real_staging:[\s\S]*?type: boolean\s+default: false/);
+test('partner staging-demo lane is explicit and excludes compile fixture', () => {
+  assert.match(source, /staging_demo:[\s\S]*?type: boolean\s+default: false/);
+  // R4-F15: the input used to claim REAL staging while this lane runs
+  // prepare-demo-simulator.mjs (push/FCM forced off, Razorpay test key).
+  assert.doesNotMatch(source, /inputs\.real_staging/);
   const fixture = step('Prepare simulator-only compile fixture');
-  const staging = step('Prepare real staging simulator configuration');
-  assert.match(fixture, /inputs.real_staging != true/);
-  assert.match(staging, /github.event_name == 'workflow_dispatch' && inputs.real_staging == true/);
+  const staging = step('Prepare staging-demo (push-disabled) configuration');
+  assert.match(fixture, /inputs.staging_demo != true/);
+  assert.match(staging, /github.event_name == 'workflow_dispatch' && inputs.staging_demo == true/);
   assert.match(staging, /MOBILE_STAGING_ENV:.*secrets.MOBILE_STAGING_ENV/);
   assert.match(staging, /STAGING_GOOGLE_SERVICE_INFO_PLIST_BASE64:.*secrets.STAGING_GOOGLE_SERVICE_INFO_PLIST_BASE64/);
   assert.match(staging, /run: node scripts\/prepare-demo-simulator.mjs/);

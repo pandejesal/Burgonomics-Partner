@@ -187,17 +187,32 @@ dependencies {
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
 
-    // Firebase BOM + Core (required for FirebaseApp.initializeApp in MainActivity)
-    implementation platform('com.google.firebase:firebase-bom:33.4.0')
+    // Firebase Android SDK: versions live in android/variables.gradle, the same
+    // ext properties the Capacitor push-notifications and app-check plugin
+    // projects read, so the app module, the plugins and their transitive
+    // Firebase libraries resolve to ONE stack. This block is identical in the
+    // customer and partner apps on purpose (native-config pin tests compare it).
+    //
+    // There is deliberately no Firebase BoM here. The BOM this file used to
+    // carry (firebase-bom:33.4.0) pins firebase-messaging to 24.0.2 and
+    // app-check to 18.0.0, both OLDER than the plugin pins below, so the
+    // declared graph disagreed with the resolved graph and only Gradle's
+    // "highest wins" rule produced a consistent build -- drift no reader could
+    // see. Explicit versions make the shipped artifact equal the declared one.
+    //
+    // firebase-messaging stays a DIRECT dependency of this module: MainActivity
+    // imports com.google.firebase.FirebaseApp, and a plugin project's
+    // `implementation` dependencies are not on the app's COMPILE classpath.
+    // firebase-common therefore arrives transitively through messaging.
+    //
     // H5 (2026-11-30): firebase-analytics removed. Nothing in the partner app
-    // logs an Analytics event (no firebase/analytics import, no FirebaseAnalytics
-    // in native code); MainActivity needs only FirebaseApp, which firebase-common
-    // provides through messaging/app-check below. The SDK made the store's
-    // "no analytics" data-safety answer false and contributed the AD_ID and
+    // logs an Analytics event (no firebase/analytics import, no
+    // FirebaseAnalytics in native code); the SDK made the store's "no
+    // analytics" data-safety answer false and contributed the AD_ID and
     // ad-attribution permissions D1 had to strip.
-    implementation 'com.google.firebase:firebase-appcheck'
-    implementation 'com.google.firebase:firebase-appcheck-playintegrity'
-    implementation 'com.google.firebase:firebase-messaging'
+    implementation "com.google.firebase:firebase-messaging:$firebaseMessagingVersion"
+    implementation "com.google.firebase:firebase-appcheck:$firebaseAppCheckVersion"
+    implementation "com.google.firebase:firebase-appcheck-playintegrity:$firebaseAppCheckPlayIntegrityVersion"
 }
 
 apply from: 'capacitor.build.gradle'

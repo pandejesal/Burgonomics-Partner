@@ -43,9 +43,36 @@ def is_search_list_restore(args):
             and not any(str(argument).endswith(KEYCHAIN_NAME) for argument in args))
 
 
+class Base64SecretTest(unittest.TestCase):
+    """R4-F19: wrapped base64 secrets must decode; corrupt ones must not."""
+
+    def test_wrapped_secret_decodes(self):
+        payload = b'-----BEGIN PRIVATE KEY-----\n0123456789abcdef\n-----END PRIVATE KEY-----\n'
+        encoded = base64.encodebytes(payload).decode('ascii')  # 76-column wrap
+        self.assertIn('\n', encoded)
+        self.assertEqual(archive_ios.decode_base64_secret('SECRET', {'SECRET': encoded}), payload)
+
+    def test_crlf_and_indented_secret_decodes(self):
+        payload = b'binary\x00payload'
+        encoded = base64.b64encode(payload).decode('ascii')
+        wrapped = '\r\n  '.join([encoded[:8], encoded[8:16], encoded[16:]])
+        self.assertEqual(archive_ios.decode_base64_secret('SECRET', {'SECRET': wrapped}), payload)
+
+    def test_corrupt_secret_still_fails_closed(self):
+        # 'ab' is not a padded 4-char group; the others contain non-alphabet
+        # characters. A genuinely damaged secret must still be refused.
+        for bad in ['not base64!!!', 'ab', '%%%']:
+            with self.subTest(bad=bad):
+                with self.assertRaises(Exception):
+                    archive_ios.decode_base64_secret('SECRET', {'SECRET': bad})
+
+    def test_empty_secret_names_the_variable(self):
+        with self.assertRaisesRegex(ValueError, 'SECRET'):
+            archive_ios.decode_base64_secret('SECRET', {'SECRET': ' \n '})
+
+
 class SigningModeTest(unittest.TestCase):
     def test_no_secrets_is_unsigned(self): self.assertEqual(signing_mode({}), 'unsigned')
-
     def test_partial_secrets_fail(self):
         with self.assertRaisesRegex(ValueError, 'Incomplete iOS signing secrets'):
             signing_mode({'ASC_KEY_ID': 'present', OPT_IN: 'true'})
@@ -811,6 +838,34 @@ class CliBoundaryTest(ArchiveIosHarness):
         with mock.patch.object(archive_ios.sys, 'stderr', io.StringIO()):
             with self.assertRaises(Cancelled):
                 self.guard(fake, self.signed_env())
+
+
+class VersionOverrideTest(unittest.TestCase):
+    def test_absent_env_means_no_override(self):
+        self.assertEqual(archive_ios.version_overrides({}), [])
+
+    def test_valid_overrides_become_xcodebuild_settings(self):
+        env = {'CURRENT_PROJECT_VERSION': '42', 'MARKETING_VERSION': '1.2.3'}
+        self.assertEqual(
+            archive_ios.version_overrides(env),
+            ['CURRENT_PROJECT_VERSION=42', 'MARKETING_VERSION=1.2.3'],
+        )
+
+    def test_malformed_overrides_are_refused(self):
+        for bad in ('0', '-1', '1.5', '42 '):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    archive_ios.version_overrides({'CURRENT_PROJECT_VERSION': bad})
+        with self.assertRaises(ValueError):
+            archive_ios.version_overrides({'MARKETING_VERSION': '1.2'})
+
+    def test_cli_args_translate_to_env(self):
+        env = archive_ios.apply_version_cli_args(
+            ['--current-project-version=9', '--marketing-version', '2.0.0'], {})
+        self.assertEqual(env['CURRENT_PROJECT_VERSION'], '9')
+        self.assertEqual(env['MARKETING_VERSION'], '2.0.0')
+        with self.assertRaises(ValueError):
+            archive_ios.apply_version_cli_args(['--current-project-version'], {})
 
 
 if __name__ == '__main__': unittest.main()

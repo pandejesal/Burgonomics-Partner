@@ -57,6 +57,15 @@ echo ""
 echo "🔄 Running npx cap sync ios..."
 npx cap sync ios
 
+# Firebase/SPM configuration MUST run after `cap sync` (it regenerates
+# Package.swift) -- the same order as `npm run cap:sync:ios`. It fails
+# closed when ios/App/App/GoogleService-Info.plist is absent on a fresh
+# clone (gitignored): supply GOOGLE_SERVICE_INFO_PLIST_BASE64 or drop in
+# the real plist, or this script stops here instead of opening a broken
+# Xcode project.
+echo "🔧 Configuring Firebase iOS packages (fails closed without GoogleService-Info.plist)..."
+node scripts/configure-ios-firebase.mjs
+
 echo ""
 echo "================================================="
 echo "   Success! Launching Xcode for Partner App..."

@@ -1,0 +1,75 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  resolveCandidate,
+  parseVersionProperties,
+  bumpVersionProperties,
+  bumpPbxproj,
+  bumpAndroid,
+  bumpIos,
+} from "./bump-release-version.mjs";
+
+test("deterministic candidate is committed + 1 + offset", () => {
+  assert.equal(resolveCandidate(1), 2);
+  assert.equal(resolveCandidate(1, { offset: 0 }), 2);
+  assert.equal(resolveCandidate(41, { offset: 3 }), 45);
+});
+
+test("explicit candidate must strictly increase the committed value", () => {
+  assert.equal(resolveCandidate(7, { explicit: "9" }), 9);
+  assert.throws(() => resolveCandidate(7, { explicit: "7" }), /duplicate or backwards/);
+  assert.throws(() => resolveCandidate(7, { explicit: "3" }), /duplicate or backwards/);
+  assert.throws(() => resolveCandidate(7, { explicit: "x" }), /RELEASE_VERSION_CODE/);
+});
+
+test("negative or fractional offsets are refused", () => {
+  assert.throws(() => resolveCandidate(1, { offset: -1 }), /non-negative/);
+  assert.throws(() => resolveCandidate(1, { offset: 1.5 }), /non-negative/);
+});
+
+test("android bump rewrites version.properties in place", () => {
+  const text = "# comment\nVERSION_CODE=3\nVERSION_NAME=1.2.3\n";
+  const props = parseVersionProperties(text);
+  assert.equal(props.VERSION_CODE, "3");
+  const out = bumpVersionProperties(text, { code: 4, name: "1.2.3" });
+  assert.match(out, /VERSION_CODE=4/);
+  assert.match(out, /VERSION_NAME=1\.2\.3/);
+  assert.match(out, /# comment/);
+});
+
+test("bumpAndroid refuses a duplicate explicit code end-to-end (in-memory io)", () => {
+  const files = new Map([["android/version.properties", "VERSION_CODE=5\nVERSION_NAME=1.0.0\n"]]);
+  const io = { read: (p) => files.get(p), write: (p, s) => files.set(p, s) };
+  assert.throws(() => bumpAndroid({ RELEASE_VERSION_CODE: "5" }, io), /duplicate or backwards/);
+  const got = bumpAndroid({}, io);
+  assert.deepEqual(got, { VERSION_CODE: 6, VERSION_NAME: "1.0.0" });
+  assert.match(files.get("android/version.properties"), /VERSION_CODE=6/);
+});
+
+const pbxFixture = [
+  "CURRENT_PROJECT_VERSION = 2;",
+  "MARKETING_VERSION = 1.0.0;",
+  "CURRENT_PROJECT_VERSION = 2;",
+  "MARKETING_VERSION = 1.0.0;",
+].join("\n");
+
+test("ios bump rewrites every build setting and optionally the marketing version", () => {
+  const out = bumpPbxproj(pbxFixture, { build: 3, name: "2.0.0" });
+  assert.equal((out.match(/CURRENT_PROJECT_VERSION = 3;/g) || []).length, 2);
+  assert.equal((out.match(/MARKETING_VERSION = 2\.0\.0;/g) || []).length, 2);
+  const keep = bumpPbxproj(pbxFixture, { build: 3 });
+  assert.match(keep, /MARKETING_VERSION = 1\.0\.0;/);
+});
+
+test("ios bump refuses divergent committed build numbers", () => {
+  const divergent = "CURRENT_PROJECT_VERSION = 2;\nCURRENT_PROJECT_VERSION = 9;\nMARKETING_VERSION = 1.0.0;\n";
+  assert.throws(() => bumpPbxproj(divergent, { build: 3 }), /exactly one distinct/);
+});
+
+test("bumpIos derives the candidate from the committed pbxproj value", () => {
+  const files = new Map([["ios/App/App.xcodeproj/project.pbxproj", pbxFixture]]);
+  const io = { read: (p) => files.get(p), write: (p, s) => files.set(p, s) };
+  const got = bumpIos({ RELEASE_VERSION_OFFSET: "2" }, io);
+  assert.deepEqual(got, { CURRENT_PROJECT_VERSION: 5, MARKETING_VERSION: "1.0.0" });
+  assert.throws(() => bumpIos({ RELEASE_VERSION_CODE: "2" }, io), /duplicate or backwards/);
+});

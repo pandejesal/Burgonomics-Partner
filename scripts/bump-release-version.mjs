@@ -1,0 +1,150 @@
+// Deterministic release-version bump for the signed lanes.
+//
+// Why deterministic (and why NOT github.run_number as the base): run_number
+// is per-workflow, so the Android and iOS lanes would mint different build
+// numbers for the same release. The committed version is the single source
+// of truth shared by both platforms: the candidate is committed + 1 +
+// offset, so every lane starting from the same commit mints the same build.
+// An explicit dispatch input (RELEASE_VERSION_CODE) may raise it further,
+// but it MUST exceed the committed value -- an equal value is a duplicate
+// upload Play/App Store Connect would reject, and a lower one would go
+// backwards. Both fail closed here, before any signing step runs.
+//
+// Usage: node scripts/bump-release-version.mjs android|ios|all
+// Env:   RELEASE_VERSION_CODE  explicit candidate (optional)
+//        RELEASE_VERSION_NAME  X.Y.Z marketing version (optional)
+//        RELEASE_VERSION_OFFSET non-negative int added after the +1 (default 0)
+// Outputs (when GITHUB_OUTPUT is set): VERSION_CODE/VERSION_NAME for
+// android, CURRENT_PROJECT_VERSION/MARKETING_VERSION for ios.
+import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+
+export const VERSION_PROPERTIES = "android/version.properties";
+export const PBXPROJ = "ios/App/App.xcodeproj/project.pbxproj";
+
+function parseNonNegativeInt(raw, name) {
+  if (raw === undefined || raw === null || String(raw).trim() === "") return null;
+  if (!/^\d+$/.test(String(raw).trim())) throw new Error(`${name} must be a non-negative integer, got ${JSON.stringify(raw)}`);
+  return Number(String(raw).trim());
+}
+
+export function resolveCandidate(committed, { explicit, offset } = {}) {
+  if (!Number.isInteger(committed) || committed < 1) throw new Error(`committed version must be a positive integer, got ${committed}`);
+  const off = offset ?? 0;
+  if (!Number.isInteger(off) || off < 0) throw new Error(`RELEASE_VERSION_OFFSET must be a non-negative integer, got ${off}`);
+  if (explicit !== undefined && explicit !== null && explicit !== "") {
+    const candidate = typeof explicit === "number" ? explicit : parseNonNegativeInt(explicit, "RELEASE_VERSION_CODE");
+    if (candidate === null || !Number.isInteger(candidate) || candidate < 1) throw new Error("RELEASE_VERSION_CODE must be a positive integer");
+    if (candidate <= committed) {
+      throw new Error(
+        `RELEASE_VERSION_CODE ${candidate} does not increase committed version ${committed} (duplicate or backwards) -- refusing to sign a duplicate build`,
+      );
+    }
+    return candidate;
+  }
+  return committed + 1 + off;
+}
+
+export function parseVersionProperties(text) {
+  const props = {};
+  for (const line of String(text).split(/\r?\n/)) {
+    const m = /^([A-Z_]+)=(.*)$/.exec(line.trim());
+    if (m) props[m[1]] = m[2].trim();
+  }
+  return props;
+}
+
+export function bumpVersionProperties(text, { code, name }) {
+  let sawCode = false;
+  let sawName = false;
+  const out = String(text)
+    .split(/\r?\n/)
+    .map((line) => {
+      if (/^VERSION_CODE=/.test(line)) { sawCode = true; return `VERSION_CODE=${code}`; }
+      if (/^VERSION_NAME=/.test(line)) { sawName = true; return `VERSION_NAME=${name}`; }
+      return line;
+    });
+  if (!sawCode) out.push(`VERSION_CODE=${code}`);
+  if (!sawName) out.push(`VERSION_NAME=${name}`);
+  return out.filter((line, i, arr) => !(i === arr.length - 1 && line === "")).join("\n") + "\n";
+}
+
+export function validateVersionName(name) {
+  if (!/^\d+\.\d+\.\d+$/.test(name)) throw new Error(`version name must be X.Y.Z, got ${JSON.stringify(name)}`);
+  return name;
+}
+
+/** Distinct values of a pbxproj setting; a release bump requires exactly one. */
+export function pbxprojSettingValues(text, setting) {
+  const values = [...String(text).matchAll(new RegExp(`${setting}\\s*=\\s*([^;]+);`, "g"))].map((m) => m[1].trim().replace(/^"|"$/g, ""));
+  return [...new Set(values)];
+}
+
+export function bumpPbxproj(text, { build, name }) {
+  const builds = pbxprojSettingValues(text, "CURRENT_PROJECT_VERSION");
+  if (builds.length !== 1) throw new Error(`expected exactly one distinct CURRENT_PROJECT_VERSION in project.pbxproj, found ${JSON.stringify(builds)}`);
+  const names = pbxprojSettingValues(text, "MARKETING_VERSION");
+  if (names.length !== 1) throw new Error(`expected exactly one distinct MARKETING_VERSION in project.pbxproj, found ${JSON.stringify(names)}`);
+  let result = String(text).replace(/CURRENT_PROJECT_VERSION\s*=\s*[^;]+;/g, `CURRENT_PROJECT_VERSION = ${build};`);
+  if (name) result = result.replace(/MARKETING_VERSION\s*=\s*[^;]+;/g, `MARKETING_VERSION = ${name};`);
+  return result;
+}
+
+function envOptions(env) {
+  return {
+    explicit: env.RELEASE_VERSION_CODE?.trim() ? env.RELEASE_VERSION_CODE.trim() : undefined,
+    offset: parseNonNegativeInt(env.RELEASE_VERSION_OFFSET, "RELEASE_VERSION_OFFSET") ?? 0,
+    name: env.RELEASE_VERSION_NAME?.trim() ? validateVersionName(env.RELEASE_VERSION_NAME.trim()) : undefined,
+  };
+}
+
+function writeOutputs(pairs) {
+  if (!process.env.GITHUB_OUTPUT) return;
+  appendFileSync(process.env.GITHUB_OUTPUT, pairs.map(([k, v]) => `${k}=${v}\n`).join(""));
+}
+
+export function bumpAndroid(env = process.env, io = {}) {
+  const read = io.read ?? ((p) => readFileSync(p, "utf8"));
+  const write = io.write ?? ((p, s) => writeFileSync(p, s));
+  const text = read(VERSION_PROPERTIES);
+  const props = parseVersionProperties(text);
+  const committed = parseNonNegativeInt(props.VERSION_CODE, "committed VERSION_CODE");
+  if (committed === null) throw new Error("android/version.properties has no VERSION_CODE");
+  const opts = envOptions(env);
+  const code = resolveCandidate(committed, opts);
+  const name = opts.name ?? validateVersionName(props.VERSION_NAME ?? "1.0.0");
+  write(VERSION_PROPERTIES, bumpVersionProperties(text, { code, name }));
+  return { VERSION_CODE: code, VERSION_NAME: name };
+}
+
+export function bumpIos(env = process.env, io = {}) {
+  const read = io.read ?? ((p) => readFileSync(p, "utf8"));
+  const write = io.write ?? ((p, s) => writeFileSync(p, s));
+  const text = read(PBXPROJ);
+  const builds = pbxprojSettingValues(text, "CURRENT_PROJECT_VERSION");
+  if (builds.length !== 1) throw new Error(`expected exactly one distinct CURRENT_PROJECT_VERSION in project.pbxproj, found ${JSON.stringify(builds)}`);
+  const committed = parseNonNegativeInt(builds[0], "committed CURRENT_PROJECT_VERSION");
+  if (committed === null) throw new Error("CURRENT_PROJECT_VERSION is not an integer");
+  const opts = envOptions(env);
+  const build = resolveCandidate(committed, opts);
+  const names = pbxprojSettingValues(text, "MARKETING_VERSION");
+  const name = opts.name ?? (names.length === 1 ? names[0] : undefined);
+  if (name) validateVersionName(name);
+  write(PBXPROJ, bumpPbxproj(text, { build, name }));
+  return { CURRENT_PROJECT_VERSION: build, MARKETING_VERSION: name };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const platform = process.argv[2];
+    if (!["android", "ios", "all"].includes(platform)) throw new Error("usage: bump-release-version.mjs android|ios|all");
+    const android = ["android", "all"].includes(platform) ? bumpAndroid() : null;
+    if (android) writeOutputs(Object.entries(android));
+    const ios = ["ios", "all"].includes(platform) ? bumpIos() : null;
+    if (ios) writeOutputs(Object.entries(ios).filter(([, v]) => v !== undefined));
+    console.log(`release version bumped${android ? ` VERSION_CODE=${android.VERSION_CODE} VERSION_NAME=${android.VERSION_NAME}` : ""}${ios ? ` CURRENT_PROJECT_VERSION=${ios.CURRENT_PROJECT_VERSION} MARKETING_VERSION=${ios.MARKETING_VERSION ?? "(unchanged)"}` : ""}`);
+  } catch (error) {
+    console.error(`::error::${error.message}`);
+    process.exitCode = 1;
+  }
+}

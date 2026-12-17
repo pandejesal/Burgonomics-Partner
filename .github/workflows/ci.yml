@@ -2,11 +2,32 @@
 
 on:
   push:
-    # Default branch is feat/partner-device-smoke â€” CI must fire there too,
+    # Default branch is feat/partner-device-smoke - CI must fire there too,
     # otherwise the gate never runs on the branch we actually ship from.
     branches: [main, master, "feat/**", "fix/**", "release/**"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_android:
+        description: "Build the signed release AAB (explicit opt-in; a plain dispatch never signs)"
+        required: false
+        type: boolean
+        default: false
+      version_code:
+        description: "Explicit VERSION_CODE (must exceed committed; blank = committed + 1 + offset)"
+        required: false
+        type: string
+        default: ""
+      version_name:
+        description: "Explicit VERSION_NAME X.Y.Z (blank = keep committed)"
+        required: false
+        type: string
+        default: ""
+      version_offset:
+        description: "Non-negative int added after committed + 1 (deterministic bump)"
+        required: false
+        type: string
+        default: "0"
 
 permissions:
   contents: read
@@ -15,6 +36,7 @@ jobs:
   web:
     name: Web build, typecheck, lint, unit suite
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -29,6 +51,11 @@ jobs:
       # The rules-mirror workflow test lives in tests/ but is deliberately run
       # here too: it needs js-yaml from npm ci, and the mirror job stays cheap.
       - run: node --test "scripts/*.test.cjs" "scripts/*.test.mjs" "tests/rules-mirror.workflow.test.mjs"
+      # Python archive/privacy guards (hermetic stdlib unittest, no Xcode).
+      - name: Python archive/privacy unit tests
+        run: python3 -m unittest discover -s scripts -p "test_*.py"
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
       # Staging is the CI compile check; production builds enforce the release guard.
       - run: npm run build -- --mode staging
       # Boot-weight guard: the pre-paint graph, gzipped. src/main.tsx awaits
@@ -61,6 +88,7 @@ jobs:
   rules-mirror:
     name: Firestore rules mirror parity
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -87,6 +115,7 @@ jobs:
   secret-scan:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -108,6 +137,7 @@ jobs:
     # repository, so this job could never compile anything. A compile check must
     # not require production credentials.
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -129,7 +159,15 @@ jobs:
       # without release values is not what this lane is meant to prove.
       - run: npm run build:mobile -- --mode staging
       - run: npx cap sync android
+      - name: Make Gradle wrapper executable (fresh checkout may lack +x)
+        run: chmod +x gradlew
+        working-directory: android
       - run: ./gradlew assembleDebug
+        working-directory: android
+      # assembleDebug compiles but never runs JVM unit tests; a Java
+      # regression must fail the PR here, not ship.
+      - name: Gradle debug unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
         working-directory: android
 
   ios:
@@ -143,7 +181,7 @@ jobs:
     # macos-26 + explicit discovery gate (Xcode major >= 26 AND iOS SDK >= 26,
     # fail closed) before any xcodebuild.
     # No SPM patch step: the partner SPM graph resolves cleanly
-    # (push-notifications declares from: "8.0.0" â€” measured, unlike customer).
+    # (push-notifications declares from: "8.0.0" - measured, unlike customer).
     runs-on: macos-26
     timeout-minutes: 45
     env:
@@ -176,16 +214,88 @@ jobs:
 
   release-aab:
     name: Release AAB (signed)
-    # Manual only â€” must not burn minutes on regular pushes.
-    if: github.event_name == 'workflow_dispatch'
+    # Four conjuncts, the same shape as ios-distribution.yml (truth table:
+    # scripts/validate-android-compile-workflow.test.cjs "release guard"):
+    #   1. event is workflow_dispatch AND inputs.release_android is boolean true
+    #   2. the default-off repository VARIABLE ANDROID_RELEASE_ENABLED is exactly 'true'
+    #   3. the ref is refs/heads/<default branch> - no tags, no PRs, no other branch
+    #   4. the job targets the named environment `android-release`
+    #
+    # Before this, the boolean input was the ONLY gate: anyone able to dispatch
+    # this workflow could reach production signing. `environment:` does not
+    # create reviewers by itself (that is a repository setting, not in-repo
+    # state), so confirm required reviewers exist on `android-release` in
+    # Settings > Environments before trusting it as an approval boundary.
+    #
+    # Concurrency: one signed release at a time, and cancel-in-progress is false
+    # so a second dispatch QUEUES instead of killing a run mid-signing. The bump
+    # is deliberately not committed (committed + 1 + offset is deterministic;
+    # bump-release-version.mjs rejects an equal/lower explicit code), so two
+    # racing runs from the same commit would otherwise mint the same VERSION_CODE.
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      inputs.release_android == true &&
+      vars.ANDROID_RELEASE_ENABLED == 'true' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    environment: android-release
+    concurrency:
+      group: android-release
+      cancel-in-progress: false
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
+      # FIRST step, before checkout/install/signing: a strict, no-secrets
+      # approval check. GitHub's `==` is loose and case-insensitive, so the YAML
+      # `if:` above alone would accept a ref differing only in case and vars
+      # 'TRUE'. This block compares exact values with Python semantics.
+      - name: Verify approval, ref and enablement
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          problems = []
+
+          raw_input = os.environ.get('APPROVE_INPUT_JSON', '')
+          try:
+              approved = json.loads(raw_input)
+          except (ValueError, TypeError):
+              approved = None
+          if approved is not True:
+              problems.append('release_android is not boolean true')
+
+          if os.environ.get('ENABLED_VAR', '') != 'true':
+              problems.append('ANDROID_RELEASE_ENABLED is not exactly "true"')
+
+          actual = os.environ.get('ACTUAL_REF', '')
+          expected = os.environ.get('EXPECTED_REF', '')
+          if not actual or not expected or actual != expected:
+              problems.append('ref is not exactly the default branch')
+
+          if problems:
+              print('::error::Android release refused: %s' % '; '.join(problems))
+              sys.exit(1)
+          print('Approval preflight passed')
+          PY
+        env:
+          # toJSON keeps the boolean's type; the env context is a string, so
+          # json.loads is what distinguishes true from "true"/1.
+          APPROVE_INPUT_JSON: ${{ toJSON(inputs.release_android) }}
+          ENABLED_VAR: ${{ vars.ANDROID_RELEASE_ENABLED }}
+          ACTUAL_REF: ${{ github.ref }}
+          EXPECTED_REF: ${{ format('refs/heads/{0}', github.event.repository.default_branch) }}
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Deterministic bump before native prep/signing; duplicates fail here.
+      - name: Bump release version (deterministic, fail on duplicate)
+        id: bump-version
+        run: node scripts/bump-release-version.mjs android
+        env:
+          RELEASE_VERSION_CODE: ${{ inputs.version_code }}
+          RELEASE_VERSION_NAME: ${{ inputs.version_name }}
+          RELEASE_VERSION_OFFSET: ${{ inputs.version_offset }}
       - name: Prepare native production configuration
         run: node scripts/prepare-native-config.mjs android
         env:
@@ -193,20 +303,35 @@ jobs:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
       - run: npm run build:mobile
       - run: npx cap sync android
+      # Release gate: boot budget over the just-built dist/, before signing.
+      - name: Release gate -- boot budget before signing
+        run: npm run check:budget
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: "21"
-      - name: Neutralize Windows-only org.gradle.java.home
-        run: sed -i '/^org.gradle.java.home=/d' android/gradle.properties
+      - name: Ensure no Windows-only org.gradle.java.home pin
+        # This used to run `sed -i '/^org.gradle.java.home=/d'`, which deletes
+        # nothing on a clean checkout and silently hides a pin that reappears.
+        # A pinned JDK path from a dev box breaks the runner toolchain quietly,
+        # so check for its absence and fail instead.
+        run: |
+          if grep -q '^org.gradle.java.home=' android/gradle.properties; then
+            echo "::error::android/gradle.properties pins org.gradle.java.home; remove it so CI uses the runner JDK"
+            exit 1
+          fi
       - name: Decode release keystore
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
         run: echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > android/release.keystore
       - name: Fail closed if release secrets missing
-        # android/app/build.gradle:50-52 silently falls back to DEBUG signing
-        # when storePass/keyPass are falsy â€” an empty secret must abort here
-        # instead of uploading a debug-signed AAB as a release artifact.
+        # The real fail-closed guard is android/app/build.gradle:98-172: every
+        # release task (assemble/bundle/package/sign/validateSigning *Release*)
+        # throws unless a readable keystore, store password, key password and
+        # key alias are present, refuses the public Android debug certificate by
+        # subject/alias, and enforces the optional RELEASE_CERT_SHA256 pin. This
+        # step is the earlier, NAMED failure so an empty secret aborts before
+        # Gradle configuration, not halfway through a signing task.
         env:
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
@@ -225,9 +350,14 @@ jobs:
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_CERT_SHA256: ${{ secrets.RELEASE_CERT_SHA256 }}
         run: |
           chmod +x gradlew
           ./gradlew bundleRelease --stacktrace
+      - name: Verify release certificate SHA-256
+        env:
+          RELEASE_CERT_SHA256: ${{ secrets.RELEASE_CERT_SHA256 }}
+        run: bash scripts/verify-release-cert.sh android/app/build/outputs/bundle/release/app-release.aab
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: partner-release-aab

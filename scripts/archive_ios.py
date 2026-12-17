@@ -24,6 +24,47 @@ SIMULATOR_ONLY_ENV = 'CI_SIMULATOR_ONLY'
 API_KEY_ID_RE = re.compile(r'^[A-Z0-9]{10}$')
 TEAM_ID_RE = re.compile(r'^[A-Z0-9]{10}$')
 UUID_RE = re.compile(r'^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$')
+BUILD_NUMBER_RE = re.compile(r'^\d+$')
+MARKETING_VERSION_RE = re.compile(r'^\d+\.\d+\.\d+$')
+
+
+def version_overrides(env):
+    """Validated CURRENT_PROJECT_VERSION / MARKETING_VERSION xcodebuild settings.
+
+    Set by the release lane (scripts/bump-release-version.mjs output) so the
+    archived build number is the bumped, strictly-increased one. Absent env
+    means no override (committed settings apply); malformed fails first.
+    """
+    overrides = []
+    build = env.get('CURRENT_PROJECT_VERSION') or ''
+    if build:
+        if not BUILD_NUMBER_RE.fullmatch(build) or int(build) < 1:
+            raise ValueError('CURRENT_PROJECT_VERSION override must be a positive integer; refusing to archive')
+        overrides.append('CURRENT_PROJECT_VERSION=' + build)
+    marketing = env.get('MARKETING_VERSION') or ''
+    if marketing:
+        if not MARKETING_VERSION_RE.fullmatch(marketing):
+            raise ValueError('MARKETING_VERSION override must be X.Y.Z; refusing to archive')
+        overrides.append('MARKETING_VERSION=' + marketing)
+    return overrides
+
+
+def apply_version_cli_args(argv, env):
+    """Translate --current-project-version/--marketing-version into env overrides."""
+    env = dict(env)
+    args = list(argv or [])
+    index = 0
+    while index < len(args):
+        name, separator, value = args[index].partition('=')
+        if name in ('--current-project-version', '--marketing-version'):
+            if not separator:
+                index += 1
+                if index >= len(args):
+                    raise ValueError(name + ' requires a value; refusing to archive')
+                value = args[index]
+            env['CURRENT_PROJECT_VERSION' if name == '--current-project-version' else 'MARKETING_VERSION'] = value
+        index += 1
+    return env
 
 
 def signing_mode(env):
@@ -80,6 +121,25 @@ def validate_signing_identifiers(env):
         'team_id': require_identifier(env, 'APPLE_TEAM_ID', TEAM_ID_RE),
         'issuer_id': require_identifier(env, 'ASC_ISSUER_ID', UUID_RE),
     }
+
+
+def decode_base64_secret(name, env=None):
+    """Decode a base64 signing secret, tolerating the line wrapping a shell emits.
+
+    R4-F19: the previous call passed the raw environment value straight to
+    ``base64.b64decode(..., validate=True)``. A secret produced by ``base64``
+    (which wraps at 76 columns by default) or by an editor that hard-wraps a
+    long value therefore failed validation with "Excess data after padding" --
+    a correct credential rejected for its newlines. Whitespace is not data in
+    base64, so it is stripped BEFORE validation; every non-whitespace character
+    still has to be in the alphabet, so a genuinely corrupt secret still fails.
+    """
+    environment = os.environ if env is None else env
+    raw = environment.get(name) or ''
+    compact = ''.join(raw.split())
+    if not compact:
+        raise ValueError(name + ' is empty; refusing to sign')
+    return base64.b64decode(compact, validate=True)
 
 
 def require_profile_uuid(profile):
@@ -238,7 +298,7 @@ def _signed_archive(archive):
         cert = root / 'distribution.p12'
         profile = root / 'profile.mobileprovision'
         for path, name in [(key, 'ASC_API_KEY_BASE64'), (cert, 'IOS_CERTIFICATE_BASE64'), (profile, 'IOS_PROFILE_BASE64')]:
-            path.write_bytes(base64.b64decode(os.environ[name], validate=True)); path.chmod(0o600)
+            path.write_bytes(decode_base64_secret(name)); path.chmod(0o600)
         data = plistlib.loads(subprocess.check_output(['security', 'cms', '-D', '-i', str(profile)]))
         team = identifiers['team_id']
         entitlements = data.get('Entitlements') or {}
@@ -337,6 +397,11 @@ def archive_with_cli_guard():
 
 def cli():
     """Process entry point: exit code only, never a traceback with argv."""
+    try:
+        os.environ.update(apply_version_cli_args(sys.argv[1:], os.environ))
+    except ValueError:
+        report_cli_failure(STAGE_LABELS['signing'], 'ValueError', None)
+        return 1
     return archive_with_cli_guard()
 
 
@@ -345,6 +410,8 @@ def main():
     archive = ['xcodebuild', '-project', 'ios/App/App.xcodeproj', '-scheme', 'App',
                '-configuration', 'Release', '-destination', 'generic/platform=iOS',
                '-archivePath', 'build/App.xcarchive']
+    # Validated before signing work: malformed overrides never reach xcodebuild.
+    archive = archive + version_overrides(os.environ)
     if mode == 'unsigned':
         print('Signing secrets absent: creating unsigned archive, not an IPA.', flush=True)
         run(*archive, 'CODE_SIGNING_ALLOWED=NO', 'archive')

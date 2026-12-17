@@ -28,6 +28,7 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const WORKFLOW = path.join(ROOT, '.github', 'workflows', 'ci.yml');
@@ -120,6 +121,15 @@ function inspectCompileJob(jobObject) {
   if (!runs.some((run) => /\bgradlew\s+assembleDebug\b/.test(run))) {
     problems.push('android compile job must run assembleDebug');
   }
+  // Fresh checkouts may lack the exec bit on gradlew; chmod is part of the lane.
+  if (!runs.some((run) => /chmod \+x gradlew/.test(run))) {
+    problems.push('android compile job must chmod +x gradlew before invoking it');
+  }
+  // assembleDebug compiles but never runs JVM unit tests under
+  // android/app/src/test -- without this step a Java regression ships green.
+  if (!runs.some((run) => /\bgradlew\s+testDebugUnitTest\b/.test(run))) {
+    problems.push('android compile job must run testDebugUnitTest (JVM unit tests)');
+  }
 
   // Prep must precede the build: a fixture written after Vite ran is dead weight.
   const prepareIndex = steps(jobObject).findIndex((step) => stepRun(step).includes(COMPILE_HELPER));
@@ -151,7 +161,7 @@ function inspectReleaseJob(jobObject) {
   if (!jobObject) return ['release-aab job missing'];
 
   const text = jobText(jobObject);
-  for (const required of ['MOBILE_PRODUCTION_ENV', 'GOOGLE_SERVICES_JSON_BASE64', PRODUCTION_HELPER]) {
+  for (const required of ['MOBILE_PRODUCTION_ENV', 'GOOGLE_SERVICES_JSON_BASE64', PRODUCTION_HELPER, 'RELEASE_CERT_SHA256', 'bump-release-version.mjs', 'verify-release-cert.sh']) {
     if (!text.includes(required)) {
       problems.push(`release-aab must keep ${required} — production preparation cannot be replaced by the compile fixture`);
     }
@@ -159,11 +169,56 @@ function inspectReleaseJob(jobObject) {
   if (text.includes(COMPILE_HELPER) || text.includes(COMPILE_FLAG)) {
     problems.push('release-aab must never use the synthetic compile fixture');
   }
-  if (!/workflow_dispatch/.test(String(jobObject.if || ''))) {
-    problems.push('release-aab must stay manual-only (if: github.event_name == workflow_dispatch)');
+  // Gate truth table (R4-F1), mirroring ios-distribution.yml: manual event AND
+  // the explicit boolean AND a default-off repository variable AND the default
+  // branch AND a named environment. The boolean alone let anyone who could
+  // dispatch the workflow reach production signing.
+  const gate = String(jobObject.if || '');
+  const conjuncts = [
+    [/workflow_dispatch/, 'event is workflow_dispatch'],
+    [/inputs\.release_android\s*==\s*true/, 'inputs.release_android == true'],
+    [/vars\.ANDROID_RELEASE_ENABLED\s*==\s*'true'/, "vars.ANDROID_RELEASE_ENABLED == 'true'"],
+    [
+      /github\.ref\s*==\s*format\(\s*'refs\/heads\/\{0\}'\s*,\s*github\.event\.repository\.default_branch\s*\)/,
+      'github.ref == the repository default branch',
+    ],
+  ];
+  for (const [pattern, label] of conjuncts) {
+    if (!pattern.test(gate)) problems.push(`release-aab gate must require ${label} (see ios-distribution.yml)`);
+  }
+  if (jobObject.environment !== 'android-release') {
+    problems.push("release-aab must target the named environment `android-release` (got " + JSON.stringify(jobObject.environment) + ')');
+  }
+  const concurrency = jobObject.concurrency;
+  if (!concurrency || concurrency.group !== 'android-release') {
+    problems.push("release-aab must declare concurrency group 'android-release' so two signed runs cannot race");
+  } else if (concurrency['cancel-in-progress'] !== false) {
+    problems.push('release-aab concurrency must set cancel-in-progress: false (never kill a signing run)');
+  }
+  if (jobObject['timeout-minutes'] !== 45) {
+    problems.push('release-aab must keep a 45m timeout');
   }
   const runs = steps(jobObject).map(stepRun);
   if (!runs.some((run) => /bundleRelease/.test(run))) problems.push('release-aab must still build the release bundle');
+  // The strict preflight (exact-value Python check) must precede any production
+  // preparation: the YAML `if:` alone is case-insensitive and accepts vars 'TRUE'.
+  const strictIndex = steps(jobObject).findIndex((step) => /approval, ref and enablement/i.test(String(step.name || '')));
+  const prepareIndex = steps(jobObject).findIndex((step) => stepRun(step).includes(PRODUCTION_HELPER));
+  if (strictIndex === -1) {
+    problems.push('release-aab must run the strict approval/ref/enablement preflight step');
+  } else {
+    const preflight = steps(jobObject)[strictIndex];
+    const env = preflight.env || {};
+    if (!/\$\{\{\s*toJSON\(inputs\.release_android\)\s*\}\}/.test(String(env.APPROVE_INPUT_JSON || ''))) {
+      problems.push('the strict preflight must read toJSON(inputs.release_android)');
+    }
+    if (!String(env.ENABLED_VAR || '').includes('vars.ANDROID_RELEASE_ENABLED')) {
+      problems.push('the strict preflight must read vars.ANDROID_RELEASE_ENABLED');
+    }
+    if (prepareIndex !== -1 && strictIndex > prepareIndex) {
+      problems.push('the strict approval preflight must run before prepare-native-config');
+    }
+  }
   const failClosed = steps(jobObject).find((step) => /fail closed/i.test(String(step.name || '')));
   if (!failClosed) {
     problems.push('release-aab lost its fail-closed signing preflight');
@@ -227,6 +282,79 @@ test('ci.yml: the two Android lanes never share a trigger or a preparation step'
 });
 
 // ---------------------------------------------------------------------------
+// 2b. The strict approval preflight in ci.yml is EXECUTED, not just matched.
+//     YAML `==` is case-insensitive, so the job-level `if:` cannot distinguish
+//     'true' from 'TRUE'. The Python block is what actually decides; this runs
+//     the real block from the real workflow with synthetic contexts.
+// ---------------------------------------------------------------------------
+
+/** The Python body of a `python3 - <<'PY'` run block, dedented. */
+function extractPython(step) {
+  const run = String(step.run || '');
+  const at = run.indexOf("<<'PY'");
+  assert.notStrictEqual(at, -1, `${step.name}: Python heredoc missing`);
+  const body = run.slice(at + "<<'PY'".length);
+  const end = body.search(/\n\s*PY\s*$/);
+  assert.notStrictEqual(end, -1, `${step.name}: heredoc terminator missing`);
+  const lines = body.slice(0, end).split('\n');
+  const indents = lines.filter((line) => line.trim()).map((line) => line.match(/^ */)[0].length);
+  const indent = Math.min(...indents);
+  return lines.map((line) => line.slice(indent)).join('\n');
+}
+
+test('ci.yml: the approval preflight refuses loose values and accepts the exact gate', (t) => {
+  const step = steps(job(loadYaml(WORKFLOW), RELEASE_JOB)).find((s) =>
+    /approval, ref and enablement/i.test(String(s.name || '')),
+  );
+  assert.ok(step, 'approval preflight step missing');
+  const code = extractPython(step);
+  // No interpolation in the script body: everything arrives through env.
+  assert.ok(!/\$\{\{/.test(code), 'preflight body must not interpolate ${{ }} directly');
+
+  const probe = spawnSync('python', ['--version'], { encoding: 'utf8' });
+  if (probe.error) {
+    t.skip(`python not available on this host (${probe.error.code}) — preflight not executed`);
+    return;
+  }
+  const runPython = (env) =>
+    spawnSync('python', ['-'], {
+      input: code,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT, ...env },
+    });
+
+  const REF = 'refs/heads/main';
+  const valid = {
+    APPROVE_INPUT_JSON: 'true',
+    ENABLED_VAR: 'true',
+    ACTUAL_REF: REF,
+    EXPECTED_REF: REF,
+  };
+  const ok = runPython(valid);
+  assert.strictEqual(ok.status, 0, `a valid context must pass:\n${ok.stdout}${ok.stderr}`);
+
+  const refusals = {
+    'boolean false': { APPROVE_INPUT_JSON: 'false' },
+    'quoted "true"': { APPROVE_INPUT_JSON: '"true"' },
+    'number 1': { APPROVE_INPUT_JSON: '1' },
+    'null': { APPROVE_INPUT_JSON: 'null' },
+    'variable TRUE': { ENABLED_VAR: 'TRUE' },
+    'variable True': { ENABLED_VAR: 'True' },
+    'variable false': { ENABLED_VAR: 'false' },
+    'variable empty': { ENABLED_VAR: '' },
+    'branch case variant': { ACTUAL_REF: 'refs/heads/Main' },
+    'other branch': { ACTUAL_REF: 'refs/heads/feature/x' },
+    'tag ref': { ACTUAL_REF: 'refs/tags/v1.0.0' },
+    'ref missing': { ACTUAL_REF: '' },
+    'expected ref missing': { EXPECTED_REF: '' },
+  };
+  for (const [label, override] of Object.entries(refusals)) {
+    const result = runPython({ ...valid, ...override });
+    assert.notStrictEqual(result.status, 0, `preflight must refuse: ${label}`);
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Negative fixtures: the guards must still reject real regressions.
 // ---------------------------------------------------------------------------
 
@@ -237,7 +365,9 @@ const cleanCompileFixture = () => ({
     { name: 'Prepare synthetic Android compile configuration', run: `node scripts/${COMPILE_HELPER}`, env: { [COMPILE_FLAG]: 'true' } },
     { run: 'npm run build:mobile -- --mode staging' },
     { run: 'npx cap sync android' },
+    { run: 'chmod +x gradlew', 'working-directory': 'android' },
     { run: './gradlew assembleDebug', 'working-directory': 'android' },
+    { run: './gradlew testDebugUnitTest --stacktrace', 'working-directory': 'android' },
   ],
 });
 
@@ -315,18 +445,77 @@ test('compile guard: rejects a gated, artifact-uploading or release-building com
   assert.match(inspectCompileJob(late).join('\n'), /before the mobile build/);
 });
 
+// Gate string shape mirrors the real workflow (and ios-distribution.yml).
+const RELEASE_GATE = [
+  "github.event_name == 'workflow_dispatch' &&",
+  'inputs.release_android == true &&',
+  "vars.ANDROID_RELEASE_ENABLED == 'true' &&",
+  "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
+].join('\n');
+
 const cleanReleaseFixture = () => ({
-  if: "github.event_name == 'workflow_dispatch'",
+  if: RELEASE_GATE,
+  environment: 'android-release',
+  concurrency: { group: 'android-release', 'cancel-in-progress': false },
+  'timeout-minutes': 45,
   steps: [
+    {
+      name: 'Verify approval, ref and enablement',
+      run: "python3 - <<'PY'\nprint('ok')\nPY",
+      env: {
+        APPROVE_INPUT_JSON: '${{ toJSON(inputs.release_android) }}',
+        ENABLED_VAR: '${{ vars.ANDROID_RELEASE_ENABLED }}',
+        ACTUAL_REF: '${{ github.ref }}',
+        EXPECTED_REF: "${{ format('refs/heads/{0}', github.event.repository.default_branch) }}",
+      },
+    },
     { run: 'npm ci' },
+    { name: 'Bump release version', run: 'node scripts/bump-release-version.mjs android', env: { RELEASE_VERSION_CODE: '${{ inputs.version_code }}' } },
     { name: 'Prepare native production configuration', run: `node scripts/${PRODUCTION_HELPER} android`, env: { MOBILE_PRODUCTION_ENV: '${{ secrets.MOBILE_PRODUCTION_ENV }}', GOOGLE_SERVICES_JSON_BASE64: '${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}' } },
     { name: 'Fail closed if release secrets missing', run: 'test -n "$RELEASE_STORE_PASSWORD"\ntest -n "$RELEASE_KEY_PASSWORD"\ntest -n "$RELEASE_KEY_ALIAS"' },
-    { run: './gradlew bundleRelease --stacktrace' },
+    { run: './gradlew bundleRelease --stacktrace', env: { RELEASE_CERT_SHA256: '${{ secrets.RELEASE_CERT_SHA256 }}' } },
+    { run: 'bash scripts/verify-release-cert.sh android/app/build/outputs/bundle/release/app-release.aab' },
   ],
 });
 
 test('release guard: permits the intended signed lane', () => {
   assert.deepStrictEqual(inspectReleaseJob(cleanReleaseFixture()), []);
+});
+
+test('release guard: every missing gate conjunct closes, like the iOS truth table', () => {
+  const mutations = {
+    'variable dropped': { if: RELEASE_GATE.replace("vars.ANDROID_RELEASE_ENABLED == 'true' &&\n", '') },
+    'variable false': { if: RELEASE_GATE.replace("vars.ANDROID_RELEASE_ENABLED == 'true'", "vars.ANDROID_RELEASE_ENABLED == 'false'") },
+    'default-branch check dropped': {
+      if: RELEASE_GATE.replace(" &&\ngithub.ref == format('refs/heads/{0}', github.event.repository.default_branch)", ''),
+    },
+    'no named environment': { environment: undefined },
+    'wrong environment': { environment: 'production' },
+    'no concurrency': { concurrency: undefined },
+    'cancel-in-progress true': { concurrency: { group: 'android-release', 'cancel-in-progress': true } },
+    'wrong concurrency group': { concurrency: { group: 'ci', 'cancel-in-progress': false } },
+  };
+  for (const [label, override] of Object.entries(mutations)) {
+    const problems = inspectReleaseJob({ ...cleanReleaseFixture(), ...override }).join('\n');
+    assert.ok(problems.length > 0, `release guard must reject: ${label}`);
+  }
+});
+
+test('release guard: the strict approval preflight is required and ordered first', () => {
+  const missing = cleanReleaseFixture();
+  missing.steps = missing.steps.filter((step) => !/approval, ref and enablement/i.test(String(step.name || '')));
+  assert.match(inspectReleaseJob(missing).join('\n'), /strict approval\/ref\/enablement preflight/);
+
+  const late = cleanReleaseFixture();
+  const preflight = late.steps.shift();
+  late.steps.splice(3, 0, preflight); // after prepare-native-config
+  assert.match(inspectReleaseJob(late).join('\n'), /before prepare-native-config/);
+
+  const weak = cleanReleaseFixture();
+  weak.steps[0].env = {};
+  const weakProblems = inspectReleaseJob(weak).join('\n');
+  assert.match(weakProblems, /toJSON\(inputs\.release_android\)/);
+  assert.match(weakProblems, /vars\.ANDROID_RELEASE_ENABLED/);
 });
 
 test('release guard: rejects a fixture swap, a lost secret, or an automatic trigger', () => {
@@ -335,21 +524,26 @@ test('release guard: rejects a fixture swap, a lost secret, or an automatic trig
   assert.match(inspectReleaseJob(swapped).join('\n'), /MOBILE_PRODUCTION_ENV|never use the synthetic/);
 
   const noSecret = cleanReleaseFixture();
-  delete noSecret.steps[1].env.MOBILE_PRODUCTION_ENV;
-  noSecret.steps[1].run = `node scripts/${PRODUCTION_HELPER} android`;
+  const prepareStep = noSecret.steps.find((step) => step.run.includes(PRODUCTION_HELPER));
+  delete prepareStep.env.MOBILE_PRODUCTION_ENV;
   // The helper name is still present, but the secret mapping is gone.
   assert.match(inspectReleaseJob(noSecret).join('\n'), /MOBILE_PRODUCTION_ENV/);
 
   const automatic = cleanReleaseFixture();
   delete automatic.if;
-  assert.match(inspectReleaseJob(automatic).join('\n'), /manual-only/);
+  assert.match(inspectReleaseJob(automatic).join('\n'), /release_android/);
+
+  // A plain dispatch (no explicit opt-in) must never reach signing either.
+  const plainDispatch = cleanReleaseFixture();
+  plainDispatch.if = "github.event_name == 'workflow_dispatch'";
+  assert.match(inspectReleaseJob(plainDispatch).join('\n'), /release_android/);
 
   const noPreflight = cleanReleaseFixture();
   noPreflight.steps = noPreflight.steps.filter((step) => !/fail closed/i.test(String(step.name || '')));
   assert.match(inspectReleaseJob(noPreflight).join('\n'), /fail-closed signing preflight/);
 
   const weakPreflight = cleanReleaseFixture();
-  weakPreflight.steps[2].run = 'test -n "$RELEASE_STORE_PASSWORD"';
+  weakPreflight.steps.find((s) => /fail closed/i.test(String(s.name || ''))).run = 'test -n "$RELEASE_STORE_PASSWORD"';
   assert.match(inspectReleaseJob(weakPreflight).join('\n'), /no longer checks RELEASE_KEY_PASSWORD/);
 
   const noBundle = cleanReleaseFixture();

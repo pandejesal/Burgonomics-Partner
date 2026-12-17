@@ -60,14 +60,18 @@
 // MEASUREMENT: gzip per chunk, summed, matching the gzip column Vite prints —
 // each chunk is compressed on its own, as it travels over the wire.
 //
-// Budget: 449,081 B gzip measured on 2026-12-04 at 08f03d9 — 20 chunks,
-// 1,505,043 B raw. Largest: vendor-firebase 194,462 B gz, App 83,609 B gz,
-// vendor-react 78,447 B gz, vendor-motion 42,354 B gz.
+// Budget: BOOT_GZIP_BUDGET_BYTES = 494,000 B gzip, about 10% headroom over
+// the measured total. The per-chunk ceilings -- the numbers that actually
+// catch a step-wise regression -- live in scripts/boot-budget-baseline.json
+// and are the single source for them. This comment deliberately does NOT
+// repeat per-chunk figures: the previous copy claimed 449,081 B total, 20
+// chunks and four chunk weights, and every one of those had gone stale while
+// looking authoritative.
 //
-// Headroom is +10.0% (44,919 B) for dependency patch churn and for gzip/zlib
-// differences between the dev box (Node 24) and the ubuntu-latest runner
-// (Node 22) — both move the total by hundreds of bytes, and a gate that goes
-// red for that teaches people to bump the constant.
+// Headroom is +10.0% (roughly 49,400 B of the 494,000 B budget) for dependency
+// patch churn and for gzip/zlib differences between the dev box (Node 24) and
+// the ubuntu-latest runner (Node 22) — both move the total by hundreds of bytes,
+// and a gate that goes red for that teaches people to bump the constant.
 //
 // What that buys, and what it costs: a chart library back on the entry path
 // (+121 kB gz) or a whole vendor chunk re-entering fails immediately; a single

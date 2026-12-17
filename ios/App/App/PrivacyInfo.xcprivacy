@@ -119,21 +119,21 @@
 		  were missing from this manifest while the store labels and the in-app
 		  notice already described them, so the bundle understated the processing.
 		-->
+		<!--
+		  R4-F17 (2026-12-17): PreciseLocation was declared here as COLLECTED.
+		  It is not. Apple defines collection as transmitting data off the device;
+		  this app has no location API at all: no @capacitor/geolocation in
+		  package.json, no geolocation entry in CapApp-SPM/Package.swift, no
+		  NSLocation*UsageDescription in Info.plist, and Android strips
+		  ACCESS_COARSE/FINE_LOCATION (tools:node="remove"). The coordinate pair
+		  it shows is order data fetched from the backend for display, which
+		  PhysicalAddress already covers. The declaration was removed rather than
+		  kept "just in case": an unsupported collected-data claim is its own
+		  App Review problem, and the app cannot collect what it cannot read.
+		-->
 		<dict>
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypePhysicalAddress</string>
-			<key>NSPrivacyCollectedDataTypeLinked</key>
-			<true/>
-			<key>NSPrivacyCollectedDataTypeTracking</key>
-			<false/>
-			<key>NSPrivacyCollectedDataTypePurposes</key>
-			<array>
-				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
-			</array>
-		</dict>
-		<dict>
-			<key>NSPrivacyCollectedDataType</key>
-			<string>NSPrivacyCollectedDataTypePreciseLocation</string>
 			<key>NSPrivacyCollectedDataTypeLinked</key>
 			<true/>
 			<key>NSPrivacyCollectedDataTypeTracking</key>

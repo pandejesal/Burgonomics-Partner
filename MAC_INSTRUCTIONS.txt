@@ -1,59 +1,99 @@
 # MAC INSTRUCTIONS — Burgonomics Partner app (iOS archive)
 # Companion to burgonomics-foundation-core/MAC_INSTRUCTIONS.txt (read that one
 # first for the general flow; this file only lists the PARTNER differences).
-# Generated 2026-10-17 by the coordinator during release prep. LF file: copy
-# the tree as-is (git clone or zip), never a CRLF-converted copy — a CRLF
-# version of this script fails with "bad interpreter: /bin/sh^M".
+# Rewritten 2026-12-17 (Fix Wave 1, R4-F9) from the tree as it now stands. Every
+# version, path and count below is checked against a file in this repo; the
+# previous copy still described 8.5.2 / MARKETING_VERSION 1.0.0 / a committed
+# AASA with a TEAMID placeholder / a validate-mobile-hosting.cjs that does not
+# exist. If one of these lines drifts again, trust the file it names, not this
+# prose. LF file: copy the tree as-is (git clone or zip), never a CRLF-converted
+# copy — a CRLF version of mac-build.sh fails with "bad interpreter: /bin/sh^M".
 
 1. WHAT DIFFERS FROM CORE
-   - Partner has no patch-ios-spm.js step. Its inspected constraints are
-     compatible: CapApp-SPM/Package.swift pins capacitor-swift-pm exact:"8.5.2".
-     This is static inspection, NOT a successful SwiftPM resolve or archive.
-     Resolve and build on the Mac before declaring this ready. Measured on the
-     pristine tree 2026-10-17: @capacitor/push-notifications@8.1.2 declares
-     from:"8.0.0" (the "upstream hard-pins 8.5.0" note in the core R18 doc was
-     measured in an already-patched core tree).
+   - Partner has no patch-ios-spm.js step. Its SPM graph is pinned and resolves
+     without patching:
+       ios/App/CapApp-SPM/Package.swift
+         capacitor-swift-pm  exact: "8.6.0"   (= installed @capacitor/ios 8.6.0)
+         firebase-ios-sdk    .exact("12.7.0")
+     scripts/configure-ios-firebase.mjs rewrites the Firebase requirement to
+     that exact pin on every sync; scripts/configure-ios-firebase.test.mjs
+     asserts the committed Capacitor pin equals the installed npm version, so a
+     `cap sync` that regenerates the file does not silently move it.
+     This is static inspection plus a green npm/Node test suite, NOT a
+     successful SwiftPM resolve or archive. Resolve and build on the Mac before
+     declaring this ready. @capacitor/push-notifications@8.1.2 declares
+     from:"8.0.0", which is inside the 8.6.0 platform.
    - Core's mac-build.sh runs its own patch-ios-spm.js, which also rewrites
-     native plugin implementations, not just versions. Do not skip that step
-     or copy it to partner based on version inspection alone. Any change to
+     native plugin implementations, not just versions. Do not skip that step in
+     CORE or copy it to partner based on version inspection alone. Any change to
      core's procedure needs a separate Mac compile/runtime validation.
-   - mac-build.sh (this repo) = npm ci -> build:mobile -> cap sync ios ->
-     cap open ios. Run it or the same steps manually.
+   - mac-build.sh (this repo) = npm ci -> npm run build:mobile -> npx cap sync
+     ios -> node scripts/configure-ios-firebase.mjs -> npx cap open ios. The
+     configure step MUST stay after cap sync (it regenerates Package.swift).
 
 2. BEFORE ARCHIVING
-   a. Firebase: neither ios/App/App/GoogleService-Info.plist exists yet.
-      Register com.burgonomics.partner (and core's com.burgonomics) in the
-      Firebase console (project burgonomics-7faa8) with your Apple Team ID,
-      download the matching plists, and add them to the correct Xcode target
-      resources on BOTH repos. File presence alone is not proof of push:
-      configure APNs credentials/capabilities and test delivery on a device.
-   b. AASA: burgonomics-partner/public/.well-known/apple-app-site-association
-      still contains the literal TEAMID. placeholder. Replace with the real
-      10-character Team ID (Xcode > Settings > Accounts), rebuild or copy the
-      file into burgonomics-partner/dist/.well-known/, then redeploy
-      Firebase Hosting for the burgonomics-partner site (the OTHER app's
-      AASA needs the same Team ID in burgonomics-foundation-core).
-      Optional preflight check from the copied tree root (one folder up):
-        node scripts/validate-mobile-hosting.cjs
-      All rows must be green except nothing should FAIL once the Team ID is
-      in both AASAs.
-   c. Signing: project.pbxproj has no DEVELOPMENT_TEAM — pick the team in
-      Signing & Capabilities. Model: MARKETING_VERSION 1.0.0,
-      CURRENT_PROJECT_VERSION 1 (already set). The same Apple Team ID string
-      that goes in here must also reach the coordinator for the AASA files.
-   d. WKAppBoundDomains (Info.plist, 9 entries) + App-Bound-Domains toggle:
-      do NOT disable either. Apple caps app-bound domains at 10; one slot of
-      headroom remains.
+   a. Firebase: ios/App/App/GoogleService-Info.plist is GITIGNORED, so a fresh
+      clone has none. Two supported paths:
+        - export GOOGLE_SERVICE_INFO_PLIST_BASE64 (the registered plist, base64)
+          before running mac-build.sh, or
+        - place the plist at ios/App/App/GoogleService-Info.plist yourself.
+      Both are fail-closed: scripts/configure-ios-firebase.mjs throws when the
+      file is absent and no env supplies it, so mac-build.sh stops instead of
+      opening a broken Xcode project. The plist must register
+      com.burgonomics.partner and its PROJECT_ID must equal
+      VITE_FIREBASE_PROJECT_ID in .env; `node scripts/mobile-config-preflight.mjs
+      --platform=ios` checks exactly that (bundle + project). File presence is
+      not proof of push: configure APNs credentials/capabilities and test
+      delivery on a device.
+   b. AASA: no apple-app-site-association is committed (public/.well-known/
+      contains assetlinks.json only). It is generated by scripts/generate-aasa.mjs
+      from TEAM_ID through npm prebuild/prebuild:mobile. TEAM_ID must be the real
+      10-character Apple application-identifier prefix: the generator rejects a
+      missing/placeholder value (it matches /TEAMID|PLACEHOLDER/) and a failed
+      build removes stale output. The document authorizes BOTH
+      <TEAM_ID>.com.burgonomics (paths /orders/*, /menu/*, /profile/*) and
+      <TEAM_ID>.com.burgonomics.partner (paths /orders/*, /tickets/*), because
+      the three hosts are shared. Publish the generated file to
+      https://<host>/.well-known/apple-app-site-association without redirects.
+      There is no validate-mobile-hosting.cjs in this repo; the checks that
+      exist are scripts/generate-aasa.test.mjs and scripts/test_ios_privacy.py.
+   c. Signing: project.pbxproj has NO DEVELOPMENT_TEAM (grep it: zero matches) —
+      pick the team in Signing & Capabilities. Committed values:
+      MARKETING_VERSION 1.0.1, CURRENT_PROJECT_VERSION 2,
+      PRODUCT_BUNDLE_IDENTIFIER com.burgonomics.partner,
+      IPHONEOS_DEPLOYMENT_TARGET 15.0. The same Apple Team ID string that goes
+      in here must also reach the coordinator for the AASA files.
+   d. WKAppBoundDomains (Info.plist) has 9 entries: burgonomics.com,
+      partner.burgonomics.com, burgonomics.netlify.app,
+      burgonomics-prod.firebaseapp.com, checkout.razorpay.com,
+      api.razorpay.com, apis.google.com, www.google.com, www.gstatic.com.
+      The STAGING auth host burgonomics-7faa8.firebaseapp.com was removed on
+      2026-12-17: this is the release plist and that project is not shipped.
+      Apple caps app-bound domains at 10; with 9 entries one slot of headroom
+      remains. Do NOT disable App-Bound Domains and do not let the count grow.
 
 3. ARCHIVE + UPLOAD
-   - scripts/select-xcode-toolchain.sh gates the required Xcode version.
+   - scripts/select-xcode-toolchain.sh gates the required Xcode version
+     (Xcode major >= 26 AND iOS SDK >= 26); it never hardpins an Xcode path.
    - Product > Destination > Any iOS Device (arm64) > Archive.
+   - Never override IPHONEOS_DEPLOYMENT_TARGET on a command line (the previous
+     unsigned-IPA workflow did, at 16.0, against the project's 15.0). Let the
+     project setting win.
    - Distribute App > App Store Connect (needs the burgonomics team's ASC
-     membership + an invite). TestFlight first is recommended; stores review
+     membership + an invite). TestFlight first is recommended; the store reviews
      after the listing/privacy forms are filled in ASC.
+   - The privacy manifest (ios/App/App/PrivacyInfo.xcprivacy) is reviewed by
+     scripts/test_ios_privacy.py: `python -m unittest test_ios_privacy` from
+     scripts/. It asserts no tracking, UserDefaults CA92.1 only, and that the
+     collected-data block matches its pinned digest. It deliberately does NOT
+     claim PreciseLocation: the app has no location API.
 
 4. IF XCODE RESOLUTION ERRORS APPEAR
    - Use npx cap open ios to open the native project appropriate to its
      dependency manager. Do not assume an .xcworkspace exists for an SPM app.
    - File > Packages > Reset Package Caches if SPM fetches fail on the
      borrowed Mac's network.
+   - No Package.resolved is committed; it can only be produced by a real
+     resolve. After a successful xcodebuild -resolvePackageDependencies, commit
+     the generated ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+     so later archives resolve the inspected graph (see NATIVE-RELEASE.md).

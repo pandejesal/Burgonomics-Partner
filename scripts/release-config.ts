@@ -3,6 +3,39 @@ import type { Plugin } from "vite";
 const PLACEHOLDER_HOST_SUFFIXES = [".example", ".invalid", ".test", ".local"];
 const PLACEHOLDER_SUBSTRINGS = ["example", "placeholder", "undefined", "localhost", "changeme"];
 
+/**
+ * Production backend identity, in ONE place.
+ *
+ * The old guard only asked "is this string shaped like a project id?". Both
+ * `burgonomics-prod` and the STAGING project `burgonomics-7faa8` are validly
+ * shaped, so a production-mode build pointed at staging passed the guard — and
+ * the test suite enshrined that as correct. Production now needs an allowlisted
+ * id (or an explicit functions URL on the production host), and a known
+ * non-production id is refused even when an override is present.
+ */
+export const PRODUCTION_PROJECT_ID = "burgonomics-prod";
+export const NON_PRODUCTION_PROJECT_IDS = ["burgonomics-7faa8"] as const;
+
+/** `https://<region>-burgonomics-prod.cloudfunctions.net/...` */
+const PRODUCTION_FUNCTIONS_HOST = new RegExp(
+  `^[a-z0-9-]+-${PRODUCTION_PROJECT_ID}\\.cloudfunctions\\.net$`,
+);
+
+function isKnownNonProductionProjectId(value: string): boolean {
+  const lowered = value.trim().toLowerCase();
+  return (NON_PRODUCTION_PROJECT_IDS as readonly string[]).includes(lowered);
+}
+
+function isProductionFunctionsUrl(value: string): boolean {
+  if (isPlaceholder(value)) return false;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "https:" && PRODUCTION_FUNCTIONS_HOST.test(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
 function isPlaceholder(value: string): boolean {
   const lowered = value.trim().toLowerCase();
   if (lowered.length === 0) return true;
@@ -38,18 +71,37 @@ export function assertReleaseConfig(mode: string, env: Record<string, string | u
   if (mode !== "production") return;
 
   const functionsOverride = env.VITE_FUNCTIONS_API_URL?.trim() || "";
+  const projectId = env.VITE_FIREBASE_PROJECT_ID?.trim() || "";
+
+  // A known non-production project is refused outright: pointing a production
+  // build at the staging Firebase project must not be "fixed" by also setting a
+  // production functions URL, because the bundled web SDK config would still
+  // authenticate and read/write against staging.
+  if (isKnownNonProductionProjectId(projectId)) {
+    throw new Error(
+      `Production requires VITE_FIREBASE_PROJECT_ID to be the production project id ` +
+        `(${PRODUCTION_PROJECT_ID}); ${projectId} is a non-production (staging/demo) project.`,
+    );
+  }
+
   if (functionsOverride !== "") {
-    if (isPlaceholder(functionsOverride)) {
+    if (!isProductionFunctionsUrl(functionsOverride)) {
       throw new Error(
-        "Production requires VITE_FUNCTIONS_API_URL with a real HTTPS Cloud Functions base URL (not a placeholder).",
+        "Production requires VITE_FUNCTIONS_API_URL with the production Cloud Functions base " +
+          `(https://<region>-${PRODUCTION_PROJECT_ID}.cloudfunctions.net/...), not a staging host.`,
       );
     }
   } else {
-    const projectId = env.VITE_FIREBASE_PROJECT_ID?.trim() || "";
     if (isPlaceholderProjectId(projectId)) {
       throw new Error(
         "Production requires VITE_FIREBASE_PROJECT_ID with the real Firebase project id " +
           "(or set VITE_FUNCTIONS_API_URL to the real HTTPS Cloud Functions base).",
+      );
+    }
+    if (projectId.toLowerCase() !== PRODUCTION_PROJECT_ID) {
+      throw new Error(
+        `Production requires VITE_FIREBASE_PROJECT_ID to be the allowlisted production project id ` +
+          `(${PRODUCTION_PROJECT_ID}), got a different project.`,
       );
     }
   }

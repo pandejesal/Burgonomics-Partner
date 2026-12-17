@@ -1,4 +1,4 @@
-// validate-ios-workflow.test.cjs â€” partner CI guard (A07 continuation, 2026-10-14).
+// validate-ios-workflow.test.cjs  --  partner CI guard (A07 continuation, 2026-10-14).
 //
 // Charter: no full build, no network, no CI trigger, no native project edit,
 // no dependency change. This test only READS workflow YAML and the toolchain
@@ -16,7 +16,7 @@
 //
 // Evidence labels (per charter): static checks here are "verified locally";
 // the shell fixture executes the REAL script but against STUB toolchains, so
-// it verifies logic â€” running on a genuine Mac with real Xcode stays
+// it verifies logic  --  running on a genuine Mac with real Xcode stays
 // "unknown / not executed" until CI or a Mac does it.
 //
 // Run:  node --test scripts/validate-ios-workflow.test.cjs
@@ -58,7 +58,7 @@ const FORBIDDEN_SIGNING_TOKENS = [
 const XCODE_HARDPIN_RE = /Xcode_\d+(?:\.\d+)*(?:\.app|\.beta)/;
 
 function loadYaml(file) {
-  assert.ok(yaml, 'js-yaml not resolvable â€” cannot parse ci.yml statically');
+  assert.ok(yaml, 'js-yaml not resolvable  --  cannot parse ci.yml statically');
   return yaml.load(fs.readFileSync(file, 'utf8'));
 }
 
@@ -95,7 +95,7 @@ test('ci.yml parses as YAML; ios job present (archive moved to distribution)', (
 });
 
 // ---------------------------------------------------------------------------
-// 2. STRICT runner gate â€” the old macos-14 gap must FAIL, not warn
+// 2. STRICT runner gate  --  the old macos-14 gap must FAIL, not warn
 // ---------------------------------------------------------------------------
 
 test('STRICT: ios jobs on a supported macOS runner (macos-14 fails)', (t) => {
@@ -104,7 +104,7 @@ test('STRICT: ios jobs on a supported macOS runner (macos-14 fails)', (t) => {
     const runner = doc.jobs[name]['runs-on'];
     assert.ok(
       SUPPORTED_MACOS_RUNNERS.has(runner),
-      `${name}: runs-on "${runner}" not in {${[...SUPPORTED_MACOS_RUNNERS].join(', ')}} â€” ` +
+      `${name}: runs-on "${runner}" not in {${[...SUPPORTED_MACOS_RUNNERS].join(', ')}}  --  ` +
         'macos-14 is deprecated (removal 2026-11-02). The A07 continuation fixed this; a regression FAILS here by design.'
     );
   }
@@ -120,7 +120,7 @@ test('STRICT: ios jobs on a supported macOS runner (macos-14 fails)', (t) => {
 });
 
 // ---------------------------------------------------------------------------
-// 3. STRICT toolchain discovery gate â€” dual floor, before first xcodebuild
+// 3. STRICT toolchain discovery gate  --  dual floor, before first xcodebuild
 // ---------------------------------------------------------------------------
 
 test('STRICT: gate step before first xcodebuild with MIN_XCODE_MAJOR & MIN_IOS_SDK_MAJOR = 26', (t) => {
@@ -148,7 +148,7 @@ test('no hardcoded Xcode app path in executable config (comments stripped)', () 
   const text = stripYamlComments(fs.readFileSync(WORKFLOW, 'utf8'));
   assert.ok(
     !XCODE_HARDPIN_RE.test(text),
-    'ci.yml contains a versioned Xcode app path â€” the toolchain must be discovered, never pinned'
+    'ci.yml contains a versioned Xcode app path  --  the toolchain must be discovered, never pinned'
   );
 });
 
@@ -171,7 +171,7 @@ test('distribution signing is manual, complete-secret gated and export-only', ()
 });
 
 // ---------------------------------------------------------------------------
-// 5. Shared surface preserved â€” web / secret-scan / android / release jobs,
+// 5. Shared surface preserved  --  web / secret-scan / android / release jobs,
 //    triggers and release secrets are parent-owned and were byte-preserved
 //    by the A07 continuation (verified via git diff); these are semantic
 //    tripwires so a later edit cannot silently drop them.
@@ -191,7 +191,7 @@ test('shared surface intact: triggers + web/secret-scan/android/release-aab jobs
   assert.ok(on.workflow_dispatch !== undefined, 'workflow_dispatch trigger removed');
 
   for (const name of ['web', 'secret-scan', 'android', 'release-aab']) {
-    assert.ok(doc.jobs[name], `shared job ${name} missing â€” was never in A07's edit scope`);
+    assert.ok(doc.jobs[name], `shared job ${name} missing  --  was never in A07's edit scope`);
   }
   assert.strictEqual(doc.jobs.web['runs-on'], 'ubuntu-latest', 'web runner changed');
   assert.strictEqual(doc.jobs.android['runs-on'], 'ubuntu-latest', 'android runner changed');
@@ -259,7 +259,7 @@ test('partner and customer toolchain scripts are byte-identical (drift guard)', 
   }
   const a = fs.readFileSync(TOOLCHAIN_SCRIPT);
   const b = fs.readFileSync(CUSTOMER_TOOLCHAIN_SCRIPT);
-  assert.ok(a.equals(b), 'partner/customer select-xcode-toolchain.sh diverged â€” keep them identical');
+  assert.ok(a.equals(b), 'partner/customer select-xcode-toolchain.sh diverged  --  keep them identical');
 });
 
 // ---------------------------------------------------------------------------
@@ -267,7 +267,7 @@ test('partner and customer toolchain scripts are byte-identical (drift guard)', 
 //
 //    Archive/signing may exist ONLY in a separate, manually gated
 //    ios-distribution.yml. Both simulator surfaces must be structurally
-//    signing-free, and ci.yml must no longer carry an ios-archive job â€” a
+//    signing-free, and ci.yml must no longer carry an ios-archive job  --  a
 //    generic CI manual dispatch also runs the unrelated signed release-aab job,
 //    so an approved iOS dispatch must never share that trigger surface.
 // ---------------------------------------------------------------------------
@@ -405,7 +405,7 @@ test('ios-build.yml declares CI_SIMULATOR_ONLY for the built job', (t) => {
 });
 
 // ---------------------------------------------------------------------------
-// 9. DISTRIBUTION GATE TRUTH TABLE â€” pure evaluation, no YAML needed
+// 9. DISTRIBUTION GATE TRUTH TABLE  --  pure evaluation, no YAML needed
 // ---------------------------------------------------------------------------
 
 const TRUSTED_REF_PREFIX = 'refs/heads/';
@@ -467,7 +467,7 @@ test('distribution gate: every single missing conjunct closes', () => {
 
 test('distribution gate: workflow file encodes the same conjuncts', (t) => {
   if (!fs.existsSync(DISTRIBUTION_WORKFLOW)) {
-    assert.fail('ios-distribution.yml missing â€” archive must live in a separate gated workflow');
+    assert.fail('ios-distribution.yml missing  --  archive must live in a separate gated workflow');
   }
   const doc = loadYaml(DISTRIBUTION_WORKFLOW);
   const text = fs.readFileSync(DISTRIBUTION_WORKFLOW, 'utf8');
@@ -558,7 +558,7 @@ test('distribution artifact is accurately named with bounded retention', (t) => 
 });
 
 // ---------------------------------------------------------------------------
-// 10. NEGATIVE SHELL FIXTURE â€” runs the REAL script against stub toolchains.
+// 10. NEGATIVE SHELL FIXTURE  --  runs the REAL script against stub toolchains.
 //
 //    Cases (each must hold for a green run):
 //      newest-SDK-lure      Xcode 25.4 ships SDK 26.5 (the newest SDK in the
@@ -571,7 +571,7 @@ test('distribution artifact is accurately named with bounded retention', (t) => 
 //      no-candidates        empty search root                      -> exit 1
 //
 //    If bash is blocked on this host the fixture is SKIPPED with an explicit
-//    "actual Mac execution UNKNOWN" note â€” never reported as green.
+//    "actual Mac execution UNKNOWN" note  --  never reported as green.
 // ---------------------------------------------------------------------------
 
 const FIXTURE_RUNNER = `
@@ -609,7 +609,7 @@ run_case() {
   printf '%s\\n' "$out" | sed 's/^/OUT:/'
 }
 
-# A: newest-SDK lure â€” a "pick newest SDK" script would choose Xcode 25.4.
+# A: newest-SDK lure  --  a "pick newest SDK" script would choose Xcode 25.4.
 r="$base/caseA"; mkdir -p "$r"
 make_stub "$r/Xcode_25.4.app" 25.4 26.5
 make_stub "$r/Xcode_26.1.app" 26.1 26.1
@@ -643,7 +643,7 @@ test('negative fixture: REAL script vs stub toolchains (skip => Mac execution UN
     t.skip('Windows PowerShell host: shell fixture not executed; actual Mac execution remains UNKNOWN');
     return;
   }
-  // No separate bash probe: this host's bash startup swings wildly (4sâ€“>60s
+  // No separate bash probe: this host's bash startup swings wildly (4s -- >60s
   // observed), so a short probe caused false skips. Go straight to the one
   // bash process that runs all five cases; any spawn failure below is reported
   // as an explicit UNKNOWN skip, never as green.
@@ -661,9 +661,9 @@ test('negative fixture: REAL script vs stub toolchains (skip => Mac execution UN
     // Windows temp-dir EPERM is harmless; the fixture is best-effort cleaned.
   }
   if (res.error) {
-    // ENOENT (no bash) or a timeout (bash hung/slow) â€” never claim green.
+    // ENOENT (no bash) or a timeout (bash hung/slow)  --  never claim green.
     t.skip(
-      `bash unavailable or hung on this host (${res.error.code || res.error.message}) â€” ` +
+      `bash unavailable or hung on this host (${res.error.code || res.error.message})  --  ` +
         'shell fixture not executed; actual Mac execution of select-xcode-toolchain.sh ' +
         'remains UNKNOWN (inspected, not executed)'
     );
@@ -741,7 +741,7 @@ test('negative fixture: REAL script vs stub toolchains (skip => Mac execution UN
 });
 
 // ---------------------------------------------------------------------------
-// DISTRIBUTION PREFLIGHT â€” executes the REAL workflow blocks with synthetic
+// DISTRIBUTION PREFLIGHT  --  executes the REAL workflow blocks with synthetic
 // contexts. GitHub `==` is loose and case-insensitive, so the YAML `if:` alone
 // cannot express these guards; the inline Python blocks are what actually decide.
 // No native tooling, no CI, no signing material.
@@ -866,4 +866,120 @@ test("distribution: TestFlight upload is opt-in, gated and cleans up its key", (
 
   // Only the App Store Connect key is exposed to this step.
   assert.deepEqual(Object.keys(step.env).sort(), ["ASC_API_KEY_BASE64", "ASC_ISSUER_ID", "ASC_KEY_ID"]);
+});
+
+// ---------------------------------------------------------------------------
+// Release-version bump + boot-budget gate + reviewer honesty (2026-12-16)
+// ---------------------------------------------------------------------------
+
+test('distribution: deterministic iOS version bump feeds the archive step', () => {
+  const doc = loadYaml(DISTRIBUTION_WORKFLOW);
+  const job = Object.values(doc.jobs)[0];
+  const inputs = doc.on.workflow_dispatch.inputs;
+  for (const name of ['version_code', 'version_name', 'version_offset']) {
+    assert.ok(inputs[name], `${name} dispatch input missing`);
+  }
+  const bumpIndex = job.steps.findIndex((s) => String(s.run || '').includes('bump-release-version.mjs ios'));
+  assert.ok(bumpIndex !== -1, 'bump-release-version.mjs ios step missing');
+  const archiveIndex = job.steps.findIndex((s) => String(s.run || '').includes('archive_ios.py'));
+  assert.ok(bumpIndex < archiveIndex, 'bump must run before archive');
+  assert.strictEqual(job.steps[bumpIndex].id, 'bump-version');
+  const archive = job.steps[archiveIndex];
+  assert.strictEqual(archive.env.CURRENT_PROJECT_VERSION, '${{ steps.bump-version.outputs.CURRENT_PROJECT_VERSION }}');
+  assert.strictEqual(archive.env.MARKETING_VERSION, '${{ steps.bump-version.outputs.MARKETING_VERSION }}');
+  assert.ok(fs.existsSync(path.join(PARTNER_ROOT, 'scripts', 'bump-release-version.mjs')), 'bump script missing');
+  const archivePy = fs.readFileSync(path.join(PARTNER_ROOT, 'scripts', 'archive_ios.py'), 'utf8');
+  assert.ok(archivePy.includes('def version_overrides'), 'archive_ios.py version_overrides missing');
+  assert.ok(archivePy.includes('--current-project-version'), 'archive_ios.py CLI version arg missing');
+});
+
+test('distribution: boot-budget gate precedes archive and reviewers are honestly documented', () => {
+  const doc = loadYaml(DISTRIBUTION_WORKFLOW);
+  const job = Object.values(doc.jobs)[0];
+  const gateIndex = job.steps.findIndex((s) => String(s.run || '').includes('check:budget'));
+  const archiveIndex = job.steps.findIndex((s) => String(s.run || '').includes('archive_ios.py'));
+  assert.ok(gateIndex !== -1 && gateIndex < archiveIndex, 'boot-budget gate must precede archive');
+  const text = fs.readFileSync(DISTRIBUTION_WORKFLOW, 'utf8');
+  assert.match(text, /environment reviewers are not verified in-repo/, 'warning step missing');
+});
+
+
+// ---------------------------------------------------------------------------
+// 11. LANE HONESTY + SERIALIZATION (Fix Wave 1, R4-F8/F14/F15/F16)
+//
+//    F14: ios-unsigned-ipa.yml overrode IPHONEOS_DEPLOYMENT_TARGET=16.0 while
+//         the project pins 15.0, so that lane built against a floor nothing
+//         else used.
+//    F15: both discharge lanes exposed a `real_staging` input that actually ran
+//         the push-disabled demo fixture; the input now says so.
+//    F16: ios-build.yml also ran on `push: review/**`, duplicating ci.yml's
+//         compile-only ios job. ci.yml owns pushes/PRs; this lane is dispatch.
+// ---------------------------------------------------------------------------
+
+const UNSIGNED_WORKFLOW = path.join(PARTNER_ROOT, '.github', 'workflows', 'ios-unsigned-ipa.yml');
+const PBXPROJ = path.join(PARTNER_ROOT, 'ios', 'App', 'App.xcodeproj', 'project.pbxproj');
+
+test('ios-unsigned-ipa.yml never contradicts the project deployment target (F14)', () => {
+  const project = fs.readFileSync(PBXPROJ, 'utf8');
+  const declared = [...new Set([...project.matchAll(/IPHONEOS_DEPLOYMENT_TARGET\s*=\s*([\d.]+)\s*;/g)].map((m) => m[1]))];
+  assert.deepStrictEqual(declared, ['15.0'], 'project must pin one deployment target');
+  const workflow = fs.readFileSync(UNSIGNED_WORKFLOW, 'utf8');
+  const overrides = [...new Set([...workflow.matchAll(/IPHONEOS_DEPLOYMENT_TARGET=([\d.]+)/g)].map((m) => m[1]))];
+  for (const value of overrides) {
+    assert.strictEqual(value, declared[0], `ios-unsigned-ipa.yml overrides IPHONEOS_DEPLOYMENT_TARGET to ${value}, project is ${declared[0]}`);
+  }
+});
+
+test('staging-shaped demo inputs are named honestly and run the demo fixture (F15)', () => {
+  for (const file of [IOS_BUILD_WORKFLOW, UNSIGNED_WORKFLOW]) {
+    const doc = loadYaml(file);
+    const on = onBlock(doc);
+    const label = path.basename(file);
+    assert.ok(on && on.workflow_dispatch, `${label}: workflow_dispatch missing`);
+    const inputs = on.workflow_dispatch.inputs || {};
+    assert.ok(inputs.staging_demo, `${label}: staging_demo input missing`);
+    assert.strictEqual(inputs.staging_demo.type, 'boolean');
+    assert.strictEqual(inputs.staging_demo.default, false);
+    assert.strictEqual(inputs.real_staging, undefined, `${label}: real_staging input claims more than the lane does`);
+
+    const text = fs.readFileSync(file, 'utf8');
+    assert.ok(!/inputs\.real_staging/.test(text), `${label}: real_staging input still referenced`);
+    const demoStep = [...text.matchAll(/^ {6}- name: (.+)$/gm)]
+      .map((m) => m[1])
+      .find((name) => /staging-demo/i.test(name));
+    assert.ok(demoStep, `${label}: a staging-demo step name is required`);
+    assert.ok(!/real staging/i.test(demoStep), `${label}: step name still claims real staging`);
+    // The renamed step must still run the push-disabled demo fixture, not a
+    // production preparation path.
+    const block = text.slice(text.indexOf(`- name: ${demoStep}`));
+    const body = block.slice(0, block.indexOf('\n      - '));
+    assert.match(body, /prepare-demo-simulator\.mjs/, `${label}: staging-demo step must run prepare-demo-simulator.mjs`);
+    assert.ok(!/prepare-native-config\.mjs/.test(body), `${label}: staging-demo must not prepare production config`);
+  }
+});
+
+test('ios-build.yml is dispatch-only; ci.yml owns the push/pull_request lanes (F16)', () => {
+  const build = onBlock(loadYaml(IOS_BUILD_WORKFLOW));
+  assert.strictEqual(build.push, undefined, 'ios-build.yml must not duplicate ci.yml on push');
+  assert.strictEqual(build.pull_request, undefined, 'ios-build.yml must not duplicate ci.yml on pull_request');
+  assert.ok(build.workflow_dispatch, 'ios-build.yml must stay dispatchable');
+
+  const ci = onBlock(loadYaml(WORKFLOW));
+  assert.ok(ci.push, 'ci.yml must remain the push iOS lane');
+  assert.ok('pull_request' in ci, 'ci.yml must remain the pull_request iOS lane');
+});
+
+test('signed release lanes serialize with cancel-in-progress false (F8)', () => {
+  const distribution = loadYaml(DISTRIBUTION_WORKFLOW);
+  const distJob = Object.values(distribution.jobs || {})[0];
+  assert.strictEqual(distJob.concurrency && distJob.concurrency.group, 'ios-release', 'iOS release concurrency group missing');
+  assert.strictEqual(distJob.concurrency['cancel-in-progress'], false, 'iOS release must never cancel a signing run');
+
+  const ci = loadYaml(WORKFLOW);
+  const release = ci.jobs['release-aab'];
+  assert.strictEqual(release.concurrency && release.concurrency.group, 'android-release', 'Android release concurrency group missing');
+  assert.strictEqual(release.concurrency['cancel-in-progress'], false, 'Android release must never cancel a signing run');
+  // Concurrency is job-scoped: a workflow-level group would serialize every CI
+  // run (including ordinary PR checks) behind one lane.
+  assert.strictEqual(ci.concurrency, undefined, 'ci.yml must not serialize the whole workflow');
 });

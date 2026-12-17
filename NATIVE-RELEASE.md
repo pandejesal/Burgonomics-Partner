@@ -26,6 +26,16 @@ Claimed hosts, identical on both platforms and pinned by
   fingerprint of the certificate that actually shipped. A new keystore means
   updating that file before publishing; a mismatch leaves the link in the
   browser (no crash, no visible error), so verify per release.
+- Certificate fingerprint pin (2026-12-17, R4-F5): the partner fingerprint in
+  `public/.well-known/assetlinks.json` is pinned as
+  `EXPECTED_PARTNER_SHIPPING_CERT_SHA256` in
+  `tests/partner-native-config.pins.test.ts`. That constant, the published JSON
+  and the `RELEASE_CERT_SHA256` secret are one release unit: the secret is the
+  upload certificate `scripts/verify-release-cert.sh` and
+  `android/app/build.gradle` check, and the JSON must describe the certificate
+  the installed app is actually signed with (the Play app-signing certificate
+  when Play re-signs the AAB, otherwise the upload certificate itself). Rotate
+  all three together; the test fails if the JSON changes without the constant.
 - iOS universal links need `/.well-known/apple-app-site-association` from a build
   that had `TEAM_ID` set, and iOS caches association files per install — a
   re-install, not an update, is what proves verification.
@@ -37,3 +47,36 @@ Claimed hosts, identical on both platforms and pinned by
   (`deepLinkRouter.ts`). Adding a handler is a feature, not a config change.
 
 Simulator jobs use an explicit macOS-only non-live fixture and --mode staging to compile without account credentials. These jobs never archive/export a store artifact. Production Android and Apple archive jobs still require all production configuration secrets and fail clearly if absent. Do not submit simulator artifacts.
+
+## Signed release gates (both platforms)
+
+Neither signed lane can run from a plain manual dispatch. Android
+(`ci.yml` / `release-aab`) and iOS (`ios-distribution.yml` /
+`distribute-ios`) each require ALL of: the manual-dispatch boolean input, the
+default-off repository variable (`ANDROID_RELEASE_ENABLED` /
+`IOS_DISTRIBUTION_ENABLED` set to exactly `true`), a ref that is exactly the
+repository's default branch, and the named environment (`android-release` /
+`ios-distribution`). Both then re-check the exact values in a first, key-free
+Python step, because YAML `==` is case-insensitive. Each lane also declares a
+job-level `concurrency` group (`android-release` / `ios-release`) with
+`cancel-in-progress: false`, so two signed runs queue instead of racing. The
+version bump is not committed: `scripts/bump-release-version.mjs` derives
+`committed + 1 + offset` and rejects an equal or lower explicit value, which is
+what keeps a queued second run from minting a duplicate build.
+
+Environment protection (required reviewers) is a repository setting and cannot
+be verified from in-repo state, so confirm it in Settings > Environments before
+treating either environment as an approval boundary.
+
+## Package.resolved (Capacitor SwiftPM)
+
+`ios/App/CapApp-SPM/Package.swift` pins `capacitor-swift-pm` to the exact
+version npm installed (`@capacitor/ios`, asserted by
+`scripts/configure-ios-firebase.test.mjs`) and `firebase-ios-sdk` to 12.7.0.
+No `Package.resolved` is committed: it can only be produced by a real SwiftPM
+resolve, and a hand-written one would be a fabricated lockfile. On a Mac, run
+`xcodebuild -project ios/App/App.xcodeproj -scheme App -resolvePackageDependencies`
+and commit the generated `ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`
+(or the `CapApp-SPM` equivalent) before tagging a release, so an archive
+resolves the inspected graph instead of whatever the day's tags offer.
+

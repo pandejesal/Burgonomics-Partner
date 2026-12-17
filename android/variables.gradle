@@ -13,4 +13,27 @@ ext {
     androidxJunitVersion = '1.3.0'
     androidxEspressoCoreVersion = '3.7.0'
     cordovaAndroidVersion = '14.0.1'
+
+    // Firebase Android SDK pins (2026-12-16). These ext properties are the
+    // single source of truth for the whole Firebase stack: a Capacitor plugin
+    // project reads them through rootProject.ext before falling back to its own
+    // default, so declaring them here REPLACES each plugin's default instead of
+    // letting node_modules decide the shipped SDK:
+    //   @capacitor/push-notifications  -> firebaseMessagingVersion
+    //   @capacitor-firebase/app-check  -> firebaseAppCheckPlayIntegrityVersion,
+    //                                     firebaseAppCheckDebugVersion
+    // Values match the defaults installed plugins declare (verified in
+    // node_modules on 2026-12-16), so this pin is a no-op for the graph and a
+    // hard stop for any future plugin bump that would otherwise drift the
+    // Firebase SDK upward silently.
+    //
+    // No Firebase BoM is declared in app/build.gradle: a BoM re-pins these
+    // artifacts to its own (older) versions and only Gradle's "highest wins"
+    // rule keeps the build consistent, which hides the drift.
+    // firebaseAppCheckVersion covers the plain firebase-appcheck artifact the
+    // app module names directly; it tracks the play-integrity release.
+    firebaseMessagingVersion = '25.0.1'
+    firebaseAppCheckVersion = '19.0.1'
+    firebaseAppCheckPlayIntegrityVersion = '19.0.1'
+    firebaseAppCheckDebugVersion = '19.0.1'
 }

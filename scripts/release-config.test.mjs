@@ -1,22 +1,31 @@
 /**
- * Partner production release-config guard (review finding 12).
+ * Partner production release-config guard (review finding 12, extended by R4-F2).
  *
  * Plain `node:test` so it runs with no install and no framework config:
  *
  *   node --test scripts/release-config.test.mjs
  *
- * A production-mode build must fail when the backend it would call is missing
- * or still a placeholder. Staging builds and CI builds stay unaffected.
+ * A production-mode build must fail when the backend it would call is missing,
+ * still a placeholder, or a KNOWN NON-PRODUCTION project. Staging builds and CI
+ * builds stay unaffected.
+ *
+ * R4-F2: the old fixture called the staging project `burgonomics-7faa8` a "real
+ * project id", so a production bundle could pass the guard while pointed at
+ * staging. Production must now name the allowlisted `burgonomics-prod` project
+ * (or an explicit Cloud Functions URL on the production host).
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assertReleaseConfig } from './release-config.ts';
+import { assertReleaseConfig, PRODUCTION_PROJECT_ID } from './release-config.ts';
 
 const REAL = {
-  VITE_FUNCTIONS_API_URL: 'https://asia-south1-burgonomics-7faa8.cloudfunctions.net/api',
-  VITE_FIREBASE_PROJECT_ID: 'burgonomics-7faa8',
+  VITE_FUNCTIONS_API_URL: 'https://asia-south1-burgonomics-prod.cloudfunctions.net/api',
+  VITE_FIREBASE_PROJECT_ID: 'burgonomics-prod',
   VITE_API_BASE: 'https://burgonomics.netlify.app',
 };
+
+const STAGING_PROJECT = 'burgonomics-7faa8';
+const STAGING_FUNCTIONS = 'https://asia-south1-burgonomics-7faa8.cloudfunctions.net/api';
 
 test('development and staging never throw, even with nothing configured', () => {
   assert.doesNotThrow(() => assertReleaseConfig('development', {}));
@@ -24,19 +33,72 @@ test('development and staging never throw, even with nothing configured', () => 
   assert.doesNotThrow(() =>
     assertReleaseConfig('staging', { VITE_FUNCTIONS_API_URL: 'http://localhost:5001/x' }),
   );
+  // A staging-mode build on the staging project is the whole point of staging.
+  assert.doesNotThrow(() =>
+    assertReleaseConfig('staging', {
+      VITE_FIREBASE_PROJECT_ID: STAGING_PROJECT,
+      VITE_FUNCTIONS_API_URL: STAGING_FUNCTIONS,
+    }),
+  );
 });
 
 test('non-production modes stay green without credentials', () => {
   assert.doesNotThrow(() => assertReleaseConfig('test', {}));
 });
 
-test('production accepts a real functions override or a real project id', () => {
+test('production accepts the production project id or the production functions host', () => {
   assert.doesNotThrow(() => assertReleaseConfig('production', REAL));
   assert.doesNotThrow(() =>
-    assertReleaseConfig('production', {
-      VITE_FIREBASE_PROJECT_ID: 'burgonomics-7faa8',
-    }),
+    assertReleaseConfig('production', { VITE_FIREBASE_PROJECT_ID: PRODUCTION_PROJECT_ID }),
   );
+  // An explicit production-host override needs no project id at all.
+  assert.doesNotThrow(() =>
+    assertReleaseConfig('production', { VITE_FUNCTIONS_API_URL: REAL.VITE_FUNCTIONS_API_URL }),
+  );
+});
+
+test('production rejects the known staging project id', () => {
+  // Bare project id, and with the staging functions URL alongside it.
+  for (const env of [
+    { VITE_FIREBASE_PROJECT_ID: STAGING_PROJECT },
+    { VITE_FIREBASE_PROJECT_ID: STAGING_PROJECT, VITE_FUNCTIONS_API_URL: STAGING_FUNCTIONS },
+    { ...REAL, VITE_FIREBASE_PROJECT_ID: STAGING_PROJECT },
+  ]) {
+    assert.throws(
+      () => assertReleaseConfig('production', env),
+      /VITE_FIREBASE_PROJECT_ID/,
+      JSON.stringify(env),
+    );
+  }
+});
+
+test('production rejects a validly-shaped but non-allowlisted project id', () => {
+  for (const wrong of ['burgonomics-dev', 'burgonomics-staging', 'another-company-prod']) {
+    assert.throws(
+      () => assertReleaseConfig('production', { VITE_FIREBASE_PROJECT_ID: wrong }),
+      /allowlisted production project id/,
+      wrong,
+    );
+  }
+});
+
+test('production rejects the staging functions host even without a project id', () => {
+  assert.throws(
+    () => assertReleaseConfig('production', { VITE_FUNCTIONS_API_URL: STAGING_FUNCTIONS }),
+    /VITE_FUNCTIONS_API_URL/,
+  );
+  // A look-alike host that merely contains the production name is not enough.
+  for (const bad of [
+    'https://asia-south1-burgonomics-prod.cloudfunctions.net.evil.example/api',
+    'https://asia-south1-burgonomics-prod.example.net/api',
+    'https://asia-south1-notburgonomics-prod.cloudfunctions.net/api',
+  ]) {
+    assert.throws(
+      () => assertReleaseConfig('production', { VITE_FUNCTIONS_API_URL: bad }),
+      /VITE_FUNCTIONS_API_URL/,
+      bad,
+    );
+  }
 });
 
 test('production rejects a missing backend', () => {

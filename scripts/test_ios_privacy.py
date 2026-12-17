@@ -106,7 +106,6 @@ class AccessedAPIDeclarations(unittest.TestCase):
             self.assertIsInstance(entry["NSPrivacyAccessedAPIType"], str)
             self.assertTrue(entry["NSPrivacyAccessedAPITypeReasons"])
 
-
 class TrackingAndCollectedData(unittest.TestCase):
     def setUp(self):
         self.manifest = load_manifest()
@@ -120,29 +119,30 @@ class TrackingAndCollectedData(unittest.TestCase):
         # change Nutrition Label claims. The expected digest is recorded from
         # the pre-change manifest.
         #
-        # Re-reviewed 2026-11-29 (D14): PhysicalAddress, PreciseLocation and
-        # PurchaseHistory were added after the round-2 verifier showed the app
-        # renders them. Digest updated with that intentional change.
+        # Re-reviewed 2026-11-29 (D14): PhysicalAddress and PurchaseHistory were
+        # added after the round-2 verifier showed the app renders them.
+        # Re-reviewed 2026-12-17 (R4-F17): PreciseLocation was REMOVED. The app
+        # has no location API (see test_precise_location_is_not_claimed), so the
+        # declaration claimed data the bundle cannot collect. Digest updated with
+        # that intentional change.
         self.assertEqual(
             collected_data_digest(self.manifest),
-            "665f4c0f8bc9285bc305c14e74f2b0bed7e056bcfcce02d2f02c0333446af99a",
+            "ff9bfbd540197cf84a9ea5119c98db0580495edf0e5b02a0e2db7a5f2450f87b",
             "collected-data declarations changed; re-review them explicitly",
         )
 
     def test_customer_order_data_types_are_declared(self):
         # D14 (session 20261129): the partner app renders the customer's delivery
-        # address, the drop-off coordinates the rider navigates to, and the order
-        # history with its payment references (OrderDetailPage). Apple's labels
-        # and this manifest are what the store and the operator see, so those
-        # three categories must be declared, app-functionality, linked, and not
-        # used for tracking.
+        # address and the order history with its payment references
+        # (OrderDetailPage). Apple's labels and this manifest are what the store
+        # and the operator see, so those categories must be declared,
+        # app-functionality, linked, and not used for tracking.
         declared = {
             entry["NSPrivacyCollectedDataType"]: entry
             for entry in self.manifest.get("NSPrivacyCollectedDataTypes", [])
         }
         for data_type in (
             "NSPrivacyCollectedDataTypePhysicalAddress",
-            "NSPrivacyCollectedDataTypePreciseLocation",
             "NSPrivacyCollectedDataTypePurchaseHistory",
         ):
             with self.subTest(data_type=data_type):
@@ -155,6 +155,42 @@ class TrackingAndCollectedData(unittest.TestCase):
                     entry["NSPrivacyCollectedDataTypePurposes"],
                 )
 
+    def test_precise_location_is_not_claimed(self):
+        # R4-F17: "collected" means transmitted off the device. The partner app
+        # renders a coordinate pair that arrives in order data; it never reads
+        # one. Declaring PreciseLocation overstates the processing, and an
+        # unsupported collected-data claim is its own App Review finding.
+        declared = {
+            entry["NSPrivacyCollectedDataType"]
+            for entry in self.manifest.get("NSPrivacyCollectedDataTypes", [])
+        }
+        self.assertNotIn("NSPrivacyCollectedDataTypePreciseLocation", declared)
+
+        # Static evidence for the claim above, bounded to what proves absence:
+        # no iOS usage-description key, no geolocation plugin in the SPM graph,
+        # and no geolocation dependency in package.json.
+        with INFO_PLIST.open("rb") as handle:
+            info = plistlib.load(handle)
+        for key in (
+            "NSLocationWhenInUseUsageDescription",
+            "NSLocationAlwaysAndWhenInUseUsageDescription",
+            "NSLocationAlwaysUsageDescription",
+            "NSLocationTemporaryUsageDescriptionDictionary",
+        ):
+            self.assertNotIn(key, info, f"{key} would imply a location feature")
+
+        package_json = json.loads((APP_ROOT / "package.json").read_text(encoding="utf-8"))
+        dependencies = {
+            **package_json.get("dependencies", {}),
+            **package_json.get("devDependencies", {}),
+        }
+        self.assertNotIn("@capacitor/geolocation", dependencies)
+
+        spm = (APP_ROOT / "ios" / "App" / "CapApp-SPM" / "Package.swift").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("geolocation", spm.lower())
+
 
 class AppBundleConfiguration(unittest.TestCase):
     def test_info_plist_has_no_arbitrary_load_ats_exception(self):
@@ -165,6 +201,33 @@ class AppBundleConfiguration(unittest.TestCase):
             "NSAllowsArbitraryLoads",
             ats,
             "default ATS must apply; no arbitrary-load exception is approved",
+        )
+
+    def test_no_unused_fetch_background_mode(self):
+        with INFO_PLIST.open("rb") as handle:
+            info = plistlib.load(handle)
+        self.assertEqual(
+            info.get("UIBackgroundModes"),
+            ["remote-notification"],
+            "fetch must not be declared without background-fetch code; FCM uses remote-notification",
+        )
+
+    def test_wkapp_bound_domains_align_with_partner_hosts(self):
+        with INFO_PLIST.open("rb") as handle:
+            info = plistlib.load(handle)
+        domains = info.get("WKAppBoundDomains", [])
+        for host in ("burgonomics.com", "partner.burgonomics.com", "burgonomics.netlify.app"):
+            self.assertIn(host, domains)
+        self.assertIn("burgonomics-prod.firebaseapp.com", domains)
+        # R4-F7: the RELEASE plist carried the STAGING auth host, spending one of
+        # Apple's ten app-bound slots on a project the store build never talks to
+        # (and contradicting MAC_INSTRUCTIONS' "9 entries"). Staging hosts belong
+        # to a staging build, not to the App Store bundle.
+        self.assertNotIn("burgonomics-7faa8.firebaseapp.com", domains)
+        self.assertLessEqual(
+            len(domains),
+            9,
+            "WKAppBoundDomains must stay at or below 9 entries; Apple caps at 10 and one slot of headroom is reserved",
         )
 
     def test_entitlements_declare_no_app_group(self):

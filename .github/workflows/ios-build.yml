@@ -1,11 +1,20 @@
 name: iOS Build (Capacitor)
+# Manual simulator smoke lane (R4-F16).
+#
+# This workflow used to also run on `push: branches: ['review/**']`, where it
+# re-ran exactly the compile half of ci.yml's `ios` job (same runner, same
+# fixture, same cap sync, same xcodebuild). The smoke-only steps below are
+# dispatch-gated anyway, so that push trigger was pure duplication. ci.yml owns
+# pushes and pull requests; this lane is dispatch-only.
 on:
-  push:
-    branches: ['review/**']
   workflow_dispatch:
     inputs:
-      real_staging:
-        description: Use real staging Firebase/API configuration for the client demo (no live payments)
+      # Honest name (R4-F15): the "staging" option prepares the staging-shaped
+      # DEMO fixture (scripts/prepare-demo-simulator.mjs), which forces
+      # push/FCM off and requires a Razorpay test key. It is not a real
+      # push-enabled staging build, so `real_staging` overstated it.
+      staging_demo:
+        description: Use the staging-shaped DEMO config (push disabled, test payment key; no live payments)
         type: boolean
         default: false
 permissions:
@@ -18,8 +27,9 @@ jobs:
     #
     # A07 (2026-10-14): macOS 14 images deprecated (removal 2026-11-02).
     # Moved to macos-26 + explicit discovery gate (Xcode major >= 26 AND
-    # iOS SDK >= 26, fail closed) before any xcodebuild. Web/android/
-    # release jobs, triggers and secrets above/below are untouched.
+    # iOS SDK >= 26, fail closed) before any xcodebuild. Web/android/release
+    # jobs and the credential posture below are untouched; the `review/**` push
+    # trigger was removed later (R4-F16) because ci.yml already owns it.
     # No SPM patch step here: the partner SPM graph resolves cleanly
     # (push-notifications declares from: "8.0.0" — measured, unlike customer).
     runs-on: macos-26
@@ -43,12 +53,12 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - name: Prepare simulator-only compile fixture
-        if: github.event_name != 'workflow_dispatch' || inputs.real_staging != true
+        if: github.event_name != 'workflow_dispatch' || inputs.staging_demo != true
         run: node scripts/prepare-simulator-config.mjs
         env:
           CI_SIMULATOR_ONLY: 'true'
-      - name: Prepare real staging simulator configuration
-        if: github.event_name == 'workflow_dispatch' && inputs.real_staging == true
+      - name: Prepare staging-demo (push-disabled) configuration
+        if: github.event_name == 'workflow_dispatch' && inputs.staging_demo == true
         run: node scripts/prepare-demo-simulator.mjs
         env:
           CI_SIMULATOR_ONLY: 'true'
@@ -87,9 +97,9 @@ jobs:
           sleep 15
           xcrun simctl io "$UDID" screenshot smoke/after-45s.png
           xcrun simctl spawn "$UDID" launchctl list | grep -F 'com.burgonomics.partner' > smoke/process.txt
-          printf 'real_staging=%s\npush=not-tested\nsigning=none\n' "$REAL_STAGING" > smoke/scope.txt
+          printf 'staging_demo=%s\npush=not-tested\nsigning=none\n' "$STAGING_DEMO" > smoke/scope.txt
         env:
-          REAL_STAGING: ${{ inputs.real_staging }}
+          STAGING_DEMO: ${{ inputs.staging_demo }}
       - name: Collect native launch logs
         if: always() && github.event_name == 'workflow_dispatch'
         run: |
