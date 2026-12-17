@@ -25,6 +25,7 @@ import { demoFixturesAllowed } from "../demoSurface";
 import { DemoSurfaceUnavailable } from "../components/DemoSurfaceUnavailable";
 import { useAdmin } from "../hooks/useAdmin";
 import { canReleaseRefund } from "./refundRoles";
+import { displayOperatorName } from "../services/operatorIdentity";
 import { toast } from "sonner";
 
 export const AdminPaymentDetailsPage: React.FC = () => {
@@ -658,7 +659,7 @@ export const AdminPaymentDetailsPage: React.FC = () => {
                     >
                       <div className="flex items-center justify-between">
                         <span className="font-black text-gray-800 dark:text-white text-[10px]">
-                          {log.admin.replace(" (pandejesal@gmail.com)", "")}
+                          {displayOperatorName(log.admin, "Unknown admin")}
                         </span>
                         <span className="text-[9px] text-gray-400 font-mono">{log.timestamp}</span>
                       </div>

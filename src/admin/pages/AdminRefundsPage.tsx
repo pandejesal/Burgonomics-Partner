@@ -34,6 +34,7 @@ import {
   type RefundTab,
 } from "./refundsView";
 import { checkRefundReleaseReadiness } from "../services/adminRefundContract";
+import { displayOperatorName } from "../services/operatorIdentity";
 import { useAdmin } from "../hooks/useAdmin";
 import {
   canReleaseRefund,
@@ -919,9 +920,7 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between text-[10px] text-gray-400 font-mono gap-1 pt-1">
                       <span>
                         Auth Operator:{" "}
-                        {r.processedBy
-                          ? r.processedBy.replace(" (pandejesal@gmail.com)", "")
-                          : "Unknown Processor"}
+                        {displayOperatorName(r.processedBy, "Unknown Processor")}
                       </span>
                       <span>
                         Filed:{" "}

@@ -8,6 +8,7 @@ import {
   checkRefundReleaseReadiness,
   safeNormalizeRefundDoc,
 } from "./adminRefundContract";
+import { displayOperatorName, stripOperatorContact } from "./operatorIdentity";
 
 describe("adminRefundContract - Authoritative POS Cancel & Data Normalization", () => {
   // Authoritative payload shape from functions/src/modules/petpooja/item86ingSync.ts:1235
@@ -162,6 +163,73 @@ describe("adminRefundContract - Authoritative POS Cancel & Data Normalization", 
 
       expect(normalized.processedBy).toBe("Unknown Processor");
       expect(normalized.source).toBeNull();
+    });
+  });
+
+  describe("W3-R3-F2 — a personal contact address is never part of the operator label", () => {
+    it("strips a trailing parenthesised email generically, for ANY address", () => {
+      for (const processedBy of [
+        "X (a@b.com)",
+        "Priya Sharma (priya.sharma@burgonomics.test)",
+        "Ops Lead (ops+refunds@example.co.in)",
+      ]) {
+        const normalized = normalizeRefundDoc("ref_contact", {
+          status: "PENDING",
+          razorpayPaymentId: "pay_X",
+          amountPaise: 1000,
+          processedBy,
+        });
+        expect(normalized.processedBy).toBe(processedBy.split(" (")[0]);
+      }
+    });
+
+    it("keeps a legitimate post label that carries no email", () => {
+      const normalized = normalizeRefundDoc("ref_store", {
+        status: "COMPLETED",
+        razorpayPaymentId: "pay_X",
+        amountPaise: 1000,
+        processedBy: "Store Manager (Mansi Circle)",
+      });
+      expect(normalized.processedBy).toBe("Store Manager (Mansi Circle)");
+    });
+
+    it("falls back honestly when the record is only a contact address in brackets", () => {
+      const normalized = normalizeRefundDoc("ref_only_email", {
+        status: "PENDING",
+        razorpayPaymentId: "pay_X",
+        amountPaise: 1000,
+        processedBy: " (a@b.com) ",
+      });
+      expect(normalized.processedBy).toBe("Unknown Processor");
+      expect(normalized.processedBy).not.toContain("@");
+    });
+
+    it("normalises the disposition decider the same way", () => {
+      const normalized = normalizeRefundDoc("ref_decider", {
+        status: "REJECTED",
+        razorpayPaymentId: "pay_X",
+        amountPaise: 1000,
+        disposition: { decision: "rejected", decidedBy: "Owner (owner@burgonomics.test)" },
+      });
+      expect(normalized.processedBy).toBe("Rejected by Owner");
+      expect(normalized.processedBy).not.toContain("@");
+    });
+
+    it("displayOperatorName strips the contact and only falls back when nothing nameable remains", () => {
+      expect(displayOperatorName("X (a@b.com)", "Unknown Admin")).toBe("X");
+      expect(displayOperatorName("  X (a@b.com)  ", "Unknown Admin")).toBe("X");
+      expect(displayOperatorName("", "Unknown Admin")).toBe("Unknown Admin");
+      expect(displayOperatorName(null, "Unknown Admin")).toBe("Unknown Admin");
+      expect(displayOperatorName(undefined, "Unknown Admin")).toBe("Unknown Admin");
+      expect(displayOperatorName("System Automated Rule", "Unknown Admin")).toBe(
+        "System Automated Rule",
+      );
+      expect(displayOperatorName("Store Manager (Mansi Circle)", "Unknown Admin")).toBe(
+        "Store Manager (Mansi Circle)",
+      );
+      expect(stripOperatorContact("X (a@b.com)")).toBe("X");
+      expect(stripOperatorContact("X")).toBe("X");
+      expect(stripOperatorContact(null)).toBe("");
     });
   });
 

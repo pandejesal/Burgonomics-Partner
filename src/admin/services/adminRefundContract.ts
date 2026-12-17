@@ -1,4 +1,5 @@
 import { buildAdminRefundKey } from "@/utils/refundRequestIdentity";
+import { stripOperatorContact } from "./operatorIdentity";
 import type { RefundDetails, RefundStatus, RefundWithdrawReason } from "../pages/paymentsData";
 
 export const KNOWN_WITHDRAW_REASONS = [
@@ -289,11 +290,15 @@ export function normalizeRefundDoc(id: string, raw: RawRefundDoc): RefundDetails
 
   // Processor identity is an audit fact, never a guess: use what the writer
   // recorded, otherwise say Unknown. POS origin is a separate source fact.
+  // W3-R3-F2: the recorded label is normalised ONCE here — any trailing
+  // `(a@b.com)` contact is dropped — so no page has to know a real address.
   const explicitProcessor =
-    typeof raw.processedBy === "string" && raw.processedBy.trim() ? raw.processedBy.trim() : null;
+    typeof raw.processedBy === "string" && raw.processedBy.trim()
+      ? stripOperatorContact(raw.processedBy) || null
+      : null;
   const decidedBy =
     typeof raw.disposition?.decidedBy === "string" && raw.disposition.decidedBy.trim()
-      ? raw.disposition.decidedBy.trim()
+      ? stripOperatorContact(raw.disposition.decidedBy) || null
       : null;
   const processedBy =
     explicitProcessor ??

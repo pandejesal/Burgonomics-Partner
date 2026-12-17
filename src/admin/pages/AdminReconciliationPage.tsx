@@ -14,6 +14,7 @@ import { DemoSurfaceUnavailable } from "../components/DemoSurfaceUnavailable";
 import { paymentStorage, DiscrepancyDetails, DuplicateAttempt } from "./paymentsData";
 import { demoFixturesAllowed } from "../demoSurface";
 import { adminPaymentsService } from "../services/adminPaymentsService";
+import { displayOperatorName } from "../services/operatorIdentity";
 import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
 import { useAdmin } from "../hooks/useAdmin";
 import { toast } from "sonner";
@@ -615,7 +616,7 @@ export const AdminReconciliationPage: React.FC = () => {
 
                         {isResolved && d.resolvedAt && (
                           <div className="text-[10px] text-gray-400 font-mono">
-                            Resolved by {d.resolvedBy?.replace(" (pandejesal@gmail.com)", "")} on{" "}
+                            Resolved by {displayOperatorName(d.resolvedBy, "Unknown operator")} on{" "}
                             {d.resolvedAt}
                           </div>
                         )}

@@ -70,9 +70,12 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName, branch
   // write target. Both mean the drawer must refuse.
   const writeBranchId = normalizeBranchTargetId(branchId);
   const unscopedOutlet = branchId !== undefined && writeBranchId === null;
-  const targetLabel = unscopedOutlet
-    ? 'No single outlet'
-    : branchName || writeBranchId || 'Session outlet';
+  // W3-R3-F3: ONE label for the write target, shared by the header and the
+  // destructive confirm. The confirm used to fall back to `branchName ??
+  // 'this outlet'`, so with a resolved branch id but no board row to name it
+  // the header said the real outlet while the confirm said "this outlet".
+  const writeBranchLabel = branchName || writeBranchId || 'this outlet';
+  const targetLabel = unscopedOutlet ? 'No single outlet' : writeBranchLabel;
 
   const filtered = useMemo(
     () => filter86Items(items ?? [], query),
@@ -110,7 +113,7 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName, branch
     if (args.available === false && typeof window !== 'undefined') {
       const confirmed =
         window.confirm(
-          `Mark "${item.name}" out of stock at ${branchName ?? 'this outlet'}? Customers will not be able to order it online until it is restored. POS availability is managed at the Petpooja POS.`
+          `Mark "${item.name}" out of stock at ${writeBranchLabel}? Customers will not be able to order it online until it is restored. POS availability is managed at the Petpooja POS.`
         ) !== false;
       if (!confirmed) return;
     }

@@ -279,20 +279,23 @@ export function KDSPage() {
   const assignedBranchIds = Array.from(
     new Set((user?.branchIds ?? []).map((id) => String(id).trim()).filter(Boolean)),
   );
-  const [selectedOutletId, setSelectedOutletId] = useState<string | null>(null);
   const resolveBranchName = (branchId: string): string | null =>
     kds86BranchName(branchId, activeOrders);
+  // W3-R3-F1: the toolbar picker is a VIEW of the app-wide `selectedBranchId`,
+  // never a second source of truth. A local copy used to diverge from the
+  // header's BranchSwitcher: after the header changed the branch the board
+  // (which filters on `selectedBranchId`) showed outlet B while the 86 drawer
+  // still wrote outlet A's products/POS SKUs. One state, one target.
   const handleOutletChange = (branchId: string | null) => {
-    setSelectedOutletId(branchId);
     setSelectedBranchId(branchId);
   };
-  // The outlet the 86 drawer writes to: toolbar pick first, then the app-wide
-  // selection / single-assignment fallback — never a guessed first branch.
-  // The resolver also treats 'all' as no selection and clamps a forged id
-  // against this session's assigned outlets, so the drawer can only ever
-  // receive a real authorised branch (or null = refuse).
+  // The outlet the 86 drawer writes to, derived from that single state: the
+  // app-wide selection, then the single-assignment fallback — never a guessed
+  // first branch. The resolver treats 'all' as no selection and clamps a
+  // forged id against this session's assigned outlets, so the drawer can only
+  // ever receive a real authorised branch (or null = refuse).
   const drawerBranchId = resolveKds86BranchId(
-    selectedOutletId ?? selectedBranchId,
+    selectedBranchId,
     user?.branchIds,
     user?.role,
   );
@@ -939,7 +942,11 @@ export function KDSPage() {
           />
 
           {/* Multi-outlet only: one explicit target for the 86 drawer (and
-              the board filter). Single-outlet users have nothing to pick. */}
+              the board filter). Single-outlet users have nothing to pick.
+              The value is the SAME derived target the drawer writes to, so a
+              change made in the header's BranchSwitcher is reflected here and
+              vice versa — the picker never shows an outlet the drawer is not
+              writing. */}
           {assignedBranchIds.length > 1 && (
             <div className="flex items-center gap-1.5">
               <label
