@@ -103,6 +103,12 @@
       2026-12-17: this is the release plist and that project is not shipped.
       Apple caps app-bound domains at 10; with 9 entries one slot of headroom
       remains. Do NOT disable App-Bound Domains and do not let the count grow.
+   f. Optional staging probe (manual, needs network): `npm run probe:firestore`
+      runs scripts/test-live-firestore.ts against the STAGING project using the
+      public web config in `.env.staging` (no secret is embedded). It is not
+      part of any CI lane, and it always unsubscribes and deletes the temporary
+      smoke order, including when a step fails. Node 22.18+ runs the TypeScript
+      via built-in type stripping; no tsx/ts-node install is required.
 
 3. ARCHIVE + UPLOAD
    - scripts/select-xcode-toolchain.sh gates the required Xcode version

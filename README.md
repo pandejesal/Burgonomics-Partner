@@ -76,14 +76,16 @@ All POS mutations communicate directly with Firebase Cloud Functions v2 in `asia
 ## 4. 🛠️ Development & Build Commands
 
 ### Prerequisites
-- Node.js 20+
-- npm or pnpm
+- Node.js 22.18+ (CI uses Node 22; `npm run probe:firestore` relies on Node's
+  built-in TypeScript type stripping)
+- npm (the only supported package manager — see `DEPENDENCIES.md`)
 - Android Studio (for native Android builds)
 
 ### Scripts
 ```bash
-# 1. Install dependencies
-npm install
+# 1. Install dependencies from the committed lockfile (never run lifecycle
+#    hooks; see DEPENDENCIES.md)
+npm ci --ignore-scripts
 
 # 2. Start local development server
 npm run dev
@@ -116,7 +118,9 @@ Styled according to the **Burgonomics Strict 60-30-10 Design System**:
 
 ## 6. 🧪 Mandatory Verification & Test Suite
 
-The Partner POS app has 118 automated tests passing across 22 test suites:
+`npm test` is the authority on how many tests exist and whether they pass; no
+count is hardcoded here because it would go stale between runs. The suites are
+grouped by domain:
 - **KDS & Orders Stream**: `src/pages/KDSPage.test.tsx`, `src/pages/OrdersPage.test.tsx`, `src/pages/OrderDetailPage.test.tsx`
 - **Porter Logistics & Delivery Queue**: `tests/porter-logistics.test.ts`, `src/pages/DeliveryQueuePage.test.tsx`
 - **Menu & 86ing Inventory**: `tests/menu-86ing-combo.test.tsx`, `tests/menu-inventory.test.ts`
@@ -126,14 +130,21 @@ The Partner POS app has 118 automated tests passing across 22 test suites:
 - **Performance Benchmark**: `src/test/kdsRoyalty.benchmark.test.ts` (1.32 Million operations/second)
 
 ```bash
-# Run unit & component test suite (118 tests)
+# Run unit & component test suite
 npm test
 
-# Static type check (0 errors)
-npx tsc --noEmit
+# Static type check (application, config scripts and test harnesses)
+npm run typecheck && npm run typecheck:config
+npm run typecheck:test-harness && npm run typecheck:new-tests
 
 # Compile production web & mobile bundle
 npm run build
+
+# Manual live probe against the STAGING Firebase project (network + public web
+# config; not part of CI). Reads .env.staging, and always releases its
+# onSnapshot listener and deletes its temporary order. Node 22.18+ runs the
+# TypeScript directly via type stripping.
+npm run probe:firestore
 ```
 
 ---

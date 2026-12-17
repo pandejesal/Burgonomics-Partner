@@ -10,8 +10,25 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
+let yaml;
+try {
+  yaml = require('js-yaml');
+} catch {
+  yaml = null;
+}
+
 const ROOT = path.resolve(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+
+/** Parsed workflow YAML. js-yaml may decode the `on:` key as boolean true. */
+function loadWorkflow(rel) {
+  assert.ok(yaml, 'js-yaml not resolvable — cannot parse workflows statically');
+  return yaml.load(read(rel));
+}
+
+function triggers(doc) {
+  return doc.on !== undefined ? doc.on : doc[true];
+}
 test('mac-build.sh: configure-ios-firebase runs after cap sync ios', () => {
   const script = read('mac-build.sh');
   const sync = script.indexOf('npx cap sync ios');
@@ -87,6 +104,51 @@ test('release-aab gate mirrors the iOS distribution gate (input + variable + ref
   const prepareAt = ci.indexOf('prepare-native-config.mjs android', jobStart);
   assert.ok(strictAt !== -1, 'strict approval preflight missing');
   assert.ok(prepareAt !== -1 && strictAt < prepareAt, 'strict preflight must precede production preparation');
+});
+
+// ---------------------------------------------------------------------------
+// W5-R4-F1 (2026-12-18): concurrency was documented as if it prevented
+// duplicate build numbers. It does not: the bump is never committed, so two
+// sequential dispatches from the same commit both read the same committed value
+// and both derive committed + 1 + offset. With the default offset 0 that is the
+// SAME candidate; the store rejects the second upload. Only an explicit
+// version_offset > 0 (or a higher explicit version_code) distinguishes a repeat
+// release from the same commit. This pins the corrected prose in the doc and in
+// both signed workflows; bump-release-version.test.mjs pins the arithmetic.
+// ---------------------------------------------------------------------------
+
+test('release docs say concurrency only serialises runs; a repeat needs offset > 0', () => {
+  const doc = read('NATIVE-RELEASE.md');
+  assert.ok(
+    !/keeps a queued second run from minting/i.test(doc),
+    'the doc must not claim concurrency prevents a duplicate build number',
+  );
+  assert.match(doc, /concurrency only serialises/i, 'the doc must state what concurrency actually does');
+  assert.match(doc, /same commit/i, 'the repeat-from-the-same-commit case must be named');
+  assert.match(doc, /same candidate build number/i, 'the doc must say offset 0 yields the same candidate');
+  assert.match(doc, /version_offset > 0/, 'the doc must name the explicit escape hatch');
+  assert.match(doc, /rejects the duplicate/i, 'the doc must say the store rejects the duplicate');
+
+  for (const relative of ['.github/workflows/ci.yml', '.github/workflows/ios-distribution.yml']) {
+    const workflow = read(relative);
+    assert.ok(
+      !/would otherwise mint the same/i.test(workflow),
+      `${relative}: the comment must not imply concurrency allocates distinct build numbers`,
+    );
+    assert.match(workflow, /serialises runs/i, `${relative}: the comment must say concurrency only serialises runs`);
+    assert.match(workflow, /version_offset > 0/, `${relative}: the repeat-release procedure must be stated`);
+    assert.match(workflow, /SAME candidate|SAME CURRENT_PROJECT_VERSION|SAME/, `${relative}: the same-commit hazard must be named`);
+  }
+
+  // The operator-facing input text must carry the same fact, not just a comment.
+  for (const relative of ['.github/workflows/ci.yml', '.github/workflows/ios-distribution.yml']) {
+    const inputs = (triggers(loadWorkflow(relative)).workflow_dispatch || {}).inputs || {};
+    const offset = String((inputs.version_offset || {}).description || '');
+    const code = String((inputs.version_code || {}).description || '');
+    assert.match(offset, /repeat release from the same commit/i, `${relative}: version_offset description must name a repeat release`);
+    assert.match(offset, /> 0/, `${relative}: version_offset description must require > 0 for a repeat`);
+    assert.match(code, /repeat from the same commit/i, `${relative}: version_code description must warn about a repeat`);
+  }
 });
 
 test('the dead org.gradle.java.home neutraliser is replaced by an absence check', () => {
@@ -415,6 +477,19 @@ test('the AndroidManifest permission comment names only the permissions that are
   assert.match(comment, /VIBRATE/);
   assert.match(comment, /POST_NOTIFICATIONS/);
   assert.match(comment, /ACCESS_NETWORK_STATE/);
+  // W5-R4-F8: the second location comment used to call the plugin "dormant",
+  // contradicting the first (the plugin is not a dependency at all). One fact,
+  // stated twice, plus the tools:node="remove" defence-in-depth rationale.
+  assert.ok(
+    !/dormant/i.test(manifest),
+    'the manifest must not describe geolocation as dormant: @capacitor/geolocation is not installed',
+  );
+  assert.match(manifest, /@capacitor\/geolocation is not a dependency|@capacitor\/geolocation is NOT installed/i);
+  assert.match(manifest, /tools:node="remove"/);
+  // And the package really has no geolocation dependency.
+  const pkg = JSON.parse(read('package.json'));
+  assert.strictEqual(pkg.dependencies['@capacitor/geolocation'], undefined, 'the manifest comment claims no geolocation dependency');
+  assert.strictEqual(pkg.devDependencies['@capacitor/geolocation'], undefined, 'the manifest comment claims no geolocation dependency');
   // The kept, non-removed permissions the comment describes.
   for (const kept of ['INTERNET', 'ACCESS_NETWORK_STATE', 'VIBRATE', 'POST_NOTIFICATIONS']) {
     assert.match(manifest, new RegExp(`<uses-permission android:name="android\\.permission\\.${kept}" />`));
@@ -598,6 +673,69 @@ test('the gitleaks action is pinned to the resolvable v2.3.9 commit', () => {
 });
 
 // ---------------------------------------------------------------------------
+// W5-R4-F2/F3 (2026-12-18): the gitleaks action annotates pull requests, which
+// needs pull-requests: write on the job, while ci.yml's root must stay
+// read-only. And "fetch-depth: 0" does NOT make the push/PR scan a whole-history
+// scan: gitleaks uses the event range there. The recurring full-history scan is
+// its own scheduled workflow, which must not be if-gated away.
+// ---------------------------------------------------------------------------
+
+test('secret-scan widens pull-requests: write at job scope; ci.yml root stays read-only', () => {
+  const doc = loadWorkflow('.github/workflows/ci.yml');
+  assert.deepStrictEqual(doc.permissions, { contents: 'read' }, 'ci.yml root permissions must stay contents: read');
+  const scan = doc.jobs['secret-scan'];
+  assert.ok(scan, 'secret-scan job missing');
+  assert.deepStrictEqual(
+    scan.permissions,
+    { contents: 'read', 'pull-requests': 'write' },
+    'the gitleaks job needs pull-requests: write for PR annotations; add it there, not at the workflow root',
+  );
+  assert.ok(
+    (scan.steps || []).some((step) => /^gitleaks\/gitleaks-action@/.test(String(step.uses || ''))),
+    'secret-scan must still run the pinned gitleaks action',
+  );
+});
+
+test('a scheduled full-history secret scan exists and is not gated away', () => {
+  const relative = '.github/workflows/secret-history-scan.yml';
+  const doc = loadWorkflow(relative);
+  const on = triggers(doc) || {};
+  assert.ok(Array.isArray(on.schedule) && on.schedule.length > 0, `${relative}: a schedule trigger is required`);
+  const cron = String((on.schedule[0] || {}).cron || '');
+  assert.match(cron, /^\d{1,2} \d{1,2} \* \* [0-6]$/, `${relative}: expected a weekly cron, got "${cron}"`);
+  assert.ok(on.workflow_dispatch !== undefined, `${relative}: keep the lane manually dispatchable`);
+  assert.deepStrictEqual(doc.permissions, { contents: 'read' }, `${relative}: the scan is read-only`);
+
+  const jobNames = Object.keys(doc.jobs || {});
+  assert.strictEqual(jobNames.length, 1, `${relative}: expected exactly one job, got ${jobNames.join(', ')}`);
+  const job = doc.jobs[jobNames[0]];
+  assert.strictEqual(job.if, undefined, `${relative}: an if: would gate the scheduled event away`);
+  const steps = job.steps || [];
+  const checkout = steps.find((step) => /^actions\/checkout@/.test(String(step.uses || '')));
+  assert.ok(checkout, `${relative}: checkout step missing`);
+  assert.strictEqual(checkout.with && checkout.with['fetch-depth'], 0, `${relative}: a shallow clone cannot scan history`);
+  const gitleaks = steps.find((step) => /^gitleaks\/gitleaks-action@/.test(String(step.uses || '')));
+  assert.ok(gitleaks, `${relative}: gitleaks action missing`);
+  assert.ok(String(gitleaks.uses).endsWith(GITLEAKS_V2_3_9), `${relative}: gitleaks must use the pinned v2.3.9 commit`);
+
+  // No credential beyond the built-in token: this lane must never widen its blast radius.
+  const secrets = [...JSON.stringify(doc).matchAll(/secrets\.([A-Za-z0-9_]+)/g)].map((match) => match[1]);
+  assert.deepStrictEqual(secrets, ['GITHUB_TOKEN'], `${relative}: only GITHUB_TOKEN may be referenced`);
+});
+
+test('prose no longer claims the push/PR secret scan walks the whole history', () => {
+  assert.ok(
+    !/scans the whole history/i.test(read('.github/workflows/ci.yml')),
+    'ci.yml: push/PR gitleaks scans the event range, not every commit — point at secret-history-scan.yml instead',
+  );
+  const config = read('.gitleaks.toml');
+  assert.ok(!/scans the WHOLE history/i.test(config), '.gitleaks.toml must describe the push/PR range accurately');
+  assert.match(config, /secret-history-scan\.yml/, '.gitleaks.toml must name the lane that does scan all history');
+  const ci = read('.github/workflows/ci.yml');
+  assert.match(ci, /secret-history-scan\.yml/, 'ci.yml must point at the scheduled full-history lane');
+});
+
+// ---------------------------------------------------------------------------
 // W3-R4-F1 (2026-12-17): a project `.gitleaks.toml` REPLACES the default ruleset,
 // it is not merged into it. This file used to declare only `[allowlist]`, so the
 // `secret-scan` job loaded zero rules and stayed green on anything. `[extend]
@@ -688,10 +826,11 @@ test('the gitleaks config extends the default ruleset instead of replacing it', 
 });
 
 // ---------------------------------------------------------------------------
-// W4-R4-F1 (2026-12-17): `secret-scan` checks out with fetch-depth: 0, so it
-// scans the whole history with gitleaks' DEFAULT ruleset restored by [extend].
-// `AIza` + 35-char literals match both `gcp-api-key` (entropy 4) and
-// `generic-api-key`. Two files carried one at HEAD:
+// W4-R4-F1 (2026-12-17, prose corrected by W5-R4-F3): the secret scan runs
+// gitleaks with the DEFAULT ruleset restored by [extend]. A one-off full-history
+// audit (now recurring in secret-history-scan.yml) matched `AIza` + 35-char
+// literals against both `gcp-api-key` (entropy 4) and `generic-api-key`. Two
+// files carried one at HEAD:
 //   - scripts/test-live-firestore.ts: the staging web key. REMOVED — the probe
 //     now reads .env.staging at runtime, so no literal is left to scan.
 //   - tests/testEnv.ts: the synthetic `AIza...` fixture the Vitest lane installs
@@ -935,5 +1074,85 @@ test('the dev-harness PowerShell scripts carry no machine-specific paths or seri
     read('.gitignore'),
     /^scripts\/artifacts\/$/m,
     'scripts/artifacts/ must stay gitignored — the harness writes screenshots there',
+  );
+});
+
+// ---------------------------------------------------------------------------
+// W5-R4-F5 (2026-12-18): `typecheck` only compiled `src`. vite.config.ts,
+// vitest.config.ts, capacitor.config.ts and scripts/release-config.ts (the
+// production-config guard) were in no tsconfig program at all, and the two
+// test-harness programs existed as package scripts that no workflow ever ran.
+// tsconfig.config.json is the config program; every typecheck:* script must be
+// a real run line in some workflow.
+// ---------------------------------------------------------------------------
+
+/** Every `run:` string across every job of every workflow. */
+function allWorkflowRunSteps() {
+  const dir = path.join(ROOT, '.github', 'workflows');
+  return fs
+    .readdirSync(dir)
+    .filter((name) => /\.ya?ml$/.test(name))
+    .flatMap((name) => {
+      const doc = yaml.load(read(path.join('.github', 'workflows', name)));
+      return Object.values(doc.jobs || {}).flatMap((job) =>
+        (job.steps || []).map((step) => String(step.run || '')),
+      );
+    });
+}
+
+test('every typecheck:* script runs in CI and the config program typechecks release-config', () => {
+  const pkg = JSON.parse(read('package.json'));
+  const typecheckScripts = Object.keys(pkg.scripts).filter((name) => name.startsWith('typecheck'));
+  assert.deepStrictEqual(
+    [...typecheckScripts].sort(),
+    ['typecheck', 'typecheck:config', 'typecheck:new-tests', 'typecheck:test-harness'],
+    'the typecheck program set changed; update this test and the CI lane together',
+  );
+  const runs = allWorkflowRunSteps();
+  for (const name of typecheckScripts) {
+    const seen = runs.some((run) =>
+      run.split(/\r?\n/).some((line) => line.trim() === `npm run ${name}`),
+    );
+    assert.ok(seen, `package.json script "${name}" is never run as a workflow step; the pin is dead`);
+  }
+
+  // The config program must actually cover the files the findings named.
+  const config = JSON.parse(read('tsconfig.config.json'));
+  for (const required of ['vite.config.ts', 'vitest.config.ts', 'scripts/release-config.ts', 'scripts/test-live-firestore.ts']) {
+    assert.ok(
+      Array.isArray(config.include) && config.include.includes(required),
+      `tsconfig.config.json must include ${required}`,
+    );
+  }
+  assert.strictEqual(
+    pkg.scripts['typecheck:config'],
+    'tsc --noEmit -p tsconfig.config.json',
+    'typecheck:config must invoke the config program',
+  );
+});
+
+// ---------------------------------------------------------------------------
+// W5-R4-F6 (2026-12-18): README still said "npm or pnpm", told readers to run a
+// bare `npm install` (lifecycle scripts enabled, lockfile not authoritative),
+// and claimed "118 automated tests passing across 22 test suites". `npm test`
+// is the authority; a committed count goes stale between runs.
+// ---------------------------------------------------------------------------
+
+test('README pins npm ci --ignore-scripts and carries no stale test counts', () => {
+  const readme = read('README.md');
+  assert.ok(!/pnpm/i.test(readme), 'npm is the only supported package manager (DEPENDENCIES.md)');
+  assert.ok(
+    !/^\s*npm\s+install\b/m.test(readme),
+    'a bare npm install re-resolves the lockfile and runs lifecycle scripts; document npm ci --ignore-scripts',
+  );
+  assert.match(readme, /npm ci --ignore-scripts/, 'the documented install must be the frozen, scripts-disabled one');
+  assert.match(readme, /npm test/, 'npm test must be named as the test authority');
+  assert.ok(
+    !/\b\d+\s+(?:automated\s+)?tests?\b/i.test(readme),
+    'README must not hardcode a test count; npm test is the authority',
+  );
+  assert.ok(
+    !/\b\d+\s+test\s+suites?\b/i.test(readme),
+    'README must not hardcode a test-suite count either',
   );
 });

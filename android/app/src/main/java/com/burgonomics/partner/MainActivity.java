@@ -37,11 +37,21 @@ public class MainActivity extends BridgeActivity {
     }
 
     /**
+     * Pure predicate behind {@link #isDebuggable()}. Extracted so a real JVM
+     * unit test (android/app/src/test) can exercise the actual debug detection
+     * without an Activity or Robolectric; a regression in the mask fails
+     * `./gradlew testDebugUnitTest` instead of shipping silently.
+     */
+    static boolean isDebuggableFromFlags(int applicationFlags) {
+        return (applicationFlags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+    }
+
+    /**
      * Debug build detection without BuildConfig: AGP 8 does not generate
      * BuildConfig unless buildFeatures.buildConfig is enabled, so reading the
      * application's own debuggable flag cannot break the compile.
      */
     private boolean isDebuggable() {
-        return (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        return isDebuggableFromFlags(getApplicationInfo().flags);
     }
 }

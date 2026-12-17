@@ -15,11 +15,16 @@
 [extend]
 useDefault = true
 
-# W4-R4-F1 (2026-12-17): the `secret-scan` job checks out with fetch-depth: 0,
-# so it scans the WHOLE history, not just the tree, and gitleaks matches the path
-# a finding was committed under. A full-history audit of this repository (every
-# `AIza` + 35-char literal in every commit) found exactly two values: the public
+# W4-R4-F1 / W5-R4-F3 (2026-12-18): a one-off full-history audit (every `AIza`
+# + 35-char literal in every commit) found exactly two values: the public
 # staging *web* key and the synthetic Vitest key. They lived in the paths below.
+# That audit is now recurring: `.github/workflows/secret-history-scan.yml` runs
+# gitleaks over a full `fetch-depth: 0` checkout weekly (and on manual dispatch),
+# which is the only lane that walks every commit. ci.yml's `secret-scan`
+# job also checks out fetch-depth: 0, but on push/pull_request gitleaks scans
+# the event range (`--log-opts`), not every commit, so do not describe it as a
+# whole-history scan. gitleaks also matches the path a finding was committed
+# under, in either lane.
 # Rewriting history is out of scope, so the exemptions are paths — but only the
 # three files that legitimately hold a value TODAY are current exemptions; the
 # other four are history-only and `scripts/validate-release-pipeline.test.cjs`

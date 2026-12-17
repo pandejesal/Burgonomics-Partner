@@ -555,3 +555,74 @@ test('release guard: rejects a fixture swap, a lost secret, or an automatic trig
   noBundle.steps = noBundle.steps.filter((step) => !/bundleRelease/.test(step.run));
   assert.match(inspectReleaseJob(noBundle).join('\n'), /release bundle/);
 });
+
+// ---------------------------------------------------------------------------
+// W5-R4-F4 (2026-12-18): `testDebugUnitTest` used to be NO-SOURCE. The only
+// file under android/app/src/test was CocoaPods/Capacitor template cruft
+// (`assertEquals(4, 2 + 2)`), and the instrumented template asserted the wrong
+// package (`com.getcapacitor.app` for an app built as com.burgonomics.partner).
+// A green unit-test task therefore proved nothing about the app. The lane must
+// now carry at least one real test that calls app code, and no template package
+// leftovers anywhere under android/app/src.
+// ---------------------------------------------------------------------------
+
+/** Every regular file below `relative`, as forward-slash repo-relative paths. */
+function filesUnder(relative) {
+  const absolute = path.join(ROOT, relative);
+  if (!fs.existsSync(absolute)) return [];
+  return fs.readdirSync(absolute, { withFileTypes: true }).flatMap((entry) => {
+    const child = path.posix.join(relative, entry.name);
+    return entry.isDirectory() ? filesUnder(child) : [child];
+  });
+}
+
+test('android unit-test lane is real: app-code test present, no template package leftovers', () => {
+  const unitTests = filesUnder('android/app/src/test').filter((file) => file.endsWith('.java'));
+  assert.ok(unitTests.length > 0, 'android/app/src/test has no JVM test — testDebugUnitTest would be NO-SOURCE again');
+  const appCodeTests = unitTests.filter((file) => file.includes('/com/burgonomics/partner/'));
+  assert.ok(
+    appCodeTests.length > 0,
+    `at least one unit test must live in the app package (com/burgonomics/partner); found ${unitTests.join(', ')}`,
+  );
+
+  const joined = appCodeTests.map((file) => fs.readFileSync(path.join(ROOT, file), 'utf8')).join('\n');
+  const codeOnly = joined
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
+    .join('\n');
+  assert.match(
+    joined,
+    /MainActivity\.isDebuggableFromFlags\(/,
+    'the unit lane must exercise real app code (MainActivity.isDebuggableFromFlags), not only a template assertion',
+  );
+  assert.ok(
+    !/assertEquals\(\s*4\s*,\s*2\s*\+\s*2\s*\)/.test(codeOnly),
+    'the Capacitor `2 + 2` template test must not be the unit lane',
+  );
+  // The test must distinguish debug from non-debug; a constant-returning helper
+  // would otherwise satisfy the call-site assertion above.
+  assert.match(joined, /assertFalse\(/);
+  assert.match(joined, /assertTrue\(/);
+
+  // No template package may survive under any source set (main/test/androidTest).
+  // `com.getcapacitor.BridgeActivity` is the real Capacitor base class and is
+  // fine; the template's own package and the wrong asserted app id are not.
+  const leftovers = filesUnder('android/app/src').filter((file) => {
+    if (!/\.(java|kt)$/.test(file)) return false;
+    return (
+      /com\/getcapacitor\/(?:myapp|app)\b/.test(file) ||
+      /com\.getcapacitor\.(?:myapp|app)\b/.test(fs.readFileSync(path.join(ROOT, file), 'utf8'))
+    );
+  });
+  assert.deepStrictEqual(
+    leftovers,
+    [],
+    `the app is com.burgonomics.partner; template com.getcapacitor sources/assertions must be gone:\n  ${leftovers.join('\n  ')}`,
+  );
+  assert.ok(
+    !/com\.getcapacitor\.app/.test(
+      fs.readFileSync(path.join(ROOT, 'android/app/src/main/AndroidManifest.xml'), 'utf8'),
+    ),
+    'the manifest must not reference the template application id',
+  );
+});

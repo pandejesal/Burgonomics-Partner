@@ -6,8 +6,9 @@ Authoritative dependency source is **npm** with the committed
 That field records intent for developers and tooling that chooses to read it —
 it does not enforce a version by itself, and CI does not verify it.
 
-`README.md`'s "npm or pnpm" line predates this policy. npm is the only
-supported manager — do not add a second lockfile.
+`README.md` previously said "npm or pnpm"; that predated this policy and has
+been corrected. npm is the only supported manager — do not add a second
+lockfile, and the documented install is `npm ci --ignore-scripts`.
 
 ## Install
 

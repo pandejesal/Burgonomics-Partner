@@ -85,14 +85,15 @@
     <!-- Permissions: India QSR store operations — INTERNET and
          ACCESS_NETWORK_STATE for the API/Firestore, VIBRATE for KDS haptics,
          POST_NOTIFICATIONS for FCM loud alarms (Android 13+ gated). No
-         location permission is requested: the geolocation plugin is gone and
-         no src code reads position, so branch routing comes from the store
-         document, not the device. -->
+         location permission is requested: @capacitor/geolocation is not a
+         dependency and no src code reads position, so branch routing comes
+         from the store document, not the device. -->
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- The geolocation plugin is dormant (no src call sites). Strip the
-         permissions it merges in so the release manifest does not request
-         location access the app never uses (Play/App Store policy). -->
+    <!-- Defence in depth: @capacitor/geolocation is NOT installed and nothing
+         reads position, but tools:node="remove" stays so a future transitive
+         plugin merge can never reintroduce location permissions into the
+         release manifest (Play/App Store policy). -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

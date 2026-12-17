@@ -1,0 +1,107 @@
+// W5-R4-F7 (2026-12-18): the staging Firestore probe used to release its
+// onSnapshot listener and delete its smoke order only on the happy path, and it
+// was reachable from no package script. These tests pin the cleanup contract
+// (finally block, best-effort teardown), the value-blind config lookup, and the
+// web-FCM guard; they import the real module, so a syntax/type-stripping
+// regression in the probe fails here rather than on a developer's machine.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import {
+  REQUIRED_ENV_KEYS,
+  readFirebaseConfig,
+  cleanupSmokeOrder,
+  sourceHasWebFcmExport,
+} from "./test-live-firestore.ts";
+
+const SCRIPT = readFileSync(fileURLToPath(new URL("./test-live-firestore.ts", import.meta.url)), "utf8");
+
+const fullEnv = Object.fromEntries(REQUIRED_ENV_KEYS.map((key, index) => [key, `value-${index}`]));
+
+test("readFirebaseConfig reads every required key from the injected env", () => {
+  const config = readFirebaseConfig({ env: { ...fullEnv }, fileExists: () => false });
+  for (const key of REQUIRED_ENV_KEYS) {
+    assert.ok(config[toConfigKey(key)], `${key} did not reach the Firebase config`);
+  }
+  assert.equal(config.projectId, fullEnv.VITE_FIREBASE_PROJECT_ID);
+});
+
+test("readFirebaseConfig fails closed naming keys, never values", () => {
+  const env = { ...fullEnv };
+  delete env.VITE_FIREBASE_APP_ID;
+  env.VITE_FIREBASE_API_KEY = "super-secret-value";
+  assert.throws(
+    () => readFirebaseConfig({ env, fileExists: () => false }),
+    (error) => {
+      assert.match(error.message, /VITE_FIREBASE_APP_ID/);
+      assert.ok(!error.message.includes("super-secret-value"), "the error must not print a config value");
+      return true;
+    },
+  );
+});
+
+test("cleanupSmokeOrder always unsubscribes and deletes, even after a failed update", async () => {
+  const calls = [];
+  await cleanupSmokeOrder({
+    unsubscribe: () => calls.push("unsubscribe"),
+    deleteOrder: async () => calls.push("delete"),
+  });
+  assert.deepEqual(calls, ["unsubscribe", "delete"], "the listener must be released before the staged doc is deleted");
+});
+
+test("cleanupSmokeOrder is best-effort: a failed unsubscribe still deletes; a failed delete does not throw", async () => {
+  const calls = [];
+  await cleanupSmokeOrder({
+    unsubscribe: () => {
+      calls.push("unsubscribe");
+      throw new Error("listener already closed");
+    },
+    deleteOrder: async () => calls.push("delete"),
+  });
+  assert.deepEqual(calls, ["unsubscribe", "delete"]);
+
+  await assert.doesNotReject(
+    cleanupSmokeOrder({
+      unsubscribe: undefined,
+      deleteOrder: async () => {
+        throw new Error("permission-denied on cleanup");
+      },
+    }),
+    "cleanup must not mask the original probe failure",
+  );
+});
+
+test("the probe cleans up from a finally block, not only the happy path", () => {
+  assert.match(
+    SCRIPT,
+    /\}\s*finally\s*\{[\s\S]{0,800}?cleanupSmokeOrder\(/,
+    "unsubscribe/deleteDoc must be released from a finally block so a failed write cannot leak the stream or the doc",
+  );
+  assert.match(SCRIPT, /orderCreated = true/, "cleanup must delete the doc whenever setDoc succeeded");
+  assert.match(SCRIPT, /import\.meta\.url === pathToFileURL\(process\.argv\[1\]\)\.href/, "an entrypoint guard is required");
+});
+
+test("the web-FCM guard ignores the comment explaining the removal", () => {
+  assert.equal(
+    sourceHasWebFcmExport(
+      [
+        "// Web FCM was removed: a static `firebase/messaging` import would pull the SDK",
+        "import { initializeApp } from 'firebase/app';",
+        "export const isFirebaseConfigured = true;",
+      ].join("\n"),
+    ),
+    false,
+    "a comment that names firebase/messaging is not a regression",
+  );
+  assert.equal(sourceHasWebFcmExport("import { getMessaging } from 'firebase/messaging';"), true);
+  assert.equal(sourceHasWebFcmExport("const messaging = await import('firebase/messaging');"), true);
+  assert.equal(sourceHasWebFcmExport("export const messaging = getMessaging(app);"), true);
+});
+
+function toConfigKey(envKey) {
+  return envKey
+    .replace(/^VITE_FIREBASE_/, "")
+    .toLowerCase()
+    .replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());
+}

@@ -14,7 +14,7 @@ on:
         type: boolean
         default: false
       version_code:
-        description: "Explicit VERSION_CODE (must exceed committed; blank = committed + 1 + offset)"
+        description: "Explicit VERSION_CODE (must exceed committed; blank = committed + 1 + offset; repeat from the same commit needs a higher value)"
         required: false
         type: string
         default: ""
@@ -24,7 +24,7 @@ on:
         type: string
         default: ""
       version_offset:
-        description: "Non-negative int added after committed + 1 (deterministic bump)"
+        description: "Non-negative int added after committed + 1; a repeat release from the same commit needs > 0 (concurrency only serialises runs)"
         required: false
         type: string
         default: "0"
@@ -71,6 +71,15 @@ jobs:
       # ~130 kB a static-only walk reports.
       - run: npm run check:budget
       - run: npm run typecheck
+      # W5-R4-F5: `typecheck` alone only compiled src. The Vite/Vitest/Capacitor
+      # configs, scripts/release-config.ts and the staging Firestore probe are a
+      # separate program (tsconfig.config.json), and the two test-harness
+      # programs were never run in CI at all. Every `typecheck:*` script in
+      # package.json must appear in a workflow run line, asserted by
+      # scripts/validate-release-pipeline.test.cjs.
+      - run: npm run typecheck:config
+      - run: npm run typecheck:test-harness
+      - run: npm run typecheck:new-tests
       - run: npm run lint
       - run: npm run test
         env:
@@ -120,6 +129,18 @@ jobs:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # W5-R4-F2: the gitleaks action posts/updates PR annotations, which needs
+    # pull-requests: write. The workflow root stays contents: read; this is the
+    # only job that widens, and it never receives a signing secret.
+    #
+    # W5-R4-F3: fetch-depth: 0 gives gitleaks the parent commits it needs to
+    # build the event range. On push/pull_request gitleaks scans that range
+    # (`--log-opts`), NOT the whole history; the recurring full-history scan is
+    # .github/workflows/secret-history-scan.yml (weekly schedule + manual
+    # dispatch). Do not describe this job as a whole-history scan.
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -232,10 +253,15 @@ jobs:
     # Settings > Environments before trusting it as an approval boundary.
     #
     # Concurrency: one signed release at a time, and cancel-in-progress is false
-    # so a second dispatch QUEUES instead of killing a run mid-signing. The bump
-    # is deliberately not committed (committed + 1 + offset is deterministic;
-    # bump-release-version.mjs rejects an equal/lower explicit code), so two
-    # racing runs from the same commit would otherwise mint the same VERSION_CODE.
+    # so a second dispatch QUEUES instead of killing a run mid-signing. That is
+    # all concurrency does: it serialises runs, it does not allocate distinct
+    # build numbers. The bump is deliberately not committed, so every run derives
+    # VERSION_CODE = committed + 1 + offset from the committed file. A repeat
+    # dispatch from the SAME commit with version_offset 0 therefore mints the
+    # SAME candidate and Play rejects the duplicate upload; pass an explicit
+    # version_offset > 0 (or a higher version_code) for a second build from the
+    # same commit. bump-release-version.mjs rejects any explicit code that does
+    # not strictly exceed the committed value.
     if: >-
       github.event_name == 'workflow_dispatch' &&
       inputs.release_android == true &&

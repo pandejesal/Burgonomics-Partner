@@ -15,6 +15,29 @@ test("deterministic candidate is committed + 1 + offset", () => {
   assert.equal(resolveCandidate(41, { offset: 3 }), 45);
 });
 
+// W5-R4-F1: the reason the workflow documents an explicit offset. The bump is
+// never committed, so two dispatches from the SAME commit (serialised by the
+// job-level concurrency group, not made distinct by it) both read the same
+// committed value and both derive the same candidate. Only version_offset > 0
+// separates them; concurrency alone does not.
+test("same committed value + offset 0 yields the same candidate on every run", () => {
+  const committed = 41;
+  assert.equal(resolveCandidate(committed), resolveCandidate(committed));
+  assert.equal(resolveCandidate(committed), 42, "the first run mints committed + 1");
+  assert.equal(
+    resolveCandidate(committed, { offset: 0 }),
+    resolveCandidate(committed, { offset: 0 }),
+    "a serialised second dispatch from the same commit must still produce the same candidate",
+  );
+  // The documented escape hatch: an explicit positive offset.
+  assert.equal(resolveCandidate(committed, { offset: 1 }), 43);
+  assert.notEqual(
+    resolveCandidate(committed, { offset: 0 }),
+    resolveCandidate(committed, { offset: 1 }),
+    "offset > 0 must be what makes a repeat release from the same commit distinct",
+  );
+});
+
 test("explicit candidate must strictly increase the committed value", () => {
   assert.equal(resolveCandidate(7, { explicit: "9" }), 9);
   assert.throws(() => resolveCandidate(7, { explicit: "7" }), /duplicate or backwards/);

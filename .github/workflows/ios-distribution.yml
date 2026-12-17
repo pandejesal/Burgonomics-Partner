@@ -40,7 +40,7 @@ on:
         type: boolean
         default: false
       version_code:
-        description: 'Explicit CURRENT_PROJECT_VERSION (must exceed committed; blank = committed + 1 + offset)'
+        description: 'Explicit CURRENT_PROJECT_VERSION (must exceed committed; blank = committed + 1 + offset; repeat from the same commit needs a higher value)'
         required: false
         type: string
         default: ''
@@ -50,7 +50,7 @@ on:
         type: string
         default: ''
       version_offset:
-        description: 'Non-negative int added after committed + 1 (deterministic bump)'
+        description: 'Non-negative int added after committed + 1; a repeat release from the same commit needs > 0 (concurrency only serialises runs)'
         required: false
         type: string
         default: '0'
@@ -72,9 +72,12 @@ jobs:
     environment: ios-distribution
     # One signed archive at a time. cancel-in-progress is false on purpose: a
     # second dispatch must QUEUE, not kill a run mid-archive/mid-TestFlight
-    # upload. The version bump is not committed (committed + 1 + offset), so two
-    # concurrent runs from the same commit would otherwise mint the same
-    # CURRENT_PROJECT_VERSION and App Store Connect would reject the duplicate.
+    # upload. Concurrency serialises runs; it does not allocate distinct build
+    # numbers. The version bump is not committed (committed + 1 + offset from the
+    # committed project), so a repeat dispatch from the SAME commit with
+    # version_offset 0 mints the SAME CURRENT_PROJECT_VERSION and App Store
+    # Connect rejects the duplicate. Pass version_offset > 0 (or a higher
+    # version_code) for a second build from the same commit.
     concurrency:
       group: ios-release
       cancel-in-progress: false

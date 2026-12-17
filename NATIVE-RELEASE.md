@@ -59,10 +59,16 @@ repository's default branch, and the named environment (`android-release` /
 `ios-distribution`). Both then re-check the exact values in a first, key-free
 Python step, because YAML `==` is case-insensitive. Each lane also declares a
 job-level `concurrency` group (`android-release` / `ios-release`) with
-`cancel-in-progress: false`, so two signed runs queue instead of racing. The
-version bump is not committed: `scripts/bump-release-version.mjs` derives
-`committed + 1 + offset` and rejects an equal or lower explicit value, which is
-what keeps a queued second run from minting a duplicate build.
+`cancel-in-progress: false`, so two signed runs queue instead of racing.
+Concurrency only serialises runs; it does not allocate distinct build numbers.
+The version bump is not committed: `scripts/bump-release-version.mjs` derives
+`committed + 1 + offset` from the committed file on every run. A repeat release
+from the same commit with the default `version_offset` of 0 therefore produces
+the same candidate build number, and the store rejects the duplicate upload.
+For a second build from the same commit, dispatch with an explicit
+`version_offset > 0` (or a `version_code` above the committed value); any
+explicit value that does not strictly exceed the committed number fails closed
+before signing.
 
 Environment protection (required reviewers) is a repository setting and cannot
 be verified from in-repo state, so confirm it in Settings > Environments before

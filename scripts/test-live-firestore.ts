@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { initializeApp } from "firebase/app";
 import { getAuth, signInAnonymously } from "firebase/auth";
 import {
@@ -18,10 +19,11 @@ import {
 // Live probe against the STAGING Firebase project. The web config is read at
 // runtime instead of being copied into this file: an `AIza...` literal in source
 // trips gitleaks' `gcp-api-key` / `generic-api-key` rules on a full-history scan
-// (the secret-scan job checks out with fetch-depth: 0). These values are public
-// browser-bundle config, not credentials, and they already live in the tracked
-// `.env.staging` file that the allowlist exempts — so the single copy stays there.
-const REQUIRED_ENV_KEYS = [
+// (the scheduled full-history job and the push/PR secret scan). These values are
+// public browser-bundle config, not credentials, and they already live in the
+// tracked `.env.staging` file that the allowlist exempts — so the single copy
+// stays there.
+export const REQUIRED_ENV_KEYS = [
   "VITE_FIREBASE_API_KEY",
   "VITE_FIREBASE_AUTH_DOMAIN",
   "VITE_FIREBASE_PROJECT_ID",
@@ -30,10 +32,35 @@ const REQUIRED_ENV_KEYS = [
   "VITE_FIREBASE_APP_ID",
 ] as const;
 
-function readFirebaseConfig() {
-  // Ambient VITE_* values win; .env.staging fills whatever is missing.
-  if (existsSync(".env.staging")) process.loadEnvFile(".env.staging");
-  const missing = REQUIRED_ENV_KEYS.filter((key) => !process.env[key]?.trim());
+export interface FirebaseWebConfig {
+  apiKey: string;
+  authDomain: string;
+  projectId: string;
+  storageBucket: string;
+  messagingSenderId: string;
+  appId: string;
+}
+
+interface ConfigOptions {
+  env?: NodeJS.ProcessEnv;
+  envFile?: string;
+  fileExists?: (file: string) => boolean;
+  loadFile?: (file: string) => void;
+}
+
+/**
+ * Ambient VITE_* values win; .env.staging fills whatever is missing. Injected
+ * options exist so the pure lookup can be unit-tested without touching the
+ * developer's environment or reading a real env file.
+ */
+export function readFirebaseConfig({
+  env = process.env,
+  envFile = ".env.staging",
+  fileExists = existsSync,
+  loadFile = (file) => process.loadEnvFile(file),
+}: ConfigOptions = {}): FirebaseWebConfig {
+  if (fileExists(envFile)) loadFile(envFile);
+  const missing = REQUIRED_ENV_KEYS.filter((key) => !env[key]?.trim());
   if (missing.length > 0) {
     throw new Error(
       `Missing Firebase web config: ${missing.join(", ")}. ` +
@@ -41,16 +68,62 @@ function readFirebaseConfig() {
     );
   }
   return {
-    apiKey: process.env.VITE_FIREBASE_API_KEY as string,
-    authDomain: process.env.VITE_FIREBASE_AUTH_DOMAIN as string,
-    projectId: process.env.VITE_FIREBASE_PROJECT_ID as string,
-    storageBucket: process.env.VITE_FIREBASE_STORAGE_BUCKET as string,
-    messagingSenderId: process.env.VITE_FIREBASE_MESSAGING_SENDER_ID as string,
-    appId: process.env.VITE_FIREBASE_APP_ID as string,
+    apiKey: env.VITE_FIREBASE_API_KEY as string,
+    authDomain: env.VITE_FIREBASE_AUTH_DOMAIN as string,
+    projectId: env.VITE_FIREBASE_PROJECT_ID as string,
+    storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET as string,
+    messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID as string,
+    appId: env.VITE_FIREBASE_APP_ID as string,
   };
 }
 
-async function runLiveSmokeTest() {
+/**
+ * W5-R4-F7: the smoke order and its onSnapshot listener used to be released
+ * only on the happy path, so a failed write or a timed-out lifecycle left a
+ * writeable collection stream and a staging document behind. Cleanup now runs
+ * from a `finally` block; both steps are best-effort and never mask the
+ * original failure.
+ */
+export interface SmokeCleanupHandles {
+  unsubscribe?: () => void;
+  deleteOrder?: () => Promise<void>;
+}
+
+export async function cleanupSmokeOrder({ unsubscribe, deleteOrder }: SmokeCleanupHandles): Promise<void> {
+  if (unsubscribe) {
+    try {
+      unsubscribe();
+    } catch (err: any) {
+      console.log(`  Unsubscribe note: ${err?.message ?? err}`);
+    }
+  }
+  if (deleteOrder) {
+    try {
+      console.log("  -> Cleaning up temporary smoke order...");
+      await deleteOrder();
+    } catch (err: any) {
+      console.log(`  Smoke order cleanup note: ${err?.message ?? err}`);
+    }
+  }
+}
+
+/**
+ * True when a source file actually imports/export web FCM, ignoring the comment
+ * that explains why it was removed (a naive substring search matched that
+ * comment and reported a false regression). Exported for a unit test.
+ */
+export function sourceHasWebFcmExport(source: string): boolean {
+  const code = source
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*(\/\/|\/\*|\*)/.test(line))
+    .join("\n");
+  return (
+    /["']firebase\/messaging["']/.test(code) ||
+    /export\s+(?:const|let|var|function|class)\s+messaging\b/.test(code)
+  );
+}
+
+export async function runLiveSmokeTest(): Promise<void> {
   const firebaseConfig = readFirebaseConfig();
   const projectId = firebaseConfig.projectId;
   console.log(`=== LIVE FIRESTORE SMOKE TEST (${projectId}) ===`);
@@ -59,9 +132,8 @@ async function runLiveSmokeTest() {
   const db = getFirestore(app);
 
   console.log("\n[1/5] Authenticating anonymously with Firebase Auth...");
-  let userCredential;
   try {
-    userCredential = await signInAnonymously(auth);
+    const userCredential = await signInAnonymously(auth);
     console.log(`✓ Authenticated as user: ${userCredential.user.uid} (isAnonymous: ${userCredential.user.isAnonymous})`);
   } catch (err: any) {
     console.log(`ℹ Anonymous auth skipped or failed (${err.message}). Proceeding...`);
@@ -117,24 +189,26 @@ async function runLiveSmokeTest() {
   const orderRef = doc(db, "orders", testOrderId);
 
   let statusTransitions: string[] = [];
-  let resolvePromise: (value: void) => void;
+  let resolvePromise: (value: void) => void = () => {};
   const lifecycleDone = new Promise<void>((resolve) => {
     resolvePromise = resolve;
   });
 
-  const unsubscribe = onSnapshot(orderRef, (snap) => {
-    if (snap.exists()) {
-      const currentStatus = snap.data().status;
-      console.log(`  [onSnapshot Event] Order ${testOrderId} status: "${currentStatus}"`);
-      statusTransitions.push(currentStatus);
-      if (currentStatus === "out_for_delivery") {
-        resolvePromise();
-      }
-    }
-  });
-
-  console.log(`  -> Customer app creating delivery order ${testOrderId} (status: pending)...`);
+  let unsubscribe: (() => void) | undefined;
+  let orderCreated = false;
   try {
+    unsubscribe = onSnapshot(orderRef, (snap) => {
+      if (snap.exists()) {
+        const currentStatus = snap.data().status;
+        console.log(`  [onSnapshot Event] Order ${testOrderId} status: "${currentStatus}"`);
+        statusTransitions.push(currentStatus);
+        if (currentStatus === "out_for_delivery") {
+          resolvePromise();
+        }
+      }
+    });
+
+    console.log(`  -> Customer app creating delivery order ${testOrderId} (status: pending)...`);
     await setDoc(orderRef, {
       id: testOrderId,
       customerId: uid,
@@ -158,6 +232,9 @@ async function runLiveSmokeTest() {
       createdAt: Timestamp.now(),
       updatedAt: Timestamp.now(),
     });
+    // The document exists from here on: cleanup must delete it even if one of
+    // the later updates or the lifecycle wait fails.
+    orderCreated = true;
 
     await new Promise((r) => setTimeout(r, 600));
 
@@ -179,21 +256,27 @@ async function runLiveSmokeTest() {
     });
 
     await lifecycleDone;
-    unsubscribe();
-
-    console.log(`  -> Cleaning up temporary smoke order ${testOrderId}...`);
-    await deleteDoc(orderRef);
     console.log(`✓ Real-time onSnapshot lifecycle completed: [${statusTransitions.join(" -> ")}]`);
   } catch (err: any) {
     console.log(`  Order lifecycle note: ${err.message}`);
+  } finally {
+    // Always release the listener and delete the staged document, on success
+    // and on failure. A leaked onSnapshot keeps a writeable stream open; a
+    // leaked order becomes staging garbage the next probe reads.
+    await cleanupSmokeOrder({
+      unsubscribe,
+      deleteOrder: orderCreated ? () => deleteDoc(orderRef) : undefined,
+    });
   }
 
   console.log("\n[5/5] Checking Web FCM Guard...");
   // Web FCM was removed from src/config/firebase.ts: partner push is native-only
   // (@capacitor/push-notifications). A `messaging` export coming back means the
   // static `firebase/messaging` import is back on the boot path of every route.
-  const firebaseModule = await import("../src/config/firebase");
-  if ("messaging" in firebaseModule) {
+  // Read the source instead of importing it: this probe runs under plain Node,
+  // where the app module's `import.meta.env`/Capacitor imports do not resolve.
+  const firebaseSource = readFileSync(new URL("../src/config/firebase.ts", import.meta.url), "utf8");
+  if (sourceHasWebFcmExport(firebaseSource)) {
     throw new Error("FCM web messaging export returned to src/config/firebase.ts");
   }
   console.log("✓ No web FCM `messaging` export (native push via @capacitor/push-notifications)");
@@ -201,6 +284,11 @@ async function runLiveSmokeTest() {
   console.log("\n=== LIVE FIRESTORE VERIFICATION PASS ===");
 }
 
-runLiveSmokeTest().catch((err) => {
-  console.error("Test error:", err);
-});
+// Entrypoint guard so the module can be imported by the unit test (and by any
+// future harness) without firing live Firebase traffic.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  runLiveSmokeTest().catch((err) => {
+    console.error("Test error:", err);
+    process.exitCode = 1;
+  });
+}

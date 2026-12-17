@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node", "vite/client"]
+  },
+  "include": [
+    "vite.config.ts",
+    "vitest.config.ts",
+    "vitest.setup.ts",
+    "capacitor.config.ts",
+    "scripts/release-config.ts",
+    "scripts/test-live-firestore.ts"
+  ]
+}
