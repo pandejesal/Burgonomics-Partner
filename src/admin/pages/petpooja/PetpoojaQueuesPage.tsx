@@ -1,46 +1,78 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { motion } from "motion/react";
 import { AdminCard } from "@/admin/components/Cards";
-import { AdminButton, DangerButton } from "@/admin/components/Buttons";
-import { ConfirmDialog } from "@/admin/components/Utilities";
-import { petpoojaGateway, type QueueJob, type QueueOverview } from "@/core/integrations/petpooja";
+import { AdminButton } from "@/admin/components/Buttons";
+import {
+  petpoojaGateway,
+  PETPOOJA_OUTBOX_QUEUE,
+  type QueueJob,
+  type QueueOverview,
+} from "@/core/integrations/petpooja";
 import {
   Boxes,
-  Trash2,
   AlertTriangle,
   CheckCircle,
   Clock,
   ListRestart,
   Sliders,
-  Pause,
+  RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
+import { PetpoojaUnmatchedPanel } from "./PetpoojaUnmatchedPanel";
 
+/**
+ * Queue Dashboard.
+ *
+ * There is exactly ONE queue the live gateway can report: the KOT push outbox
+ * (`petpooja-outbox`, see HttpPetpoojaGateway.getQueues). The previous page
+ * invented `petpooja-menu-sync`, `petpooja-webhook-handler` and
+ * `petpooja-stock-reconciler` cards and filtered every job by those names, so
+ * the real outbox never matched and every card read STANDBY. Its Pause/Drain/
+ * Clean buttons had no backend: they always toasted "idle" whatever the state.
+ *
+ * This page now derives its cards from getQueues().jobs (always keeping the
+ * real outbox queue visible, even when empty), shows the gateway's own overview
+ * counters, and wires Retry to the only real retry path — replayWebhook(), which
+ * replays the outbox through POST /petpooja/pushOrder. No other control is
+ * offered because no other control exists.
+ */
+
+const EMPTY_OVERVIEW: QueueOverview = {
+  status: "standby",
+  activeJobsCount: 0,
+  waitingJobsCount: 0,
+  failedJobsCount: 0,
+  delayedJobsCount: 0,
+  completedJobsCount: 0,
+  jobs: [],
+};
+
+const OVERVIEW_STATUS_LABEL: Record<QueueOverview["status"], string> = {
+  standby: "STANDBY",
+  active: "ACTIVE",
+  paused: "PAUSED",
+};
+
+function queueDescription(name: string): string {
+  return name === PETPOOJA_OUTBOX_QUEUE
+    ? "KOT push outbox. Failed or unacknowledged pushes stay here until a replay is acknowledged."
+    : `Reported by the gateway as '${name}'. This client has no replay control for it.`;
+}
 
 export function PetpoojaQueuesPage() {
-  const [selectedQueue, setSelectedQueue] = useState("petpooja-menu-sync");
-  const [activeTab, setActiveTab] = useState<QueueJob["state"]>("active");
-  const [queueOverview, setQueueOverview] = useState<QueueOverview>({
-    status: "standby",
-    activeJobsCount: 0,
-    waitingJobsCount: 0,
-    failedJobsCount: 0,
-    delayedJobsCount: 0,
-    completedJobsCount: 0,
-    jobs: [],
-  });
-
-  const [confirmOp, setConfirmOp] = useState<{
-    type: string;
-    title: string;
-    description: string;
-    action: () => void;
-  } | null>(null);
+  const [selectedQueue, setSelectedQueue] = useState(PETPOOJA_OUTBOX_QUEUE);
+  const [activeTab, setActiveTab] = useState<QueueJob["state"]>("waiting");
+  const [queueOverview, setQueueOverview] = useState<QueueOverview>(EMPTY_OVERVIEW);
+  // Two surfaces on one page: the gateway's outbox dashboard and the
+  // server-backed parked-event review queue. Keeping them on this page avoids
+  // a new nav tab for a surface ops reach only when something is parked.
+  const [activeView, setActiveView] = useState<"queues" | "unmatched">("queues");
 
   // Load phase is kept distinct from the (zeroed) standby defaults above:
   // a failed getQueues() must never render as "Queue is idle".
   const [loadPhase, setLoadPhase] = useState<"loading" | "ok" | "failed">("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [isReplaying, setIsReplaying] = useState(false);
   const loadAttemptRef = useRef(0);
 
   const loadQueues = useCallback(async () => {
@@ -64,65 +96,127 @@ export function PetpoojaQueuesPage() {
     void loadQueues();
   }, [loadQueues]);
 
-  const queueStatusLabel = loadPhase === "failed" ? "UNAVAILABLE" : "STANDBY";
-  const queues = [
-    {
-      name: "petpooja-menu-sync",
-      description: "Menu catalog ingestion queue",
-      active: queueOverview.activeJobsCount,
-      failed: queueOverview.failedJobsCount,
-      status: queueStatusLabel,
-    },
-    {
-      name: "petpooja-webhook-handler",
-      description: "Live webhooks dispatch processor",
-      active: 0,
-      failed: 0,
-      status: queueStatusLabel,
-    },
-    {
-      name: "petpooja-stock-reconciler",
-      description: "Real-time stock level auditor",
-      active: 0,
-      failed: 0,
-      status: queueStatusLabel,
-    },
-  ];
-
   const jobs = queueOverview.jobs;
 
-  const getJobCount = (state: QueueJob["state"]) => {
-    return jobs.filter((j) => j.queue === selectedQueue && j.state === state).length;
+  // Real queue names, plus the outbox even while it holds zero jobs: it is the
+  // one queue this gateway owns, so hiding it on an empty day would hide the
+  // surface that matters. Unknown names are only shown when jobs actually name
+  // them — never fabricated.
+  const queueNames = useMemo(() => {
+    const names = Array.from(new Set(jobs.map((j) => j.queue).filter(Boolean)));
+    if (!names.includes(PETPOOJA_OUTBOX_QUEUE)) names.unshift(PETPOOJA_OUTBOX_QUEUE);
+    return names;
+  }, [jobs]);
+
+  useEffect(() => {
+    if (!queueNames.includes(selectedQueue)) setSelectedQueue(PETPOOJA_OUTBOX_QUEUE);
+  }, [queueNames, selectedQueue]);
+
+  const overviewStatus =
+    loadPhase === "failed"
+      ? "UNAVAILABLE"
+      : loadPhase === "loading"
+        ? "LOADING"
+        : OVERVIEW_STATUS_LABEL[queueOverview.status];
+
+  const queueCards = queueNames.map((name) => {
+    const queueJobs = jobs.filter((j) => j.queue === name);
+    return {
+      name,
+      description: queueDescription(name),
+      active: queueJobs.filter((j) => j.state === "active").length,
+      waiting: queueJobs.filter((j) => j.state === "waiting").length,
+      failed: queueJobs.filter((j) => j.state === "failed").length,
+      status: overviewStatus,
+    };
+  });
+
+  const selectedQueueJobs = jobs.filter((j) => j.queue === selectedQueue);
+  const filteredJobs = selectedQueueJobs.filter((j) => j.state === activeTab);
+
+  const getJobCount = (state: QueueJob["state"]) =>
+    selectedQueueJobs.filter((j) => j.state === state).length;
+
+  /**
+   * Retry = replayWebhook(). There is no server-side "retry one job" route: the
+   * gateway replays the whole outbox and re-queues any push the POS did not
+   * explicitly acknowledge. Only the outbox is replayable from this client.
+   */
+  const handleRetryPushes = async () => {
+    const pending = selectedQueueJobs.filter(
+      (j) => j.state === "waiting" || j.state === "failed" || j.state === "delayed",
+    ).length;
+    if (loadPhase !== "ok") {
+      toast.info("Queue status is not loaded — reload the queue before retrying.");
+      return;
+    }
+    if (pending === 0) {
+      toast.info("No queued pushes to retry — this outbox is empty.");
+      return;
+    }
+    setIsReplaying(true);
+    try {
+      const result = await petpoojaGateway.replayWebhook(selectedQueue);
+      // Refresh before reporting depth: acknowledged tells the caller whether
+      // ANY entry remains, not how many — the reloaded overview does.
+      await loadQueues();
+      if (result.acknowledged) {
+        toast.success(`Replayed ${pending} queued push(es). The outbox is now empty.`);
+      } else {
+        toast.warning(
+          `Replay ran but the POS did not acknowledge every push — some of the ${pending} queued KOT(s) are still in the outbox. Reload the queue for the current depth.`,
+        );
+      }
+    } catch (error) {
+      toast.error(
+        `Replay failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    } finally {
+      setIsReplaying(false);
+    }
   };
 
-  const filteredJobs = jobs.filter((j) => j.queue === selectedQueue && j.state === activeTab);
-
-  const handleQueueAction = (
-    actionName: string,
-    title: string,
-    description: string,
-    callback: () => void,
-  ) => {
-    setConfirmOp({
-      type: actionName,
-      title,
-      description,
-      action: () => {
-        // Loop: was info("Triggering...") + success("done") around callbacks
-        // that themselves report honest no-op states — the wrapper's
-        // "Success" overclaimed. Callbacks speak for themselves.
-        setTimeout(() => {
-          callback();
-        }, 500);
-      },
-    });
-  };
+  const statusTone =
+    overviewStatus === "ACTIVE"
+      ? "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 border-emerald-500/20"
+      : overviewStatus === "UNAVAILABLE"
+        ? "bg-red-50 text-red-700 dark:text-red-300 border-red-500/20"
+        : "bg-amber-500/10 text-amber-800 dark:text-amber-300 border-amber-500/20";
 
   return (
     <div className="space-y-6">
-      {/* Queues fleet list */}
+      {/* View switcher: gateway queue dashboard vs the server-backed review
+          queue. Same page, no new nav tab. */}
+      <div className="flex items-center gap-1 rounded-xl border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] p-1 w-fit shadow-sm font-sans">
+        {(
+          [
+            ["queues", "Queue dashboard"],
+            ["unmatched", "Unmatched events"],
+          ] as Array<["queues" | "unmatched", string]>
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={activeView === value}
+            onClick={() => setActiveView(value)}
+            className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer ${
+              activeView === value
+                ? "bg-primary text-white dark:bg-accent"
+                : "text-gray-500 hover:text-gray-900 dark:hover:text-gray-200"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {activeView === "unmatched" ? (
+        <PetpoojaUnmatchedPanel />
+      ) : (
+        <>
+      {/* Queues fleet list — derived from the gateway's real jobs. */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {queues.map((q) => {
+        {queueCards.map((q) => {
           const isSelected = selectedQueue === q.name;
           return (
             <motion.div
@@ -140,11 +234,9 @@ export function PetpoojaQueuesPage() {
                   <Boxes size={18} />
                 </div>
                 <div className="flex gap-1.5 font-mono text-[9px] font-black uppercase tracking-wider">
-                  <span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-800 dark:text-amber-300 border border-amber-500/20">
-                    {q.status}
-                  </span>
+                  <span className={`px-2 py-0.5 rounded border ${statusTone}`}>{q.status}</span>
                   <span className="px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400">
-                    Active: {q.active}
+                    Waiting: {q.waiting}
                   </span>
                 </div>
               </div>
@@ -154,10 +246,43 @@ export function PetpoojaQueuesPage() {
                   {q.name}
                 </h4>
                 <p className="text-[10px] font-semibold text-gray-400">{q.description}</p>
+                <p className="text-[10px] font-mono font-bold text-gray-400 uppercase tracking-wider pt-1">
+                  Active: {q.active} • Failed: {q.failed}
+                </p>
               </div>
             </motion.div>
           );
         })}
+      </div>
+
+      {/* Gateway overview counters — the real thing, or the load failure. */}
+      <div className="bg-white dark:bg-[#1A1A1A] border border-gray-100 dark:border-gray-800 rounded-[20px] p-4 shadow-sm grid grid-cols-2 sm:grid-cols-6 gap-3 font-sans">
+        <div className="col-span-2 sm:col-span-1">
+          <span className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+            Gateway status
+          </span>
+          <span className={`inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-black border font-mono ${statusTone}`}>
+            {overviewStatus}
+          </span>
+        </div>
+        {(
+          [
+            ["Waiting", queueOverview.waitingJobsCount],
+            ["Active", queueOverview.activeJobsCount],
+            ["Failed", queueOverview.failedJobsCount],
+            ["Delayed", queueOverview.delayedJobsCount],
+            ["Completed", queueOverview.completedJobsCount],
+          ] as Array<[string, number]>
+        ).map(([label, value]) => (
+          <div key={label}>
+            <span className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+              {label}
+            </span>
+            <span className="text-sm font-black font-mono text-gray-800 dark:text-gray-200">
+              {loadPhase === "ok" ? value : "—"}
+            </span>
+          </div>
+        ))}
       </div>
 
       {/* Control Actions toolbar */}
@@ -170,76 +295,21 @@ export function PetpoojaQueuesPage() {
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <AdminButton
-            variant="outline"
-            size="sm"
-            onClick={() =>
-              handleQueueAction(
-                "retry failed",
-                "Replay Failed Jobs",
-                "Requeue all failed tasks in this worker cluster back into waiting states.",
-                () => {
-                  toast.info("No failed queue jobs to retry.");
-                },
-              )
-            }
-          >
-            <ListRestart size={12} className="mr-1" />
-            <span>Retry Failed</span>
+          {selectedQueue === PETPOOJA_OUTBOX_QUEUE && (
+            <AdminButton
+              variant="outline"
+              size="sm"
+              isLoading={isReplaying}
+              onClick={() => void handleRetryPushes()}
+            >
+              <ListRestart size={12} className="mr-1" />
+              <span>Retry Pushes</span>
+            </AdminButton>
+          )}
+          <AdminButton variant="outline" size="sm" onClick={() => void loadQueues()}>
+            <RefreshCw size={12} className="mr-1" />
+            <span>Reload Queue</span>
           </AdminButton>
-
-          <AdminButton
-            variant="outline"
-            size="sm"
-            onClick={() =>
-              handleQueueAction(
-                "clean completed",
-                "Clean Completed Jobs Heap",
-                "Empty all processed jobs in this queue from storage.",
-                () => {
-                  toast.info("Completed jobs buffer is empty.");
-                },
-              )
-            }
-          >
-            <Trash2 size={12} className="mr-1" />
-            <span>Clean Completed</span>
-          </AdminButton>
-
-          <AdminButton
-            variant="outline"
-            size="sm"
-            onClick={() =>
-              handleQueueAction(
-                "pause queue",
-                "Pause/Resume Worker Pool",
-                "Toggle ingestion thread. Workers are currently on standby awaiting live merchant credentials.",
-                () => {
-                  toast.info("Queue is already on standby.");
-                },
-              )
-            }
-          >
-            <Pause size={12} className="mr-1" />
-            <span>Pause Queue</span>
-          </AdminButton>
-
-          <DangerButton
-            size="sm"
-            onClick={() =>
-              handleQueueAction(
-                "drain queue",
-                "Drain Entire Waiting Queue",
-                "Instantly clear any waiting, paused, and delayed tasks in this queue.",
-                () => {
-                  toast.info("Queue is already empty.");
-                },
-              )
-            }
-          >
-            <Trash2 size={12} className="mr-1" />
-            <span>Drain Queue</span>
-          </DangerButton>
         </div>
       </div>
 
@@ -278,8 +348,8 @@ export function PetpoojaQueuesPage() {
 
       {/* Jobs list dashboard */}
       <AdminCard
-        title="Job Catalog Timelines"
-        subtitle={`Audited thread timeline for '${selectedQueue}' queue`}
+        title="Queue Jobs"
+        subtitle={`Jobs the gateway reports for '${selectedQueue}'`}
       >
         <div className="space-y-4">
           {loadPhase === "failed" ? (
@@ -307,7 +377,9 @@ export function PetpoojaQueuesPage() {
                 <>
                   <CheckCircle size={24} className="mx-auto text-gray-300 dark:text-gray-600 mb-2" />
                   <p className="text-xs font-semibold">
-                    No jobs in the '{activeTab.toUpperCase()}' state. Queue is idle.
+                    {selectedQueueJobs.length === 0
+                      ? "No jobs in this queue. Queue is idle."
+                      : `No jobs in the '${activeTab.toUpperCase()}' state — ${selectedQueueJobs.length} job(s) are in other states.`}
                   </p>
                 </>
               )}
@@ -382,7 +454,7 @@ export function PetpoojaQueuesPage() {
                       </pre>
                     ) : (
                       <div className="p-3 rounded-lg bg-emerald-50/10 border border-emerald-900/10 text-emerald-600 font-mono text-[10px] italic">
-                        Node execution clean. No exception stack dumped.
+                        No error recorded for this job.
                       </div>
                     )}
                   </div>
@@ -392,20 +464,7 @@ export function PetpoojaQueuesPage() {
           )}
         </div>
       </AdminCard>
-
-      {/* Confirm dialogs */}
-      {confirmOp && (
-        <ConfirmDialog
-          isOpen={true}
-          onClose={() => setConfirmOp(null)}
-          onConfirm={() => {
-            confirmOp.action();
-            setConfirmOp(null);
-          }}
-          title={`${confirmOp.title}?`}
-          description={confirmOp.description}
-          confirmLabel="Run Queue Operation"
-        />
+        </>
       )}
     </div>
   );

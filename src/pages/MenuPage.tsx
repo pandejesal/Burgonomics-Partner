@@ -14,7 +14,12 @@ import {
   CircleAlert,
 } from 'lucide-react';
 import { useSyncHealth } from '@/admin/dashboard/hooks/useDashboardData';
-import { petpoojaBadgeMeta, type PetpoojaBadgeStatus } from '@/components/ui/PetpoojaStatusBadge';
+import {
+  petpoojaBadgeMeta,
+  petpoojaBadgeStatusForManualSync,
+  type PetpoojaBadgeStatus,
+  type PetpoojaManualSyncResultLike,
+} from '@/components/ui/PetpoojaStatusBadge';
 import { isManualMenuSyncCurrent } from '@/hooks/useMenu';
 import { canSyncPetpoojaMenu, MENU_SYNC_DENIED_COPY } from '@/services/petpoojaMenuSyncRoles';
 import type { MenuItem } from '@/types';
@@ -75,6 +80,44 @@ export function describeEightSixToast(
   };
 }
 
+/**
+ * Honest manual-sync verdict from the SERVER's result (not from the mutation
+ * merely resolving): a 0-item, not-ready, degraded, simulated or failed
+ * ingest must never paint the chip Live / toast "Catalog refreshed". Only a
+ * clean ready sync (`online`) earns the success copy; anything else is a
+ * warning (degraded/unknown/syncing) or an error with the server's reason.
+ */
+export function describeManualMenuSyncOutcome(
+  result: PetpoojaManualSyncResultLike | null | undefined,
+): { badgeStatus: PetpoojaBadgeStatus; message: string; severity: MenuFeedback['severity']; isSuccess: boolean } {
+  const badgeStatus = petpoojaBadgeStatusForManualSync(result);
+  if (badgeStatus === 'online') {
+    return {
+      badgeStatus,
+      message: 'Catalog refreshed from Petpooja POS bridge',
+      severity: 'success',
+      isSuccess: true,
+    };
+  }
+  if (badgeStatus === 'error') {
+    return {
+      badgeStatus,
+      message: result?.error
+        ? `Menu sync failed — ${result.error}`
+        : 'Menu sync failed — catalog unchanged. Check connection and retry.',
+      severity: 'error',
+      isSuccess: false,
+    };
+  }
+  return {
+    badgeStatus,
+    message:
+      'Menu sync completed with warnings — catalog not fully refreshed. Check the POS sync status.',
+    severity: 'warning',
+    isSuccess: false,
+  };
+}
+
 export function MenuPage() {
   const { user } = useAuthStore();
   const {
@@ -105,15 +148,9 @@ export function MenuPage() {
   // to standby/not-connected) unless this session's manual sync proved
   // otherwise. Keeps the page chip and the header badge from disagreeing.
   const { data: syncHealth } = useSyncHealth();
-  const [syncOutcome, setSyncOutcome] = useState<'ok' | 'failed' | null>(null);
+  const [syncOutcome, setSyncOutcome] = useState<PetpoojaBadgeStatus | null>(null);
   const petpoojaStatus: PetpoojaBadgeStatus =
-    syncOutcome === 'ok'
-      ? 'online'
-      : syncOutcome === 'failed'
-      ? 'error'
-      : syncHealth?.connected
-      ? 'online'
-      : 'unknown';
+    syncOutcome ?? (syncHealth?.connected ? 'online' : 'unknown');
   const petpoojaChip = petpoojaBadgeMeta(petpoojaStatus);
 
   const canEdit =
@@ -160,12 +197,21 @@ export function MenuPage() {
       // the sync-health probe already told them. A rejection still reaches the
       // catch below and stays loud: retirement is not failure.
       if (!isManualMenuSyncCurrent(outcome)) return;
-      setSyncOutcome('ok');
-      setSyncSuccess(true);
-      showToast('Catalog refreshed from Petpooja POS bridge');
-      setTimeout(() => setSyncSuccess(false), 3000);
+      // The mutation resolving only proves the request finished — the
+      // SERVER's readiness verdict (items/catalogue/syncState/simulated)
+      // decides the chip and toast. 0-item/degraded/simulated ingests are
+      // warnings, never "Catalog refreshed".
+      const verdict = describeManualMenuSyncOutcome(
+        (outcome as { result?: PetpoojaManualSyncResultLike }).result,
+      );
+      setSyncOutcome(verdict.badgeStatus);
+      if (verdict.isSuccess) {
+        setSyncSuccess(true);
+        setTimeout(() => setSyncSuccess(false), 3000);
+      }
+      showToast(verdict.message, verdict.severity);
     } catch (err) {
-      setSyncOutcome('failed');
+      setSyncOutcome('error');
       console.error('Petpooja sync failed:', err);
       showToast('Menu sync failed — catalog unchanged. Check connection and retry.', 'error');
     }

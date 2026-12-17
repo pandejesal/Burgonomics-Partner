@@ -333,15 +333,52 @@ function toShortCode(raw: Record<string, any>, id: string): string {
  * `subtotal/tax/deliveryFee/total`; normalizeOrderDoc already unified both into
  * `o`, so the raw doc wins where it exists and `o` is the cross-shape fallback.
  * Nothing is invented: a doc that omitted a value yields 0, never a derived sum.
+ *
+ * The server's tax-model stamp and its GST split are carried through verbatim
+ * (owner decision 2026-12-16): new orders are `taxModel: "exclusive"` with the
+ * 5% GST ADDED on food + packaging, legacy docs have no stamp and stay
+ * GST-inclusive. Without them the invoice drawers labelled an added tax as
+ * "included" and could not reconcile a new order at all.
  */
 function toTotals(o: NormalizedOrder, raw: Record<string, any>): CartTotals {
   const src = (raw.totals ?? {}) as Record<string, any>;
+  // `pricing` and `totals` are the same server object, but a partial rewrite of
+  // one of them must not erase the tax truth the other still carries.
+  const pricing = (raw.pricing ?? {}) as Record<string, any>;
   const subtotal = numOf(src.subtotal ?? raw.subtotal, o.subtotal);
   const taxes = numOf(src.taxes ?? src.tax ?? raw.tax, o.tax);
   const deliveryFee = numOf(src.deliveryFee ?? raw.deliveryFee, o.deliveryFee);
-  const packingFee = numOf(src.packingFee ?? src.packagingCharge, 0);
+  // A server-resolved packaging fee may be written ONLY as `packagingFee`
+  // (branch pricing snapshot); reading packingFee/packagingCharge alone dropped
+  // the charge the customer actually paid from the drawer and the receipt.
+  const packingFee = numOf(
+    src.packingFee ?? src.packagingCharge ?? src.packagingFee,
+    o.packagingFee ?? 0,
+  );
   const itemDiscount = numOf(src.itemDiscount, 0);
   const promoDiscount = numOf(src.promoDiscount, 0);
+  const packagingFee = numOf(
+    src.packagingFee ?? pricing.packagingFee,
+    o.packagingFee ?? packingFee,
+  );
+  const taxModelRaw = src.taxModel ?? pricing.taxModel ?? o.taxModel;
+  const taxModel: CartTotals["taxModel"] =
+    taxModelRaw === "exclusive"
+      ? "exclusive"
+      : taxModelRaw === "inclusive"
+        ? "inclusive"
+        : undefined;
+  // Only exclusive orders carry an added split. The engine writes both halves;
+  // a doc missing one still has the authoritative GST total, so the food share
+  // falls back to `taxes - packagingGst` rather than to a fabricated number.
+  const packagingGst = numOf(
+    src.packagingGst ?? pricing.packagingGst,
+    o.packagingGst ?? 0,
+  );
+  const foodGst = numOf(
+    src.foodGst ?? pricing.foodGst,
+    o.foodGst ?? Math.max(0, taxes - packagingGst),
+  );
   return {
     subtotal,
     itemDiscount,
@@ -354,6 +391,12 @@ function toTotals(o: NormalizedOrder, raw: Record<string, any>): CartTotals {
     deliveryCharge: numOf(src.deliveryCharge, deliveryFee),
     packagingCharge: numOf(src.packagingCharge, packingFee),
     tax: taxes,
+    packagingFee,
+    ...(taxModel === "exclusive"
+      ? { taxModel, foodGst, packagingGst }
+      : taxModel === "inclusive"
+        ? { taxModel }
+        : {}),
     // The drawer + receipt read `discount`; mirror the component discounts so a
     // Delivery doc (promoDiscount only) still shows its deduction.
     discount: numOf(src.discount ?? raw.discount, itemDiscount + promoDiscount),
@@ -520,6 +563,23 @@ function toRichOrder(id: string, raw: Record<string, any>): RichOrder {
   const tableNumber = strOf(raw.tableNumber) || strOf(o.tableNumber);
   const kitchenNotes = strOf(raw.kitchenNotes);
   const customerEmail = strOf(raw.customerEmail);
+  // Refund truth for the board's refund action. Without it the action could
+  // only send `totals.grandTotal`, which the server refuses on a partially
+  // refunded order (REFUND_EXCEEDS_REMAINING). Read the same fields
+  // refundValidation/razorpay.service use: the status word, the cumulative
+  // refunded paise (nested or top-level) and the latest amount.
+  const rawPaymentBlock = (
+    raw.payment && typeof raw.payment === "object" && !Array.isArray(raw.payment) ? raw.payment : {}
+  ) as Record<string, any>;
+  const refundStatus =
+    strOf(o.refundStatus) || strOf(raw.refundStatus) || strOf(rawPaymentBlock.refundStatus);
+  const refundedTotalPaiseRaw = o.refundedTotalPaise ?? raw.refundedTotalPaise ?? rawPaymentBlock.refundedTotalPaise;
+  const refundedTotalPaise =
+    typeof refundedTotalPaiseRaw === "number" && Number.isFinite(refundedTotalPaiseRaw) && refundedTotalPaiseRaw > 0
+      ? refundedTotalPaiseRaw
+      : undefined;
+  const refundAmount =
+    typeof o.refundAmount === "number" && Number.isFinite(o.refundAmount) ? o.refundAmount : undefined;
   // Timestamps are carried only when the doc has them — an invalid raw value
   // must not silently become "now".
   const estimatedAtRaw = raw.estimatedAt ?? raw.eta;
@@ -568,6 +628,9 @@ function toRichOrder(id: string, raw: Record<string, any>): RichOrder {
     ...(customerEmail ? { customerEmail } : {}),
     ...(estimatedAt ? { estimatedAt } : {}),
     ...(completedAt ? { completedAt } : {}),
+    ...(refundStatus ? { refundStatus } : {}),
+    ...(refundedTotalPaise ? { refundedTotalPaise } : {}),
+    ...(refundAmount !== undefined ? { refundAmount } : {}),
     ...(petpoojaDetails ? { petpoojaDetails } : {}),
     ...(deliveryPartner ? { deliveryPartner } : {}),
   };

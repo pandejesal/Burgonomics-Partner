@@ -42,6 +42,8 @@ const h = vi.hoisted(() => ({
   queries: [] as RecordedQuery[],
   docPaths: [] as string[][],
   updates: [] as Array<{ path: string[]; data: Record<string, unknown> }>,
+  // Doc ids whose updateDoc must reject not-found (deleted after the read).
+  deletedIds: new Set<string>(),
 }));
 
 vi.mock('firebase/firestore', () => {
@@ -91,10 +93,14 @@ vi.mock('firebase/firestore', () => {
       };
     },
     updateDoc: async (ref: { path: string[] }, data: Record<string, unknown>) => {
+      const id = ref.path[ref.path.length - 1];
+      if (h.deletedIds.has(id)) {
+        throw Object.assign(new Error('No document to update'), { code: 'firebase/not-found' });
+      }
       h.updates.push({ path: [...ref.path], data });
     },
-    // markAllRead writes chunked batches now; record each staged update at
-    // .update() time and resolve .commit() so the batch path is exercised.
+    // markAllRead now writes per-doc updateDoc (allSettled); the batch stub
+    // remains only so any stray batch path is recorded, never exercised.
     writeBatch: (_db: unknown) => ({
       update: (ref: { path: string[] }, data: Record<string, unknown>) => {
         h.updates.push({ path: [...ref.path], data });
@@ -184,6 +190,7 @@ describe('useNotifications — inbox collection path', () => {
     h.queries.length = 0;
     h.docPaths.length = 0;
     h.updates.length = 0;
+    h.deletedIds.clear();
     latest = null;
     client = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -366,6 +373,22 @@ describe('useNotifications — inbox collection path', () => {
       ].sort(),
     );
     expect(h.updates.every((entry) => entry.data.read === true)).toBe(true);
+  });
+
+  it('a doc deleted after the read fails alone (per-doc updateDoc) — the rest still mark read, honestly counted', async () => {
+    seedInbox([notificationDoc('n1', false), notificationDoc('n_dead', false), notificationDoc('n3', false)]);
+    h.deletedIds.add('n_dead');
+    const hook = await mount();
+
+    await act(async () => {
+      await expect(hook.markAllAsRead.mutateAsync()).rejects.toThrow(
+        /marked 2 of 3.*1 could not be marked read/i,
+      );
+    });
+
+    // The deleted doc was attempted via updateDoc only — never recreated by
+    // a set(merge) zombie — and its neighbours were still marked.
+    expect(h.updates.map((e) => e.path[e.path.length - 1]).sort()).toEqual(['n1', 'n3']);
   });
 
   it('cannot report "all read" from an empty top-level collection while the inbox has unread docs', async () => {

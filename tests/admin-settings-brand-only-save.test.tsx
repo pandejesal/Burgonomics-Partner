@@ -74,3 +74,19 @@ describe('partner settings save is brand-only', () => {
     expect(html).not.toContain('<fieldset disabled=""');
   });
 });
+
+describe('write-only settings are not offered as live controls (W1-R3-F2)', () => {
+  it('renders no GST rate input and no emergency auto-close switch', () => {
+    state.role = 'brand_owner';
+    const html = renderSettings();
+    // Neither value has a reader anywhere in the repo; a control that implies
+    // it changes tax or closes every platform is the defect.
+    expect(html).not.toContain('GST Tax Rate');
+    expect(html).not.toContain('Emergency Auto-Close Trigger');
+    expect(html).not.toContain('type="checkbox"');
+    // The page still names both, honestly:
+    expect(html).toContain('GST — set by the server, not this form');
+    expect(html).toContain('Emergency Auto-Close — not wired');
+    expect(html).toMatch(/5% GST-exclusive/);
+  });
+});

@@ -89,6 +89,24 @@ describe('PorterDispatchCard quote expiry', () => {
     expect(props.onFetchQuote).toHaveBeenCalledTimes(2); // mount + explicit refresh
   });
 
+  it('disables dispatch with NO quote at all — never books blind', async () => {
+    const props = cardProps(); // quote never fetched/arrived
+    await renderCard(props);
+
+    const btn = buttonByText('No Live Quote');
+    expect(btn).not.toBeUndefined();
+    expect(btn?.disabled).toBe(true);
+  });
+
+  it('disables dispatch when the quote carries no numeric fare', async () => {
+    const props = cardProps({
+      quote: { serviceable: true, expiresAt: Date.now() + 60_000, winner: 'borzo' } as never,
+    });
+    await renderCard(props);
+
+    expect(buttonByText('No Live Quote')?.disabled).toBe(true);
+  });
+
   it('keeps a live quote bookable', async () => {
     const props = cardProps({
       quote: { serviceable: true, estimatedFare: 77, expiresAt: Date.now() + 60_000, winner: 'borzo' },

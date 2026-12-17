@@ -7,6 +7,8 @@ import {
   buildOpsRefundKey,
   buildCancelRefundRequest,
   buildOpsRefundRequest,
+  opsRefundAllowance,
+  boardRefundConfirmDescription,
 } from '../src/utils/refundRequestIdentity';
 import { normalizeOrderDoc } from '../src/utils/orderContract';
 
@@ -231,6 +233,85 @@ describe('refundRequestIdentity', () => {
           payment: {},
         }),
       ).toBeNull();
+    });
+  });
+
+  describe('board refund clamps to the REMAINING balance (W1-R3-F1)', () => {
+    const partiallyRefunded = {
+      id: 'ord_board_partial',
+      totals: { grandTotal: 480 },
+      payment: { transactionId: 'pay_BOARDPART' },
+      refundStatus: 'partially_refunded',
+      refundedTotalPaise: 20000,
+      refundAmount: 200,
+    };
+
+    it('sends only what is left after a partial refund, never the grand total', () => {
+      expect(buildOpsRefundRequest(partiallyRefunded)).toEqual({
+        refundRequestId: 'ops_refund_ord_board_partial',
+        orderId: 'ord_board_partial',
+        razorpayPaymentId: 'pay_BOARDPART',
+        amountRupees: 280,
+        reason: 'Partner ops refund from order board',
+      });
+      expect(opsRefundAllowance(partiallyRefunded)).toEqual({
+        status: 'refundable',
+        remainingRupees: 280,
+        refundedRupees: 200,
+      });
+    });
+
+    it('keeps paise precision on a fractional remainder', () => {
+      const request = buildOpsRefundRequest({
+        id: 'ord_board_fraction',
+        totals: { grandTotal: 480.55 },
+        payment: { transactionId: 'pay_FRACTION' },
+        refundStatus: 'partially_refunded',
+        refundedTotalPaise: 10000,
+      });
+      expect(request?.amountRupees).toBe(380.55);
+    });
+
+    it('returns null when the capture is already fully refunded', () => {
+      const fully = {
+        ...partiallyRefunded,
+        refundedTotalPaise: 48000,
+      };
+      expect(buildOpsRefundRequest(fully)).toBeNull();
+      expect(opsRefundAllowance(fully).status).toBe('fully_refunded');
+    });
+
+    it('fails closed when a partial refund has no cumulative total to clamp against', () => {
+      const unclampable = {
+        id: 'ord_board_unknown',
+        totals: { grandTotal: 480 },
+        payment: { transactionId: 'pay_UNKNOWN' },
+        refundStatus: 'partially_refunded',
+      };
+      expect(opsRefundAllowance(unclampable)).toEqual({ status: 'unknown_remainder' });
+      expect(buildOpsRefundRequest(unclampable)).toBeNull();
+    });
+
+    it('states the remaining amount in the confirm copy instead of the order total', () => {
+      const copy = boardRefundConfirmDescription(partiallyRefunded);
+      expect(copy).toContain('REMAINING ₹280.00');
+      expect(copy).toContain('₹480.00 order value');
+      expect(copy).toContain('₹200.00 has already been refunded');
+      expect(copy).not.toContain('instant full gateway refund');
+    });
+
+    it('states plainly when nothing is left or the remainder is unknown', () => {
+      expect(
+        boardRefundConfirmDescription({ ...partiallyRefunded, refundedTotalPaise: 48000 }),
+      ).toMatch(/Nothing is left to refund/);
+      expect(
+        boardRefundConfirmDescription({
+          id: 'ord_board_unknown_2',
+          totals: { grandTotal: 480 },
+          payment: { transactionId: 'pay_UNKNOWN2' },
+          refundStatus: 'partially_refunded',
+        }),
+      ).toMatch(/cannot be derived/);
     });
   });
 });

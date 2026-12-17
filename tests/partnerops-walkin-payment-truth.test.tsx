@@ -52,9 +52,12 @@ describe('walk-in cash tender and pending payment truth', () => {
     expect(container.textContent).not.toMatch(/KOT (printed|dispatched)/i);
   });
 
-  it('creates a pending cash order through the API and preserves inclusive GST', async () => {
+  it('creates a pending cash order through the API and labels the added GST honestly', async () => {
     await add('Test Burger'); await add('Test Fries');
-    expect(container.textContent).toContain('GST (5%, included)');
+    // The counter bill is the server's exclusive model: the 5% GST is ADDED on
+    // the food + packaging, so the row must not claim it is "included".
+    expect(container.textContent).toContain('GST (5%)');
+    expect(container.textContent).not.toContain('GST (5%, included)');
     expect(container.textContent).toContain('₹14.19');
     expect(container.textContent).toContain('₹313');
     expect(container.textContent).not.toContain('₹328');

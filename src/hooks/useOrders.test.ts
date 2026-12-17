@@ -4,7 +4,39 @@
 // the same fix live in tests/partner-orders-seed-honesty-guard.test.ts).
 
 import { describe, it, expect } from 'vitest';
-import { demoSeedOrders } from './useOrders';
+import { demoSeedOrders, filterOrdersToAssignedBranches } from './useOrders';
+import type { Order } from '@/types';
+
+const row = (id: string, branchId: string): Order =>
+  ({ id, branchId }) as unknown as Order;
+
+describe('filterOrdersToAssignedBranches (multi-outlet scoping)', () => {
+  const rows = [row('o1', 'branch_y'), row('o2', 'branch_z'), row('o3', 'branch_other')];
+
+  it('branch_owner assigned [y, z] sees BOTH outlets, not just branchIds[0]', () => {
+    const kept = filterOrdersToAssignedBranches(rows, 'branch_owner', ['branch_y', 'branch_z']);
+    expect(kept.map((o) => o.id)).toEqual(['o1', 'o2']);
+  });
+
+  it('branch_staff assigned [y, z] sees both outlets too', () => {
+    const kept = filterOrdersToAssignedBranches(rows, 'branch_staff', ['branch_z', 'branch_y']);
+    expect(kept.map((o) => o.id).sort()).toEqual(['o1', 'o2']);
+  });
+
+  it('rows with no branchId never leak into a scoped board', () => {
+    const kept = filterOrdersToAssignedBranches(
+      [row('o0', ''), row('o1', 'branch_y')],
+      'branch_owner',
+      ['branch_y', 'branch_z'],
+    );
+    expect(kept.map((o) => o.id)).toEqual(['o1']);
+  });
+
+  it('global roles pass through untouched (query-level scope owns them)', () => {
+    expect(filterOrdersToAssignedBranches(rows, 'brand_owner', ['branch_y'])).toBe(rows);
+    expect(filterOrdersToAssignedBranches(rows, 'developer', undefined)).toBe(rows);
+  });
+});
 
 describe('demoSeedOrders (dev-only empty-store seeds) honor Runbook §8 honesty markers', () => {
   const seeds = demoSeedOrders();

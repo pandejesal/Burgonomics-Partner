@@ -10,7 +10,14 @@ interface PetpoojaStatusBadgeProps {
   onSyncComplete?: () => void;
 }
 
-export type PetpoojaBadgeStatus = 'online' | 'syncing' | 'error' | 'unknown' | 'not_linked';
+export type PetpoojaBadgeStatus =
+  | 'online'
+  | 'syncing'
+  | 'error'
+  | 'unknown'
+  | 'not_linked'
+  | 'degraded'
+  | 'stale';
 
 // Loop 58/120: pure status→label/color map. The badge used to mount as
 // 'online'/'Live' with a 'Just now' timestamp it never measured — every
@@ -25,6 +32,10 @@ export function petpoojaBadgeMeta(status: PetpoojaBadgeStatus): {
       return { label: 'Live', dot: 'bg-emerald-500' };
     case 'syncing':
       return { label: 'Syncing', dot: 'bg-amber-500' };
+    case 'degraded':
+      return { label: 'Degraded', dot: 'bg-amber-500' };
+    case 'stale':
+      return { label: 'Stale', dot: 'bg-amber-500' };
     case 'error':
       return { label: 'Sync failed', dot: 'bg-rose-500' };
     case 'not_linked':
@@ -33,6 +44,120 @@ export function petpoojaBadgeMeta(status: PetpoojaBadgeStatus): {
     default:
       return { label: 'Unknown', dot: 'bg-zinc-500' };
   }
+}
+
+/** Server status payload as the badge consumes it (new fields optional). */
+export interface PetpoojaServerStatusLike {
+  linked?: boolean | null;
+  lastSyncStatus?: 'success' | 'failed' | string | null;
+  /** Raw latest-row status when a backend provides it (RUNNING/PENDING). */
+  status?: string | null;
+  syncState?: 'ok' | 'degraded' | 'failed' | 'unknown' | string | null;
+  simulated?: boolean | null;
+  syncReadFailed?: boolean | null;
+  catalogueReady?: boolean | null;
+  availabilityWarning?: string | null;
+  skippedPruneReason?: string | null;
+  isStale?: boolean | null;
+  degradedReasons?: string[];
+}
+
+function hasDegradedSignal(s: {
+  syncState?: string | null;
+  catalogueReady?: boolean | null;
+  availabilityWarning?: string | null;
+  skippedPruneReason?: string | null;
+  degradedReasons?: string[];
+}): boolean {
+  return (
+    s.syncState === 'degraded' ||
+    s.catalogueReady === false ||
+    Boolean(s.availabilityWarning) ||
+    Boolean(s.skippedPruneReason) ||
+    (Array.isArray(s.degradedReasons) && s.degradedReasons.length > 0)
+  );
+}
+
+/**
+ * Pure mapping from the durable server status to a badge state. A failed
+ * sync-log read is `unknown` (with `syncReadFailed`), never `not_linked`
+ * and never "never synced"; a degraded or stale COMPLETED sync is amber,
+ * never emerald Live. Legacy payloads without the new fields map exactly
+ * as before (success → online, failed → error).
+ */
+export function petpoojaBadgeStatusForServerStatus(
+  result: PetpoojaServerStatusLike
+): PetpoojaBadgeStatus {
+  if (result.linked === false) return 'not_linked';
+  if (result.syncReadFailed) return 'unknown';
+  // RUNNING/PENDING before degraded: the server derives syncState "unknown"
+  // + degradedReasons ["sync_in_progress"] for an in-flight sync, and a raw
+  // status spelling may also arrive — either way this is syncing, not a
+  // degraded completed sync and not Live.
+  const rawStatus = String(result.status ?? result.lastSyncStatus ?? result.syncState ?? '').toUpperCase();
+  if (
+    rawStatus === 'RUNNING' ||
+    rawStatus === 'PENDING' ||
+    (Array.isArray(result.degradedReasons) && result.degradedReasons.includes('sync_in_progress'))
+  ) {
+    return 'syncing';
+  }
+  if (result.lastSyncStatus === 'failed' || result.syncState === 'failed') return 'error';
+  // A simulated (mock) sync never relayed to the POS — it is not proof of a
+  // live link, so it reads degraded, never Live/online.
+  if (result.simulated === true) return 'degraded';
+  if (hasDegradedSignal(result)) return 'degraded';
+  if (result.isStale) return 'stale';
+  if (result.lastSyncStatus === 'success' || result.syncState === 'ok') return 'online';
+  return 'unknown';
+}
+
+/** Manual-sync result as consumed from `syncPetpoojaMenuForBranch`. */
+export interface PetpoojaManualSyncResultLike {
+  itemsSynced?: number | null;
+  itemCount?: number | null;
+  catalogueReady?: boolean | null;
+  availabilityWarning?: string | null;
+  syncState?: string | null;
+  simulated?: boolean | null;
+  error?: string | null;
+  degradedReasons?: string[];
+  skippedPruneReason?: string | null;
+}
+
+/**
+ * Pure mapping from a finished manual sync to a badge state. Zero items or
+ * a not-ready catalogue must never force `online`: the ingest finishing is
+ * not proof anything is orderable. Legacy results (counts only, no
+ * readiness fields) keep the old behaviour when items were written.
+ */
+export function petpoojaBadgeStatusForManualSync(
+  result: PetpoojaManualSyncResultLike | null | undefined
+): PetpoojaBadgeStatus {
+  if (result?.syncState === 'failed' || result?.error) return 'error';
+  // Simulated (mock) ingest: nothing was relayed to the POS, so a finished
+  // mock run is degraded evidence at best — never Live.
+  if (result?.simulated === true) return 'degraded';
+  const items =
+    typeof result?.itemsSynced === 'number'
+      ? result.itemsSynced
+      : typeof result?.itemCount === 'number'
+        ? result.itemCount
+        : null;
+  if (hasDegradedSignal(result ?? {}) || items === 0) return 'degraded';
+  return 'online';
+}
+
+/**
+ * A 409 (a sync is already in flight / stale state) or 503 (status service
+ * unavailable) is not proof the link failed — it is unknown. Anything else
+ * keeps the honest `error` state. Duck-typed on the HTTP status so network
+ * errors and plain Errors classify by their failure, not their type.
+ */
+export function petpoojaBadgeStatusForSyncError(err: unknown): PetpoojaBadgeStatus {
+  const status = (err as { status?: unknown } | null | undefined)?.status;
+  if (status === 409 || status === 503) return 'unknown';
+  return 'error';
 }
 
 export const PetpoojaStatusBadge: React.FC<PetpoojaStatusBadgeProps> = ({
@@ -64,6 +189,13 @@ export const PetpoojaStatusBadge: React.FC<PetpoojaStatusBadgeProps> = ({
           setLastSyncTime('Not linked');
           return;
         }
+        // The sync-log read failed server-side: the link truth stands, but
+        // the sync state is unavailable — unknown, never "never synced".
+        if (result.syncReadFailed) {
+          setStatus('unknown');
+          setLastSyncTime('Sync status unavailable');
+          return;
+        }
         setLastSyncTime(
           result.lastSyncAt
             ? new Date(result.lastSyncAt).toLocaleString([], {
@@ -74,13 +206,7 @@ export const PetpoojaStatusBadge: React.FC<PetpoojaStatusBadgeProps> = ({
               })
             : 'Never synced'
         );
-        setStatus(
-          result.lastSyncStatus === 'success'
-            ? 'online'
-            : result.lastSyncStatus === 'failed'
-              ? 'error'
-              : 'unknown'
-        );
+        setStatus(petpoojaBadgeStatusForServerStatus(result));
       })
       .catch((err) => {
         console.error('[Petpooja status] fetch failed:', err);
@@ -104,12 +230,22 @@ export const PetpoojaStatusBadge: React.FC<PetpoojaStatusBadgeProps> = ({
         setStatus('unknown');
         return;
       }
-      setStatus('online');
-      setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-      if (onSyncComplete) onSyncComplete();
+      // A finished ingest is not proof of an orderable catalogue: zero
+      // items or a degraded readiness verdict renders amber Degraded,
+      // never emerald Live.
+      const manualStatus = petpoojaBadgeStatusForManualSync(
+        (outcome as { result?: PetpoojaManualSyncResultLike }).result
+      );
+      setStatus(manualStatus);
+      if (manualStatus !== 'error') {
+        setLastSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+      }
+      if (onSyncComplete && manualStatus !== 'error') onSyncComplete();
     } catch (err) {
       console.error('Petpooja sync failed:', err);
-      setStatus('error');
+      // 409/503 and other read/availability failures are unknown, not a
+      // proven sync failure — and never "Not linked".
+      setStatus(petpoojaBadgeStatusForSyncError(err));
     } finally {
       setSyncing(false);
     }
@@ -127,6 +263,10 @@ export const PetpoojaStatusBadge: React.FC<PetpoojaStatusBadgeProps> = ({
     switch (status) {
       case 'online':
         return `synced at ${lastSyncTime}`;
+      case 'degraded':
+        return 'last sync completed with warnings';
+      case 'stale':
+        return 'last sync is old — re-sync to verify';
       case 'syncing':
         return 'sync in progress';
       case 'error':
@@ -170,7 +310,11 @@ export const PetpoojaStatusBadge: React.FC<PetpoojaStatusBadgeProps> = ({
       <span className="min-w-0 font-medium text-zinc-300">Petpooja POS:</span>
       <span
         className="min-w-0 font-semibold uppercase tracking-wider text-[10px] text-zinc-300"
-        title={status === 'unknown' || status === 'not_linked' ? statusHint : undefined}
+        title={
+          status === 'unknown' || status === 'not_linked' || status === 'degraded' || status === 'stale'
+            ? statusHint
+            : undefined
+        }
       >
         {meta.label}
       </span>

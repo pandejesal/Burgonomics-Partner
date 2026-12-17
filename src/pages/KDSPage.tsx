@@ -80,29 +80,39 @@ export function KDSPage() {
     const el = headerRef.current;
     if (!el) return;
 
+    // One read pass per frame: ResizeObserver + window resize can both fire
+    // in the same tick, and each measure used to read layout three times
+    // (interleaved with a style write) — forced reflows on a wall tablet.
+    // Coalesce through rAF and read each rect exactly once into locals.
+    let rafId: number | null = null;
     const measure = () => {
-      // Publish the toolbar's bottom edge first: the arrival overlay must sit
-      // under the toolbar even when this measurement decides it is not sticky.
+      const headerRect = el.getBoundingClientRect();
       const root = rootRef.current;
+      const rootTop = root ? root.getBoundingClientRect().top : 0;
       if (root) {
-        const rootTop = root.getBoundingClientRect().top;
-        const headerBottom = el.getBoundingClientRect().bottom;
         root.style.setProperty(
           '--kds-chrome-bottom',
-          `${Math.max(0, Math.round(headerBottom - rootTop))}px`,
+          `${Math.max(0, Math.round(headerRect.bottom - rootTop))}px`,
         );
       }
-      const height = el.getBoundingClientRect().height || el.offsetHeight || 0;
+      const height = headerRect.height || el.offsetHeight || 0;
       const vh = typeof window !== 'undefined' ? window.innerHeight || 0 : 0;
       const shouldPin = height > 0 && vh > 0 && height < vh / 2;
       setIsHeaderSticky((prev) => (prev !== shouldPin ? shouldPin : prev));
     };
+    const scheduleMeasure = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        measure();
+      });
+    };
 
-    remeasureHeader.current = measure;
+    remeasureHeader.current = scheduleMeasure;
     measure();
 
     const ro = new ResizeObserver(() => {
-      measure();
+      scheduleMeasure();
     });
     try {
       ro.observe(el, { box: 'border-box' });
@@ -110,10 +120,11 @@ export function KDSPage() {
       ro.observe(el);
     }
 
-    const onResize = () => measure();
+    const onResize = () => scheduleMeasure();
     window.addEventListener('resize', onResize);
 
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       remeasureHeader.current = null;
       ro.disconnect();
       window.removeEventListener('resize', onResize);
@@ -713,25 +724,9 @@ export function KDSPage() {
           polite live region. Sound is best-effort; this is not. UX #15: it used
           to be a flow row above the makeline, so every arrival shoved the whole
           grid down. It is now out of flow (see KDSNewOrderAlert). */}
-      {/* Page-owned persistent arrival live region (same pattern as the SLA
-          announcer above): always mounted, so arrivals are announced even
-          though the visible banner pill mounts/unmounts conditionally.
-          Wording mirrors KDSNewOrderAlert's announcement. */}
-      <div
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        data-testid="kds-new-order-arrival-live-region"
-        className="sr-only"
-      >
-        {newOrderIds.length === 0
-          ? ''
-          : newOrderTotal <= 1
-            ? `New order ${orderRef({ id: newOrderIds[0] ?? '' })} arrived on the makeline.`
-            : `${newOrderTotal} new orders arrived on the makeline: ${newOrderIds
-                .map((id) => orderRef({ id }))
-                .join(', ')}${newOrderTotal > newOrderIds.length ? ` (${newOrderTotal - newOrderIds.length} more)` : ''}.`}
-      </div>
+      {/* Arrival announcements live ONLY in KDSNewOrderAlert (its own
+          role=status region): a second page-level live region announced
+          every arrival twice to screen readers. */}
       <KDSNewOrderAlert
         orderIds={newOrderIds}
         totalCount={newOrderTotal}
@@ -1022,7 +1017,7 @@ export function KDSPage() {
       {/* Phone: one makeline column at a time. CSS-only hiding keeps all three
           columns mounted, so timers, checklist state and SLA announcements for
           off-tab tickets keep running. Desktop shows all three as before. */}
-      <nav className="md:hidden flex gap-2 px-3 pt-3" role="group" aria-label="Makeline columns">
+      <nav className="lg:hidden flex gap-2 px-3 pt-3" role="group" aria-label="Makeline columns">
         {(
           [
             { id: 'pending', label: 'New', count: filteredPending.length },
@@ -1053,12 +1048,12 @@ export function KDSPage() {
           COLUMN, not to `main` — three nested vertical scrollers meant a drag
           over a ticket scrolled the ticket's item list instead of the
           makeline. `main` keeps the grid and hands vertical scroll down. */}
-      <main className="flex-1 min-h-0 p-3 sm:p-4 grid grid-cols-1 grid-rows-[minmax(0,1fr)] md:grid-rows-none md:grid-cols-3 gap-4 md:overflow-hidden">
+      <main className="flex-1 min-h-0 p-3 sm:p-4 grid grid-cols-1 grid-rows-[minmax(0,1fr)] lg:grid-rows-none lg:grid-cols-3 gap-4 lg:overflow-hidden">
         {/* Column 1: New KOTs (Pending) */}
         <section
           aria-label="New KOTs"
           className={`${
-            mobileColumn === 'pending' ? 'flex' : 'hidden md:flex'
+            mobileColumn === 'pending' ? 'flex' : 'hidden lg:flex'
           } flex-col min-h-0 rounded-2xl bg-[#090909] border border-neutral-800/80 overflow-hidden`}
         >
           <div className="p-3 bg-neutral-900/90 border-b border-neutral-800 flex items-center justify-between">
@@ -1100,7 +1095,7 @@ export function KDSPage() {
         <section
           aria-label="On The Grill"
           className={`${
-            mobileColumn === 'preparing' ? 'flex' : 'hidden md:flex'
+            mobileColumn === 'preparing' ? 'flex' : 'hidden lg:flex'
           } flex-col min-h-0 rounded-2xl bg-[#090909] border border-neutral-800/80 overflow-hidden`}
         >
           <div className="p-3 bg-neutral-900/90 border-b border-neutral-800 flex items-center justify-between">
@@ -1142,7 +1137,7 @@ export function KDSPage() {
         <section
           aria-label="Ready at Counter"
           className={`${
-            mobileColumn === 'ready' ? 'flex' : 'hidden md:flex'
+            mobileColumn === 'ready' ? 'flex' : 'hidden lg:flex'
           } flex-col min-h-0 rounded-2xl bg-[#090909] border border-neutral-800/80 overflow-hidden`}
         >
           <div className="p-3 bg-neutral-900/90 border-b border-neutral-800 flex items-center justify-between">

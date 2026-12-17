@@ -111,9 +111,10 @@ export function BranchSwitcher({
 
             {isSuperadmin ? (
               <select
+                aria-label="Active store outlet"
                 value={selectedBranchId}
                 onChange={(e) => onSelectBranch(e.target.value)}
-                className="min-h-11 w-full max-w-full truncate rounded-xl border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 text-xs font-bold text-white focus:border-[#FF6600] focus:outline-none sm:w-auto sm:max-w-[240px]"
+                className="min-h-11 w-full max-w-full truncate rounded-xl border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 text-base sm:text-xs font-bold text-white focus:border-accent-light focus:outline-none sm:w-auto sm:max-w-[240px]"
               >
                 <option value="all">All Outlets</option>
                 {branches.map((b) => (

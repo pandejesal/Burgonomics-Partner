@@ -34,7 +34,6 @@ vi.mock('@/hooks/useBranches', () => ({
     error: state.error,
     refetch: state.refetch,
     createBranch: { mutateAsync: vi.fn(), isPending: false },
-    broadcastLaunchAlert: { mutateAsync: vi.fn(), isPending: false },
     activateStore: { mutateAsync: vi.fn(), isPending: false },
     updateBranchSettings: { mutateAsync: vi.fn(), isPending: false },
     toggleBranchStatus: { mutateAsync: vi.fn(), isPending: false },
@@ -49,7 +48,6 @@ vi.mock('@/features/stores/services/storeOperatingStatus', () => ({
 vi.mock('@/features/branches/components/BranchConfigModal', () => ({ BranchConfigModal: () => null }));
 vi.mock('@/components/stores/BranchSettingsModal', () => ({ BranchSettingsModal: () => null }));
 vi.mock('@/components/stores/FranchiseLeadsPipeline', () => ({ FranchiseLeadsPipeline: () => null }));
-vi.mock('@/components/stores/LaunchBroadcastModal', () => ({ LaunchBroadcastModal: () => null }));
 vi.mock('@/utils/branchSecrets', () => ({
   canReadBranchSecrets: () => false,
   readAllBranchSecrets: async () => ({}),

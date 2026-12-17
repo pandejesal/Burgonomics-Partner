@@ -243,6 +243,11 @@ class CustomerDataStorage {
     return true;
   }
 
+  // Loyalty point adjustments are in-memory demo writes too: no server action
+  // accepts a partner coin adjustment (the retired loyalty programme is not
+  // part of launch), so production must fail closed exactly like
+  // toggleBlockStatus instead of silently mutating a local record and toasting
+  // "Successfully adjusted".
   adjustLoyaltyPoints(
     id: string,
     action: "ADD" | "REMOVE" | "EXPIRE",
@@ -250,6 +255,12 @@ class CustomerDataStorage {
     description: string,
     operator: string,
   ) {
+    if (!demoFixturesAllowed(import.meta.env.PROD)) {
+      toast.error(
+        "Loyalty adjustments are unavailable in production: no server action is wired. This control only edits a local demo record.",
+      );
+      return false;
+    }
     const cust = this.customers.find((c) => c.id === id);
     if (!cust) return false;
 
@@ -298,7 +309,9 @@ class CustomerDataStorage {
       device: "Admin Panel / Chrome",
     });
 
-    toast.success(`Successfully adjusted customer loyalty points balance.`);
+    toast.success(
+      `Loyalty points updated on this device only (demo record — no server ledger write).`,
+    );
     this.notify();
     return true;
   }

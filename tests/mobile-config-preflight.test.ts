@@ -35,6 +35,22 @@ const VALID_GRADLE = [
   "apply plugin: 'com.google.gms.google-services'",
 ].join('\n');
 
+/** A GoogleService-Info.plist carrying only the identity fields the guard reads. */
+const iosPlist = (overrides: { bundleId?: string; projectId?: string } = {}) =>
+  [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<plist version="1.0">',
+    '<dict>',
+    `  <key>BUNDLE_ID</key>`,
+    `  <string>${overrides.bundleId ?? 'com.burgonomics.partner'}</string>`,
+    `  <key>PROJECT_ID</key>`,
+    `  <string>${overrides.projectId ?? 'burgonomics-7faa8'}</string>`,
+    '</dict>',
+    '</plist>',
+  ].join('\n');
+
+const VALID_IOS_PLIST = iosPlist();
+
 const validate = (overrides: Record<string, string> = {}) =>
   validateMobileConfig({
     envText: VALID_ENV,
@@ -171,21 +187,78 @@ describe('mobile build preflight', () => {
     expect(report).not.toContain('native config missing');
   });
 
-  it('iOS mode accepts valid web config with missing Android native files', () => {
+  it('iOS mode accepts valid web config and a matching plist without Android native files', () => {
     const result = validateMobileConfig({
       envText: VALID_ENV,
       nativeText: '',
       gradleText: '',
+      iosPlistText: VALID_IOS_PLIST,
       platform: 'ios',
     });
 
     expect(result.platform).toBe('ios');
     expect(result.ok).toBe(true);
     expect(result.errors).toEqual([]);
+    expect(result.iosBundleMatched).toBe(true);
+    expect(result.iosProjectMatched).toBe(true);
+    // Android's native registration is never demanded by the iOS mode.
+    expect(result.nativePackageMatched).toBe(false);
 
     const report = formatPreflightReport(result);
     expect(report).toContain('mobile-preflight] ok (ios)');
     expect(report).not.toContain('native config missing');
+  });
+
+  it('iOS mode fails closed when GoogleService-Info.plist is absent', () => {
+    const result = validateMobileConfig({
+      envText: VALID_ENV,
+      nativeText: '',
+      gradleText: '',
+      iosPlistText: '',
+      platform: 'ios',
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.errors.join('\n')).toContain('iOS native config missing');
+  });
+
+  it('iOS mode fails when the plist registers another bundle id', () => {
+    const result = validateMobileConfig({
+      envText: VALID_ENV,
+      iosPlistText: iosPlist({ bundleId: 'com.burgonomics' }),
+      platform: 'ios',
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.errors.join('\n')).toContain('com.burgonomics.partner');
+    expect(result.iosBundleMatched).toBe(false);
+  });
+
+  it('iOS mode fails when the plist project does not match the web project', () => {
+    const result = validateMobileConfig({
+      envText: VALID_ENV,
+      iosPlistText: iosPlist({ projectId: 'burgonomics-prod' }),
+      platform: 'ios',
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.errors.join('\n')).toContain(
+      'iOS native project does not match VITE_FIREBASE_PROJECT_ID',
+    );
+    expect(result.iosProjectMatched).toBe(false);
+  });
+
+  it('iOS mode fails on a non-plist payload and never prints plist values', () => {
+    const result = validateMobileConfig({
+      envText: VALID_ENV,
+      iosPlistText: 'BUNDLE_ID=com.burgonomics.partner',
+      platform: 'ios',
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.errors.join('\n')).toContain('not a plist');
+    const report = formatPreflightReport(result);
+    expect(report).not.toContain('com.burgonomics.partner');
   });
 
   it('rejects an unknown platform even when the web config is valid', () => {

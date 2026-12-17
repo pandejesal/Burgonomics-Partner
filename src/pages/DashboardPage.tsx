@@ -41,6 +41,53 @@ export function isOrdersDataStale(fromMs: number, nowMs: number = Date.now()): b
   return diffMs < 0 || diffMs > STALE_DATA_AFTER_MS;
 }
 
+/**
+ * Data-age label with its OWN slow tick. The 1s page-level interval used to
+ * re-render the whole dashboard every second for a single "Xs ago" label.
+ * This isolated component ticks at 15s (age granularity that matters here
+ * is the 60s stale threshold), pauses while the tab is hidden, and
+ * refreshes immediately on becoming visible again.
+ */
+export function DataAgeLabel({ dataUpdatedAt }: { dataUpdatedAt?: number }) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === 'visible') setNowMs(Date.now());
+    };
+    const timer = setInterval(tick, 15_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') setNowMs(Date.now());
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    // The pivot that matters is the stale boundary — fire exactly there so
+    // the flag flips promptly instead of up to one tick late.
+    let staleTimer: number | undefined;
+    if (dataUpdatedAt && Number.isFinite(dataUpdatedAt) && dataUpdatedAt > 0) {
+      const untilStale = dataUpdatedAt + STALE_DATA_AFTER_MS + 250 - Date.now();
+      staleTimer = window.setTimeout(tick, Math.max(0, untilStale));
+    }
+    return () => {
+      clearInterval(timer);
+      if (staleTimer !== undefined) window.clearTimeout(staleTimer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [dataUpdatedAt]);
+  const stale = dataUpdatedAt ? isOrdersDataStale(dataUpdatedAt, nowMs) : false;
+  return (
+    <p
+      className={`text-[11px] font-mono ${stale ? 'text-amber-300 font-bold' : 'text-zinc-500'}`}
+      title={
+        dataUpdatedAt
+          ? `Last successful orders fetch: ${new Date(dataUpdatedAt).toLocaleTimeString()}`
+          : 'No successful orders fetch yet'
+      }
+    >
+      Data {dataUpdatedAt ? ageLabel(dataUpdatedAt, nowMs) : 'not yet loaded'}
+      {stale && ' — Stale: refresh overdue (expected every 30s)'}
+    </p>
+  );
+}
+
 export function DashboardPage() {
   const { user } = useAuthStore();
   const { selectedBranchId, setSelectedBranchId } = useAppStore();
@@ -94,14 +141,8 @@ export function DashboardPage() {
     );
   }, [isSuperadmin, assignedBranchKey]);
 
-  // Defect fix: the data-age label was computed once per render, so between
-  // refetches (or when refetches silently stopped) it froze at e.g. "2s ago"
-  // forever. Tick once a second so age/staleness stay truthful.
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 1_000);
-    return () => clearInterval(timer);
-  }, []);
+  // Data-age ticking lives in <DataAgeLabel> (isolated 15s ticker) so this
+  // page no longer re-renders every second for one label.
 
   // Filter orders by branch if selected
   const branchOrders = useMemo(() => {
@@ -245,25 +286,10 @@ export function DashboardPage() {
         />
       )}
 
-      {/* Honest data-age label: ticks every second (above) and flags stale
-          data instead of letting a frozen "Xs ago" pass as live. Text-only
-          (no aria-live) so the per-second tick never chatters to AT users. */}
-      {(() => {
-        const stale = dataUpdatedAt ? isOrdersDataStale(dataUpdatedAt, nowMs) : false;
-        return (
-          <p
-            className={`text-[11px] font-mono ${stale ? 'text-amber-300 font-bold' : 'text-zinc-500'}`}
-            title={
-              dataUpdatedAt
-                ? `Last successful orders fetch: ${new Date(dataUpdatedAt).toLocaleTimeString()}`
-                : 'No successful orders fetch yet'
-            }
-          >
-            Data {dataUpdatedAt ? ageLabel(dataUpdatedAt, nowMs) : 'not yet loaded'}
-            {stale && ' — Stale: refresh overdue (expected every 30s)'}
-          </p>
-        );
-      })()}
+      {/* Honest data-age label (own slow tick, see DataAgeLabel) and flags
+          stale data instead of letting a frozen "Xs ago" pass as live.
+          Text-only (no aria-live) so the tick never chatters to AT users. */}
+      <DataAgeLabel dataUpdatedAt={dataUpdatedAt} />
 
       {/* The orders feed hit its page bound: only the newest orders are loaded,
           so today's revenue/counts below are a window, not the full day. */}

@@ -6,6 +6,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  where,
 } from "firebase/firestore";
 import { mapOrderToPetpoojaSaveOrder, type PetpoojaSaveOrderPayload } from "./mapper";
 import type {
@@ -30,8 +31,8 @@ import type {
  * the Cloud Functions backend (same contract as partnerFunctionsApi):
  *
  *   POST {functionsBase}/petpooja/pushOrder  { orderId, order? }
- *   POST {functionsBase}/petpooja/syncMenu   { branchId, mode? }
- *   POST {functionsBase}/petpooja/health     { restId? }        (optional)
+ *   POST {functionsBase}/petpooja/syncMenu   { branchId }        (full/incremental/stock pull)
+ *   GET  {functionsBase}/health              (status ping only; no catalog data)
  *   GET  {functionsBase}/admin/stores        ?cursor=...        (paged)
  *
  * Secrets (PETPOOJA_APP_KEY/SECRET/ACCESS_TOKEN) live ONLY in Functions env —
@@ -180,6 +181,13 @@ export function toGatewayStore(id: string, data: Record<string, any>): GatewaySt
   };
   return {
     id,
+    // Server-projected branch link (GET /admin/stores). Absent on legacy rows:
+    // callers fall back to the storefront id only then — never override a
+    // distinct partnerBranchId with it.
+    partnerBranchId:
+      typeof data.partnerBranchId === "string" && data.partnerBranchId.trim()
+        ? data.partnerBranchId.trim()
+        : null,
     name: typeof data.name === "string" && data.name ? data.name : id,
     address:
       (typeof data.addressLine1 === "string" && data.addressLine1) ||
@@ -202,6 +210,116 @@ export function toGatewayStore(id: string, data: Record<string, any>): GatewaySt
   };
 }
 
+/**
+ * The id the SERVER keys menu sync / status / sync logs by for one gateway
+ * store: its projected `partnerBranchId`, falling back to the storefront id
+ * only when the server sent none (legacy rows). Display keeps using `id`.
+ */
+export function gatewayStoreBranchId(store: Pick<GatewayStore, "id" | "partnerBranchId">): string {
+  const branchId = typeof store.partnerBranchId === "string" ? store.partnerBranchId.trim() : "";
+  return branchId || store.id;
+}
+
+
+const SYNC_LOG_STATUSES = new Set([
+  "COMPLETED",
+  "FAILED",
+  "RUNNING",
+  "PENDING",
+  "PACKAGING_FALLBACK",
+]);
+const SYNC_LOG_SCOPES = new Set(["FULL", "INCREMENTAL", "STOCK", "STATUS", "PACKAGING"]);
+
+function isoStringOrNull(value: unknown): string | null {
+  if (typeof value === "string" && value.trim()) return value;
+  if (value instanceof Date) return value.toISOString();
+  if (value && typeof value === "object") {
+    const v = value as { toDate?: unknown; seconds?: unknown };
+    if (typeof v.toDate === "function") {
+      try {
+        const d = (v.toDate as () => unknown)();
+        if (d instanceof Date) return d.toISOString();
+      } catch {
+        return null;
+      }
+    }
+    if (typeof v.seconds === "number" && Number.isFinite(v.seconds)) {
+      return new Date(v.seconds * 1000).toISOString();
+    }
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return new Date(value).toISOString();
+  }
+  return null;
+}
+
+function stringOrNull(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+function boolOrNull(value: unknown): boolean | null {
+  return typeof value === "boolean" ? value : null;
+}
+
+function numOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Maps one stored `petpooja_sync_logs` row without inventing what is not
+ * there: a missing/unknown status stays `UNKNOWN` (never COMPLETED), a
+ * missing timestamp stays `null` (never "now"), and the readiness fields
+ * the server writes alongside COMPLETED rows are carried through.
+ */
+export function toSyncLogRecord(id: string, data: Record<string, any>): SyncLogRecord {
+  const rawStatus = typeof data.status === "string" ? data.status.toUpperCase() : "";
+  const rawScope = typeof data.scope === "string" ? data.scope.toUpperCase() : "";
+  const count = (value: unknown): number => {
+    const n = numOrNull(value);
+    return n === null ? 0 : n;
+  };
+  return {
+    id,
+    storeName: stringOrNull(data.storeName) ?? "Unknown Store",
+    storeId: typeof data.storeId === "string" ? data.storeId : "",
+    scope: (SYNC_LOG_SCOPES.has(rawScope) ? rawScope : "UNKNOWN") as SyncLogRecord["scope"],
+    status: (SYNC_LOG_STATUSES.has(rawStatus) ? rawStatus : "UNKNOWN") as SyncLogRecord["status"],
+    version: stringOrNull(data.version) ?? "unknown",
+    startedAt: isoStringOrNull(data.startedAt),
+    finishedAt: isoStringOrNull(data.finishedAt),
+    createdAt: data.createdAt ?? null,
+    duration: stringOrNull(data.duration) ?? "unknown",
+    created: count(data.created),
+    updated: count(data.updated),
+    deleted: count(data.deleted),
+    conflicts: count(data.conflicts),
+    // The packaging-fallback writer records its diagnostic in `message`, not
+    // `error` (functions branchPricing.ts) — when `error` is absent on a
+    // PACKAGING row, that message IS the diagnostic the logs page renders.
+    error:
+      stringOrNull(data.error) ??
+      (rawScope === "PACKAGING" || rawStatus === "PACKAGING_FALLBACK"
+        ? stringOrNull(data.message)
+        : null),
+    simulated: boolOrNull(data.simulated),
+    source: stringOrNull(data.source) ?? "unknown",
+    catalogueReady: boolOrNull(data.catalogueReady),
+    availabilityWarning: stringOrNull(data.availabilityWarning),
+    prunedCount: numOrNull(data.prunedCount),
+    skippedPruneReason: stringOrNull(data.skippedPruneReason),
+    partialWrite: boolOrNull(data.partialWrite),
+    syncState:
+      data.syncState === "ok" ||
+      data.syncState === "degraded" ||
+      data.syncState === "failed" ||
+      data.syncState === "unknown"
+        ? data.syncState
+        : null,
+    degradedReasons: Array.isArray(data.degradedReasons)
+      ? data.degradedReasons.filter((r: unknown): r is string => typeof r === "string")
+      : [],
+  };
+}
 
 export class HttpPetpoojaGateway implements PetpoojaGateway {
   readonly implementation = "live" as const;
@@ -219,6 +337,8 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
   private lastLatencyMs = 0;
   private lastError: string | null = null;
   private readonly lastSyncAt = new Map<string, string>();
+  /** Storefront id -> server partnerBranchId, learned from getStores(). */
+  private readonly branchByStoreId = new Map<string, string>();
 
   constructor(opts: HttpGatewayOptions = {}) {
     this.base = (opts.functionsBaseUrl || defaultFunctionsBase()).replace(/\/$/, "");
@@ -257,6 +377,15 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
       this.breakers.set(key, b);
     }
     return b;
+  }
+
+  /**
+   * Resolve a caller-supplied id to the SERVER branch id: a known storefront
+   * id maps to its projected partnerBranchId; anything else (already a branch
+   * id, or an unknown/legacy id) passes through unchanged as the fallback.
+   */
+  private resolveBranchId(storeId: string): string {
+    return this.branchByStoreId.get(storeId) ?? storeId;
   }
 
   private recordSuccess(key: string, latencyMs: number) {
@@ -451,54 +580,145 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
   }
 
   async pushMenu(storeId: string): Promise<PetpoojaMenuSyncResult> {
+    // The server keys /petpooja/syncMenu by branchId (partnerBranchId) — a
+    // storefront id here 403s/404s against a distinct-id outlet. Resolve the
+    // projected branch id (learned in getStores) with the caller's id only as
+    // the legacy fallback.
+    const branchId = this.resolveBranchId(storeId);
     try {
-      const res = await this.post<{ itemCount?: number; categoriesCount?: number; syncedItems?: number; syncedCategories?: number }>(
+      const res = await this.post<{
+        itemCount?: number;
+        categoriesCount?: number;
+        syncedItems?: number;
+        syncedCategories?: number;
+        catalogueReady?: boolean | null;
+        availabilityWarning?: string | null;
+        syncState?: "ok" | "degraded" | "failed" | "unknown" | null;
+        degradedReasons?: string[];
+        prunedCount?: number | null;
+        skippedPruneReason?: string | null;
+        simulated?: boolean | null;
+        error?: string | null;
+      }>(
         "/petpooja/syncMenu",
-        { branchId: storeId, mode: "full" },
-        `menu:${storeId}`,
+        { branchId, mode: "full" },
+        `menu:${branchId}`,
       );
       const itemsSynced = res.itemCount ?? res.syncedItems ?? 0;
       const categoriesCount = res.categoriesCount ?? res.syncedCategories ?? 0;
       const syncedAt = new Date().toISOString();
-      this.lastSyncAt.set(storeId, syncedAt);
+      // Only a sync that left an orderable catalogue counts as the store's
+      // last-sync time; an empty/not-ready ingest must not stamp "synced".
+      if (res.syncState !== "failed" && !(res.catalogueReady === false && itemsSynced === 0)) {
+        this.lastSyncAt.set(branchId, syncedAt);
+        if (branchId !== storeId) this.lastSyncAt.set(storeId, syncedAt);
+      }
       // Sync logging is server-side (`petpooja_sync_logs` is `allow write: if
       // false`); the server already records this push.
-      return { itemsSynced, syncedAt, categoriesCount, addonGroupsCount: 0 };
+      return {
+        itemsSynced,
+        syncedAt,
+        categoriesCount,
+        addonGroupsCount: 0,
+        catalogueReady: res.catalogueReady ?? null,
+        availabilityWarning: res.availabilityWarning ?? null,
+        syncState: res.syncState ?? null,
+        degradedReasons: res.degradedReasons ?? [],
+        prunedCount: res.prunedCount ?? null,
+        skippedPruneReason: res.skippedPruneReason ?? null,
+        simulated: res.simulated ?? null,
+        error: res.error ?? null,
+      };
     } catch (err) {
-      return { itemsSynced: 0, syncedAt: new Date().toISOString(), categoriesCount: 0, addonGroupsCount: 0 };
+      // A failed push RESOLVES as a failed result (existing contract for the
+      // breaker/metrics path) — but it must carry `syncState: "failed"` and
+      // the server's error text so no caller can read it as a success.
+      return {
+        itemsSynced: 0,
+        syncedAt: new Date().toISOString(),
+        categoriesCount: 0,
+        addonGroupsCount: 0,
+        syncState: "failed",
+        degradedReasons: ["sync_error"],
+        error: err instanceof Error ? err.message : String(err),
+      };
     }
+  }
+
+  /**
+   * One real catalogue pull, shared by full/incremental/stock.
+   *
+   * `/petpooja/syncMenu` is the ONLY live catalogue route (its request schema
+   * takes just `branchId`); the pull carries the item availability flags, so a
+   * stock reconciliation IS this pull — never a `/health` ping.
+   *
+   * `requiresStockData` (mode "stock") refuses to call a zero-item ingest a
+   * success. The old stock path answered `syncState: "ok"` after GET /health,
+   * which proved the bridge answered and said nothing about stock; an empty
+   * pull is now degraded with `no_stock_items`, never "ok".
+   */
+  private async menuPullReport(
+    storeId: string,
+    started: number,
+    requiresStockData: boolean,
+  ): Promise<SyncReport> {
+    const res = await this.pushMenu(storeId);
+    const ms = Date.now() - started;
+    const pulledItems = res.itemsSynced;
+    const missingStockData = requiresStockData && pulledItems <= 0;
+    const serverFailed = res.syncState === "failed" || !!res.error;
+    const degraded =
+      !serverFailed &&
+      (res.syncState === "degraded" ||
+        res.catalogueReady === false ||
+        !!res.availabilityWarning ||
+        missingStockData);
+    const reasons = [...(res.degradedReasons ?? [])];
+    if (missingStockData && !reasons.includes("no_stock_items")) reasons.push("no_stock_items");
+    return {
+      currentVersion: `live-${new Date().toISOString().slice(0, 10)}`,
+      // A degraded/failed/empty ingest is not a successful version, even when
+      // it wrote rows — only a clean sync with real items earns "live".
+      lastSuccessfulVersion:
+        pulledItems > 0 && !serverFailed && !degraded ? "live" : "none",
+      started: new Date(started).toISOString(),
+      finished: new Date().toISOString(),
+      duration: `${(ms / 1000).toFixed(1)}s`,
+      created: 0,
+      updated: pulledItems,
+      deleted: 0,
+      categories: res.categoriesCount,
+      modifiers: 0,
+      errors: serverFailed ? 1 : pulledItems > 0 || missingStockData ? 0 : 1,
+      warnings: degraded ? 1 : 0,
+      conflicts: 0,
+      simulated: res.simulated === true,
+      syncState: serverFailed ? "failed" : missingStockData ? "degraded" : (res.syncState ?? (pulledItems > 0 ? "ok" : "failed")),
+      degradedReasons: reasons,
+      catalogueReady: res.catalogueReady ?? null,
+      error: res.error ?? null,
+    };
   }
 
   async runSync(storeId: string, mode: "full" | "incremental" | "stock" | "status"): Promise<SyncReport> {
     const started = Date.now();
     if (mode === "full" || mode === "incremental") {
-      const res = await this.pushMenu(storeId);
-      const ms = Date.now() - started;
-      return {
-        currentVersion: `live-${new Date().toISOString().slice(0, 10)}`,
-        lastSuccessfulVersion: res.itemsSynced > 0 ? "live" : "none",
-        started: new Date(started).toISOString(),
-        finished: new Date().toISOString(),
-        duration: `${(ms / 1000).toFixed(1)}s`,
-        created: 0,
-        updated: res.itemsSynced,
-        deleted: 0,
-        categories: res.categoriesCount,
-        modifiers: 0,
-        errors: res.itemsSynced > 0 ? 0 : 1,
-        warnings: 0,
-        conflicts: 0,
-        simulated: false,
-      };
+      return this.menuPullReport(storeId, started, false);
     }
-    // stock/status: live ping against the API root health check (server
-    // route GET /health exists; no catalog rewrite)
+    if (mode === "stock") {
+      // Stock lives in the same catalogue pull as the menu; there is no
+      // separate stock endpoint, so this must not fall through to /health.
+      return this.menuPullReport(storeId, started, true);
+    }
+    // mode "status": a reachability probe of the Functions bridge. GET /health
+    // says the host answers — it proves nothing about catalogue, stock or
+    // credentials, so the report never claims a successful version.
     try {
-      await this.get("/health", `menu:${storeId}`);
+      await this.get("/health", `menu:${this.resolveBranchId(storeId)}`);
       const ms = Date.now() - started;
       return {
-        currentVersion: "live-ping",
-        lastSuccessfulVersion: "live-ping",
+        currentVersion: `gateway-ping-${new Date().toISOString().slice(0, 10)}`,
+        lastSuccessfulVersion: "none",
         started: new Date(started).toISOString(),
         finished: new Date().toISOString(),
         duration: `${(ms / 1000).toFixed(1)}s`,
@@ -511,11 +731,15 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         warnings: 0,
         conflicts: 0,
         simulated: false,
+        syncState: "ok",
+        degradedReasons: [],
+        catalogueReady: null,
+        error: null,
       };
     } catch (err) {
       const ms = Date.now() - started;
       return {
-        currentVersion: "live-ping",
+        currentVersion: `gateway-ping-${new Date().toISOString().slice(0, 10)}`,
         lastSuccessfulVersion: "none",
         started: new Date(started).toISOString(),
         finished: new Date().toISOString(),
@@ -529,6 +753,10 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         warnings: 0,
         conflicts: 0,
         simulated: false,
+        syncState: "failed",
+        degradedReasons: ["sync_error"],
+        catalogueReady: null,
+        error: err instanceof Error ? err.message : String(err),
       };
     }
   }
@@ -551,7 +779,12 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
       const items = Array.isArray(page?.stores) ? page.stores : [];
       for (const item of items) {
         if (!item || typeof item.id !== "string" || !item.id) continue;
-        rows.push(toGatewayStore(item.id, item));
+        const store = toGatewayStore(item.id, item);
+        rows.push(store);
+        // Learn the distinct-id mapping now so later sync/status/log calls
+        // made with the storefront id still reach the server's branch key.
+        const branchId = gatewayStoreBranchId(store);
+        if (branchId && branchId !== store.id) this.branchByStoreId.set(store.id, branchId);
       }
       const next =
         typeof page?.nextCursor === "string" && page.nextCursor.trim()
@@ -565,11 +798,12 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
   }
 
   async getStoreStatus(storeId: string): Promise<StoreOperationalState> {
-    const breaker = this.breakerFor(`menu:${storeId}`);
+    const branchId = this.resolveBranchId(storeId);
+    const breaker = this.breakerFor(`menu:${branchId}`);
     try {
       // Server exposes GET /health on the API root; per-store Petpooja
       // terminal state is not queryable, so terminal fields stay standby.
-      const res = await this.cached(`status:${storeId}`, () => this.get<any>("/health", `menu:${storeId}`));
+      const res = await this.cached(`status:${branchId}`, () => this.get<any>("/health", `menu:${branchId}`));
       const online = res?.status === "healthy";
       // /health proves the bridge answers, not that credentials are linked or
       // that a catalog sync ran.
@@ -577,7 +811,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         storeId,
         menuVersion: 'Unknown',
         lastSuccessfulVersion: 'Unknown',
-        lastSyncTime: this.lastSyncAt.get(storeId) ?? 'Never',
+        lastSyncTime: this.lastSyncAt.get(branchId) ?? this.lastSyncAt.get(storeId) ?? 'Never',
         webhookStatus: "standby",
         circuitBreaker: breaker.state,
         queueState: this.readOutbox().length > 0 ? "waiting" : "idle",
@@ -658,33 +892,19 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
     };
   }
 
-  async getSyncLogs(): Promise<SyncLogRecord[]> {
+  async getSyncLogs(storeId?: string): Promise<SyncLogRecord[]> {
     try {
+      // Per-store when the caller names one: an unfiltered limit(50) across
+      // every outlet can crowd a quiet store's rows out of the ledger page.
+      const constraints: any[] = [];
+      // Sync-log rows are keyed by the server branch id, not the storefront
+      // id — resolve a storefront caller to its branch (fallback: as-is).
+      if (storeId) constraints.push(where("storeId", "==", this.resolveBranchId(storeId)));
+      constraints.push(orderBy("createdAt", "desc"), limit(50));
       const snap = await getDocs(
-        query(collection(db, "petpooja_sync_logs"), orderBy("createdAt", "desc"), limit(50))
+        query(collection(db, "petpooja_sync_logs"), ...constraints)
       );
-      return snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: d.id,
-          storeName: data.storeName || "Unknown Store",
-          storeId: data.storeId || "",
-          scope: data.scope || "FULL",
-          status: data.status || "COMPLETED",
-          version: data.version || "live",
-          startedAt: data.startedAt || new Date().toISOString(),
-          finishedAt: data.finishedAt || new Date().toISOString(),
-          createdAt: data.createdAt ?? null,
-          duration: data.duration || "0.0s",
-          created: data.created ?? 0,
-          updated: data.updated ?? 0,
-          deleted: data.deleted ?? 0,
-          conflicts: data.conflicts ?? 0,
-          error: data.error ?? null,
-          simulated: data.simulated ?? false,
-          source: data.source ?? "httpGateway",
-        };
-      });
+      return snap.docs.map((d) => toSyncLogRecord(d.id, d.data()));
     } catch (err) {
       // E10 (session 20261129): a failed read must not look like an empty
       // ledger. Returning [] here made a denied/offline read render as

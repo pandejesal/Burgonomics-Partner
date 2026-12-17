@@ -47,6 +47,7 @@ import { isStaleOrderConflict } from "@/utils/orderConflict";
 import { orderPaymentChannel } from "@/utils/analyticsMath";
 import { WALK_IN_CUSTOMER_ID } from "@/features/orders/utils/walkInOrder";
 import type { Order, OrderStatus } from "@/types";
+import { useOnlineStatus } from "@/components/ui/OfflineBanner";
 
 export interface RecalledOrderHistory {
   order: Order;
@@ -87,6 +88,9 @@ export interface PendingKdsBump {
 export const KDS_BUMP_TTL_MS = 10 * 60 * 1000;
 
 const PENDING_BUMPS_KEY = "kds-pending-bumps:v1";
+
+/** Silence beyond this while online forces a listener refresh (watchdog). */
+export const KDS_SNAPSHOT_WATCHDOG_MS = 90_000;
 
 /**
  * Shape-validates the persisted outbox and drops entries past the TTL.
@@ -441,9 +445,9 @@ export function useKDSRealtimeStream() {
     windowCapped: ordersFeedCapped,
   } = useOrders();
 
-  const [isOnline, setIsOnline] = useState<boolean>(
-    typeof navigator !== "undefined" ? navigator.onLine : true,
-  );
+  // Shared connectivity: online/offline events PLUS focus/visibility
+  // re-reads (a tablet waking from sleep may miss the event pair).
+  const isOnline = useOnlineStatus();
 
   // Live makeline source: seeded from the one-shot useOrders query and then
   // owned exclusively by the branch-scoped Firestore snapshot (below).
@@ -687,19 +691,6 @@ export function useKDSRealtimeStream() {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-
-    window.addEventListener("online", handleOnline);
-    window.addEventListener("offline", handleOffline);
-
-    return () => {
-      window.removeEventListener("online", handleOnline);
-      window.removeEventListener("offline", handleOffline);
     };
   }, []);
 
@@ -1338,6 +1329,35 @@ export function useKDSRealtimeStream() {
   // read worked, not that the displayed makeline moved, so stamping it here
   // is exactly the frozen-board lie this field exists to prevent.
   const [lastRefreshAt, setLastRefreshAt] = useState<number>(Date.now());
+
+  // Snapshot-age watchdog: if the listener goes silent while the device
+  // reports online (dead socket, throttled WebView), force a listener
+  // refresh instead of painting stale tickets as live forever.
+  useEffect(() => {
+    if (!isOnline || !streamHydrated) return undefined;
+    // Non-browser environments (node hook tests) have no window/document:
+    // skip the watchdog wiring instead of crashing.
+    if (typeof window === 'undefined') return undefined;
+    const checkAge = () => {
+      if (Date.now() - lastRefreshAt > KDS_SNAPSHOT_WATCHDOG_MS) {
+        setListenerEpoch((epoch) => epoch + 1);
+      }
+    };
+    const timer = window.setInterval(checkAge, 15000);
+    // Waking/foregrounding is exactly when a throttled listener went stale:
+    // re-check immediately instead of waiting for the next interval tick.
+    const doc = typeof document !== 'undefined' ? document : null;
+    const onVisible = () => {
+      if (doc?.visibilityState === 'visible') checkAge();
+    };
+    doc?.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', checkAge);
+    return () => {
+      window.clearInterval(timer);
+      doc?.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', checkAge);
+    };
+  }, [isOnline, streamHydrated, lastRefreshAt]);
 
   // A7 #2 honesty: which feeds returned a FULL page. A capped feed means older
   // still-open tickets may sit outside the window — tracked per feed so a

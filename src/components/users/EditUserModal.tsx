@@ -3,6 +3,7 @@ import { X, CheckCircle2, User } from 'lucide-react';
 import { useBranches } from '@/hooks/useBranches';
 import type { TeamUser } from '@/hooks/useUsers';
 import type { UserRole } from '@/types';
+import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
 
 interface EditUserModalProps {
   isOpen: boolean;
@@ -97,6 +98,11 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
     }
   }, [user, isOpen]);
 
+  const dialogRef = useDialogFocusTrap<HTMLDivElement>({
+    active: isOpen && !!user,
+    onEscape: onClose,
+  });
+
   if (!isOpen || !user) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -110,8 +116,15 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
   const roleLocked = isBrandLevelRole(user.role);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm select-none">
-      <div className="bg-surface border border-border rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl text-white">
+    <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm select-none">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="edit-staff-title"
+        className="bg-surface border border-border rounded-2xl w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-2xl text-white outline-none"
+      >
         {/* Header */}
         <div className="p-6 border-b border-border flex items-center justify-between">
           <div className="flex items-center space-x-3">
@@ -119,47 +132,49 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
               <User className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-white">Edit Team Member</h2>
+              <h2 id="edit-staff-title" className="text-base font-bold text-white">Edit Team Member</h2>
               <p className="text-xs text-zinc-400">{user.email}</p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-2 text-zinc-400 hover:text-white rounded-lg hover:bg-surface-hover cursor-pointer"
+            className="min-h-11 min-w-11 inline-flex items-center justify-center p-2 text-zinc-400 hover:text-white rounded-lg hover:bg-surface-hover cursor-pointer"
            aria-label="Close" type="button">
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Form */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4 max-h-[calc(100vh-14rem)] overflow-y-auto">
+        <form onSubmit={handleSubmit} className="p-6 space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-zinc-300 mb-1">
+            <label htmlFor="edit-staff-name" className="block text-xs font-semibold text-zinc-300 mb-1">
               Full Name <span className="text-accent-light">*</span>
             </label>
             <input
+              id="edit-staff-name"
               type="text"
               required
               value={formData.name}
               onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-              className="w-full px-3.5 py-2.5 text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
+              className="w-full min-h-11 px-3.5 py-2.5 text-base sm:text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-zinc-300 mb-1">
+            <label htmlFor="edit-staff-phone" className="block text-xs font-semibold text-zinc-300 mb-1">
               Mobile Number
             </label>
             <input
+              id="edit-staff-phone"
               type="tel"
               value={formData.phone}
               onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-              className="w-full px-3.5 py-2.5 text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
+              className="w-full min-h-11 px-3.5 py-2.5 text-base sm:text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-zinc-300 mb-1">
+            <label htmlFor="edit-staff-role" className="block text-xs font-semibold text-zinc-300 mb-1">
               Role Permission Tier
             </label>
             {roleLocked ? (
@@ -175,9 +190,10 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
               </>
             ) : (
               <select
+                id="edit-staff-role"
                 value={formData.role}
                 onChange={(e) => setFormData({ ...formData, role: e.target.value as UserRole })}
-                className="w-full px-3.5 py-2.5 text-xs bg-bg border border-border rounded-xl text-white focus:outline-none focus:border-accent"
+                className="w-full min-h-11 px-3.5 py-2.5 text-base sm:text-xs bg-bg border border-border rounded-xl text-white focus:outline-none focus:border-accent"
               >
                 {ASSIGNABLE_USER_ROLES.map((role) => (
                   <option key={role} value={role}>
@@ -191,13 +207,14 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
           {/* Branch Mapping */}
           {(formData.role === 'branch_staff' || formData.role === 'branch_owner') && (
             <div>
-              <label className="block text-xs font-semibold text-zinc-300 mb-1">
+              <label htmlFor="edit-staff-outlet" className="block text-xs font-semibold text-zinc-300 mb-1">
                 Assigned Store Outlet
               </label>
               <select
+                id="edit-staff-outlet"
                 value={formData.branchIds[0] || ''}
                 onChange={(e) => setFormData({ ...formData, branchIds: [e.target.value] })}
-                className="w-full px-3.5 py-2.5 text-xs bg-bg border border-border rounded-xl text-white focus:outline-none focus:border-accent"
+                className="w-full min-h-11 px-3.5 py-2.5 text-base sm:text-xs bg-bg border border-border rounded-xl text-white focus:outline-none focus:border-accent"
               >
                 {branches.map((b) => (
                   <option key={b.id} value={b.id}>
@@ -218,7 +235,7 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
                 {['Surat', 'Ahmedabad', 'Vadodara', 'Mumbai', 'Pune', 'Rajkot'].map((city) => {
                   const isChecked = formData.cityIds.includes(city);
                   return (
-                    <label key={city} className="flex items-center gap-2 cursor-pointer">
+                    <label key={city} className="flex min-h-11 items-center gap-2 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={isChecked}
@@ -247,14 +264,14 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-xs font-semibold rounded-xl bg-surface-hover text-zinc-300 hover:text-white cursor-pointer"
+              className="min-h-11 px-4 py-2 text-xs font-semibold rounded-xl bg-surface-hover text-zinc-300 hover:text-white cursor-pointer"
              aria-label="Close">
               Cancel
             </button>
             <button
               type="submit"
               disabled={loading}
-              className="px-5 py-2 text-xs font-bold rounded-xl bg-accent hover:bg-accent-hover text-white disabled:opacity-50 flex items-center space-x-1.5 shadow-md cursor-pointer"
+              className="min-h-11 px-5 py-2 text-xs font-bold rounded-xl bg-accent hover:bg-accent-hover text-white disabled:opacity-50 flex items-center space-x-1.5 shadow-md cursor-pointer"
             >
               <CheckCircle2 className="w-4 h-4" />
               <span>{loading ? 'Saving...' : 'Save Changes'}</span>

@@ -19,10 +19,18 @@ export function NotificationBell() {
       to="/notifications"
       className="relative grid h-11 w-11 place-items-center hover:bg-primary/5 rounded-xl transition-colors cursor-pointer"
       title="Notifications"
+      aria-label={
+        unreadCount > 0
+          ? `Notifications, ${unreadCount} unread`
+          : 'Notifications'
+      }
     >
-      <Bell className="w-5 h-5 text-text-secondary" />
+      <Bell className="w-5 h-5 text-text-secondary" aria-hidden="true" />
       {unreadCount > 0 && (
-        <span className="absolute -top-1 -right-1 min-w-4.5 h-4.5 px-1 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center shadow-xs">
+        <span
+          aria-hidden="true"
+          className="absolute -top-1 -right-1 min-w-4.5 h-4.5 px-1 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center shadow-xs"
+        >
           {unreadCount > 9 ? '9+' : unreadCount}
         </span>
       )}

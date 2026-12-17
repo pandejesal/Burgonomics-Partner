@@ -8,7 +8,6 @@ import {
   getDocs,
   doc,
   updateDoc,
-  writeBatch,
   Timestamp,
   limit,
   where,
@@ -46,9 +45,9 @@ export function normalizeNotificationType(raw: unknown): NotificationType {
   return 'system';
 }
 
-// Firestore caps a write batch at 500 operations; 400 leaves headroom and
-// keeps each commit bounded when the unread inbox is large.
-const MARK_ALL_READ_BATCH_SIZE = 400;
+// Per-doc updateDoc calls are issued in chunks of this many concurrent
+// writes, so a large unread inbox cannot fan out unbounded parallel writes.
+const MARK_ALL_READ_CHUNK_SIZE = 400;
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -76,6 +75,8 @@ export function useNotifications() {
     isLoading,
     isError: isReadError,
     error: readError,
+    refetch,
+    isFetching: isRefetching,
   } = useQuery<Notification[]>({
     queryKey: ['notifications', userId],
     queryFn: async () => {
@@ -183,11 +184,12 @@ export function useNotifications() {
       // fields — "Mark all as read" left exactly those docs unread forever.
       const notifSnap = await getDocs(inboxCollection(userId));
 
-      // Chunked write batches, committed sequentially (never N parallel
-      // updateDoc calls, and never one batch over the Firestore limit).
-      // A failed chunk does not block the rest, but the failure is reported
-      // honestly: counts of marked vs total plus the underlying cause, so
-      // a partial success is never presented as all-read or all-failed.
+      // Per-doc updateDoc, settled individually in bounded chunks.
+      // `set(merge)` CANNOT tolerate a deleted doc: it recreates a zombie
+      // holding only {read, readAt}, and a batch .update() fails the whole
+      // chunk when one doc was deleted after the read. updateDoc on a
+      // deleted doc rejects not-found for THAT doc alone (allSettled), so
+      // the rest still mark read and the failure is counted honestly below.
       // Reject loudly: this used to be wrapped in a catch that only logged,
       // so onSuccess still invalidated the cache and the caller showed a
       // success path for writes Firestore had denied.
@@ -196,28 +198,19 @@ export function useNotifications() {
       let failedCount = 0;
       let firstFailure: unknown;
 
-      for (let offset = 0; offset < docs.length; offset += MARK_ALL_READ_BATCH_SIZE) {
-        const chunk = docs.slice(offset, offset + MARK_ALL_READ_BATCH_SIZE);
+      for (let offset = 0; offset < docs.length; offset += MARK_ALL_READ_CHUNK_SIZE) {
+        const chunk = docs.slice(offset, offset + MARK_ALL_READ_CHUNK_SIZE);
         const readAt = Timestamp.now();
-        const batch = writeBatch(db);
-        for (const d of chunk) {
-          // `set(merge)` not `update`: a notification deleted after the read
-          // would fail the whole chunk and leave the rest unread.
-          batch.set(
-            d.ref,
-            {
-              read: true,
-              readAt,
-            },
-            { merge: true },
-          );
-        }
-        try {
-          await batch.commit();
-          markedCount += chunk.length;
-        } catch (err) {
-          failedCount += chunk.length;
-          firstFailure ??= err;
+        const results = await Promise.allSettled(
+          chunk.map((d) => updateDoc(d.ref, { read: true, readAt })),
+        );
+        for (const result of results) {
+          if (result.status === 'fulfilled') {
+            markedCount += 1;
+          } else {
+            failedCount += 1;
+            firstFailure ??= result.reason;
+          }
         }
       }
 
@@ -250,6 +243,9 @@ export function useNotifications() {
     readError,
     readFailCopy,
     unreadCount,
+    /** Real retry for the inbox read (the page's error banner button). */
+    refetchNotifications: refetch,
+    isRefetching,
     markAsRead,
     markAllAsRead,
   };

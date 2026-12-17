@@ -105,7 +105,15 @@ export interface StoreLink {
   readonly restId: string | null;
 }
 
-const storeLinkCache = new Map<string, Promise<StoreLink | null>>();
+/** Store-link answers change when outlets are linked/relinked; a forever
+ * cache would pin a stale link for the whole session. Five minutes bounds
+ * staleness while still deduplicating burst reads. */
+export const STORE_LINK_CACHE_TTL_MS = 5 * 60 * 1000;
+
+const storeLinkCache = new Map<
+  string,
+  { promise: Promise<StoreLink | null>; expiresAt: number }
+>();
 
 /** Clears the cached GET /stores/:storeId/link responses (primarily for tests). */
 export function clearStoreLinkCache(): void {
@@ -122,7 +130,8 @@ export function getStoreLink(storeId: string): Promise<StoreLink | null> {
   if (!id) return Promise.resolve(null);
 
   const cached = storeLinkCache.get(id);
-  if (cached) return cached;
+  if (cached && cached.expiresAt > Date.now()) return cached.promise;
+  if (cached) storeLinkCache.delete(id);
 
   const pending = (async (): Promise<StoreLink | null> => {
     const { partnerFunctionsApi } = await import('@/services/partnerFunctionsApi');
@@ -138,9 +147,10 @@ export function getStoreLink(storeId: string): Promise<StoreLink | null> {
     };
   })();
 
-  storeLinkCache.set(id, pending);
+  const entry = { promise: pending, expiresAt: Date.now() + STORE_LINK_CACHE_TTL_MS };
+  storeLinkCache.set(id, entry);
   pending.catch(() => {
-    if (storeLinkCache.get(id) === pending) {
+    if (storeLinkCache.get(id)?.promise === pending) {
       storeLinkCache.delete(id);
     }
   });

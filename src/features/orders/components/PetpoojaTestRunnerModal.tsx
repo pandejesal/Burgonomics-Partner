@@ -6,6 +6,7 @@ import {
   formatPetpoojaIdsForCopy,
   initialTestResults,
   petpoojaCopyListLines,
+  runnablePetpoojaTestScenarios,
   runAllPetpoojaTestScenarios,
   type PetpoojaTestResult,
   type PetpoojaTestStatus,
@@ -15,6 +16,11 @@ import {
 interface PetpoojaTestRunnerModalProps {
   isOpen: boolean;
   onClose: () => void;
+  /**
+   * Outlet Petpooja store code / restID forwarded as the server's `branchId`
+   * on every relay. Without it the live server refuses (unmapped outlet).
+   */
+  branchId?: string;
   /** Injectable relay (tests); defaults to the live test runner API. */
   runner?: TestScenarioRunner;
 }
@@ -24,9 +30,11 @@ const STATUS_STYLES: Record<PetpoojaTestStatus, string> = {
   Relaying: 'bg-amber-950/60 text-amber-300 border-amber-800/60',
   Fulfilled: 'bg-emerald-950/60 text-emerald-300 border-emerald-800/60',
   Failed: 'bg-rose-950/60 text-rose-300 border-rose-800/60',
+  Unavailable: 'bg-neutral-800 text-neutral-500 border-neutral-700',
 };
 
-export function PetpoojaTestRunnerModal({ isOpen, onClose, runner }: PetpoojaTestRunnerModalProps) {
+export function PetpoojaTestRunnerModal({ isOpen, onClose, runner, branchId }: PetpoojaTestRunnerModalProps) {
+  const runnableScenarios = runnablePetpoojaTestScenarios();
   const [results, setResults] = useState<PetpoojaTestResult[]>(() => initialTestResults());
   const [isRunning, setIsRunning] = useState(false);
   const [copiedAll, setCopiedAll] = useState(false);
@@ -65,20 +73,29 @@ export function PetpoojaTestRunnerModal({ isOpen, onClose, runner }: PetpoojaTes
       const finalResults = await runAllPetpoojaTestScenarios({
         scenarios: PETPOOJA_TEST_SCENARIOS,
         runner,
+        branchId,
         onUpdate: (next) => setResults(next),
       });
       const okCount = finalResults.filter((r) => r.status === 'Fulfilled').length;
+      const simulatedCount = finalResults.filter(
+        (r) => r.status === 'Fulfilled' && r.simulated,
+      ).length;
       const labelled = finalResults.filter(
         (r) => r.status === 'Fulfilled' && r.petpoojaOrderId,
       ).length;
-      if (okCount === PETPOOJA_TEST_SCENARIOS.length && labelled === okCount) {
-        toast.success('All 5 relays accepted — POS order IDs ready for support.');
-      } else if (okCount === PETPOOJA_TEST_SCENARIOS.length) {
+      const runnableCount = runnableScenarios.length;
+      if (simulatedCount > 0) {
         toast.warning(
-          'All 5 relays accepted — some POS order IDs were not returned; client references cover those rows.',
+          `${simulatedCount} result(s) are simulated (mock mode) — not relayed to the POS. Do not reconcile them as live tickets.`,
+        );
+      } else if (okCount === runnableCount && labelled === okCount) {
+        toast.success(`All ${runnableCount} relays accepted — POS order IDs ready for support.`);
+      } else if (okCount === runnableCount) {
+        toast.warning(
+          `All ${runnableCount} relays accepted — some POS order IDs were not returned; client references cover those rows.`,
         );
       } else {
-        toast.warning(`${okCount}/5 relays accepted — retry the failed ones.`);
+        toast.warning(`${okCount}/${runnableCount} relays accepted — retry the failed ones.`);
       }
     } catch {
       toast.error('Test run aborted — no changes were confirmed. Retry safely.');
@@ -124,7 +141,8 @@ export function PetpoojaTestRunnerModal({ isOpen, onClose, runner }: PetpoojaTes
                 Petpooja Test Runner
               </h2>
               <p className="text-[11px] text-neutral-400">
-                Relay 5 onboarding scenarios to the POS for support verification.
+                Relay {runnableScenarios.length} onboarding scenarios to the POS for support verification.
+                {branchId ? '' : ' No outlet code supplied — the live relay will be refused.'}
               </p>
             </div>
           </div>
@@ -149,7 +167,7 @@ export function PetpoojaTestRunnerModal({ isOpen, onClose, runner }: PetpoojaTes
             className="w-full py-3 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer disabled:opacity-50 min-h-[44px]"
           >
             <RefreshCw className={`w-4 h-4 ${isRunning ? 'animate-spin' : ''}`} />
-            <span>{isRunning ? 'Relaying scenarios...' : 'Run 5 Test Scenarios'}</span>
+            <span>{isRunning ? 'Relaying scenarios...' : `Run ${runnableScenarios.length} Test Scenarios`}</span>
           </button>
 
           {/* Scenario list */}
@@ -168,6 +186,16 @@ export function PetpoojaTestRunnerModal({ isOpen, onClose, runner }: PetpoojaTes
                       {scenario.title}
                     </p>
                     <p className="text-[11px] text-neutral-400 mt-0.5">{scenario.description}</p>
+                    {scenario.unavailable && (
+                      <p className="text-[11px] text-neutral-500 mt-1">
+                        {scenario.unavailableReason ?? 'Unavailable — the server refuses this scenario.'}
+                      </p>
+                    )}
+                    {result?.status === 'Fulfilled' && result.simulated && (
+                      <p className="text-[11px] font-mono text-amber-300 mt-1">
+                        Simulated — not relayed to POS
+                      </p>
+                    )}
                     {result?.status === 'Fulfilled' && result.petpoojaOrderId && (
                       <p className="text-[11px] font-mono text-emerald-300 mt-1">
                         {result.petpoojaOrderId}
@@ -203,7 +231,7 @@ export function PetpoojaTestRunnerModal({ isOpen, onClose, runner }: PetpoojaTes
             <div className="p-4 rounded-2xl bg-neutral-950 border border-neutral-800 border-divider space-y-2">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-black uppercase tracking-wider text-neutral-400">
-                  Relay references ({fulfilled}/5)
+                  Relay references ({fulfilled}/{runnableScenarios.length})
                 </h3>
                 <button
                   type="button"

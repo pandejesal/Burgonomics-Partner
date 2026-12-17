@@ -15,6 +15,7 @@ const firestoreMock = vi.hoisted(() => ({
   collection: vi.fn((...args: unknown[]) => ({ __collection: args })),
   query: vi.fn((...args: unknown[]) => ({ __query: args })),
   orderBy: vi.fn((...args: unknown[]) => ({ __orderBy: args })),
+  where: vi.fn((...args: unknown[]) => ({ __where: args })),
   limit: vi.fn((...args: unknown[]) => ({ __limit: args })),
   onSnapshot: vi.fn(),
 }));

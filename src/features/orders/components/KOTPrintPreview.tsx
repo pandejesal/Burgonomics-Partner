@@ -322,13 +322,22 @@ export function KOTPrintPreview({ order, isOpen, onClose }: KOTPrintPreviewProps
                 </div>
               )}
 
-              {/* Footer: customer contact, delivery address, table */}
-              {(kotData.customerName || kotData.customerPhone) && (
+              {/* Footer: customer contact, delivery address, table. The
+                  condition matches thermalPrinterService.generateASCIIReceipt:
+                  a table-only (dine-in) or address-only ticket must still print
+                  its handover lines, and the "Customer: —" line is only
+                  rendered when a name/phone actually exists. */}
+              {(kotData.customerName ||
+                kotData.customerPhone ||
+                kotData.deliveryAddress ||
+                kotData.tableNumber) && (
                 <div className="pt-2 text-[10px] font-bold">
-                  <p>
-                    Customer: {kotData.customerName || '—'}
-                    {kotData.customerPhone ? ` · Ph: ${kotData.customerPhone}` : ''}
-                  </p>
+                  {(kotData.customerName || kotData.customerPhone) && (
+                    <p>
+                      Customer: {kotData.customerName || '—'}
+                      {kotData.customerPhone ? ` · Ph: ${kotData.customerPhone}` : ''}
+                    </p>
+                  )}
                   {kotData.deliveryAddress && (
                     <p className="font-normal">Address: {kotData.deliveryAddress}</p>
                   )}

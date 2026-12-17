@@ -11,6 +11,7 @@ import {
   type RichOrder,
 } from '../src/admin/pages/ordersData';
 import { toRichOrderForTest } from '../src/admin/services/adminOrdersService';
+import { gstDisplayFor } from '../src/utils/orderContract';
 
 function lineStartingWith(text: string, prefix: string): string {
   const line = text.split('\n').find((l) => l.startsWith(prefix));
@@ -146,5 +147,187 @@ describe('Thermal receipt GST split (R1)', () => {
     expect(sgst).toBe(2.38);
     // The halves re-add to the tax line exactly (never 2.38 + 2.38 = 4.76).
     expect(Math.round((cgst + sgst) * 100)).toBe(477);
+  });
+});
+
+/**
+ * Owner decision 2026-12-16: new orders are `taxModel: "exclusive"` (5% GST
+ * ADDED at checkout on the net food + the packaging fee); docs without the
+ * stamp are legacy GST-inclusive orders. Partner must carry that stamp through
+ * its totals mapping and label/print the GST accordingly.
+ */
+describe('server tax-model truth through the Partner contract', () => {
+  /** The doc shape createOnlineDraft/createCashOrder actually persist. */
+  function rawExclusiveOrder(overrides: Record<string, unknown> = {}) {
+    const pricing = {
+      taxModel: 'exclusive',
+      taxInclusive: false,
+      foodSubtotal: 480,
+      packagingFee: 20,
+      deliveryFee: 40,
+      gst: 25,
+      foodGst: 24,
+      packagingGst: 1,
+      cgst: 12.5,
+      sgst: 12.5,
+      discount: 0,
+      loyaltyDiscount: 0,
+      grandTotal: 565,
+      subtotal: 480,
+      itemDiscount: 0,
+      promoDiscount: 0,
+      taxes: 25,
+      packingFee: 20,
+      gstRate: 0.05,
+      currency: 'INR',
+    };
+    return {
+      id: 'ord_exclusive',
+      customerId: 'cust_1',
+      customerName: 'Aarav',
+      branchId: 'branch_surat_01',
+      items: [{ id: 'p1', name: 'Burger', price: 480, quantity: 1 }],
+      pricing,
+      totals: { ...pricing },
+      orderType: 'delivery',
+      status: 'preparing',
+      paymentMethod: 'razorpay',
+      paymentStatus: 'completed',
+      createdAt: { seconds: 1762099000, toMillis: () => 1762099000_000 },
+      ...overrides,
+    } as any;
+  }
+
+  it('carries taxModel, the GST split and the packaging fee into Partner totals', () => {
+    const order = toRichOrderForTest('ord_exclusive', rawExclusiveOrder());
+
+    expect(order.totals.taxModel).toBe('exclusive');
+    expect(order.totals.foodGst).toBe(24);
+    expect(order.totals.packagingGst).toBe(1);
+    expect(order.totals.packagingFee).toBe(20);
+    expect(order.totals.taxes).toBe(25);
+    expect(order.totals.grandTotal).toBe(565);
+  });
+
+  it('receipts an exclusive order with an ADDED GST row that reconciles', () => {
+    const order = toRichOrderForTest('ord_exclusive', rawExclusiveOrder());
+    const text = getThermalReceiptText(order, 'INVOICE');
+
+    expect(text).not.toMatch(/! COMPONENTS DO NOT RECONCILE/);
+    const gst = amountOn(lineStartingWith(text, 'GST (5%)'));
+    expect(gst).toBe(25);
+    expect(text).toMatch(/^CGST \(2\.5%\)/m);
+    expect(text).toMatch(/^SGST \(2\.5%\)/m);
+    // The added tax is never described as included in the menu price.
+    expect(text).not.toMatch(/of which GST included/);
+    expect(text).not.toMatch(/incl\.\)/);
+    // Every component above the grand total adds back to it.
+    const lines = text.split('\n');
+    const start = lines.findIndex((l) => /^SUBTOTAL/.test(l));
+    const end = lines.findIndex((l) => /^GRAND TOTAL/.test(l));
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const sum = lines
+      .slice(start, end)
+      .filter((l) => l.includes('\u20b9'))
+      .reduce((total, l) => total + Number(l.split('\u20b9')[1]), 0);
+    expect(Math.round(sum * 100)).toBe(amountOn(lineStartingWith(text, 'GRAND TOTAL')) * 100);
+  });
+
+  it("reads the server's packagingFee when no legacy spelling is written", () => {
+    const raw = rawExclusiveOrder();
+    const partial = { ...raw.totals } as Record<string, unknown>;
+    delete partial.packingFee;
+    delete partial.packagingCharge;
+    const order = toRichOrderForTest('ord_exclusive', {
+      ...raw,
+      totals: partial,
+      pricing: partial,
+    });
+
+    expect(order.totals.packingFee).toBe(20);
+    expect(order.totals.packagingCharge).toBe(20);
+  });
+
+  it('keeps a legacy doc (no stamp) inclusive and never adds its GST again', () => {
+    // A pre-2026-12-16 doc: prices INCLUDE the 5% and no tax model was stamped.
+    const order = toRichOrderForTest('ord_legacy', {
+      id: 'ord_legacy',
+      customerId: 'cust_1',
+      customerName: 'Aarav',
+      branchId: 'branch_surat_01',
+      items: [{ id: 'p1', name: 'Burger', price: 1000, quantity: 1 }],
+      totals: {
+        subtotal: 1000,
+        itemDiscount: 0,
+        promoDiscount: 0,
+        deliveryFee: 50,
+        deliveryCharge: 50,
+        packingFee: 25,
+        packagingCharge: 25,
+        taxes: 47.62,
+        tax: 47.62,
+        grandTotal: 1075,
+      },
+      orderType: 'delivery',
+      status: 'preparing',
+      paymentMethod: 'razorpay',
+      paymentStatus: 'completed',
+      createdAt: { seconds: 1762099000, toMillis: () => 1762099000_000 },
+    } as any);
+    const text = getThermalReceiptText(order, 'INVOICE');
+
+    expect(order.totals.taxModel).toBeUndefined();
+    expect(gstDisplayFor(order.totals)).toEqual({
+      label: 'Incl. GST (5%)',
+      amount: 47.62,
+      added: false,
+    });
+    expect(text).toMatch(/of which GST included/);
+    expect(text).toMatch(/^CGST \(2\.5%, incl\.\)/m);
+    // The inclusive share is a disclosure BELOW the total, never a component.
+    expect(text).not.toMatch(/! COMPONENTS DO NOT RECONCILE/);
+    const lines = text.split('\n');
+    const start = lines.findIndex((l) => /^SUBTOTAL/.test(l));
+    const end = lines.findIndex((l) => /^GRAND TOTAL/.test(l));
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const sum = lines
+      .slice(start, end)
+      .filter((l) => l.includes('\u20b9'))
+      .reduce((total, l) => total + Number(l.split('\u20b9')[1]), 0);
+    expect(Math.round(sum * 100)).toBe(amountOn(lineStartingWith(text, 'GRAND TOTAL')) * 100);
+  });
+});
+
+describe('gstDisplayFor labelling (R-GST)', () => {
+  it('labels an exclusive order "GST (5%)" and marks the amount as ADDED', () => {
+    expect(
+      gstDisplayFor({ taxModel: 'exclusive', foodGst: 24, packagingGst: 1, taxes: 25 }),
+    ).toEqual({ label: 'GST (5%)', amount: 25, added: true });
+  });
+
+  it('falls back to the authoritative GST total when the split was lost', () => {
+    expect(gstDisplayFor({ taxModel: 'exclusive', taxes: 25 })).toEqual({
+      label: 'GST (5%)',
+      amount: 25,
+      added: true,
+    });
+  });
+
+  it('labels a legacy order "Incl. GST (5%)" and never marks it ADDED', () => {
+    expect(gstDisplayFor({ tax: 4.77, taxes: 4.77 })).toEqual({
+      label: 'Incl. GST (5%)',
+      amount: 4.77,
+      added: false,
+    });
+  });
+
+  it('reports no GST for a doc that carries none', () => {
+    expect(gstDisplayFor(undefined)).toEqual({
+      label: 'Incl. GST (5%)',
+      amount: 0,
+      added: false,
+    });
   });
 });

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { motion, AnimatePresence } from "motion/react";
+import { motion, AnimatePresence, MotionConfig } from "motion/react";
 import { Link, useLocation } from "react-router-dom";
 import {
   LayoutDashboard,
@@ -55,6 +55,35 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
     }
     mainRef.current?.focus({ preventScroll: true });
   }, [location.pathname]);
+
+  // Mobile drawer: close on route change, Escape, and Android hardware BACK
+  // (the drawer registers as a dialog overlay below; BACK must close it
+  // instead of exiting the app from /admin).
+  useEffect(() => {
+    if (isSidebarOpen) setIsSidebarOpen(false);
+    // pathname only: opening the drawer does not change it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!isSidebarOpen) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setIsSidebarOpen(false);
+      }
+    };
+    const onHardwareBack = (event: Event) => {
+      event.preventDefault();
+      setIsSidebarOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('burg:hardware-back', onHardwareBack);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('burg:hardware-back', onHardwareBack);
+    };
+  }, [isSidebarOpen]);
 
   const permissions = admin?.role?.permissions || [];
   const roleName = admin?.role?.name || "Administrator";
@@ -129,6 +158,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
   );
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="flex h-screen w-screen overflow-hidden bg-[#F8F8F8] dark:bg-[#121212] font-sans antialiased text-[#1A1A1A] dark:text-gray-200 transition-colors duration-200">
       {/* First focusable element: jumps keyboard users past nav + header. */}
       <a
@@ -156,11 +186,15 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
 
             {/* Bottom Sheet Drawer */}
             <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Admin navigation menu"
+              data-back-consumer="admin-drawer"
               initial={{ y: "100%" }}
               animate={{ y: 0 }}
               exit={{ y: "100%" }}
               transition={{ type: "spring", damping: 26, stiffness: 210 }}
-              className="fixed inset-x-0 bottom-0 z-[1001] flex max-h-[85vh] flex-col rounded-t-[32px] border-t border-[#EAEAEA] dark:border-gray-800 bg-white dark:bg-[#1A1A1A] pb-[env(safe-area-inset-bottom,0px)] shadow-[0_-12px_40px_rgba(0,0,0,0.15)] lg:hidden"
+              className="fixed inset-x-0 bottom-0 z-[1001] flex max-h-[85dvh] flex-col rounded-t-[32px] border-t border-[#EAEAEA] dark:border-gray-800 bg-white dark:bg-[#1A1A1A] pb-[env(safe-area-inset-bottom,0px)] shadow-[0_-12px_40px_rgba(0,0,0,0.15)] lg:hidden overflow-y-auto"
             >
               {/* Drag/Swipe Indicator Handle */}
               <div className="flex justify-center py-3 shrink-0">
@@ -185,7 +219,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
                 <button
                   type="button" aria-label="Close navigation menu"
                   onClick={() => setIsSidebarOpen(false)}
-                  className="flex h-8 w-8 items-center justify-center rounded-full bg-gray-100 dark:bg-gray-800 text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-700 dark:text-gray-400"
+                  className="flex min-h-11 min-w-11 items-center justify-center rounded-full bg-gray-100 dark:bg-gray-800 text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-700 dark:text-gray-400"
                 >
                   <X size={16} />
                 </button>
@@ -461,5 +495,6 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
         </main>
       </div>
     </div>
+    </MotionConfig>
   );
 };

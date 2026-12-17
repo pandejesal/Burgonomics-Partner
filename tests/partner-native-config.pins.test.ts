@@ -114,7 +114,23 @@ describe('partner App Links claim the same hosts on both platforms', () => {
   });
 
   it('matches the Android autoVerify intent filter exactly', () => {
-    expect(androidAppLinkHosts().sort()).toEqual([...EXPECTED_APP_LINK_HOSTS].sort());
+    // Path-segmented: each host appears once per AASA path (/orders/, /tickets/).
+    expect([...new Set(androidAppLinkHosts())].sort()).toEqual([...EXPECTED_APP_LINK_HOSTS].sort());
+  });
+
+  it('segments Android App Links by the partner AASA paths only', () => {
+    const manifest = read(MANIFEST);
+    const prefixes = [...manifest.matchAll(/android:pathPrefix="([^"]+)"/g)].map((m) => m[1]);
+    expect([...new Set(prefixes)].sort()).toEqual(['/orders/', '/tickets/']);
+    expect(manifest).not.toContain('android:pathPrefix="/menu/"');
+    expect(manifest).not.toContain('android:pathPrefix="/profile/"');
+  });
+
+  it('excludes all data from cloud backup and device transfer', () => {
+    expect(read(MANIFEST)).toContain('android:dataExtractionRules="@xml/data_extraction_rules"');
+    const rules = read('android/app/src/main/res/xml/data_extraction_rules.xml');
+    expect(rules).toContain('<cloud-backup>');
+    expect(rules).toContain('<device-transfer>');
   });
 
   it('declares one browsable VIEW filter, autoVerified, https only', () => {
@@ -131,8 +147,9 @@ describe('partner App Links claim the same hosts on both platforms', () => {
     // domains would let a plaintext page open the console.
     expect(filter).not.toContain('android:scheme="http"');
     expect(filter).not.toContain('android:host="*"');
+    // One <data> per host per AASA path prefix (3 hosts x 2 paths).
     expect(filter.match(/android:scheme="https"/g) ?? []).toHaveLength(
-      EXPECTED_APP_LINK_HOSTS.length,
+      EXPECTED_APP_LINK_HOSTS.length * 2,
     );
   });
 });
@@ -172,5 +189,45 @@ describe('partner association documents agree with the claim', () => {
     const notes = read('NATIVE-RELEASE.md');
     expect(notes).toContain('.well-known/assetlinks.json');
     expect(notes).toMatch(/merge both app entries when sharing a host/i);
+  });
+});
+
+/**
+ * R4-F5: the published certificate fingerprint had no guard at all.
+ *
+ * `public/.well-known/assetlinks.json` is what Android verifies App Links
+ * against, and `RELEASE_CERT_SHA256` (scripts/verify-release-cert.sh plus
+ * android/app/build.gradle:95-171) is what the signed lane checks the keystore
+ * against. Nothing tied the two together, so a re-key could update one and not
+ * the other; the only symptom is a verified link that silently opens the
+ * browser. A test cannot read the secret, so the COMMITTED value is pinned here
+ * and the release contract is: assetlinks must describe the certificate that
+ * actually ships (the Play app-signing certificate when Play re-signs the AAB;
+ * otherwise the upload certificate, which is what RELEASE_CERT_SHA256 holds).
+ * Rotate them together.
+ */
+const EXPECTED_PARTNER_SHIPPING_CERT_SHA256 =
+  '25:C9:63:BC:E4:6F:15:A4:0B:2D:D6:34:88:6F:83:25:BA:D4:34:32:8F:8C:CC:A7:83:68:73:62:8E:C3:CF:D7';
+
+describe('partner certificate pin does not drift', () => {
+  it('publishes exactly the pinned shipping certificate fingerprint', () => {
+    const statements = JSON.parse(read(ASSETLINKS)) as Array<{
+      target: { package_name: string; sha256_cert_fingerprints: string[] };
+    }>;
+    const statement = statements.find(
+      (entry) => entry.target.package_name === capacitorConfig.appId,
+    );
+    expect(statement).toBeTruthy();
+    expect(statement!.target.sha256_cert_fingerprints).toEqual([
+      EXPECTED_PARTNER_SHIPPING_CERT_SHA256,
+    ]);
+  });
+
+  it('keeps the documented release-pin contract next to the fingerprint', () => {
+    // The docs must say which secret has to agree with this value; otherwise the
+    // pin above is just a copied string.
+    const notes = read('NATIVE-RELEASE.md');
+    expect(notes).toContain('RELEASE_CERT_SHA256');
+    expect(notes).toContain('partner-native-config.pins.test.ts');
   });
 });

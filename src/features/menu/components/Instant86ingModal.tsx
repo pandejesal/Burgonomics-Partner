@@ -164,7 +164,7 @@ export function Instant86ingModal({
             <button
               type="submit"
               disabled={loading}
-              className="px-4 py-2 bg-[#FF6600] hover:bg-[#e05a00] text-white rounded-xl text-xs font-bold transition-colors shadow-md disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
+              className="px-4 py-2 bg-accent hover:bg-accent-hover text-white rounded-xl text-xs font-bold transition-colors shadow-md disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
             >
               <ShieldAlert className="w-3.5 h-3.5" />
               <span>{loading ? 'Disabling...' : 'Confirm 86 Item'}</span>

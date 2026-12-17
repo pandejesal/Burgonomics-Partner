@@ -6,7 +6,30 @@ import {
   clearSessionScopedState,
   failClosedStaleSession,
 } from '@/features/auth/sessionSafety';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation, Navigate } from 'react-router-dom';
+// Imported from the API layer (its source) rather than the authStore
+// re-export so strictly-mocked authStore test doubles cannot break this page.
+import { SESSION_EXPIRED_MESSAGE } from '@/services/partnerFunctionsApi';
+
+/**
+ * Transient (network) sign-in failures must not burn lockout strikes.
+ * Mirrors authStore.isTransientAuthError's code/message classification;
+ * kept local so this page never depends on a store export existing.
+ */
+export function isTransientSignInError(err: unknown): boolean {
+  const record = (err ?? {}) as { code?: unknown; message?: unknown };
+  const code = String(record.code ?? '');
+  if (code === 'auth/network-request-failed') return true;
+  if (code.includes('unavailable') || code.includes('deadline')) return true;
+  if (code.includes('network') || code.includes('offline')) return true;
+  const msg = String(record.message ?? '');
+  return (
+    msg.includes('network') ||
+    msg.includes('offline') ||
+    msg.includes('Failed to fetch') ||
+    msg.includes('NetworkError')
+  );
+}
 import { isSafeInAppPath } from '@/shared/platform/deepLinkRouter';
 import {
   ShieldCheck,
@@ -27,6 +50,25 @@ const GENERIC_LOGIN_ERROR =
 const MAX_ATTEMPTS_BEFORE_LOCKOUT = 5;
 const BASE_LOCKOUT_MS = 30_000;
 const MAX_LOCKOUT_MS = 5 * 60_000;
+
+/**
+ * Mascot densities emitted by `scripts/compress-menu-images.mjs` (target
+ * `partner-logo`) into `/images/brand/`. The login lockup renders the mark at
+ * 80px, so the plain 977x1024 PNG (735KB) is kept only as the fallback.
+ */
+const LOGIN_LOGO_SRC = '/burgonomics-logo.png';
+const LOGIN_LOGO_SRCSET = [32, 64, 96, 128]
+  .map((width) => `/images/brand/burgonomics-logo-${width}.webp ${width}w`)
+  .join(', ');
+
+/** Drop the candidates and retry the original PNG once; never loop. */
+function handleLoginLogoError(event: { currentTarget: HTMLImageElement }) {
+  const img = event.currentTarget;
+  if (!img.hasAttribute('srcset')) return;
+  img.removeAttribute('srcset');
+  img.removeAttribute('sizes');
+  img.src = LOGIN_LOGO_SRC;
+}
 
 function lockoutMsFor(failedAttempts: number): number {
   if (failedAttempts < MAX_ATTEMPTS_BEFORE_LOCKOUT) return 0;
@@ -75,28 +117,49 @@ export function LoginPage() {
   const passwordRef = useRef<HTMLInputElement>(null);
   const LOGIN_ERROR_ID = 'operator-login-error';
 
-  const { signIn, loading, user, firebaseUser, signOut } = useAuthContext();
+  const { signIn, loading, user, firebaseUser, signOut, error: authError } = useAuthContext();
   const offlineNotice = useAuthStore((s) => s.offlineNotice);
   const navigate = useNavigate();
   const location = useLocation();
 
-  // Shared-terminal hygiene, once on mount:
+  // Shared-terminal hygiene, once the session has RESOLVED (never on a
+  // still-loading first frame — that snapshot is empty even when a live
+  // session is about to restore, and wiping then destroyed its KDS bumps):
+  //  - a LIVE verified session is left completely alone — no cache wipe;
+  //    the guest-only redirect below sends it back inside;
   //  - a stale/unverified session (cached offline grace, or a profile with
   //    no live Firebase user) fails CLOSED to a re-login — sign out and
   //    wipe caches instead of letting cached privileged UI stand;
   //  - otherwise (the normal post-sign-out landing) still clear the
   //    previous operator's outlet selection and cached order data, which
   //    authStore.signOut does not persistently clear.
-  const mountSessionRef = useRef({ user, firebaseUser, offlineNotice, signOut });
+  // The form stays disabled until hygiene settles so nobody can sign in
+  // over a half-wiped terminal.
+  const [hygieneDone, setHygieneDone] = useState(false);
+  const hygieneRanRef = useRef(false);
   useEffect(() => {
-    const snapshot = mountSessionRef.current;
+    if (loading || hygieneRanRef.current) return;
+    hygieneRanRef.current = true;
+    const snapshot = { user, firebaseUser, offlineNotice };
+    const liveVerified = !!user && !!firebaseUser && !offlineNotice;
     void (async () => {
-      const forced = await failClosedStaleSession(snapshot, snapshot.signOut);
+      if (liveVerified) {
+        setHygieneDone(true);
+        return;
+      }
+      // The security-relevant step is the fail-closed decision (sign out a
+      // stale session BEFORE any new sign-in can race it). Enable the form
+      // once that settles; the cache purge finishing right after is fine.
+      const forced = await failClosedStaleSession(snapshot, signOut);
+      setHygieneDone(true);
       if (!forced) await clearSessionScopedState();
     })();
-    // Mount only: the snapshot is the session we arrived with.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [loading, user, firebaseUser, offlineNotice, signOut]);
+
+  // Guest-only route: a live verified session never sits on the login form.
+  if (!loading && user && firebaseUser && !offlineNotice) {
+    return <Navigate to={safeReturnPath(location.state) ?? '/dashboard'} replace />;
+  }
 
   const lockedRemainingSec =
     lockedUntil != null ? Math.max(0, Math.ceil((lockedUntil - Date.now()) / 1000)) : 0;
@@ -121,20 +184,37 @@ export function LoginPage() {
     return () => clearInterval(timer);
   }, [lockedUntil]);
 
+  // Error focus must land even if hygiene is still disabling the inputs:
+  // record the intent and replay it the moment the form enables.
+  const pendingErrorFocusRef = useRef<'email' | 'password' | null>(null);
+  const focusFirstInvalid = (target: 'email' | 'password' = 'email') => {
+    pendingErrorFocusRef.current = target;
+    const el = target === 'email' ? emailRef.current : passwordRef.current;
+    el?.focus();
+    if (document.activeElement === el) pendingErrorFocusRef.current = null;
+  };
+  useEffect(() => {
+    if (hygieneDone && pendingErrorFocusRef.current) {
+      const target = pendingErrorFocusRef.current;
+      pendingErrorFocusRef.current = null;
+      (target === 'email' ? emailRef.current : passwordRef.current)?.focus();
+    }
+  }, [hygieneDone]);
+
   const handleEmailSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setLocalError(null);
 
     if (isLocked) {
       setLocalError(`Too many attempts. Try again in ${lockedRemainingSec} second(s).`);
-      emailRef.current?.focus();
+      focusFirstInvalid('email');
       return;
     }
 
     if (!email.trim() || !password.trim()) {
       setLocalError('Please enter both your email and password.');
-      if (!email.trim()) emailRef.current?.focus();
-      else passwordRef.current?.focus();
+      if (!email.trim()) focusFirstInvalid('email');
+      else focusFirstInvalid('password');
       return;
     }
 
@@ -147,7 +227,15 @@ export function LoginPage() {
       // Return to the push/app-link target that bounced through /login, but
       // only when it validates as a safe in-app path; otherwise /dashboard.
       navigate(safeReturnPath(location.state) ?? '/dashboard', { replace: true });
-    } catch {
+    } catch (err) {
+      // Transient network failure is NOT a credential failure: honest copy,
+      // and no lockout strikes for a connection problem nobody typed wrong.
+      if (isTransientSignInError(err)) {
+        setLocalError('Network unavailable. Check your connection and try again.');
+        setIsSubmitting(false);
+        focusFirstInvalid('email');
+        return;
+      }
       // Deliberately generic: see GENERIC_LOGIN_ERROR.
       const nextFailed = failedAttempts + 1;
       setFailedAttempts(nextFailed);
@@ -161,7 +249,7 @@ export function LoginPage() {
         setLocalError(GENERIC_LOGIN_ERROR);
       }
       setIsSubmitting(false);
-      emailRef.current?.focus();
+      focusFirstInvalid('email');
     }
   };
 
@@ -171,10 +259,17 @@ export function LoginPage() {
         {/* Brand Header */}
         <div className="text-center space-y-3">
           <img
-            src="/burgonomics-logo.png"
+            src={LOGIN_LOGO_SRC}
+            srcSet={LOGIN_LOGO_SRCSET}
+            // The lockup renders the mark at 80px; without `sizes` the browser
+            // assumes 100vw and always picks the 128px candidate.
+            sizes="80px"
             alt="Burgonomics mascot"
             width={88}
             height={88}
+            loading="eager"
+            decoding="async"
+            onError={handleLoginLogoError}
             draggable={false}
             className="mx-auto h-20 w-20 object-contain"
           />
@@ -185,6 +280,18 @@ export function LoginPage() {
             </p>
           </div>
         </div>
+
+        {/* Session-expired banner: the API/auth layer's dead-session verdict
+            must be VISIBLE here, not a silent form reset. */}
+        {authError === SESSION_EXPIRED_MESSAGE && (
+          <div
+            role="alert"
+            className="p-3 rounded-2xl bg-rose-950/60 border border-rose-800/60 text-rose-300 text-xs flex items-center justify-center gap-1.5"
+          >
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>Your session expired — please sign in again.</span>
+          </div>
+        )}
 
         {/* Offline grace banner — visible, never silent trust */}
         {offlineNotice && (
@@ -223,7 +330,8 @@ export function LoginPage() {
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="min-h-11 w-full pl-10 pr-3.5 py-2.5 bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80] focus:ring-1 focus:ring-[#4ADE80] transition-all"
+                  disabled={!hygieneDone}
+                  className="min-h-11 w-full pl-10 pr-3.5 py-2.5 bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-base sm:text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80] focus:ring-1 focus:ring-[#4ADE80] transition-all disabled:opacity-60"
                   placeholder="operator@burgonomics.com"
                   required
                   autoComplete="username"
@@ -243,7 +351,8 @@ export function LoginPage() {
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="min-h-11 w-full pl-10 pr-12 py-2.5 bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80] focus:ring-1 focus:ring-[#4ADE80] transition-all"
+                  disabled={!hygieneDone}
+                  className="min-h-11 w-full pl-10 pr-12 py-2.5 bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-base sm:text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80] focus:ring-1 focus:ring-[#4ADE80] transition-all disabled:opacity-60"
                   placeholder="••••••••••••"
                   required
                   autoComplete="current-password"
@@ -271,7 +380,7 @@ export function LoginPage() {
 
             <button
               type="submit"
-              disabled={loading || isSubmitting || isLocked}
+              disabled={!hygieneDone || loading || isSubmitting || isLocked}
               className="w-full py-3 bg-[#0E4825] hover:bg-[#155e32] text-white rounded-xl font-bold transition-all shadow-lg hover:shadow-[#4ADE80]/10 flex items-center justify-center space-x-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer border border-[#4ADE80]/30"
             >
               {loading || isSubmitting ? (

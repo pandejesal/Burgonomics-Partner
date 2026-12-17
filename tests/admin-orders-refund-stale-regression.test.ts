@@ -87,6 +87,32 @@ describe('adminOrdersService — full-refund recognition', () => {
     expect(rich.orderStatus).toBe('Completed');
     expect(rich.paymentStatus).toBe('Paid');
   });
+
+  it('carries the cumulative refunded paise so the board can clamp a partial refund', () => {
+    const rich = toRichOrderForTest(
+      'ord_r4',
+      rawOrder({ refundStatus: 'partially_refunded', refundedTotalPaise: 20000 }),
+    );
+    expect(rich.refundStatus).toBe('partially_refunded');
+    expect(rich.refundedTotalPaise).toBe(20000);
+  });
+
+  it('carries a nested payment.refundedTotalPaise too (webhook write shape)', () => {
+    const rich = toRichOrderForTest(
+      'ord_r5',
+      rawOrder({
+        refundStatus: 'partially_refunded',
+        payment: { refundedTotalPaise: 20000, refundStatus: 'partially_refunded' },
+      }),
+    );
+    expect(rich.refundedTotalPaise).toBe(20000);
+  });
+
+  it('invents no refund state on an order that has none', () => {
+    const rich = toRichOrderForTest('ord_r6', rawOrder());
+    expect(rich.refundStatus).toBeUndefined();
+    expect(rich.refundedTotalPaise).toBeUndefined();
+  });
 });
 
 describe('adminOrdersService.updateOrderStatus — stale 409 survives the rethrow', () => {

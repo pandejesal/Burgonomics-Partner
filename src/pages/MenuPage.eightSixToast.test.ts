@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { describeEightSixToast } from './MenuPage';
+import { describeEightSixToast, describeManualMenuSyncOutcome } from './MenuPage';
 
 /**
  * MEDIUM — false success on 86-ing.
@@ -33,6 +33,43 @@ describe('86ing toast honesty (MenuPage.describeEightSixToast)', () => {
     expect(toast.message).toMatch(/Petpooja POS/);
     expect(toast.message).not.toContain('customer app & POS');
     expect(toast.message).not.toContain('POS-sync panel');
+  });
+
+  it('manual sync: a 0-item server result is a warning, never "Catalog refreshed"/online', () => {
+    const verdict = describeManualMenuSyncOutcome({ itemsSynced: 0, syncState: 'ok' });
+    expect(verdict.badgeStatus).not.toBe('online');
+    expect(verdict.isSuccess).toBe(false);
+    expect(verdict.severity).toBe('warning');
+    expect(verdict.message).not.toContain('Catalog refreshed');
+  });
+
+  it('manual sync: degraded/simulated server results are warnings, not Live', () => {
+    const degraded = describeManualMenuSyncOutcome({
+      itemsSynced: 12,
+      catalogueReady: false,
+      syncState: 'degraded',
+    });
+    expect(degraded.badgeStatus).toBe('degraded');
+    expect(degraded.isSuccess).toBe(false);
+    const simulated = describeManualMenuSyncOutcome({
+      itemsSynced: 12,
+      catalogueReady: true,
+      syncState: 'ok',
+      simulated: true,
+    });
+    expect(simulated.badgeStatus).toBe('degraded');
+    expect(simulated.message).not.toContain('Catalog refreshed');
+  });
+
+  it('manual sync: only a clean ready sync earns Catalog refreshed + online', () => {
+    const verdict = describeManualMenuSyncOutcome({
+      itemsSynced: 12,
+      catalogueReady: true,
+      syncState: 'ok',
+    });
+    expect(verdict.badgeStatus).toBe('online');
+    expect(verdict.isSuccess).toBe(true);
+    expect(verdict.message).toContain('Catalog refreshed');
   });
 
   it('synced: claims customer app & POS', () => {

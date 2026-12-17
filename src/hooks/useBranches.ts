@@ -601,53 +601,11 @@ export function useBranches() {
     },
   });
 
-  const broadcastLaunchAlert = useMutation({
-    mutationFn: async ({
-      branchId,
-      branchName,
-      title,
-      body,
-    }: {
-      branchId: string;
-      branchName: string;
-      title: string;
-      body: string;
-    }) => {
-      const targetTopic = `upcoming_${branchId}`;
-      // SERVER-FIRST. The old order recorded the announcement, THEN fanned out,
-      // so a refused fan-out left a `branch_announcements` row that the customer
-      // app renders as a live bulletin for subscribers who were never pushed —
-      // and the operator's only evidence was a toast. The push now runs first:
-      // a refusal writes nothing and rejects, and `LaunchBroadcastModal` turns
-      // that rejection into its inline `role="alert"` ("NOT notified") instead
-      // of a success screen.
-      const { partnerFunctionsApi } = await import('@/services/partnerFunctionsApi');
-      const result = await partnerFunctionsApi.broadcastToTopic({
-        topic: targetTopic,
-        title,
-        body,
-      });
-      if (!result?.success) {
-        throw new Error(
-          'Broadcast NOT sent — the push server refused the fan-out, so no subscribers were notified and nothing was recorded.'
-        );
-      }
-      // Only a fan-out the server accepted earns the audit record, and the
-      // record states that fact rather than implying it.
-      await addDoc(collection(db, 'branch_announcements'), {
-        branchId,
-        branchName,
-        title,
-        body,
-        targetTopic,
-        fanoutStatus: 'sent',
-        createdAt: Timestamp.now(),
-      });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['branches'] });
-    },
-  });
+  // No broadcastLaunchAlert: the old mutation fanned out to
+  // `upcoming_<branchId>`, a topic the server rejects (unknown_topic) and
+  // no customer device subscribes to — every send failed. BranchesPage
+  // shows an honest "Launch push unavailable" instead; re-add a mutation
+  // only when the server ships a scoped customer launch topic.
 
   /**
    * LAUNCH LIFECYCLE ONLY — a Rule C carve-out, not an exception to it.
@@ -792,10 +750,14 @@ export function useBranches() {
           const rejected = await firestore.runTransaction(db, async (tx) => {
             const snap = await tx.get(branchRef);
             const fresh = (snap.data?.() ?? {}) as Record<string, unknown>;
+            // Source-aware staff-close predicate (mirrors operatingGate /
+            // the server's isStaffCloseMarker): a petpooja-sourced mirror is
+            // POS-owned, not a staff close; a missing source stays staff.
             const closed =
-              fresh.storeStatusOverride === true ||
-              fresh.acceptingOrdersStatus === 'closed' ||
-              fresh.active === false;
+              fresh.storeStatusSource !== 'petpooja' &&
+              (fresh.storeStatusOverride === true ||
+                fresh.acceptingOrdersStatus === 'closed' ||
+                fresh.active === false);
             if (closed) return true;
             tx.update(branchRef, { ...writable, updatedAt: Timestamp.now() });
             return false;
@@ -871,7 +833,6 @@ export function useBranches() {
     error,
     refetch,
     createBranch,
-    broadcastLaunchAlert,
     activateStore,
     updateBranchSettings,
     toggleBranchStatus,

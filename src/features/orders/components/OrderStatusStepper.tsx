@@ -187,7 +187,7 @@ export function OrderStatusStepper({
                 }}
                 className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center border transition-all cursor-pointer ${
                   isCurrent
-                    ? 'bg-[#FF6600] border-[#FF6600] text-white shadow-md scale-105'
+                    ? 'bg-accent border-accent text-white shadow-md scale-105'
                     : isCompleted
                     ? 'bg-[#0E4825] border-emerald-500/40 text-emerald-300'
                     : 'bg-neutral-950 border-neutral-800 text-neutral-500 hover:text-white'

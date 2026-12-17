@@ -150,15 +150,18 @@ describe('KDSPage loading placeholder a11y', () => {
     const readyColumn = () =>
       container.querySelector<HTMLElement>('section[aria-label="Ready at Counter"]')!;
 
-    expect(newColumn().className).not.toContain('hidden md:flex');
-    expect(grillColumn().className).toContain('hidden md:flex');
-    expect(readyColumn().className).toContain('hidden md:flex');
+    // Portrait tablets (md) keep the one-column-at-a-time switcher too:
+    // the 3-column makeline only starts at lg, so inactive columns stay
+    // hidden below lg (`hidden lg:flex`), not md.
+    expect(newColumn().className).not.toContain('hidden lg:flex');
+    expect(grillColumn().className).toContain('hidden lg:flex');
+    expect(readyColumn().className).toContain('hidden lg:flex');
 
     await act(async () => buttons[1].click());
 
     expect(buttons[1].getAttribute('aria-pressed')).toBe('true');
-    expect(newColumn().className).toContain('hidden md:flex');
-    expect(grillColumn().className).not.toContain('hidden md:flex');
+    expect(newColumn().className).toContain('hidden lg:flex');
+    expect(grillColumn().className).not.toContain('hidden lg:flex');
 
     // All three stay mounted: CSS visibility, not conditional rendering.
     expect(container.querySelectorAll('section[aria-label]')).toHaveLength(3);

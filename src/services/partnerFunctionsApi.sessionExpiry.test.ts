@@ -158,6 +158,18 @@ describe('partnerFunctionsApi — 401 forced-refresh recovery', () => {
     expect(expiredEvents).toBe(1);
   });
 
+  it('preserves HTTP status on exhausted retryable (503) errors so callers can classify unknown vs error', async () => {
+    firebase.auth.currentUser = null;
+    fetchMock.mockImplementation(async () => json({ error: 'status service unavailable' }, 503));
+
+    const failure = partnerFunctionsApi.getPetpoojaStatus('branch-1');
+    await expect(failure).rejects.toBeInstanceOf(ApiRequestError);
+    await expect(failure).rejects.toMatchObject({
+      status: 503,
+      message: 'status service unavailable',
+    });
+  });
+
   it('non-401 errors are untouched: no refresh, no signal', async () => {
     const getIdToken = vi.fn(async () => 'fresh-token');
     firebase.auth.currentUser = { uid: 'staff-1', getIdToken };

@@ -16,6 +16,8 @@ interface RaiseTicketModalProps {
     branchName?: string;
     targetTier?: 'branch' | 'brand_support' | 'developer_team';
     attachments?: string[];
+    orderId?: string;
+    customerPhone?: string;
   }) => Promise<void>;
   defaultBranchId?: string;
   defaultBranchName?: string;
@@ -37,6 +39,8 @@ export const RaiseTicketModal: React.FC<RaiseTicketModalProps> = ({
   const [priority, setPriority] = useState<TicketPriority>('high');
   const [targetTier, setTargetTier] = useState<'branch' | 'brand_support' | 'developer_team'>('branch');
   const [message, setMessage] = useState('');
+  const [orderId, setOrderId] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
   const [attachmentUrl, setAttachmentUrl] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -121,6 +125,8 @@ export const RaiseTicketModal: React.FC<RaiseTicketModalProps> = ({
       branchId: defaultBranchId,
       branchName: defaultBranchName,
       attachments: attachmentUrl.trim() ? [attachmentUrl.trim()] : [],
+      ...(orderId.trim() ? { orderId: orderId.trim() } : {}),
+      ...(customerPhone.trim() ? { customerPhone: customerPhone.trim() } : {}),
     });
     onClose();
   };
@@ -256,6 +262,33 @@ export const RaiseTicketModal: React.FC<RaiseTicketModalProps> = ({
               onChange={(e) => setMessage(e.target.value)}
               className="w-full px-3.5 py-2.5 text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
             />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
+                Order ID (Optional)
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. ord_901"
+                value={orderId}
+                onChange={(e) => setOrderId(e.target.value)}
+                className="w-full px-3.5 py-2.5 text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
+                Customer Phone (Optional)
+              </label>
+              <input
+                type="tel"
+                placeholder="e.g. +91 98251 12345"
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value)}
+                className="w-full px-3.5 py-2 text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
+              />
+            </div>
           </div>
 
           <div>

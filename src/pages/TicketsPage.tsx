@@ -59,8 +59,16 @@ export function TicketsPage({
     // Loop 55/120: creation can fail loud (rules bind, offline) — the old
     // path left the modal hanging silently with no toast either way.
     try {
-      await createTicket.mutateAsync(ticketData);
-      toast.success("Ticket raised and routed to the branch queue.");
+      const created: any = await createTicket.mutateAsync(ticketData);
+      // The mutation escalates server-side after create when a non-branch
+      // tier was requested; say where the ticket actually landed.
+      toast.success(
+        created?.escalatedToTier === "developer_team"
+          ? "Ticket raised and escalated to the Developer Team."
+          : created?.escalatedToTier === "brand_support"
+            ? "Ticket raised and escalated to Brand Support."
+            : "Ticket raised and routed to the branch queue.",
+      );
     } catch (err) {
       toast.error("Ticket NOT raised — nothing was filed.", {
         description: err instanceof Error ? err.message : String(err),
@@ -225,7 +233,7 @@ export function TicketsPage({
         <button
           type="button"
           onClick={() => setShowRaiseModal(true)}
-          className="flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 bg-[#FF6600] hover:bg-[#e05a00] text-white rounded-xl font-bold text-xs transition-colors shadow-md cursor-pointer"
+          className="flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 bg-accent hover:bg-accent-hover text-white rounded-xl font-bold text-xs transition-colors shadow-md cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>Raise Internal Ticket</span>

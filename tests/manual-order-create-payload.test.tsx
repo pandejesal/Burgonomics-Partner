@@ -142,7 +142,7 @@ describe('walk-in modal against transport and Firestore boundaries', () => {
     await vi.waitFor(() => expect(container.textContent).toContain('Total ₹313'));
     expect(container.textContent).toContain('Subtotal ₹298');
     expect(container.textContent).toContain('Store Packaging ₹15');
-    expect(container.textContent).toContain('GST (5%, included) ₹14.19');
+    expect(container.textContent).toContain('GST (5%) ₹14.19');
     // The final quote is the one for the full cart (each add re-quotes).
     const quoteBody = JSON.parse(String(quoteCalls().at(-1)!.body));
     expect(quoteBody.branchId).toBe('branch_1');

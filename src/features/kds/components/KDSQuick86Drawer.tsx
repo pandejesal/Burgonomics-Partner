@@ -3,6 +3,7 @@ import { Search, X } from 'lucide-react';
 import { useBranchMenu } from '@/features/menu/hooks/useBranchMenu';
 import { normalizeBranchTargetId } from '@/utils/branchScope';
 import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
+import { useOnlineStatus } from '@/components/ui/OfflineBanner';
 import { ModalPortal } from '@/components/ui/ModalPortal';
 import type { MenuItem } from '@/types';
 
@@ -60,6 +61,7 @@ export function get86ToggleArgs(item: MenuItem): { itemId: string; available: bo
 
 export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName, branchOptions, onBranchChange }: KDSQuick86DrawerProps) {
   const [query, setQuery] = useState('');
+  const online = useOnlineStatus();
   const { items, toggleAvailability, markItem86 } = useBranchMenu(branchId);
   void markItem86;
 
@@ -100,6 +102,8 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName, branch
     // Fail closed: without one definite outlet the write would land on the
     // wrong branch's product doc (and 86 that outlet's POS SKU).
     if (unscopedOutlet) return;
+    // Offline gate: never optimistic-flip into a queue a reload discards.
+    if (!online) return;
     const args = get86ToggleArgs(item);
     // 86ing is an outlet-wide kill switch: confirm before a mid-rush mis-tap.
     // Restoring stock is safe and stays one tap.
@@ -159,7 +163,7 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName, branch
             type="button"
             onClick={onClose}
             aria-label="Close 86 drawer"
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-300 hover:text-white hover:bg-neutral-800 text-xs font-bold transition-colors cursor-pointer"
+            className="inline-flex min-h-11 items-center gap-1 px-3 py-1.5 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-300 hover:text-white hover:bg-neutral-800 text-xs font-bold transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
             <span>Done</span>
@@ -168,6 +172,16 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName, branch
 
         {/* A7 #5: refusing to write is the honest state. The old drawer wrote
             to the session's first branch while the board showed another one. */}
+        {!online && (
+          <div
+            role="alert"
+            className="mx-4 mt-3 rounded-xl border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-[11px] font-bold text-amber-200"
+          >
+            You are offline — 86/stock toggles are disabled so a change can
+            never flip on screen without being saved. Reconnect and retry.
+          </div>
+        )}
+
         {unscopedOutlet && (
           <div
             role="alert"
@@ -212,7 +226,7 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName, branch
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search items or categories..."
               aria-label="Search menu items"
-              className="w-full pl-9 pr-3 py-2 rounded-xl bg-neutral-900 border border-neutral-800 text-sm text-white placeholder:text-neutral-500 outline-none focus:border-neutral-600"
+              className="w-full min-h-11 pl-9 pr-3 py-2 rounded-xl bg-neutral-900 border border-neutral-800 text-base sm:text-sm text-white placeholder:text-neutral-500 outline-none focus:border-neutral-600"
             />
           </div>
         </div>
@@ -249,11 +263,11 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName, branch
                     <button
                       type="button"
                       data-testid={`86-toggle-${item.id}`}
-                      disabled={isToggling || unscopedOutlet}
+                      disabled={isToggling || unscopedOutlet || !online}
                       onClick={() => handleToggle(item)}
                       aria-pressed={!inStock}
                       aria-label={`${item.name} is ${inStock ? 'in stock' : '86 sold out'} — tap to mark ${inStock ? 'out of stock' : 'back in stock'}`}
-                      className={`shrink-0 px-3 py-2 rounded-xl text-xs font-black border transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                      className={`shrink-0 min-h-11 px-3 py-2 rounded-xl text-xs font-black border transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                         inStock
                           ? 'border-emerald-500/50 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/60'
                           : 'border-rose-500/50 bg-rose-950/40 text-rose-300 hover:bg-rose-900/60'

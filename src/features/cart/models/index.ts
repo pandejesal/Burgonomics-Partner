@@ -72,6 +72,25 @@ export interface CartTotals {
   discount?: Money;
   packagingCharge?: Money;
   tax?: Money;
+  /**
+   * SERVER tax-model stamp (owner decision 2026-12-16). `"exclusive"` means
+   * menu prices EXCLUDE GST and 5% is ADDED at checkout on the net food and the
+   * packaging fee; `subtotal` is then pre-GST and `foodGst`/`packagingGst` are
+   * part of `grandTotal`. Absent (or `"inclusive"`) marks a LEGACY GST-inclusive
+   * doc, where the GST share is already inside `subtotal` and `grandTotal`.
+   * Never inferred: only the doc's own stamp selects the exclusive branch.
+   */
+  taxModel?: "exclusive" | "inclusive";
+  /** 5% GST ADDED on the food (exclusive orders), rupees. 0/absent on legacy. */
+  foodGst?: Money;
+  /** 5% GST ADDED on the packaging fee (exclusive orders), rupees. */
+  packagingGst?: Money;
+  /**
+   * SERVER-resolved pre-GST packaging fee (rupees). Carried because a doc may
+   * write only this spelling while `packingFee`/`packagingCharge` are absent;
+   * the invoice then still prints the packaging charge the customer paid.
+   */
+  packagingFee?: Money;
 }
 
 export type CartStatus =

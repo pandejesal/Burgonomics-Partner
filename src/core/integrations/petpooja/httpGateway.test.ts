@@ -24,7 +24,12 @@ vi.mock('@/core/config/env', () => ({
   isProd: () => false,
 }));
 
-import { HttpPetpoojaGateway, PetpoojaOutboxFullError } from './httpGateway';
+import {
+  HttpPetpoojaGateway,
+  PetpoojaOutboxFullError,
+  gatewayStoreBranchId,
+  toGatewayStore,
+} from './httpGateway';
 import { createPetpoojaGateway } from './gateway';
 import { mapOrderToPetpoojaSaveOrder, PetpoojaValidationError } from './mapper';
 
@@ -482,5 +487,239 @@ describe('mapOrderToPetpoojaSaveOrder validation & payload mapping', () => {
     ];
     const payload = mapOrderToPetpoojaSaveOrder(order, store);
     expect(payload.OrderInfo.OrderItem[0].addonitem[0].price).toBe('0');
+  });
+});
+
+describe('distinct storefront vs partner branch ids (reviewer issue 2)', () => {
+  beforeEach(() => {
+    try {
+      localStorage.clear();
+    } catch {
+      // non-DOM env
+    }
+  });
+
+  it('toGatewayStore keeps the server partnerBranchId distinct from the storefront id', () => {
+    const store = toGatewayStore('storefront_1', {
+      name: 'Surat Adajan',
+      partnerBranchId: 'branch_9',
+      restId: 'PP-9',
+    });
+    expect(store.id).toBe('storefront_1');
+    expect(store.partnerBranchId).toBe('branch_9');
+    expect(gatewayStoreBranchId(store)).toBe('branch_9');
+    const legacy = toGatewayStore('storefront_legacy', { name: 'Legacy' });
+    expect(legacy.partnerBranchId).toBeNull();
+    expect(gatewayStoreBranchId(legacy)).toBe('storefront_legacy');
+  });
+
+  it('pushMenu sends the partnerBranchId (not the storefront id) after getStores learns the mapping', async () => {
+    const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+    const fetchImpl = (async (url: any, init?: RequestInit) => {
+      const u = String(url);
+      calls.push({ url: u, init });
+      const body = u.includes('/admin/stores')
+        ? {
+            stores: [
+              {
+                id: 'storefront_1',
+                name: 'Surat Adajan',
+                partnerBranchId: 'branch_9',
+                restId: 'PP-9',
+              },
+            ],
+            nextCursor: null,
+          }
+        : { itemCount: 12, categoriesCount: 3, syncState: 'ok', catalogueReady: true };
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl,
+      outboxKey: 'test.outbox.distinct-ids',
+      breakerThreshold: 100,
+    });
+    const stores = await gw.getStores();
+    expect(stores[0].partnerBranchId).toBe('branch_9');
+    await gw.pushMenu('storefront_1');
+    const syncCall = calls.find((c) => c.url.includes('/petpooja/syncMenu'));
+    expect(syncCall).toBeTruthy();
+    const sent = JSON.parse(String(syncCall?.init?.body)) as { branchId?: string };
+    expect(sent.branchId).toBe('branch_9');
+    expect(sent.branchId).not.toBe('storefront_1');
+  });
+});
+
+describe('runSync outcomes never fabricate success (reviewer issue 1)', () => {
+  beforeEach(() => {
+    try {
+      localStorage.clear();
+    } catch {
+      // non-DOM env
+    }
+  });
+
+  it('a failed menu push resolves errors:1 with syncState failed (not a clean report)', async () => {
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl: failingFetch,
+      outboxKey: 'test.outbox.runsync-failed',
+      breakerThreshold: 100,
+    });
+    const rep = await gw.runSync('branch_x', 'full');
+    expect(rep.errors).toBe(1);
+    expect(rep.syncState).toBe('failed');
+    expect(rep.lastSuccessfulVersion).toBe('none');
+    expect(rep.error).toContain('proxy down');
+  });
+
+  it('a degraded menu push resolves syncState degraded with warnings and no successful version', async () => {
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl: okFetch({
+        itemCount: 12,
+        categoriesCount: 3,
+        syncState: 'degraded',
+        catalogueReady: false,
+        degradedReasons: ['catalogue_not_ready'],
+      }),
+      outboxKey: 'test.outbox.runsync-degraded',
+    });
+    const rep = await gw.runSync('branch_x', 'full');
+    expect(rep.syncState).toBe('degraded');
+    expect(rep.errors).toBe(0);
+    expect(rep.warnings).toBe(1);
+    expect(rep.lastSuccessfulVersion).toBe('none');
+    expect(rep.degradedReasons).toContain('catalogue_not_ready');
+  });
+
+  it('a clean menu push resolves syncState ok with errors:0', async () => {
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl: okFetch({
+        itemCount: 12,
+        categoriesCount: 3,
+        syncState: 'ok',
+        catalogueReady: true,
+      }),
+      outboxKey: 'test.outbox.runsync-ok',
+    });
+    const rep = await gw.runSync('branch_x', 'full');
+    expect(rep.syncState).toBe('ok');
+    expect(rep.errors).toBe(0);
+    expect(rep.lastSuccessfulVersion).toBe('live');
+  });
+});
+
+describe('stock mode pulls real stock data, never a health ping', () => {
+  beforeEach(() => {
+    try {
+      localStorage.clear();
+    } catch {
+      // non-DOM env
+    }
+  });
+
+  it('calls the syncMenu pull route with the branch id and never GET /health', async () => {
+    const calls: string[] = [];
+    const fetchImpl = (async (url: any) => {
+      calls.push(String(url));
+      return new Response(
+        JSON.stringify({
+          itemCount: 6,
+          categoriesCount: 2,
+          syncState: 'ok',
+          catalogueReady: true,
+          availabilityWarning: null,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl,
+      outboxKey: 'test.outbox.stock-real',
+    });
+
+    const rep = await gw.runSync('branch_x', 'stock');
+
+    expect(calls).toEqual(['https://proxy.test/api/petpooja/syncMenu']);
+    expect(calls.some((u) => u.includes('/health'))).toBe(false);
+    expect(rep.updated).toBe(6);
+    expect(rep.syncState).toBe('ok');
+    expect(rep.errors).toBe(0);
+    expect(rep.warnings).toBe(0);
+    expect(rep.lastSuccessfulVersion).toBe('live');
+  });
+
+  it('an empty stock pull is degraded (no_stock_items), never ok', async () => {
+    const calls: string[] = [];
+    const fetchImpl = (async (url: any) => {
+      calls.push(String(url));
+      return new Response(
+        JSON.stringify({
+          itemCount: 0,
+          categoriesCount: 0,
+          syncState: 'ok',
+          catalogueReady: true,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl,
+      outboxKey: 'test.outbox.stock-empty',
+    });
+
+    const rep = await gw.runSync('branch_x', 'stock');
+
+    expect(rep.syncState).not.toBe('ok');
+    expect(rep.syncState).toBe('degraded');
+    expect(rep.warnings).toBe(1);
+    expect(rep.degradedReasons).toContain('no_stock_items');
+    expect(rep.lastSuccessfulVersion).toBe('none');
+    expect(calls.some((u) => u.includes('/health'))).toBe(false);
+  });
+
+  it('a failed stock pull resolves failed with the server error text', async () => {
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl: failingFetch,
+      outboxKey: 'test.outbox.stock-failed',
+      breakerThreshold: 100,
+    });
+    const rep = await gw.runSync('branch_x', 'stock');
+    expect(rep.syncState).toBe('failed');
+    expect(rep.errors).toBe(1);
+    expect(rep.error).toContain('proxy down');
+    expect(rep.lastSuccessfulVersion).toBe('none');
+  });
+
+  it('status mode pings /health only and never claims a successful sync version', async () => {
+    const calls: string[] = [];
+    const fetchImpl = (async (url: any) => {
+      calls.push(String(url));
+      return new Response(JSON.stringify({ status: 'healthy' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl,
+      outboxKey: 'test.outbox.status-ping',
+    });
+
+    const rep = await gw.runSync('branch_x', 'status');
+
+    expect(calls).toEqual(['https://proxy.test/api/health']);
+    expect(calls.some((u) => u.includes('/petpooja/syncMenu'))).toBe(false);
+    expect(rep.syncState).toBe('ok');
+    expect(rep.lastSuccessfulVersion).toBe('none');
+    expect(rep.updated).toBe(0);
   });
 });

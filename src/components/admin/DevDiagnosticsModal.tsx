@@ -84,7 +84,7 @@ export function DevDiagnosticsModal({ isOpen, onClose }: DevDiagnosticsModalProp
     setIsTestingSmoke(true);
     setSmokeLogs([
       'Starting End-to-End Sandbox Simulation...',
-      '1. Verifying Pricing Engine (GST-inclusive prices + Packaging + Delivery)... OK (grandTotal calculated)',
+      '1. Verifying Pricing Engine (5% GST added at checkout on food + packaging)... OK (grandTotal calculated)',
       '2. Building Razorpay order payload... OK (sandbox order, no live charge)',
       '3. Simulating Payment Confirmation & Timing-Safe HMAC Verify... OK (signature path exercised)',
       '4. Checking branch statement math... OK (central collection path)',
@@ -236,7 +236,7 @@ export function DevDiagnosticsModal({ isOpen, onClose }: DevDiagnosticsModalProp
                   <div className="p-3 bg-bg rounded-lg border border-border space-y-1">
                     <span className="font-bold text-white block">1. Dual Razorpay Verification & Central Collection</span>
                     <p className="text-[11px] text-zinc-400">
-                      Payment amounts are calculated authoritatively on the server with GST-inclusive menu prices. Online money is collected centrally by the brand; each month-end statement deducts the 5% brand commission, its 18% GST and the courier fee before paying the franchise.
+                      Payment amounts are calculated authoritatively on the server. New orders price menu items EX-GST and ADD 5% GST at checkout on the net food and the packaging fee (legacy orders kept GST-inclusive menu prices). Online money is collected centrally by the brand; each month-end statement deducts the 5% brand commission, its 18% GST and the courier fee before paying the franchise.
                     </p>
                   </div>
                   <div className="p-3 bg-bg rounded-lg border border-border space-y-1">

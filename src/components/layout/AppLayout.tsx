@@ -27,6 +27,13 @@ export function AppLayout() {
       {/* First focusable element: jumps keyboard users past sidebar + header. */}
       <a
         href="#main-content"
+        onClick={(e) => {
+          // Under HashRouter a bare #main-content href rewrites the route
+          // hash and navigates to /dashboard. Prevent that and move focus
+          // directly, like AdminLayout.
+          e.preventDefault();
+          mainRef.current?.focus();
+        }}
         className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:top-2 focus:left-2 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-[#0E4825] focus:text-white focus:font-bold focus:text-sm"
       >
         Skip to main content

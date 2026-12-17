@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
-import { motion, AnimatePresence } from "motion/react";
+import { motion, AnimatePresence, MotionConfig } from "motion/react";
 import {
   RefreshCw,
   AlertTriangle,
@@ -560,6 +560,7 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
   };
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="space-y-6 font-sans text-xs">
       {/* Header */}
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
@@ -1387,6 +1388,7 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
         )}
       </AnimatePresence>
     </div>
+    </MotionConfig>
   );
 };
 export default AdminRefundsPage;

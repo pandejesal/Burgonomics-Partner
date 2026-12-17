@@ -110,4 +110,46 @@ describe('partnerFunctionsApi apiGet — 401 signal + response validation', () =
     await expect(partnerFunctionsApi.listCoupons()).resolves.toEqual({ coupons: [] });
     expect(expiredEvents).toBe(0);
   });
+
+  it('retries one transient 503 honoring Retry-After, then returns the JSON body', async () => {
+    firebase.auth.currentUser = { uid: 'staff-1', getIdToken: vi.fn(async () => 'token') };
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: 'busy' }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json', 'Retry-After': '0' },
+        }),
+      )
+      .mockResolvedValueOnce(json({ coupons: [] }, 200));
+
+    await expect(partnerFunctionsApi.listCoupons()).resolves.toEqual({ coupons: [] });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(expiredEvents).toBe(0);
+  });
+
+  it('attributes a terminal 401 to the uid whose request failed even if a newer login swaps in during refresh', async () => {
+    let expiredDetail: { uid?: string | null } | undefined;
+    const onDetail = (event: Event) => {
+      expiredDetail = (event as CustomEvent<{ uid?: string | null }>).detail;
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, onDetail);
+    try {
+      const getIdToken = vi.fn(async (force?: boolean) => {
+        if (force) {
+          // A fast re-login replaces the terminal operator mid-refresh.
+          firebase.auth.currentUser = { uid: 'staff-2', getIdToken: vi.fn(async () => 'token-2') };
+          return 'fresh-token-old-user';
+        }
+        return 'stale-token';
+      });
+      firebase.auth.currentUser = { uid: 'staff-1', getIdToken };
+      fetchMock.mockResolvedValueOnce(json({ error: 'Unauthorized' }, 401));
+
+      await expect(partnerFunctionsApi.listCoupons()).rejects.toMatchObject({ status: 401 });
+      expect(expiredEvents).toBe(1);
+      expect(expiredDetail?.uid).toBe('staff-1');
+    } finally {
+      window.removeEventListener(SESSION_EXPIRED_EVENT, onDetail);
+    }
+  });
 });

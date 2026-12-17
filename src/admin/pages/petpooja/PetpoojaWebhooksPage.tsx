@@ -1,8 +1,12 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { AdminCard } from "@/admin/components/Cards";
 import { AdminButton } from "@/admin/components/Buttons";
 import { petpoojaGateway, type WebhookRecord } from "@/core/integrations/petpooja";
+import {
+  PETPOOJA_INGRESS_ROUTES,
+  petpoojaIngressUrl,
+} from "@/core/integrations/petpooja/endpoints";
 import {
   Activity,
   Search,
@@ -14,6 +18,26 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+/** Signed Petpooja callbacks, rendered from the shared route constants. */
+const INGRESS_ROUTES = [
+  {
+    label: "Menu sync callback",
+    hint: "Vendor menu push",
+    route: PETPOOJA_INGRESS_ROUTES.menuSync,
+  },
+  {
+    label: "Order status callback",
+    hint: "Order and terminal events",
+    route: PETPOOJA_INGRESS_ROUTES.orderEvents,
+  },
+  {
+    label: "Item stock callback",
+    hint: "Out-of-stock (86ing) updates",
+    route: PETPOOJA_INGRESS_ROUTES.stock,
+  },
+] as const;
+
+
 
 export function PetpoojaWebhooksPage() {
   const [webhooks, setWebhooks] = useState<WebhookRecord[]>([]);
@@ -24,6 +48,14 @@ export function PetpoojaWebhooksPage() {
   const [jsonSearchQuery, setJsonSearchQuery] = useState("");
   const [showDiff, setShowDiff] = useState(false);
   const [subscribeError, setSubscribeError] = useState<string | null>(null);
+  // The subscription must not be torn down when the operator clicks a row.
+  // The old effect listed `selectedWh` in its deps, so every selection
+  // resubscribed the Firestore listener (and replayed the latest snapshot).
+  const selectedWhRef = useRef<WebhookRecord | null>(null);
+
+  useEffect(() => {
+    selectedWhRef.current = selectedWh;
+  }, [selectedWh]);
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -42,7 +74,10 @@ export function PetpoojaWebhooksPage() {
           if (cancelled) return;
           setSubscribeError(null);
           setWebhooks(records);
-          if (records.length > 0 && !selectedWh) {
+          // Auto-select the first record only while nothing is selected;
+          // the ref keeps that check current without resubscribing.
+          if (records.length > 0 && !selectedWhRef.current) {
+            selectedWhRef.current = records[0];
             setSelectedWh(records[0]);
           }
         }),
@@ -62,7 +97,10 @@ export function PetpoojaWebhooksPage() {
       cancelled = true;
       unsubscribe?.();
     };
-  }, [isPlaying, selectedWh]);
+    // Deliberately only `isPlaying`: selection changes must not resubscribe.
+  }, [isPlaying]);
+
+  const listenerState = !isPlaying ? "PAUSED" : subscribeError ? "FAILED" : "LISTENING";
 
   const handleCopy = async (text: string) => {
     try {
@@ -103,40 +141,49 @@ export function PetpoojaWebhooksPage() {
 
   return (
     <div className="space-y-6">
-      {/* Gateway Ingestion Endpoints (Standby) */}
-      <div className="bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/50 rounded-[20px] p-5 shadow-sm font-sans">
-        <h3 className="text-sm font-bold text-amber-800 dark:text-amber-300 mb-2 flex items-center gap-2">
-          <Activity size={16} /> Gateway Webhook Ingestion
-        </h3>
-        <p className="text-xs text-amber-700 dark:text-amber-400/80 mb-3 max-w-2xl">
-          Petpooja webhook callbacks will route through the secure serverless ingestion gateway once
-          live merchant credentials and POS terminals are activated.
+      {/* Petpooja callback routes (rendered from the shared server constants). */}
+      <div className="bg-white dark:bg-[#1A1A1A] border border-gray-100 dark:border-gray-800 rounded-[20px] p-5 shadow-sm font-sans">
+        <div className="flex flex-wrap items-start justify-between gap-3 mb-2">
+          <h3 className="text-sm font-bold text-gray-900 dark:text-white flex items-center gap-2">
+            <Activity size={16} /> Petpooja callback routes
+          </h3>
+          <span
+            className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider border font-mono ${
+              listenerState === "LISTENING"
+                ? "bg-emerald-50 text-emerald-700 border-emerald-500/20"
+                : listenerState === "FAILED"
+                  ? "bg-red-50 text-red-700 border-red-500/20"
+                  : "bg-gray-100 text-gray-600 border-gray-300 dark:bg-gray-900 dark:text-gray-400 dark:border-gray-800"
+            }`}
+          >
+            Listener: {listenerState}
+          </span>
+        </div>
+        <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 mb-3 max-w-2xl">
+          These are the server routes in functions/src/index.ts. Petpooja calls them with its API
+          key; this page cannot activate or deactivate them. The feed below only reflects this
+          browser's Firestore subscription to the webhook log.
         </p>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">
-          <div className="bg-white dark:bg-[#1A1A1A] p-3 rounded-xl border border-gray-100 dark:border-gray-800/80 flex items-center justify-between">
-            <div>
-              <span className="block text-[10px] font-black uppercase text-gray-400 mb-0.5">
-                Catalog Push Hook
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs font-mono">
+          {INGRESS_ROUTES.map((entry) => (
+            <div
+              key={entry.route}
+              className="bg-gray-50 dark:bg-[#141414] p-3 rounded-xl border border-gray-100 dark:border-gray-800/80"
+            >
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="block text-[10px] font-black uppercase text-gray-400">
+                  {entry.label}
+                </span>
+                <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-gray-200/60 text-gray-600 dark:bg-gray-800 dark:text-gray-300 border border-gray-300/50 dark:border-gray-700">
+                  POST
+                </span>
+              </div>
+              <span className="block text-gray-700 dark:text-gray-300 break-all">
+                {petpoojaIngressUrl(entry.route)}
               </span>
-              <span className="text-gray-700 dark:text-gray-300">/api/webhooks/petpooja/menu</span>
+              <span className="block text-[10px] text-gray-400 mt-1">{entry.hint}</span>
             </div>
-            <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-amber-500/10 text-amber-800 dark:text-amber-300 border border-amber-500/20">
-              STANDBY
-            </span>
-          </div>
-          <div className="bg-white dark:bg-[#1A1A1A] p-3 rounded-xl border border-gray-100 dark:border-gray-800/80 flex items-center justify-between">
-            <div>
-              <span className="block text-[10px] font-black uppercase text-gray-400 mb-0.5">
-                Terminal Status Hook
-              </span>
-              <span className="text-gray-700 dark:text-gray-300">
-                /api/webhooks/petpooja/status
-              </span>
-            </div>
-            <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-amber-500/10 text-amber-800 dark:text-amber-300 border border-amber-500/20">
-              STANDBY
-            </span>
-          </div>
+          ))}
         </div>
       </div>
 
@@ -245,7 +292,7 @@ export function PetpoojaWebhooksPage() {
                   ) : (
                     <tr>
                       <td colSpan={6} className="py-8 text-center text-gray-400 font-semibold">
-                        No webhook deliveries recorded yet. Ingress listener is standby.
+                        No webhook deliveries recorded yet. Waiting for the first callback.
                       </td>
                     </tr>
                   )

@@ -116,7 +116,9 @@ vi.mock('@/hooks/useOrders', () => ({
 }));
 
 vi.mock('@/hooks/useBranches', () => ({
-  useBranches: () => ({ branches: [] }),
+  useBranches: () => ({
+    branches: [{ id: 'b1', coordinates: { lat: 12.91, lng: 77.61 } }],
+  }),
 }));
 
 vi.mock('@/stores/appStore', () => ({
@@ -815,6 +817,21 @@ describe('interactive delivery choice behavior (jsdom)', () => {
     }
     await mount(<Probe />);
 
+    const manualOrder = deliveryOrder({
+      id: 'ord_manual_1',
+      status: 'ready',
+      branchId: 'b1',
+    });
+    mocks.dispatchQuote.mockResolvedValueOnce({
+      serviceable: true,
+      estimatedFare: 55,
+      expiresAt: Date.now() + 60_000,
+      winner: 'borzo',
+    });
+    await act(async () => {
+      await hook.fetchOrderQuote(manualOrder);
+    });
+
     mocks.dispatchBook.mockResolvedValueOnce({
       provider: 'borzo',
       providerOrderId: 'BZ-1',
@@ -822,7 +839,7 @@ describe('interactive delivery choice behavior (jsdom)', () => {
     });
 
     await act(async () => {
-      await hook.dispatchPorter(deliveryOrder({ id: 'ord_manual_1', status: 'ready' }));
+      await hook.dispatchPorter(manualOrder);
     });
 
     expect(mocks.dispatchBook).toHaveBeenCalledTimes(1);

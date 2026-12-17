@@ -87,6 +87,52 @@ function stableReceipt(order: RichOrder): string {
   );
 }
 
+/**
+ * NEW order shape (owner decision 2026-12-16): menu prices EXCLUDE GST and 5%
+ * is ADDED at checkout on the net food and the packaging fee:
+ *   480 pre-GST food + 24 food GST + 40 delivery + 20 packaging + 1 packaging GST
+ * = 565.
+ */
+function exclusiveOrder(): RichOrder {
+  return {
+    ...paidModifierWithCoupon(),
+    id: "ORD-TRUTH-2",
+    shortCode: "BG-TRUTH-2",
+    promo: null,
+    totals: {
+      subtotal: 480,
+      itemDiscount: 0,
+      promoDiscount: 0,
+      discount: 0,
+      deliveryFee: 40,
+      deliveryCharge: 40,
+      packingFee: 20,
+      packagingCharge: 20,
+      packagingFee: 20,
+      taxes: 25,
+      tax: 25,
+      grandTotal: 565,
+      currency: "INR",
+      taxModel: "exclusive",
+      foodGst: 24,
+      packagingGst: 1,
+    },
+    payment: {
+      method: "upi",
+      label: "UPI · GPay",
+      status: "paid",
+      transactionId: "txn_truth_2",
+    },
+  };
+}
+
+/** Amount after the first ₹ on the receipt line. */
+function amountFor(text: string, prefix: RegExp): number {
+  const line = text.split("\n").find((l) => prefix.test(l));
+  expect(line, `missing ${prefix} line`).toBeTruthy();
+  return Number(line!.split("₹")[1]);
+}
+
 describe("thermal invoice reconciliation", () => {
   it("prints the server unit price, paid modifier delta and inclusive GST", () => {
     const receipt = stableReceipt(paidModifierWithCoupon());
@@ -139,6 +185,76 @@ describe("thermal invoice reconciliation", () => {
                 BURGONOMICS DELIVERS
   "
     `);
+  });
+
+  it("adds the exclusive-model GST so a NEW order's components reconcile", () => {
+    const receipt = stableReceipt(exclusiveOrder());
+
+    // The added GST is a component of the grand total, not a disclosure.
+    expect(receipt).not.toContain("! COMPONENTS DO NOT RECONCILE");
+    expect(receipt).toContain("GST (5%)");
+    expect(amountFor(receipt, /^GST \(5%\)/)).toBe(25);
+    expect(amountFor(receipt, /^CGST \(2\.5%\)/)).toBe(12.5);
+    expect(amountFor(receipt, /^SGST \(2\.5%\)/)).toBe(12.5);
+    // Never claim an ADDED tax was included in the menu price.
+    expect(receipt).not.toContain("of which GST included");
+    expect(receipt).not.toContain("incl.");
+    const grandTotal = amountFor(receipt, /^GRAND TOTAL/);
+    expect(grandTotal).toBe(565);
+    // Every row printed ABOVE the grand total adds back to it exactly:
+    // 480 food + 25 GST + 40 delivery + 20 packaging.
+    const lines = receipt.split("\n");
+    const start = lines.findIndex((l) => /^SUBTOTAL/.test(l));
+    const end = lines.findIndex((l) => /^GRAND TOTAL/.test(l));
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const printedComponentSum = lines
+      .slice(start, end)
+      .filter((l) => l.includes("₹"))
+      .reduce((sum, l) => sum + Number(l.split("₹")[1]), 0);
+    expect(Math.round(printedComponentSum * 100)).toBe(Math.round(grandTotal * 100));
+  });
+
+  it("reconciles an exclusive order that also carries a coupon", () => {
+    // 5% GST is charged on the net food AFTER the coupon: 480 - 50 = 430,
+    // foodGst 21.50, packaging 20 + 1 GST, delivery 40 → 512.50.
+    const order = exclusiveOrder();
+    const receipt = stableReceipt({
+      ...order,
+      promo: { code: "SAVE50", discount: 50 },
+      totals: {
+        ...order.totals,
+        promoDiscount: 50,
+        discount: 50,
+        taxes: 22.5,
+        tax: 22.5,
+        foodGst: 21.5,
+        grandTotal: 512.5,
+      },
+    });
+
+    expect(receipt).not.toContain("! COMPONENTS DO NOT RECONCILE");
+    expect(receipt).toContain("COUPON DISCOUNT (SAVE50)");
+    expect(amountFor(receipt, /^COUPON DISCOUNT/)).toBe(-50);
+    expect(amountFor(receipt, /^GST \(5%\)/)).toBe(22.5);
+    expect(amountFor(receipt, /^GRAND TOTAL/)).toBe(512.5);
+  });
+
+  it("prints a packaging charge that exists only as the server's packagingFee", () => {
+    const order = exclusiveOrder();
+    // A partially unified doc: neither legacy spelling is present, only the
+    // server's own `packagingFee` snapshot.
+    const partialTotals = { ...order.totals } as Record<string, unknown>;
+    delete partialTotals.packingFee;
+    delete partialTotals.packagingCharge;
+    const receipt = stableReceipt({
+      ...order,
+      totals: partialTotals as unknown as RichOrder["totals"],
+    });
+
+    expect(receipt).toContain("PACKAGING CHARGE");
+    expect(amountFor(receipt, /^PACKAGING CHARGE/)).toBe(20);
+    expect(receipt).not.toContain("! COMPONENTS DO NOT RECONCILE");
   });
 
   it("discloses components that cannot be reconciled without changing the server total", () => {

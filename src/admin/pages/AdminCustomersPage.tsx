@@ -495,6 +495,7 @@ export const AdminCustomersPage: React.FC = () => {
             <div className="relative w-full md:flex-1">
               <input
                 type="text"
+                aria-label="Search customers by name, phone, email or customer ID"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search by Customer Name, Phone, Email, Customer ID..."
@@ -509,6 +510,7 @@ export const AdminCustomersPage: React.FC = () => {
             {/* Segment select dropdown */}
             <div className="w-full md:w-56 relative">
               <select
+                aria-label="Customer segment"
                 value={selectedSegment}
                 onChange={(e) => setSelectedSegment(e.target.value)}
                 className="w-full appearance-none bg-gray-50 dark:bg-gray-900 border border-gray-150 dark:border-gray-800 rounded-xl py-2 px-4 text-xs font-bold focus:outline-none dark:text-white"
@@ -545,6 +547,7 @@ export const AdminCustomersPage: React.FC = () => {
                 Location City
               </label>
               <select
+                aria-label="Location city"
                 value={selectedCity}
                 onChange={(e) => setSelectedCity(e.target.value)}
                 className="w-full bg-white dark:bg-gray-900 border border-gray-150 dark:border-gray-800 rounded-lg py-1 px-2.5 text-[11px] font-semibold text-gray-700 dark:text-gray-200"
@@ -564,6 +567,7 @@ export const AdminCustomersPage: React.FC = () => {
                 Preferred Store
               </label>
               <select
+                aria-label="Preferred store"
                 value={selectedStore}
                 onChange={(e) => setSelectedStore(e.target.value)}
                 className="w-full bg-white dark:bg-gray-900 border border-gray-150 dark:border-gray-800 rounded-lg py-1 px-2.5 text-[11px] font-semibold text-gray-700 dark:text-gray-200"
@@ -583,6 +587,7 @@ export const AdminCustomersPage: React.FC = () => {
                 Loyalty Tier
               </label>
               <select
+                aria-label="Loyalty tier"
                 value={selectedTier}
                 onChange={(e) => setSelectedTier(e.target.value)}
                 className="w-full bg-white dark:bg-gray-900 border border-gray-150 dark:border-gray-800 rounded-lg py-1 px-2.5 text-[11px] font-semibold text-gray-700 dark:text-gray-200"
@@ -602,6 +607,7 @@ export const AdminCustomersPage: React.FC = () => {
                 Status
               </label>
               <select
+                aria-label="Account status"
                 value={selectedStatus}
                 onChange={(e) => setSelectedStatus(e.target.value)}
                 className="w-full bg-white dark:bg-gray-900 border border-gray-150 dark:border-gray-800 rounded-lg py-1 px-2.5 text-[11px] font-semibold text-gray-700 dark:text-gray-200"
@@ -745,11 +751,21 @@ export const AdminCustomersPage: React.FC = () => {
                       {/* Operations */}
                       <td className="py-4 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          {/* Adjust points */}
+                          {/* Adjust points — local demo write only (no server
+                              loyalty ledger exists; retired programme). */}
                           <button
                             onClick={() => setPointsAdjustCust(c)}
-                            title="Adjust Loyalty Points"
-                            className="p-1.5 rounded-lg border border-gray-150 hover:bg-gray-100 text-gray-500 hover:text-gray-900 dark:border-gray-800 dark:hover:bg-gray-800 cursor-pointer"
+                            disabled={!localTagEnabled}
+                            title={
+                              !localTagEnabled
+                                ? "Unavailable in production — no server loyalty write is wired"
+                                : "Adjust loyalty points (demo record only)"
+                            }
+                            className={`p-1.5 rounded-lg border border-gray-150 dark:border-gray-800 ${
+                              localTagEnabled
+                                ? "hover:bg-gray-100 text-gray-500 hover:text-gray-900 dark:hover:bg-gray-800 cursor-pointer"
+                                : "opacity-40 cursor-not-allowed"
+                            }`}
                           >
                             <Award size={13} className="text-yellow-600" />
                           </button>
@@ -849,6 +865,7 @@ export const AdminCustomersPage: React.FC = () => {
                   </label>
                   <input
                     type="number"
+                    aria-label="Loyalty points amount"
                     min={1}
                     required
                     value={pointsAmount}
@@ -947,6 +964,7 @@ export const AdminCustomersPage: React.FC = () => {
                     Target Campaign Audience
                   </label>
                   <select
+                    aria-label="Target campaign audience"
                     value={campaignSegmentFilter}
                     onChange={(e) => setCampaignSegmentFilter(e.target.value)}
                     className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-150 dark:border-gray-800 rounded-xl py-2 px-3 focus:outline-none"
@@ -968,6 +986,7 @@ export const AdminCustomersPage: React.FC = () => {
                   </label>
                   <input
                     type="text"
+                    aria-label="Campaign heading or subject"
                     required
                     value={campaignTitle}
                     onChange={(e) => setCampaignTitle(e.target.value)}

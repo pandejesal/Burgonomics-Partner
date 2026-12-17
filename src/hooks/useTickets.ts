@@ -342,6 +342,8 @@ export function useTickets(params: UseTicketsParams = {}) {
       message: string;
       title?: string;
       orderId?: string;
+      customerPhone?: string;
+      attachments?: string[];
       priority?: 'urgent' | 'high' | 'medium' | 'low';
       targetTier?: 'branch' | 'brand_support' | 'developer_team';
     }) => {
@@ -359,14 +361,49 @@ export function useTickets(params: UseTicketsParams = {}) {
             : 'general_inquiry';
       const subject = (ticketData.title || ticketData.message).trim().slice(0, 120);
       const { partnerFunctionsApi } = await import('@/services/partnerFunctionsApi');
-      return partnerFunctionsApi.createTicket({
+      // Forward every field the server schema supports (createTicketSchema:
+      // customerPhone ≤20 chars, orderId, attachments ≤3 evidence URLs).
+      // Attachments are trimmed/deduped and capped at the server's max of 3;
+      // blank optional fields stay absent rather than empty strings.
+      const attachments = [
+        ...new Set((ticketData.attachments ?? []).map((url) => url.trim()).filter(Boolean)),
+      ].slice(0, 3);
+      const created = await partnerFunctionsApi.createTicket({
         customerName: user?.name || user?.email || 'Store Staff',
         branchId: ticketData.branchId,
         category: category as 'wrong_item' | 'late_delivery' | 'food_quality' | 'payment_issue' | 'app_bug' | 'general_inquiry',
         priority: ticketData.priority,
         subject: subject.length >= 4 ? subject : `${subject} (ticket)`.slice(0, 120),
         description: ticketData.message,
+        ...(attachments.length > 0 ? { attachments } : {}),
+        ...(ticketData.orderId?.trim() ? { orderId: ticketData.orderId.trim() } : {}),
+        ...(ticketData.customerPhone?.trim() ? { customerPhone: ticketData.customerPhone.trim() } : {}),
       });
+      // The server always creates at Branch tier — the modal's Initial
+      // Escalation Tier select only reaches the server by escalating the
+      // just-created ticket (POST /tickets/escalate). Without this step a
+      // Tier 2/3 choice was silently recorded as Tier 1.
+      const targetTier = ticketData.targetTier;
+      if (targetTier === 'brand_support' || targetTier === 'developer_team') {
+        try {
+          await partnerFunctionsApi.escalateTicket({
+            ticketId: created.id,
+            targetTier,
+            reason: `Initial tier requested at creation by ${user?.name || user?.email || 'Store Staff'}.`,
+          });
+        } catch (err) {
+          // The ticket EXISTS at Branch tier — say so plainly (with its
+          // number) instead of reporting a clean failure that invites a
+          // duplicate raise. The queue row can be escalated from there.
+          throw new Error(
+            `Ticket ${created.ticketNumber || created.id} was created at Branch tier, but escalation to ${targetTier} failed: ${
+              err instanceof Error ? err.message : String(err)
+            }. Open it in the queue to escalate — do not raise a duplicate.`
+          );
+        }
+        return { ...created, escalatedToTier: targetTier };
+      }
+      return created;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['tickets'] });

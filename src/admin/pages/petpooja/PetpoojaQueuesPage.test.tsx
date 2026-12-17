@@ -9,13 +9,25 @@ declare global {
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-const gateway = vi.hoisted(() => ({ getQueues: vi.fn() }));
+const gateway = vi.hoisted(() => ({ getQueues: vi.fn(), replayWebhook: vi.fn() }));
 
-vi.mock('@/core/integrations/petpooja', () => ({ petpoojaGateway: gateway }));
-vi.mock('sonner', () => ({ toast: { info: vi.fn(), success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/core/integrations/petpooja', () => ({
+  petpoojaGateway: gateway,
+  PETPOOJA_OUTBOX_QUEUE: 'petpooja-outbox',
+}));
+vi.mock('sonner', () => ({
+  toast: { info: vi.fn(), success: vi.fn(), error: vi.fn(), warning: vi.fn() },
+}));
+// The review panel has its own suite; this one only checks the page wiring.
+vi.mock('./PetpoojaUnmatchedPanel', () => ({
+  PetpoojaUnmatchedPanel: () => (
+    <div data-testid="unmatched-panel-stub">Unmatched events review queue stub</div>
+  ),
+}));
 
 import { PetpoojaQueuesPage } from './PetpoojaQueuesPage';
 import type { QueueOverview } from '@/core/integrations/petpooja/types';
+import { toast } from 'sonner';
 
 const emptyOverview: QueueOverview = {
   status: 'standby',
@@ -25,6 +37,30 @@ const emptyOverview: QueueOverview = {
   delayedJobsCount: 0,
   completedJobsCount: 0,
   jobs: [],
+};
+
+const outboxOverview: QueueOverview = {
+  status: 'active',
+  activeJobsCount: 0,
+  waitingJobsCount: 1,
+  failedJobsCount: 0,
+  delayedJobsCount: 0,
+  completedJobsCount: 0,
+  jobs: [
+    {
+      id: 'ob_1',
+      name: 'pushOrder ord_1',
+      queue: 'petpooja-outbox',
+      state: 'waiting',
+      attempts: 0,
+      maxAttempts: 10,
+      createdAt: '2026-12-16T10:00:00.000Z',
+      processedAt: null,
+      durationMs: null,
+      payload: { orderId: 'ord_1' },
+      errorMessage: null,
+    },
+  ],
 };
 
 function buttonByExactText(container: HTMLElement, label: string): HTMLButtonElement {
@@ -40,7 +76,9 @@ describe('PetpoojaQueuesPage getQueues failure state', () => {
   let container: HTMLDivElement;
 
   beforeEach(async () => {
+    vi.clearAllMocks();
     gateway.getQueues.mockReset();
+    gateway.replayWebhook.mockReset();
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -78,5 +116,92 @@ describe('PetpoojaQueuesPage getQueues failure state', () => {
     expect(
       Array.from(container.querySelectorAll('button')).some((b) => (b.textContent ?? '').trim() === 'Retry'),
     ).toBe(false);
+  });
+
+  it('renders the real petpooja-outbox queue and its jobs, not invented queues', async () => {
+    gateway.getQueues.mockResolvedValue(outboxOverview);
+    await act(async () => { root?.render(<PetpoojaQueuesPage />); });
+
+    const text = container.textContent ?? '';
+    expect(text).toContain('petpooja-outbox');
+    expect(text).toContain('pushOrder ord_1');
+    expect(text).toContain('ACTIVE');
+    expect(text).not.toContain('petpooja-menu-sync');
+    expect(text).not.toContain('petpooja-webhook-handler');
+    expect(text).not.toContain('petpooja-stock-reconciler');
+    // No backend exists for these; the controls must not be offered.
+    const labels = Array.from(container.querySelectorAll('button')).map((b) => (b.textContent ?? '').trim());
+    expect(labels).not.toContain('Pause Queue');
+    expect(labels).not.toContain('Drain Queue');
+    expect(labels).not.toContain('Clean Completed');
+  });
+
+  it('Retry Pushes replays the real outbox and reports the acknowledged outcome', async () => {
+    gateway.getQueues.mockResolvedValue(outboxOverview);
+    await act(async () => { root?.render(<PetpoojaQueuesPage />); });
+
+    gateway.replayWebhook.mockResolvedValue({ acknowledged: true });
+    // The replay's reload sees the drained outbox.
+    gateway.getQueues.mockResolvedValueOnce(emptyOverview);
+    await act(async () => {
+      buttonByExactText(container, 'Retry Pushes').click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(gateway.replayWebhook).toHaveBeenCalledWith('petpooja-outbox');
+    const success = vi.mocked(toast.success).mock.calls.map((c) => String(c[0]));
+    expect(success.some((m) => m.includes('Replayed 1 queued push') && m.includes('outbox is now empty'))).toBe(true);
+    expect(container.textContent).toContain('Queue is idle');
+  });
+
+  it('Retry Pushes warns, never claims success, when the replay is not acknowledged', async () => {
+    gateway.getQueues.mockResolvedValue(outboxOverview);
+    await act(async () => { root?.render(<PetpoojaQueuesPage />); });
+
+    gateway.replayWebhook.mockResolvedValue({ acknowledged: false });
+    await act(async () => {
+      buttonByExactText(container, 'Retry Pushes').click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const warnings = vi.mocked(toast.warning).mock.calls.map((c) => String(c[0]));
+    expect(warnings.some((m) => m.includes('did not acknowledge'))).toBe(true);
+    const success = vi.mocked(toast.success).mock.calls.map((c) => String(c[0]));
+    expect(success.some((m) => m.includes('outbox is now empty'))).toBe(false);
+  });
+
+  it('switches between the queue dashboard and the unmatched-events review panel', async () => {
+    gateway.getQueues.mockResolvedValue(emptyOverview);
+    await act(async () => { root?.render(<PetpoojaQueuesPage />); });
+
+    const tab = (label: string): HTMLButtonElement => {
+      const found = Array.from(container.querySelectorAll('button')).find(
+        (b) => (b.textContent ?? '').trim() === label,
+      );
+      if (!found) throw new Error(`tab "${label}" not rendered`);
+      return found as HTMLButtonElement;
+    };
+
+    expect(container.textContent).toContain('Queue Jobs');
+    expect(tab('Queue dashboard').getAttribute('aria-pressed')).toBe('true');
+    expect(tab('Unmatched events').getAttribute('aria-pressed')).toBe('false');
+
+    await act(async () => {
+      tab('Unmatched events').click();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('Unmatched events review queue stub');
+    expect(container.textContent).not.toContain('Queue Jobs');
+    expect(tab('Unmatched events').getAttribute('aria-pressed')).toBe('true');
+
+    await act(async () => {
+      tab('Queue dashboard').click();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('Queue Jobs');
+    expect(container.textContent).not.toContain('Unmatched events review queue stub');
+    expect(tab('Queue dashboard').getAttribute('aria-pressed')).toBe('true');
   });
 });

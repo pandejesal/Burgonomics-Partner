@@ -2,6 +2,8 @@ import React, { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   petpoojaGateway,
+  isDegradedSyncLog,
+  syncLogDegradedReasons,
   type SyncLogRecord,
   type GatewayStore,
 } from "@/core/integrations/petpooja";
@@ -15,8 +17,54 @@ import {
   CheckCircle,
   XCircle,
   RefreshCw,
+  Clock,
+  HelpCircle,
 } from "lucide-react";
 import { toast } from "sonner";
+import { escapeCsvValue } from "@/utils/exportCsv";
+
+/**
+ * Pure CSV rendering for the sync-log ledger: EVERY field goes through
+ * `escapeCsvValue` (quoting + quote-doubling + spreadsheet formula
+ * neutralization, e.g. a store name starting with `=cmd`), so a crafted
+ * store/error string can neither break columns nor execute as a formula
+ * when the file is opened.
+ */
+export function buildSyncLogsCsv(logs: SyncLogRecord[]): string {
+  const headers = [
+    "ID", "Store", "Scope", "Status", "Version", "Started At", "Finished At",
+    "Duration", "Created", "Updated", "Deleted", "Conflicts", "Error",
+    "SyncState", "CatalogueReady", "AvailabilityWarning", "PrunedCount",
+    "SkippedPruneReason", "DegradedReasons", "Simulated",
+  ];
+  const rows = logs.map((log) =>
+    [
+      log.id,
+      log.storeName,
+      log.scope,
+      log.status,
+      log.version,
+      log.startedAt ?? "",
+      log.finishedAt ?? "",
+      log.duration,
+      log.created,
+      log.updated,
+      log.deleted,
+      log.conflicts,
+      log.error ?? "None",
+      log.syncState ?? "",
+      log.catalogueReady ?? "",
+      log.availabilityWarning ?? "",
+      log.prunedCount ?? "",
+      log.skippedPruneReason ?? "",
+      syncLogDegradedReasons(log).join("; "),
+      log.simulated ?? "",
+    ]
+      .map((value) => escapeCsvValue(value as string | number | boolean))
+      .join(","),
+  );
+  return "\uFEFF" + [headers.map((h) => escapeCsvValue(h)).join(","), ...rows].join("\r\n");
+}
 
 
 export function PetpoojaLogsPage() {
@@ -44,9 +92,14 @@ export function PetpoojaLogsPage() {
     isError,
     refetch,
   } = useQuery({
-    queryKey: ["petpooja-gateway-sync-logs"],
+    queryKey: ["petpooja-gateway-sync-logs", storeFilter],
     // P0-2: deferred so the gateway flag check can never throw synchronously.
-    queryFn: () => Promise.resolve().then(() => petpoojaGateway.getSyncLogs()),
+    // Per-store query when a merchant is selected, so their rows are not
+    // crowded out of an unfiltered cross-store limit(50).
+    queryFn: () =>
+      Promise.resolve().then(() =>
+        petpoojaGateway.getSyncLogs(storeFilter === "all" ? undefined : storeFilter)
+      ),
     refetchInterval: 10000,
   });
 
@@ -64,24 +117,20 @@ export function PetpoojaLogsPage() {
     return matchesSearch && matchesStore && matchesStatus && matchesScope;
   });
 
-  // Function to download CSV
+  // Function to download CSV — Blob URL (not a data: URI built with
+  // encodeURI, which left `#`/`%` in error text able to truncate/corrupt
+  // the payload). Every field is escaped by buildSyncLogsCsv.
   const handleExportCSV = () => {
-    let csvContent = "data:text/csv;charset=utf-8,";
-    csvContent +=
-      "ID,Store,Scope,Status,Version,Started At,Finished At,Duration,Created,Updated,Deleted,Conflicts,Error\n";
-
-    filteredLogs.forEach((log) => {
-      const errorStr = log.error ? `"${log.error.replace(/"/g, '""')}"` : "None";
-      csvContent += `${log.id},"${log.storeName}",${log.scope},${log.status},${log.version},${log.startedAt},${log.finishedAt},${log.duration},${log.created},${log.updated},${log.deleted},${log.conflicts},${errorStr}\n`;
-    });
-
-    const encodedUri = encodeURI(csvContent);
+    const csvContent = buildSyncLogsCsv(filteredLogs);
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
+    link.setAttribute("href", url);
     link.setAttribute("download", `petpooja_sync_logs_${Date.now()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     toast.success("Successfully compiled and downloaded CSV spreadsheet.");
   };
 
@@ -127,6 +176,7 @@ export function PetpoojaLogsPage() {
               />
               <input
                 type="text"
+                aria-label="Search Petpooja sync logs"
                 placeholder="Version, Error logs, etc..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -141,13 +191,17 @@ export function PetpoojaLogsPage() {
               Filter by Merchant
             </label>
             <select
+              aria-label="Filter by merchant"
               value={storeFilter}
               onChange={(e) => setStoreFilter(e.target.value)}
               className="w-full px-3 py-2 bg-gray-50/50 dark:bg-gray-900/30 border border-gray-100 dark:border-gray-800 rounded-xl text-xs font-bold text-gray-700 dark:text-gray-300 outline-none focus:border-emerald-500 cursor-pointer"
             >
               <option value="all">All Connected Stores</option>
               {stores.map((s) => (
-                <option key={s.id} value={s.id}>
+                // Sync logs are keyed by the server branch id, not the
+                // storefront id — filter value is partnerBranchId (fallback
+                // to the storefront id only on legacy rows).
+                <option key={s.id} value={s.partnerBranchId?.trim() || s.id}>
                   {s.name}
                 </option>
               ))}
@@ -160,6 +214,7 @@ export function PetpoojaLogsPage() {
               Task Status
             </label>
             <select
+              aria-label="Task status"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               className="w-full px-3 py-2 bg-gray-50/50 dark:bg-gray-900/30 border border-gray-100 dark:border-gray-800 rounded-xl text-xs font-bold text-gray-700 dark:text-gray-300 outline-none focus:border-emerald-500 cursor-pointer"
@@ -169,6 +224,8 @@ export function PetpoojaLogsPage() {
               <option value="FAILED">Failed</option>
               <option value="RUNNING">Running</option>
               <option value="PENDING">Pending</option>
+              <option value="PACKAGING_FALLBACK">Packaging fallback</option>
+              <option value="UNKNOWN">Unknown</option>
             </select>
           </div>
 
@@ -178,6 +235,7 @@ export function PetpoojaLogsPage() {
               Sync Scope
             </label>
             <select
+              aria-label="Sync scope"
               value={scopeFilter}
               onChange={(e) => setScopeFilter(e.target.value)}
               className="w-full px-3 py-2 bg-gray-50/50 dark:bg-gray-900/30 border border-gray-100 dark:border-gray-800 rounded-xl text-xs font-bold text-gray-700 dark:text-gray-300 outline-none focus:border-emerald-500 cursor-pointer"
@@ -187,6 +245,8 @@ export function PetpoojaLogsPage() {
               <option value="INCREMENTAL">INCREMENTAL</option>
               <option value="STOCK">STOCK LEVEL</option>
               <option value="STATUS">ONLINE CHECK</option>
+              <option value="PACKAGING">PACKAGING</option>
+              <option value="UNKNOWN">UNKNOWN</option>
             </select>
           </div>
         </div>
@@ -254,22 +314,47 @@ export function PetpoojaLogsPage() {
                       </span>
                     </td>
                     <td className="py-4 px-4">
-                      {log.status === "COMPLETED" ? (
+                      {log.status === "COMPLETED" && isDegradedSyncLog(log) ? (
+                        <span className="inline-flex items-center gap-1.5 text-amber-600 font-extrabold uppercase text-[10px]">
+                          <AlertTriangle size={11} />
+                          <span>Completed — degraded</span>
+                        </span>
+                      ) : log.status === "COMPLETED" ? (
                         <span className="inline-flex items-center gap-1.5 text-emerald-600 font-extrabold uppercase text-[10px]">
                           <CheckCircle size={11} />
                           <span>Success</span>
                         </span>
-                      ) : (
+                      ) : log.status === "FAILED" ? (
                         <span className="inline-flex items-center gap-1.5 text-red-500 font-extrabold uppercase text-[10px]">
                           <XCircle size={11} />
                           <span>Failed</span>
+                        </span>
+                      ) : log.status === "RUNNING" ? (
+                        <span className="inline-flex items-center gap-1.5 text-amber-600 font-extrabold uppercase text-[10px]">
+                          <RefreshCw size={11} />
+                          <span>Running</span>
+                        </span>
+                      ) : log.status === "PENDING" ? (
+                        <span className="inline-flex items-center gap-1.5 text-gray-500 font-extrabold uppercase text-[10px]">
+                          <Clock size={11} />
+                          <span>Pending</span>
+                        </span>
+                      ) : log.status === "PACKAGING_FALLBACK" ? (
+                        <span className="inline-flex items-center gap-1.5 text-amber-600 font-extrabold uppercase text-[10px]">
+                          <AlertTriangle size={11} />
+                          <span>Packaging fallback</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 text-gray-500 font-extrabold uppercase text-[10px]">
+                          <HelpCircle size={11} />
+                          <span>Unknown</span>
                         </span>
                       )}
                     </td>
                     <td className="py-4 px-4 font-mono font-bold">{log.version}</td>
                     <td className="py-4 px-4 font-mono text-[10px] text-gray-400">
-                      <div>ST: {log.startedAt}</div>
-                      <div>FT: {log.finishedAt}</div>
+                      <div>ST: {log.startedAt ?? "Unknown"}</div>
+                      <div>FT: {log.finishedAt ?? "Unknown"}</div>
                     </td>
                     <td className="py-4 px-4 font-mono">{log.duration}</td>
                     <td className="py-4 px-4 font-mono text-center">
@@ -285,10 +370,21 @@ export function PetpoojaLogsPage() {
                       {log.conflicts}
                     </td>
                     <td className="py-4 px-4 max-w-xs truncate text-[10px] text-gray-400 font-mono">
-                      {log.error ? (
-                        <span className="text-red-400 flex items-center gap-1 font-semibold leading-relaxed">
+                      {log.error || syncLogDegradedReasons(log).length > 0 ? (
+                        <span
+                          className={`flex items-center gap-1 font-semibold leading-relaxed ${
+                            log.error ? "text-red-400" : "text-amber-600"
+                          }`}
+                        >
                           <AlertTriangle size={11} className="shrink-0" />
-                          <span>{log.error}</span>
+                          <span>
+                            {[
+                              log.error,
+                              ...syncLogDegradedReasons(log).filter((r) => r !== "sync_error"),
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </span>
                         </span>
                       ) : (
                         <span className="text-gray-400 italic">None</span>

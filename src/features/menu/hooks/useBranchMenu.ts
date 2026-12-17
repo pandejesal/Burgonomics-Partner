@@ -50,6 +50,20 @@ export type StockPushStatus = "synced" | "skipped" | "failed" | "pos-managed";
 const CATEGORY_BATCH_SIZE = 400;
 
 /**
+ * Offline gate for stock writes: an 86/restore must never optimistic-flip
+ * into a memory-only mutation queue that a reload silently discards
+ * (customers would keep ordering an 86'd item). Offline writes fail BEFORE
+ * any optimistic update, with honest copy; the caller retries when back.
+ */
+export function assertOnlineForStockWrite(): void {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    throw new Error(
+      "You're offline — stock change NOT saved. Reconnect and try again.",
+    );
+  }
+}
+
+/**
  * A category write that failed part-way through its sequential batches.
  * Earlier batches are already committed (each `writeBatch.commit()` is its
  * own transaction), so the failure copy must never claim "no items were
@@ -476,6 +490,7 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       isAvailable?: boolean;
       notifyError?: boolean;
     }) => {
+      assertOnlineForStockWrite();
       const activeState =
         available !== undefined ? available : (isAvailable ?? true);
       if (!branchId) throw new Error("No branch selected");
@@ -530,6 +545,9 @@ export function useBranchMenu(branchIdOverride?: string | null) {
     // (or the onError rollback below) is the server confirmation — the UI
     // never claims a state Firestore refused to take.
     onMutate: async ({ itemId, available, isAvailable }) => {
+      // Gate BEFORE the optimistic flip: offline, nothing flips and the
+      // onError toast says the change was not saved.
+      assertOnlineForStockWrite();
       const activeState =
         available !== undefined ? available : (isAvailable ?? true);
       await queryClient.cancelQueries({ queryKey: ["menuItems", branchId] });
@@ -607,6 +625,7 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       reason: string;
       notifyError?: boolean;
     }) => {
+      assertOnlineForStockWrite();
       if (!branchId) throw new Error("No branch selected");
       let disabledUntil: Date | null = null;
       const now = new Date();
@@ -898,6 +917,7 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       categoryId: string;
       isAvailable: boolean;
     }) => {
+      assertOnlineForStockWrite();
       // No category docs exist (categories derive from items): hiding a
       // category 86s every item in it. Each item still pushes to Petpooja.
       if (!branchId) throw new Error("No branch selected");
@@ -1011,6 +1031,7 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       sideIds: string[];
       drinkIds: string[];
     }) => {
+      assertOnlineForStockWrite();
       if (!branchId) throw new Error("No branch selected");
       const comboId = `combo_${Date.now().toString(36)}`;
       const itemRef = doc(db, "products", comboId);

@@ -262,11 +262,12 @@ export function BranchConfigModal({
               </label>
               <input
                 type="text"
+                aria-label="Store name"
                 required
                 placeholder="e.g. Burgonomics Surat Adajan"
                 value={formData.name}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                className="min-h-11 w-full px-3.5 py-2.5 text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80]"
+                className="min-h-11 w-full px-3.5 py-2.5 text-base sm:text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80]"
               />
             </div>
 
@@ -275,10 +276,11 @@ export function BranchConfigModal({
                 Metro City <span className="text-[#4ADE80]">*</span>
               </label>
               <select
+                aria-label="Metro city"
                 required
                 value={formData.city}
                 onChange={(e) => setFormData({ ...formData, city: e.target.value })}
-                className="min-h-11 w-full px-3.5 py-2.5 text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white focus:outline-none focus:border-[#4ADE80]"
+                className="min-h-11 w-full px-3.5 py-2.5 text-base sm:text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white focus:outline-none focus:border-[#4ADE80]"
               >
                 <option value="" disabled>
                   Select metro city…
@@ -298,11 +300,12 @@ export function BranchConfigModal({
             </label>
             <input
               type="text"
+              aria-label="Physical outlet address"
               required
               placeholder="Shop 4, Prime Arcade, Anand Mahal Rd, Adajan"
               value={formData.address}
               onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-              className="min-h-11 w-full px-3.5 py-2.5 text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80]"
+              className="min-h-11 w-full px-3.5 py-2.5 text-base sm:text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80]"
             />
           </div>
 
@@ -311,10 +314,11 @@ export function BranchConfigModal({
               <label className="block text-xs font-semibold text-zinc-300 mb-1">Store Phone</label>
               <input
                 type="tel"
+                aria-label="Store phone"
                 placeholder="+91 98765 43210"
                 value={formData.phone}
                 onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                className="min-h-11 w-full px-3.5 py-2.5 text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80]"
+                className="min-h-11 w-full px-3.5 py-2.5 text-base sm:text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80]"
               />
             </div>
 
@@ -322,6 +326,7 @@ export function BranchConfigModal({
               <label className="block text-xs font-semibold text-zinc-300 mb-1">Opening Time</label>
               <input
                 type="text"
+                aria-label="Opening time"
                 placeholder="11:00 AM"
                 value={formData.operatingHours?.open || '11:00 AM'}
                 onChange={(e) =>
@@ -341,6 +346,7 @@ export function BranchConfigModal({
               <label className="block text-xs font-semibold text-zinc-300 mb-1">Closing Time</label>
               <input
                 type="text"
+                aria-label="Closing time"
                 placeholder="11:30 PM"
                 value={formData.operatingHours?.close || '11:30 PM'}
                 onChange={(e) =>

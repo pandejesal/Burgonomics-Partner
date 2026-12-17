@@ -4,7 +4,15 @@ import type { PetpoojaSaveOrderPayload } from "./mapper";
 export type GatewayImplementation = "live";
 
 export interface GatewayStore {
+  /** Storefront id (`stores/{id}`) — display/selection identity only. */
   id: string;
+  /**
+   * Server-projected partner branch id (`stores/{id}.partnerBranchId`). The
+   * server keys menu sync / status / sync logs by THIS id, never by the
+   * storefront id — absent only on legacy rows, where callers fall back to
+   * `id`.
+   */
+  partnerBranchId?: string | null;
   name: string;
   address: string;
   city: string;
@@ -58,17 +66,33 @@ export interface SyncReport {
   warnings: number;
   conflicts: number;
   simulated: boolean;
+  /** Additive readiness fields (optional for deployed-client compatibility). */
+  syncState?: "ok" | "degraded" | "failed" | "unknown" | null;
+  degradedReasons?: string[];
+  catalogueReady?: boolean | null;
+  error?: string | null;
 }
+
+export type SyncLogScope = "FULL" | "INCREMENTAL" | "STOCK" | "STATUS" | "PACKAGING" | "UNKNOWN";
+
+export type SyncLogStatus =
+  | "COMPLETED"
+  | "FAILED"
+  | "RUNNING"
+  | "PENDING"
+  | "PACKAGING_FALLBACK"
+  | "UNKNOWN";
 
 export interface SyncLogRecord {
   id: string;
   storeName: string;
   storeId: string;
-  scope: "FULL" | "INCREMENTAL" | "STOCK" | "STATUS";
-  status: "COMPLETED" | "FAILED" | "RUNNING" | "PENDING";
+  scope: SyncLogScope;
+  status: SyncLogStatus;
   version: string;
-  startedAt: string;
-  finishedAt: string;
+  /** Null when the stored row carried no usable timestamp — never fabricated. */
+  startedAt: string | null;
+  finishedAt: string | null;
   createdAt?: Timestamp | null;
   duration: string;
   created: number;
@@ -76,8 +100,40 @@ export interface SyncLogRecord {
   deleted: number;
   conflicts: number;
   error: string | null;
-  simulated: boolean;
+  simulated: boolean | null;
   source: string;
+  /** Additive readiness fields (optional for deployed-client compatibility). */
+  catalogueReady?: boolean | null;
+  availabilityWarning?: string | null;
+  prunedCount?: number | null;
+  skippedPruneReason?: string | null;
+  partialWrite?: boolean | null;
+  syncState?: "ok" | "degraded" | "failed" | "unknown" | null;
+  degradedReasons?: string[];
+}
+
+/**
+ * Why a COMPLETED row is not a clean success, from its recorded readiness
+ * fields. A stored `degradedReasons` (newer writers) wins; otherwise the
+ * reasons are derived from the adjacent fields so older deployed rows that
+ * carry them still read as degraded. Legacy rows with none of the fields
+ * have no reasons — exactly the old mapping.
+ */
+export function syncLogDegradedReasons(log: SyncLogRecord): string[] {
+  if (log.degradedReasons && log.degradedReasons.length > 0) return log.degradedReasons;
+  const reasons: string[] = [];
+  if (log.catalogueReady === false) reasons.push("catalogue_not_ready");
+  if (log.availabilityWarning) reasons.push(`availability_warning:${log.availabilityWarning}`);
+  if (log.skippedPruneReason) reasons.push(`prune_skipped:${log.skippedPruneReason}`);
+  if (log.error) reasons.push("sync_error");
+  if (log.partialWrite === true) reasons.push("partial_write");
+  if (log.syncState === "degraded" && reasons.length === 0) reasons.push("degraded");
+  return reasons;
+}
+
+/** A COMPLETED ingest whose catalogue/prune health was not clean. */
+export function isDegradedSyncLog(log: SyncLogRecord): boolean {
+  return log.status === "COMPLETED" && syncLogDegradedReasons(log).length > 0;
 }
 
 export interface QueueJob {
@@ -184,6 +240,15 @@ export interface PetpoojaMenuSyncResult {
   syncedAt: string;
   categoriesCount: number;
   addonGroupsCount: number;
+  /** Additive readiness fields (optional for deployed-client compatibility). */
+  catalogueReady?: boolean | null;
+  availabilityWarning?: string | null;
+  syncState?: "ok" | "degraded" | "failed" | "unknown" | null;
+  degradedReasons?: string[];
+  prunedCount?: number | null;
+  skippedPruneReason?: string | null;
+  simulated?: boolean | null;
+  error?: string | null;
 }
 
 /**
@@ -205,7 +270,7 @@ export interface PetpoojaGateway {
   runSync(storeId: string, mode: "full" | "incremental" | "stock" | "status"): Promise<SyncReport>;
   getQueues(): Promise<QueueOverview>;
   getHealth(): Promise<GatewayHealth>;
-  getSyncLogs(): Promise<SyncLogRecord[]>;
+  getSyncLogs(storeId?: string): Promise<SyncLogRecord[]>;
   getWebhookLogs(): Promise<WebhookRecord[]>;
   subscribeWebhookLogs(
     onLogs: (logs: WebhookRecord[]) => void,

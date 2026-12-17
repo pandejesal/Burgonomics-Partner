@@ -37,7 +37,7 @@ import { toast } from "sonner";
 import { RichOrder, getThermalReceiptText } from "./ordersData";
 import { adminOrdersService } from "../services/adminOrdersService";
 import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
-import { buildOpsRefundRequest } from "@/utils/refundRequestIdentity";
+import { buildOpsRefundRequest, boardRefundConfirmDescription, opsRefundAllowance } from "@/utils/refundRequestIdentity";
 import { canTriggerBoardRefund } from "./refundRoles";
 import { printSlipDocument, SLIP_COLUMNS } from "@/utils/printDocument";
 import { getStoredPrinterConfig } from "@/utils/printerConfig";
@@ -46,6 +46,7 @@ import {
   PETPOOJA_KOT_UNCONFIRMED_LABEL,
   PETPOOJA_KOT_FAILED_LABEL,
   describePetpoojaSyncOutcome,
+  gstDisplayFor,
 } from "@/utils/orderContract";
 import { useAdmin } from "@/admin/hooks/useAdmin";
 import { useDialogFocusTrap } from "@/components/ui/useDialogFocusTrap";
@@ -1421,13 +1422,19 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                           </span>
                         </div>
                       )}
-                      <div className="flex items-center justify-between text-gray-500">
-                        <span>Taxes (GST 5%, included)</span>
-                        <span className="font-mono">
-                          ₹
-                          {(selectedOrder.totals.tax ?? selectedOrder.totals.taxes ?? 0).toFixed(2)}
-                        </span>
-                      </div>
+                      {(() => {
+                        // GST truth (owner decision 2026-12-16): new orders ADD
+                        // 5% at checkout on food + packaging, so the row must
+                        // say "GST (5%)" and sit inside the additive math that
+                        // reaches the grand total. Legacy orders stay inclusive.
+                        const gst = gstDisplayFor(selectedOrder.totals);
+                        return (
+                          <div className="flex items-center justify-between text-gray-500">
+                            <span>{gst.label}</span>
+                            <span className="font-mono">₹{gst.amount.toFixed(2)}</span>
+                          </div>
+                        );
+                      })()}
 
                       <div className="flex items-center justify-between border-t border-gray-100 dark:border-gray-800 pt-3 font-mono font-black text-sm text-gray-900 dark:text-white">
                         <span>Grand Total</span>
@@ -1842,6 +1849,21 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                 });
                 throw new Error("This account cannot release this refund from the order board.");
               } else {
+                const allowance = opsRefundAllowance(target);
+                if (allowance.status !== "refundable") {
+                  toast.error(
+                    allowance.status === "fully_refunded"
+                      ? "Refund NOT issued — this order is already fully refunded."
+                      : "Refund NOT issued — the remaining amount cannot be derived here.",
+                    {
+                      description:
+                        allowance.status === "fully_refunded"
+                          ? "Nothing is left to return on this capture."
+                          : "A partial refund is recorded without a cumulative total. Reconcile the order in Payments before releasing more money.",
+                    },
+                  );
+                  throw new Error("Nothing refundable remains on this order.");
+                }
                 const request = buildOpsRefundRequest(target);
                 if (!request) {
                   toast.error("Refund NOT issued — no Razorpay payment id on this order.", {
@@ -1852,7 +1874,15 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                 } else {
                   try {
                     const res = await partnerFunctionsApi.releaseRefund(request);
-                    toast.success(`Refund released via Razorpay (ID: ${(res as any)?.id ?? "confirmed"}).`);
+                    toast.success(
+                      `Refund of ₹${allowance.remainingRupees.toFixed(2)} released via Razorpay (ID: ${(res as any)?.id ?? "confirmed"}).`,
+                      {
+                        description:
+                          allowance.refundedRupees > 0
+                            ? `Remaining balance only — ₹${allowance.refundedRupees.toFixed(2)} had already been refunded.`
+                            : undefined,
+                      },
+                    );
                   } catch (err) {
                     toast.error(
                       isUncertainRefundError(err)
@@ -1938,7 +1968,9 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                 : confirmAction.type === "cancel"
                   ? "Warning: Voiding this order will cancel the preparation queue."
                   : confirmAction.type === "refund"
-                    ? "This triggers an instant full gateway refund via Razorpay to the customer. This cannot be reversed."
+                    ? boardRefundConfirmDescription(
+                        orders.find((o) => o.id === confirmAction.orderId),
+                      )
                     : "This bypasses the queue and forces a push to the Petpooja POS API."
           }
           confirmLabel={

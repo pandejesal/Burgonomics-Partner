@@ -166,7 +166,7 @@ export function KDSOrderCard({
 
       {/* Special Kitchen Cooking Instructions */}
       {order.specialInstructions && (
-        <div className="mx-3 my-2 p-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-semibold flex items-start gap-1.5">
+        <div className="mx-3 my-2 p-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[13px] md:text-sm font-semibold flex items-start gap-1.5">
           <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
           {/* overflow-wrap:anywhere: an unbroken token (address fragment, pasted
               allergy note) otherwise sizes the flex row to min-content and is
@@ -264,7 +264,7 @@ export function KDSOrderCard({
                       {modifiers.map((mod: string, mIdx: number) => (
                         <span
                           key={mIdx}
-                          className="inline-block px-1.5 py-0.5 rounded bg-[#FF6600]/20 border border-[#FF6600]/40 text-[#FF6600] text-[10px] font-bold"
+                          className="inline-block px-1.5 py-0.5 rounded bg-[#FF6600]/20 border border-[#FF6600]/40 text-[#FF6600] text-[11px] md:text-[13px] font-bold"
                         >
                           + {mod}
                         </span>
@@ -274,7 +274,7 @@ export function KDSOrderCard({
 
                   {/* Item-level Special Instructions */}
                   {item.specialInstructions && (
-                    <p className="text-[11px] text-amber-400 font-medium italic [overflow-wrap:anywhere]">
+                    <p className="text-[13px] md:text-sm text-amber-400 font-medium italic [overflow-wrap:anywhere]">
                       "{item.specialInstructions}"
                     </p>
                   )}
@@ -306,7 +306,7 @@ export function KDSOrderCard({
               : isPending
               ? 'bg-[#0E4825] hover:bg-[#135d30] text-emerald-300 border border-emerald-500/50 shadow-emerald-950/50 animate-pulse'
               : isPreparing
-              ? 'bg-[#FF6600] hover:bg-[#e05a00] text-white shadow-orange-950/50'
+              ? 'bg-accent hover:bg-accent-hover text-white shadow-orange-950/50'
               : 'bg-blue-600 hover:bg-blue-500 text-white shadow-blue-950/50'
           }`}
         >

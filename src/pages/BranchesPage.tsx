@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useBranches, type CreateBranchInput } from '@/hooks/useBranches';
 import { useAuthStore } from '@/stores/authStore';
-import { canReadFranchiseLeads, canPublishBranchAnnouncement, isBrandRole } from '@/core/auth/routePolicy';
+import { canReadFranchiseLeads, isBrandRole } from '@/core/auth/routePolicy';
 import { BranchConfigModal } from '@/features/branches/components/BranchConfigModal';
 import { BranchListUnavailable } from '@/features/branches/components/BranchListUnavailable';
 import { BranchSettingsModal } from '@/components/stores/BranchSettingsModal';
@@ -13,7 +13,6 @@ import {
 } from '@/features/stores/services/storeOperatingStatus';
 import { isStoreClosedByStaff } from '@/features/stores/services/operatingGate';
 import { FranchiseLeadsPipeline } from '@/components/stores/FranchiseLeadsPipeline';
-import { LaunchBroadcastModal } from '@/components/stores/LaunchBroadcastModal';
 import {
   Plus,
   MapPin,
@@ -25,7 +24,6 @@ import {
   Store,
   Settings,
   Bike,
-  Send,
   Cpu,
 } from 'lucide-react';
 import type { Branch } from '@/types';
@@ -52,7 +50,6 @@ export function BranchesPage() {
     error: branchesErrorValue,
     refetch: refetchBranches,
     createBranch,
-    broadcastLaunchAlert,
     activateStore,
     updateBranchSettings,
     toggleBranchStatus,
@@ -62,7 +59,6 @@ export function BranchesPage() {
   const [showAddBranchModal, setShowAddBranchModal] = useState(false);
   const [branchInitialData, setBranchInitialData] = useState<Partial<CreateBranchInput> | null>(null);
   const [editingBranch, setEditingBranch] = useState<Branch | null>(null);
-  const [broadcastingBranch, setBroadcastingBranch] = useState<Branch | null>(null);
   // LAUNCH LIFECYCLE ONLY (Rule C carve-out): this would hold a coming_soon
   // outlet being launched. It is NOT the open/close control — a live outlet
   // opens and closes through `applyStaffStoreStatus` /
@@ -260,15 +256,6 @@ export function BranchesPage() {
       // monthly fee is never seeded either: settlement is the server statement.
     });
     setShowAddBranchModal(true);
-  };
-
-  const handleBroadcastAlert = async (data: {
-    branchId: string;
-    branchName: string;
-    title: string;
-    body: string;
-  }) => {
-    await broadcastLaunchAlert.mutateAsync(data);
   };
 
   const pageHeader = (
@@ -542,14 +529,19 @@ export function BranchesPage() {
                           </button>
                         )}
 
-                        {isComingSoon && canPublishBranchAnnouncement(user?.role) && (
-                          <button
-                            onClick={() => setBroadcastingBranch(branch)}
-                            className="min-h-11 px-3 py-1.5 rounded-xl bg-[#0E4825] hover:bg-[#155e32] text-white border border-[#4ADE80]/30 font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                        {/* Honest unavailable: the old Broadcast fanned out to
+                            `upcoming_<branchId>`, a topic the server rejects
+                            (unknown_topic) and no customer device subscribes
+                            to — every send failed. Until a scoped customer
+                            launch topic exists server-side, say so instead of
+                            offering a button that can only fail. */}
+                        {isComingSoon && (
+                          <span
+                            className="inline-flex min-h-11 items-center px-3 py-1.5 rounded-xl bg-neutral-900 text-neutral-400 border border-neutral-700 font-bold text-xs"
+                            title="Customer launch pushes are not wired: the server has no upcoming_<branch> topic and no customer subscribes to one."
                           >
-                            <Send className="w-3.5 h-3.5" />
-                            <span>Broadcast</span>
-                          </button>
+                            Launch push unavailable
+                          </span>
                         )}
                       </div>
 
@@ -603,16 +595,6 @@ export function BranchesPage() {
         />
       )}
 
-      {/* Launch Broadcast Alert Modal */}
-      {broadcastingBranch && (
-        <LaunchBroadcastModal
-          isOpen={!!broadcastingBranch}
-          onClose={() => setBroadcastingBranch(null)}
-          branch={broadcastingBranch}
-          onBroadcast={handleBroadcastAlert}
-          loading={broadcastLaunchAlert.isPending}
-        />
-      )}
     </div>
   );
 }

@@ -60,6 +60,11 @@ export interface RichStore extends Omit<Store, "lat" | "lng"> {
   managerName: string | null;
   managerPhone: string | null;
 
+  // Staff-close provenance (server-owned): `"petpooja"` means POS-owned, not
+  // a staff close — see operatingGate.ts. Absent = legacy staff (fail closed).
+  storeStatusOverride?: boolean;
+  storeStatusSource?: string;
+
   // Petpooja parameters — server-owned. null/"unknown" until a real link
   // exists and a real sync has run.
   webhookUrl: string | null;

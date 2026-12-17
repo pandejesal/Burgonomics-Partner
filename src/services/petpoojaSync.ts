@@ -886,6 +886,15 @@ export async function syncPetpoojaMenuForBranch(
   categoriesSynced: number;
   itemsSynced: number;
   syncedAt: Date;
+  /** Additive readiness fields from the sync response (live path only). */
+  catalogueReady?: boolean | null;
+  availabilityWarning?: string | null;
+  syncState?: 'ok' | 'degraded' | 'failed' | 'unknown' | null;
+  degradedReasons?: string[];
+  prunedCount?: number | null;
+  skippedPruneReason?: string | null;
+  simulated?: boolean | null;
+  error?: string | null;
 }> {
   const { petpoojaGateway } = await import("@/core/integrations/petpooja");
   // P0-2: defer the Proxy flag-check — this async fn already turned the sync
@@ -904,6 +913,14 @@ export async function syncPetpoojaMenuForBranch(
       categoriesSynced: res.categoriesCount ?? 0,
       itemsSynced: res.itemCount ?? 0,
       syncedAt: new Date(),
+      catalogueReady: res.catalogueReady ?? null,
+      availabilityWarning: res.availabilityWarning ?? null,
+      syncState: res.syncState ?? null,
+      degradedReasons: res.degradedReasons ?? [],
+      prunedCount: res.prunedCount ?? null,
+      skippedPruneReason: res.skippedPruneReason ?? null,
+      simulated: res.simulated ?? null,
+      error: res.error ?? null,
     };
   }
 

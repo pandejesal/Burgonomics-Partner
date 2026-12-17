@@ -236,24 +236,135 @@ export function buildCancelRefundRequest(
 export interface OpsRefundOrder {
   id: string;
   totals: { grandTotal: number };
-  payment?: { transactionId?: string };
+  payment?: { transactionId?: string; capturedAmountPaise?: number };
+  /** Raw `refundStatus` word the payments backend wrote on the order. */
+  refundStatus?: string;
+  /** Rupees refunded by the latest request; null on a full-amount intent. */
+  refundAmount?: number | null;
+  /** Cumulative refunded paise — the number the server's cap reads. */
+  refundedTotalPaise?: number;
+}
+
+/** Refund-status words that mean part of the capture is already returned. */
+const PARTIAL_REFUND_STATUSES: ReadonlySet<string> = new Set([
+  'partially_refunded',
+  'partially-refunded',
+  'partial_refund',
+  'partial-refund',
+]);
+
+/**
+ * What the board may still send for an order, computed from the same helper
+ * the server's cap mirrors (`getRemainingRefundablePaise` → refundValidation).
+ *
+ * The board used to send `totals.grandTotal` for every refund, so a partially
+ * refunded order asked for the FULL amount again and the server refused it with
+ * REFUND_EXCEEDS_REMAINING — leaving the operator no in-board route to return
+ * the rest. Three outcomes, each honest about what is known:
+ *
+ *  - `refundable`: the remaining rupees (capture minus everything refunded);
+ *  - `fully_refunded`: nothing is left — send nothing;
+ *  - `unknown_remainder`: a partial refund is recorded without a cumulative
+ *    total, so the remainder cannot be derived here. Fail closed: a full-order
+ *    request would exceed the capture. Reconcile in Payments instead.
+ */
+export type OpsRefundAllowance =
+  | { status: 'refundable'; remainingRupees: number; refundedRupees: number }
+  | { status: 'fully_refunded'; refundedRupees: number }
+  | { status: 'unknown_remainder' };
+
+export function opsRefundAllowance(order: OpsRefundOrder): OpsRefundAllowance {
+  const grossRupees = Number(order.totals?.grandTotal) || 0;
+  const refundedPaise = Number(order.refundedTotalPaise);
+  const refundedRecorded = Number.isFinite(refundedPaise) && refundedPaise > 0;
+
+  // A partial refund with no cumulative total cannot be clamped: requesting the
+  // full order value again is exactly the request the server refuses. Refuse
+  // here with a message the operator can act on (reconcile in Payments).
+  const statusWord = typeof order.refundStatus === 'string' ? order.refundStatus.trim().toLowerCase() : '';
+  if (PARTIAL_REFUND_STATUSES.has(statusWord) && !refundedRecorded) {
+    return { status: 'unknown_remainder' };
+  }
+
+  const taken = Math.max(0, refundedRecorded ? refundedPaise : 0) / 100;
+  const paymentId = order.payment?.transactionId?.trim() || '';
+  const remainingPaise = paymentId
+    ? getRemainingRefundablePaise({
+        id: order.id,
+        total: grossRupees,
+        razorpayPaymentId: paymentId,
+        ...(typeof order.refundStatus === 'string' ? { refundStatus: order.refundStatus } : {}),
+        ...(typeof order.refundAmount === 'number' ? { refundAmount: order.refundAmount } : {}),
+        ...(refundedRecorded ? { refundedTotalPaise: refundedPaise } : {}),
+        payment: {
+          razorpayPaymentId: paymentId,
+          ...(typeof order.payment?.capturedAmountPaise === 'number'
+            ? { capturedAmountPaise: order.payment.capturedAmountPaise }
+            : {}),
+        },
+        pricing: { grandTotal: grossRupees },
+      })
+    : null;
+
+  // No capture evidence on the board (or no gateway id): the order total is the
+  // only number available and the server remains the enforcer.
+  const remainingRupees =
+    remainingPaise === null ? grossRupees : remainingPaise / 100;
+  if (!(remainingRupees > 0)) {
+    return { status: 'fully_refunded', refundedRupees: Math.max(taken, grossRupees) };
+  }
+  const refundedRupees = Number(
+    Math.max(0, grossRupees - remainingRupees, taken).toFixed(2),
+  );
+  return {
+    status: 'refundable',
+    remainingRupees: Number(remainingRupees.toFixed(2)),
+    refundedRupees,
+  };
 }
 
 /**
- * Builds the Control Room whole-order refund payload from a normalized board
- * order (`payment.transactionId` is where the board carries the gateway id).
- * Returns null when the board has no gateway id, so an empty id never reaches
- * the refund API.
+ * Confirmation copy for the board refund. States the REMAINING amount (and what
+ * was already returned) instead of the order total, so an operator confirming a
+ * partially refunded order sees the money this action actually moves.
+ */
+export function boardRefundConfirmDescription(
+  order: OpsRefundOrder | null | undefined,
+): string {
+  if (!order) {
+    return 'This order is no longer on the board — refresh before refunding. Nothing has been sent.';
+  }
+  const allowance = opsRefundAllowance(order);
+  if (allowance.status === 'fully_refunded') {
+    return 'Nothing is left to refund on this order — the capture is already fully returned. No money will move.';
+  }
+  if (allowance.status === 'unknown_remainder') {
+    return 'The remaining refundable amount cannot be derived from this order (a partial refund is recorded without a cumulative total). Reconcile the order in Payments — no money will move from here.';
+  }
+  if (allowance.refundedRupees > 0) {
+    const gross = Number(order.totals?.grandTotal) || 0;
+    return `This releases the REMAINING ₹${allowance.remainingRupees.toFixed(2)} of the ₹${gross.toFixed(2)} order value via Razorpay — ₹${allowance.refundedRupees.toFixed(2)} has already been refunded. This cannot be reversed.`;
+  }
+  return `This triggers an instant full gateway refund of ₹${allowance.remainingRupees.toFixed(2)} via Razorpay to the customer. This cannot be reversed.`;
+}
+
+/**
+ * Builds the Control Room refund payload from a normalized board order
+ * (`payment.transactionId` is where the board carries the gateway id), for the
+ * REMAINING refundable balance only. Returns null when the board has no gateway
+ * id, when nothing is left to refund, or when the remainder cannot be derived
+ * (see `opsRefundAllowance`) — a doomed request must never reach the API.
  */
 export function buildOpsRefundRequest(order: OpsRefundOrder): CancelRefundRequest | null {
   const paymentId = order.payment?.transactionId?.trim();
   if (!paymentId) return null;
-  const amountRupees = Number(order.totals?.grandTotal) || 0;
+  const allowance = opsRefundAllowance(order);
+  if (allowance.status !== 'refundable') return null;
   return {
     refundRequestId: buildOpsRefundKey(order.id),
     orderId: order.id,
     razorpayPaymentId: paymentId,
-    ...(amountRupees > 0 ? { amountRupees } : {}),
+    amountRupees: allowance.remainingRupees,
     reason: 'Partner ops refund from order board',
   };
 }

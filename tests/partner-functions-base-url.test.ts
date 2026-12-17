@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -70,5 +72,36 @@ describe('getFunctionsBaseUrl', () => {
     expect(getFunctionsBaseUrl()).toBe(
       'https://asia-south1-partner-prod-project.cloudfunctions.net/api',
     );
+  });
+});
+
+describe('API reference copy — no hardcoded staging host, no stranded JSDoc (W1-R3-F9)', () => {
+  const apiSource = readFileSync(
+    resolve(process.cwd(), 'src/services/partnerFunctionsApi.ts'),
+    'utf8',
+  );
+
+  it('the /health liveness note documents checkApiHealth, not listCaptureIssues', () => {
+    const healthDoc = apiSource.indexOf('Liveness probe for the Cloud Functions API');
+    const checkFn = apiSource.indexOf('async checkApiHealth(');
+    const captureFn = apiSource.indexOf('async listCaptureIssues(');
+    expect(healthDoc).toBeGreaterThan(-1);
+    expect(checkFn).toBeGreaterThan(-1);
+    // Immediately above the function it documents, and above listCaptureIssues.
+    expect(checkFn - healthDoc).toBeLessThan(400);
+    expect(healthDoc).toBeGreaterThan(captureFn);
+    const between = apiSource.slice(healthDoc, checkFn);
+    expect(between).not.toContain('async ');
+  });
+
+  it('the API tab states a runtime-resolved base instead of a pinned host', () => {
+    const tabSource = readFileSync(
+      resolve(process.cwd(), 'src/admin/pages/system/SystemApiTab.tsx'),
+      'utf8',
+    );
+    expect(tabSource).not.toContain('asia-south1-burgonomics-7faa8');
+    expect(tabSource).toContain('VITE_FUNCTIONS_API_URL');
+    expect(tabSource).toContain('VITE_FIREBASE_PROJECT_ID');
+    expect(tabSource).toContain('resolved at runtime');
   });
 });

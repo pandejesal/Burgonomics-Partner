@@ -387,6 +387,11 @@ export function normalizeOrderDoc(id: string, data: Record<string, any>): Order 
   const store = (data.store ?? {}) as Record<string, any>;
   const address = (data.address ?? {}) as Record<string, any>;
   const totals = (data.totals ?? {}) as Record<string, any>;
+  // The server writes the SAME pricing object to `pricing` and `totals`
+  // (createOnlineDraft / createCashOrder spread the engine's breakdown into
+  // both). Reading `pricing` first keeps the tax-model stamp and its GST split
+  // resolvable even on a doc whose `totals` was partially rewritten.
+  const pricing = (data.pricing ?? totals) as Record<string, any>;
   const payment = (data.payment ?? {}) as Record<string, any>;
   const petpoojaDetails = (data.petpoojaDetails ?? {}) as Record<string, any>;
 
@@ -496,6 +501,24 @@ export function normalizeOrderDoc(id: string, data: Record<string, any>): Order 
     subtotal: num(data.subtotal ?? totals.subtotal),
     tax: num(data.tax ?? totals.taxes ?? totals.tax),
     deliveryFee: num(data.deliveryFee ?? totals.deliveryFee),
+    // Tax-model truth (owner decision 2026-12-16). The stamp lives on the
+    // server's pricing object; without it every GST surface printed "included"
+    // for a 5% GST that was actually ADDED at checkout and already in the
+    // grand total. Carried verbatim, never inferred from the numbers.
+    ...(pricing.taxModel === 'exclusive' || totals.taxModel === 'exclusive'
+      ? { taxModel: 'exclusive' as const }
+      : pricing.taxModel === 'inclusive' || totals.taxModel === 'inclusive'
+        ? { taxModel: 'inclusive' as const }
+        : {}),
+    ...(pricing.foodGst === undefined && totals.foodGst === undefined
+      ? {}
+      : { foodGst: num(pricing.foodGst ?? totals.foodGst) }),
+    ...(pricing.packagingGst === undefined && totals.packagingGst === undefined
+      ? {}
+      : { packagingGst: num(pricing.packagingGst ?? totals.packagingGst) }),
+    ...(pricing.packagingFee === undefined && totals.packagingFee === undefined
+      ? {}
+      : { packagingFee: num(pricing.packagingFee ?? totals.packagingFee) }),
     // Backend sets this on a cash delivery order whose courier quote could not
     // be verified; the KDS card and order detail must warn staff before they
     // collect cash. Passed through verbatim, never inferred.
@@ -614,6 +637,66 @@ export function resolveOrderTrackingUrl(
     if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
   }
   return null;
+}
+
+/** The server's tax-model stamp as Partner reads it. */
+export type OrderTaxModel = 'exclusive' | 'inclusive';
+
+/** The GST row a Partner money surface must print for these totals. */
+export interface GstDisplay {
+  /** Row label: "GST (5%)" (ADDED at checkout) or "Incl. GST (5%)" (inside the price). */
+  label: string;
+  /** The GST money to print, in rupees. */
+  amount: number;
+  /** True when `amount` must be ADDED to the components to reach the total. */
+  added: boolean;
+}
+
+function finiteNum(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * GST display truth for ANY Partner totals shape (contract `Order`,
+ * `CartTotals`, a raw doc's totals).
+ *
+ * New orders (`taxModel: "exclusive"`, owner decision 2026-12-16) exclude GST
+ * from the menu price and ADD 5% at checkout on the net food plus the packaging
+ * fee. That GST is part of the grand total, so a row inside the total math must
+ * say "GST (5%)" and must be part of the component sum — printing "included"
+ * (or leaving the row out) is what made every new invoice fail Partner's own
+ * reconciliation and understate the tax actually charged.
+ *
+ * Legacy orders carry no stamp: their GST is already inside the prices, so the
+ * row keeps the inclusive wording and must never be added again.
+ */
+export function gstDisplayFor(
+  input:
+    | {
+        taxModel?: unknown;
+        foodGst?: unknown;
+        packagingGst?: unknown;
+        tax?: unknown;
+        taxes?: unknown;
+      }
+    | null
+    | undefined,
+): GstDisplay {
+  const exclusive = input?.taxModel === 'exclusive';
+  const declared = finiteNum(input?.tax) ?? finiteNum(input?.taxes) ?? 0;
+  if (!exclusive) {
+    return { label: 'Incl. GST (5%)', amount: declared, added: false };
+  }
+  const foodGst = finiteNum(input?.foodGst);
+  const packagingGst = finiteNum(input?.packagingGst);
+  // The pricing engine writes both halves. A doc that stamped the model but
+  // lost the split still carries the authoritative GST total, so fall back to
+  // it instead of printing a 0 tax row.
+  const split =
+    foodGst === null && packagingGst === null
+      ? null
+      : Math.round(((foodGst ?? 0) + (packagingGst ?? 0)) * 100) / 100;
+  return { label: 'GST (5%)', amount: split ?? declared, added: true };
 }
 
 /** True only for a server-attested completed/captured/paid payment status. */

@@ -182,7 +182,6 @@ const EXTENDED_EMOJI = [
 const EXTENDED_SURFACES = [
   "src/components/tickets/RaiseTicketModal.tsx",
   "src/components/stores/FranchiseLeadsPipeline.tsx",
-  "src/components/stores/LaunchBroadcastModal.tsx",
   "src/components/stores/BranchSettingsModal.tsx",
   "src/components/analytics/BranchComparison.tsx",
   "src/hooks/useAnalytics.ts",
@@ -297,7 +296,6 @@ describe("partner authenticity copy — app-wide pass", () => {
 
 /** Surfaces whose status, session, payment or dispatch labels carried a tick. */
 const NO_CHECKMARK_SURFACES = [
-  "src/components/stores/LaunchBroadcastModal.tsx",
   "src/features/kds/components/KDSOrderCard.tsx",
   "src/pages/SettingsPage.tsx",
   "src/pages/DeliveryQueuePage.tsx",
@@ -379,8 +377,10 @@ describe("partner authenticity copy — third pass", () => {
   });
 
   it("keeps the rewritten status, session and payment words", () => {
-    expect(read("src/components/stores/LaunchBroadcastModal.tsx")).toContain(
-      "`We're now taking orders at ${branch.name} for 100% Pure Veg burgers.`",
+    // The launch-broadcast modal was removed (dead upcoming_<branch> topic);
+    // BranchesPage now states the honest unavailable copy instead.
+    expect(read("src/pages/BranchesPage.tsx")).toContain(
+      "Launch push unavailable",
     );
     const kdsCard = read("src/features/kds/components/KDSOrderCard.tsx");
     expect(kdsCard).toContain("Mark out for delivery");

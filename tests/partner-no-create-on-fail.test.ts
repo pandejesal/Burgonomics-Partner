@@ -61,13 +61,13 @@ vi.mock('@/utils/branchSecrets', () => ({
 import { useBranches } from '@/hooks/useBranches';
 import { persistUserUpdate } from '@/hooks/useUsers';
 
-/** The hook declares five mutations; index 3 is `updateBranchSettings`. */
+/** The hook declares four mutations (broadcastLaunchAlert was removed); index 2 is `updateBranchSettings`. */
 function updateBranchSettingsMutation(): { mutationFn: (vars: any) => Promise<any> } {
   h.mutations.length = 0;
   // eslint-disable-next-line react-hooks/rules-of-hooks -- test harness invokes the hook directly
   useBranches();
-  expect(h.mutations).toHaveLength(5);
-  return h.mutations[3];
+  expect(h.mutations).toHaveLength(4);
+  return h.mutations[2];
 }
 
 const denied = () =>

@@ -1,7 +1,7 @@
 import {
   Order,
 } from "@/features/orders/models";
-import { modifierLabelsFrom } from "@/utils/orderContract";
+import { gstDisplayFor, modifierLabelsFrom } from "@/utils/orderContract";
 import { SLIP_COLUMNS } from "@/utils/printDocument";
 
 /**
@@ -827,36 +827,63 @@ export function getThermalReceiptText(
     if (deliveryPaise > 0) {
       emit(money("DELIVERY CHARGE", formatPaise(deliveryPaise)));
     }
-    const packagingPaise = toPaise(order.totals.packagingCharge ?? order.totals.packingFee);
+    const packagingPaise = toPaise(
+      order.totals.packagingCharge ?? order.totals.packingFee ?? order.totals.packagingFee,
+    );
     if (packagingPaise > 0) {
       emit(money("PACKAGING CHARGE", formatPaise(packagingPaise)));
     }
 
-    // Menu prices are GST-inclusive: the tax share is INSIDE the subtotal and
-    // the grand total, so it must never be added to either. Reconcile the
-    // additive components in paise against the server's authoritative total
-    // before printing; a mismatch is disclosed instead of quietly balanced.
+    // Tax-model truth (owner decision 2026-12-16). New orders are
+    // `taxModel: "exclusive"`: menu prices exclude GST and 5% is ADDED at
+    // checkout on the net food and the packaging fee, so that GST is one of the
+    // additive components of the server's grand total. Legacy orders carry no
+    // stamp: their GST is already inside the menu price and must never be
+    // added — it is disclosed BELOW the total instead. The old receipt treated
+    // every order as inclusive, so a new order's components fell short of its
+    // grand total by exactly the added GST and every invoice printed
+    // "! COMPONENTS DO NOT RECONCILE".
+    const gst = gstDisplayFor({
+      taxModel: order.totals.taxModel,
+      foodGst: order.totals.foodGst,
+      packagingGst: order.totals.packagingGst,
+      tax: order.totals.tax,
+      taxes: order.totals.taxes,
+    });
+    const taxPaise = toPaise(gst.amount);
+    if (gst.added && taxPaise > 0) {
+      emit(money("GST (5%)", formatPaise(taxPaise)));
+    }
+
+    // Reconcile the additive components in paise against the server's
+    // authoritative total before printing; a mismatch is disclosed instead of
+    // quietly balanced.
     const componentPaise =
       toPaise(order.totals.subtotal) -
       itemDiscountPaise -
       couponDiscountPaise +
       deliveryPaise +
-      packagingPaise;
+      packagingPaise +
+      (gst.added ? taxPaise : 0);
     const totalPaise = toPaise(order.totals.grandTotal);
     emit(doubleLineSeparator);
     if (componentPaise !== totalPaise) {
       emit("! COMPONENTS DO NOT RECONCILE — SERVER GRAND TOTAL BELOW");
     }
     emit(money("GRAND TOTAL", formatPaise(totalPaise)));
-    emit("of which GST included in above total");
+    if (!gst.added) {
+      emit("of which GST included in above total");
+    }
 
-    // R1: split in paise — CGST rounds the inclusive share, SGST is the
-    // remainder, so the two always add back to the tax line exactly.
-    const taxPaise = toPaise(order.totals.tax ?? order.totals.taxes);
+    // R1: split in paise — CGST rounds the tax, SGST is the remainder, so the
+    // two always add back to the tax line exactly. The suffix tells the reader
+    // whether that GST was ADDED (exclusive) or is already inside the total
+    // (legacy inclusive).
     const cgstPaise = Math.round(taxPaise / 2);
     const sgstPaise = taxPaise - cgstPaise;
-    emit(money("CGST (2.5%, incl.)", formatPaise(cgstPaise)));
-    emit(money("SGST (2.5%, incl.)", formatPaise(sgstPaise)));
+    const gstPartLabel = gst.added ? "(2.5%)" : "(2.5%, incl.)";
+    emit(money(`CGST ${gstPartLabel}`, formatPaise(cgstPaise)));
+    emit(money(`SGST ${gstPartLabel}`, formatPaise(sgstPaise)));
     emit(doubleLineSeparator);
     emit(kv("PAYMENT METHOD", order.payment.label.toUpperCase()));
     emit(kv("TXN ID", order.payment.transactionId || "CASH_SETTLED"));

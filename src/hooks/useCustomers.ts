@@ -564,9 +564,13 @@ export function useCustomers() {
             ]
           : [];
 
-        if (branchScoped) {
-          // Registry/session scope only — regional session branchIds are
-          // never trusted here, and an empty scope fails closed to [].
+        // Guarded DEV-only: production rethrows above (`if (!DEV) throw`),
+        // so this branch path is unreachable in prod builds — the explicit
+        // DEV gate keeps the bundler from shaping it into live code paths
+        // and makes the reachability honest. Registry/session scope only —
+        // regional session branchIds are never trusted here, and an empty
+        // scope fails closed to [].
+        if (import.meta.env.DEV && branchScoped) {
           return list.filter(
             (c) =>
               !!c.favoriteBranchId &&

@@ -10,8 +10,15 @@ import { useBrandOnlyAccess } from "@/admin/components/BrandOnlyAccess";
 
 // Loop 8/120: the single source of truth for partner-level operating config.
 // Persisted at app_settings/partner_settings (rules: brand-only writes).
-// Nothing here touches checkouts yet — the subtitle says so honestly until
-// the core pricing/support wiring lands (product call).
+//
+// HONESTY (W1-R3-F2): nothing in the repo READS gstRate or autoClose. The old
+// form let a brand admin edit a GST rate and flip an "Emergency Auto-Close"
+// switch that claimed to take every platform offline — neither value left any
+// live path, so both controls are gone. The fields stay in the type (and in
+// `mergePartnerSettings`) only so an existing doc still loads without loss;
+// they are never written or presented as live settings again. GST is priced
+// server-side under the documented India-only model (2026-12-16): 5%
+// GST-exclusive, added on food + packaging.
 export interface PartnerSettings {
   gstRate: number;
   deliveryFee: number;
@@ -38,16 +45,18 @@ export const PARTNER_SETTINGS_DOC = "partner_settings";
  * non-finite/negative amounts before the write.
  */
 export function validatePartnerFinancials(input: {
-  gstRate: number;
+  /** Optional: the GST rate is no longer editable here (server-priced). */
+  gstRate?: number;
   deliveryFee: number;
   minOrder: number;
 }): string | null {
-  const amounts: Array<[string, number]> = [
+  const amounts: Array<[string, number | undefined]> = [
     ["GST tax rate", input.gstRate],
     ["base delivery fee", input.deliveryFee],
     ["minimum order", input.minOrder],
   ];
   for (const [label, value] of amounts) {
+    if (value === undefined) continue;
     if (!Number.isFinite(value) || value < 0) {
       return `Enter nonnegative amounts — the ${label} must be a finite number of 0 or more.`;
     }
@@ -75,11 +84,9 @@ export const AdminSettingsPage: React.FC = () => {
   // legitimately holds admin.settings.manage to view this page; the save must
   // fail closed for them instead of offering an action Firestore denies.
   const canSaveSettings = useBrandOnlyAccess();
-  const [gstRate, setGstRate] = useState(DEFAULT_PARTNER_SETTINGS.gstRate);
   const [deliveryFee, setDeliveryFee] = useState(DEFAULT_PARTNER_SETTINGS.deliveryFee);
   const [minOrder, setMinOrder] = useState(DEFAULT_PARTNER_SETTINGS.minOrder);
   const [supportPhone, setSupportPhone] = useState(DEFAULT_PARTNER_SETTINGS.supportPhone);
-  const [autoClose, setAutoClose] = useState(DEFAULT_PARTNER_SETTINGS.autoClose);
   const [isSaving, setIsSaving] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -90,11 +97,9 @@ export const AdminSettingsPage: React.FC = () => {
         const snap = await getDoc(doc(db, "app_settings", PARTNER_SETTINGS_DOC));
         if (snap.exists()) {
           const merged = mergePartnerSettings((snap.data() || {}) as Partial<PartnerSettings>);
-          setGstRate(merged.gstRate);
           setDeliveryFee(merged.deliveryFee);
           setMinOrder(merged.minOrder);
           setSupportPhone(merged.supportPhone);
-          setAutoClose(merged.autoClose);
         }
       } catch (err) {
         toast.error("Could not load shared settings.", {
@@ -117,7 +122,7 @@ export const AdminSettingsPage: React.FC = () => {
       return;
     }
     // L1: never persist negative financial configuration.
-    const financialError = validatePartnerFinancials({ gstRate, deliveryFee, minOrder });
+    const financialError = validatePartnerFinancials({ deliveryFee, minOrder });
     if (financialError) {
       toast.error(financialError);
       return;
@@ -125,9 +130,12 @@ export const AdminSettingsPage: React.FC = () => {
     setIsSaving(true);
     setSaveSuccess(false);
     try {
+      // Only the fields a live consumer reads are written. `gstRate` and
+      // `autoClose` are deliberately NOT persisted from this form: no reader
+      // exists, and writing them would keep a value that looks live.
       await setDoc(
         doc(db, "app_settings", PARTNER_SETTINGS_DOC),
-        { gstRate, deliveryFee, minOrder, supportPhone: supportPhone.trim(), autoClose },
+        { deliveryFee, minOrder, supportPhone: supportPhone.trim() },
         { merge: true }
       );
       setSaveSuccess(true);
@@ -144,7 +152,7 @@ export const AdminSettingsPage: React.FC = () => {
     <div className="space-y-6 font-sans">
       <PageHeader
         title="Global Store Configurations"
-        description="Override global variables, alter delivery logistics, configure tax rates, and manage mobile support parameters."
+        description="Brand-only shared settings: base delivery fee, minimum delivery order and the helpdesk number. GST is priced by the server and emergency auto-close is not wired, so neither is offered as a control here."
         breadcrumbs={[{ label: "Settings" }]}
       />
 
@@ -161,26 +169,28 @@ export const AdminSettingsPage: React.FC = () => {
         )}
         <AdminCard
           title="Operating Configuration Form"
-          subtitle="Saved to shared settings (app_settings/partner_settings). Checkout wiring pending — values do not affect live checkouts yet."
+          subtitle="Saved to shared settings (app_settings/partner_settings). Only the fields below are written — no rate or kill-switch the backend does not read."
         >
           <fieldset disabled={!canSaveSettings} className="m-0 min-w-0 border-0 p-0">
           <form onSubmit={handleSaveSettings} className="space-y-5">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider">
-                  GST Tax Rate (%)
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  min={0}
-                  value={gstRate}
-                  onChange={(e) => setGstRate(parseFloat(e.target.value))}
-                  className="w-full p-3 rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] text-sm font-semibold focus:outline-none"
-                  required
-                />
-              </div>
+            {/* GST is server-priced and this form has no reader for it. A live
+                rate input here implied that editing it changed tax on new
+                orders, which it never did — state the documented model instead
+                (India-only, 5% GST-exclusive on food + packaging, per the
+                owner decision of 2026-12-16). */}
+            <div className="p-4 rounded-2xl bg-gray-50 dark:bg-gray-900 border border-gray-100 dark:border-gray-800/60">
+              <span className="block text-xs font-bold text-gray-900 dark:text-white uppercase tracking-wider">
+                GST — set by the server, not this form
+              </span>
+              <span className="text-[11px] text-gray-500 dark:text-gray-400 font-semibold block mt-1 leading-relaxed">
+                5% GST-exclusive is added on food and packaging by the order
+                backend for every new order (documented India-only model,
+                2026-12-16). Checkout, invoices and receipts read the server, so
+                there is no rate control here — editing one would not change tax.
+              </span>
+            </div>
 
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider">
                   Base Delivery Fee (₹)
@@ -195,9 +205,7 @@ export const AdminSettingsPage: React.FC = () => {
                   required
                 />
               </div>
-            </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider">
                   Minimum Order For Delivery (₹)
@@ -212,46 +220,44 @@ export const AdminSettingsPage: React.FC = () => {
                   required
                 />
               </div>
-
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider">
-                  Helpdesk Support Number
-                </label>
-                <input
-                  type="text"
-                  value={supportPhone}
-                  onChange={(e) => setSupportPhone(e.target.value)}
-                  placeholder="e.g. +91 98765 43210"
-                  disabled={isLoading}
-                  className="w-full p-3 rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] text-sm font-semibold focus:outline-none"
-                  required
-                />
-              </div>
             </div>
 
-            <div className="p-4 rounded-2xl bg-gray-50 dark:bg-gray-900 border border-gray-100 dark:border-gray-800/60 flex items-center justify-between gap-4">
-              <div>
-                <span className="block text-xs font-bold text-gray-900 dark:text-white uppercase tracking-wider">
-                  Emergency Auto-Close Trigger
-                </span>
-                <span className="text-[11px] text-gray-400 font-semibold block mt-0.5">
-                  Toggle instant offline POS mode across all platforms in case of logistics
-                  failures.
-                </span>
-              </div>
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider">
+                Helpdesk Support Number
+              </label>
               <input
-                type="checkbox"
-                checked={autoClose}
-                onChange={(e) => setAutoClose(e.target.checked)}
-                className="h-5 w-5 rounded text-primary focus:ring-[#0E4825]"
+                type="text"
+                value={supportPhone}
+                onChange={(e) => setSupportPhone(e.target.value)}
+                placeholder="e.g. +91 98765 43210"
+                disabled={isLoading}
+                className="w-full p-3 rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] text-sm font-semibold focus:outline-none"
+                required
               />
+            </div>
+
+            {/* The old "Emergency Auto-Close Trigger" checkbox claimed to take
+                every platform offline; no server action implements it and no
+                reader consumes the flag, so the switch is gone rather than
+                left looking live. */}
+            <div className="p-4 rounded-2xl bg-gray-50 dark:bg-gray-900 border border-gray-100 dark:border-gray-800/60">
+              <span className="block text-xs font-bold text-gray-900 dark:text-white uppercase tracking-wider">
+                Emergency Auto-Close — not wired
+              </span>
+              <span className="text-[11px] text-gray-500 dark:text-gray-400 font-semibold block mt-1 leading-relaxed">
+                No server action closes checkout or the POS across platforms, so
+                this page offers no auto-close switch. Close the outlet from the
+                branch operating-status control (and the POS itself) instead.
+              </span>
             </div>
 
             {saveSuccess && (
               <div className="p-3.5 rounded-2xl bg-emerald-50 text-emerald-800 text-xs font-semibold flex items-center gap-2">
                 <CheckCircle size={15} />
                 <span>
-                  Success: settings saved to shared settings (app_settings/partner_settings).
+                  Saved: delivery fee, minimum order and helpdesk number
+                  (app_settings/partner_settings).
                 </span>
               </div>
             )}

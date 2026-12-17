@@ -117,7 +117,7 @@ export const AttachReferenceModal: React.FC<AttachReferenceModalProps> = ({
               placeholder={tab === 'orders' ? 'Search order ID, customer...' : 'Search ticket ID, title...'}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
+              className="w-full min-h-11 pl-9 pr-3 py-2 text-base sm:text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
             />
           </div>
         </div>

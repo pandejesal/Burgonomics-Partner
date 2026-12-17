@@ -32,8 +32,30 @@ import {
   useRevenueSeries,
   useOrderSeries,
 } from "../dashboard/hooks/useDashboardData";
+import { startOfIstDay } from "@/utils/analyticsMath";
 
 const CHART_FILLS = ["#0E4825", "#FF6600", "#F59E0B", "#16A34A", "#7C3AED"];
+const DAY_MS = 86_400_000;
+
+/**
+ * The analytics fetch window for the last `days` business days.
+ *
+ * W1-R3-F7: this page anchored the window with `setHours(0,0,0,0)`, i.e. the
+ * VIEWER's calendar day. The dashboard (AdminDashboardPlaceholder) and every
+ * bucket in analyticsMath use the Asia/Kolkata day, so an admin abroad — or
+ * anyone near midnight — asked Firestore for a window that started on a
+ * different day than the day keys it then rendered. Asia/Kolkata is UTC+05:30
+ * year-round, so stepping back 24h from today's IST midnight is exact.
+ */
+export function computeIstAnalyticsWindow(
+  rangeDays: number,
+  nowMs: number,
+): { from: string; to: string } {
+  const days = Number.isFinite(rangeDays) && rangeDays > 0 ? Math.floor(rangeDays) : 1;
+  const istMidnight = startOfIstDay(new Date(nowMs));
+  const fromMs = istMidnight.getTime() - (days - 1) * DAY_MS;
+  return { from: new Date(fromMs).toISOString(), to: new Date(nowMs).toISOString() };
+}
 
 /** Formats an ISO date bucket (YYYY-MM-DD) as a short label like "12 Aug". */
 const formatBucketLabel = (bucket: string) => {
@@ -60,14 +82,12 @@ export const AdminAnalyticsPage: React.FC = () => {
     };
   }, []);
 
-  // Live analytics window (now − rangeDays → now)
-  const from = useMemo(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - (rangeDays - 1));
-    d.setHours(0, 0, 0, 0);
-    return d.toISOString();
+  // Live analytics window: the last `rangeDays` IST calendar days, today
+  // included. Never the viewer's local calendar day (see the helper).
+  const { from, to } = useMemo(() => {
+    const now = new Date();
+    return computeIstAnalyticsWindow(rangeDays, now.getTime());
   }, [rangeDays]);
-  const to = useMemo(() => new Date().toISOString(), [rangeDays]);
 
   const {
     data: snapshot,

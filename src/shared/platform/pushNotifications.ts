@@ -17,6 +17,7 @@ import {
   navigateInApp,
 } from '@/shared/platform/deepLinkRouter';
 import type { User } from '@/types';
+import { parseAppLinkToInAppPath } from './appLinkRouter';
 
 let listenersAttached = false;
 // In-flight attach, so concurrent init calls share one attempt instead of
@@ -49,7 +50,15 @@ interface PendingDetach {
   token: string;
   uid: string | null;
   queuedAt: number;
+  /** Replay failures so far; bounded by PENDING_DETACH_MAX_ATTEMPTS. */
+  attempts?: number;
 }
+
+/** A pending detach older than this is dropped, not replayed forever. */
+export const PENDING_DETACH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** Replay attempts before the record is abandoned (token is re-registered
+ * fresh on next login anyway, so an ancient record only misleads). */
+export const PENDING_DETACH_MAX_ATTEMPTS = 5;
 
 export function isNativePlatform(): boolean {
   return Capacitor.isNativePlatform();
@@ -152,11 +161,16 @@ function navigatePushPath(path: string): void {
 
 /**
  * Cold-start drain, mirroring `appLinkRouter.initAppLinkRouting`: an app
- * launched FROM a link (or a push carrying a deepLink) never fires a warm
- * action/link event for itself, so resolve `App.getLaunchUrl()` once after
- * the listeners attach. The URL is attacker-controllable — only paths
- * `toInAppPath` can safely derive (allowlisted hosts / `burgonomics://`)
- * navigate, via the hash-safe `navigatePushPath`. Never throws.
+ * launched FROM a link never fires a warm action/link event for itself, so
+ * resolve `App.getLaunchUrl()` once after the listeners attach.
+ *
+ * STRICT parser only: the OS launch URL is fully attacker-controllable (any
+ * app/website can bounce a link into the shell), so it goes through
+ * `parseAppLinkToInAppPath` — allowlisted https host + exactly
+ * `/orders/<id>` or `/tickets/<id>` with a charset-gated id, CONSTRUCTED
+ * path — never the permissive `toInAppPath` used for server-sent push
+ * payloads. That permissive drain was a bypass: any path on an allowlisted
+ * host (login, settings, admin…) navigated cold. Never throws.
  */
 async function drainLaunchUrl(): Promise<void> {
   try {
@@ -169,7 +183,7 @@ async function drainLaunchUrl(): Promise<void> {
         ? (launch as { url?: unknown }).url
         : null;
     if (typeof url !== 'string' || !url) return;
-    const path = toInAppPath(url);
+    const path = parseAppLinkToInAppPath(url);
     if (path) navigatePushPath(path);
   } catch {
     // No launch URL — a normal foreground start.
@@ -341,24 +355,49 @@ async function readPendingDetach(): Promise<PendingDetach | null> {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PendingDetach> | null;
     if (!parsed || typeof parsed.token !== 'string' || !parsed.token) return null;
-    return {
+    const record: PendingDetach = {
       token: parsed.token,
       uid: typeof parsed.uid === 'string' && parsed.uid ? parsed.uid : null,
       queuedAt: typeof parsed.queuedAt === 'number' ? parsed.queuedAt : 0,
+      attempts:
+        typeof parsed.attempts === 'number' && parsed.attempts > 0
+          ? Math.floor(parsed.attempts)
+          : 0,
     };
+    // TTL + attempt bound: an expired/exhausted record is dropped loudly
+    // instead of replaying (and failing) on every launch forever.
+    const ageMs = Date.now() - record.queuedAt;
+    if (
+      record.queuedAt <= 0 ||
+      ageMs < 0 ||
+      ageMs > PENDING_DETACH_TTL_MS ||
+      (record.attempts ?? 0) >= PENDING_DETACH_MAX_ATTEMPTS
+    ) {
+      logger.warn('[Push] Dropping stale pending token detach (TTL/attempts exceeded)');
+      await clearPendingDetach();
+      return null;
+    }
+    return record;
   } catch {
     return null;
   }
 }
 
-/** Persists a failed detach so the next authenticated launch can replay it. */
-export async function queuePendingDetach(token: string, uid?: string | null): Promise<void> {
+/** Persists a failed detach so the next authenticated launch can replay it.
+ * `prior` preserves the ORIGINAL queuedAt/attempts across replays so the
+ * TTL clock is never reset by a failing retry. */
+export async function queuePendingDetach(
+  token: string,
+  uid?: string | null,
+  prior?: Pick<PendingDetach, 'queuedAt' | 'attempts'>,
+): Promise<void> {
   if (!token) return;
   try {
     const record: PendingDetach = {
       token,
       uid: typeof uid === 'string' && uid ? uid : null,
-      queuedAt: Date.now(),
+      queuedAt: prior?.queuedAt ?? Date.now(),
+      attempts: prior?.attempts ?? 0,
     };
     await secureStorage.set(PENDING_DETACH_KEY, JSON.stringify(record));
   } catch (err) {
@@ -393,6 +432,11 @@ export async function replayPendingDetach(uid?: string | null): Promise<boolean>
     await partnerFunctionsApi.unregisterDeviceToken(pending.token);
   } catch (err) {
     surfacePushError('pending token detach', err);
+    // Count the failure; readPendingDetach drops the record at the bound.
+    await queuePendingDetach(pending.token, pending.uid, {
+      queuedAt: pending.queuedAt,
+      attempts: (pending.attempts ?? 0) + 1,
+    });
     return false;
   }
   await clearPendingDetach();
@@ -655,8 +699,12 @@ async function openPushTarget(path: string, branchId: unknown): Promise<void> {
   navigatePushPath(path);
 }
 
-/** Desired topics for a user (branch + escalation fan-out per role). */
-function desiredTopicsFor(user: User | null): string[] {
+/**
+ * Desired topics for a user (branch + escalation fan-out per role). Exported
+ * for the role-gating tests — this list is the client mirror of the server
+ * subscribe allowlist (functions modules/notifications/topics.ts).
+ */
+export function desiredTopicsFor(user: User | null): string[] {
   if (!user) return [];
   const topics = (user.branchIds || []).flatMap((b) => [
     `branch_${b}_orders`,
@@ -668,9 +716,21 @@ function desiredTopicsFor(user: User | null): string[] {
   if (user.role === 'brand_owner' || user.role === 'developer') {
     topics.push('superadmins');
   }
-  // Type-level only: UserRole has no 'customer' (server roles only), so the
-  // string-widened comparison preserves the runtime guard exactly as-is.
-  if ((user.role as string) !== 'customer') topics.push('tickets_escalated');
+  // tickets_escalated is the CROSS-BRANCH escalation fan-out: the server
+  // narrowed it to brand/support/regional only, because subscribing every
+  // staffer paged outlet B's branch staff with outlet A's escalations.
+  // Branch-scoped roles keep their own branch_<id>_tickets topic (above),
+  // which still carries their own escalations. Asking the server for
+  // tickets_escalated as branch_staff/branch_owner only earns a filtered
+  // (dropped) subscription — don't ask.
+  if (
+    user.role === 'brand_owner' ||
+    user.role === 'developer' ||
+    user.role === 'support' ||
+    user.role === 'regional_manager'
+  ) {
+    topics.push('tickets_escalated');
+  }
   return [...new Set(topics)];
 }
 

@@ -1,5 +1,4 @@
 import React from "react";
-import { motion } from "motion/react";
 import { LucideIcon } from "lucide-react";
 
 interface AdminButtonProps extends Omit<
@@ -26,8 +25,10 @@ export const AdminButton: React.FC<AdminButtonProps> = ({
 }) => {
   const isButtonDisabled = disabled || isLoading;
 
+  // Plain button with a CSS press state (was motion whileTap): shared admin
+  // primitives must not pull the motion runtime into importing chunks.
   const baseStyle =
-    "inline-flex items-center justify-center gap-2 font-bold font-sans transition-all duration-150 select-none outline-none shadow-sm cursor-pointer";
+    "inline-flex items-center justify-center gap-2 font-bold font-sans transition-all duration-150 select-none outline-none shadow-sm cursor-pointer active:scale-[0.98] disabled:active:scale-100";
   let variantStyle = "";
   let sizeStyle = "";
 
@@ -73,8 +74,7 @@ export const AdminButton: React.FC<AdminButtonProps> = ({
   }
 
   return (
-    <motion.button
-      whileTap={isButtonDisabled ? {} : { scale: 0.98 }}
+    <button
       className={`${baseStyle} ${variantStyle} ${sizeStyle} ${className}`}
       disabled={isButtonDisabled}
       {...props}
@@ -100,7 +100,7 @@ export const AdminButton: React.FC<AdminButtonProps> = ({
       {!isLoading && Icon && iconPosition === "left" && <Icon size={size === "sm" ? 14 : 16} />}
       <span>{children}</span>
       {!isLoading && Icon && iconPosition === "right" && <Icon size={size === "sm" ? 14 : 16} />}
-    </motion.button>
+    </button>
   );
 };
 

@@ -6,6 +6,7 @@ import { useTicket } from '@/hooks/useTicket';
 import { useAuthStore } from '@/stores/authStore';
 import { partnerFunctionsApi } from '@/services/partnerFunctionsApi';
 import { validatePartialRefundAmount } from '@/utils/refundValidation';
+import { navigateBackOrReplace } from '@/utils/backNavigation';
 import { useRefundableBalance } from '@/hooks/useRefundableBalance';
 import {
   normalizeTimeline,
@@ -206,7 +207,7 @@ export function TicketDetailPage() {
             {error instanceof Error ? error.message : String(error)}
           </p>
           <button
-            onClick={() => navigate('/tickets')}
+            onClick={() => navigateBackOrReplace(navigate, '/tickets')}
             className="px-4 py-2 bg-accent text-white text-xs font-semibold rounded-xl cursor-pointer"
           >
             Return to Incident Queue
@@ -222,7 +223,7 @@ export function TicketDetailPage() {
         <AlertCircle className="w-10 h-10 mx-auto text-accent-light" />
         <h3 className="font-bold text-sm">Ticket Not Found</h3>
         <button
-          onClick={() => navigate('/tickets')}
+          onClick={() => navigateBackOrReplace(navigate, '/tickets')}
           className="px-4 py-2 bg-accent text-white text-xs font-semibold rounded-xl cursor-pointer"
         >
           Return to Incident Queue
@@ -459,8 +460,8 @@ export function TicketDetailPage() {
       {/* Top Bar */}
       <div className="flex items-center justify-between">
         <button
-          onClick={() => navigate('/tickets')}
-          className="flex items-center space-x-2 text-xs font-semibold text-zinc-400 hover:text-white transition-colors cursor-pointer"
+          onClick={() => navigateBackOrReplace(navigate, '/tickets')}
+          className="flex min-h-11 items-center space-x-2 px-2 text-xs font-semibold text-zinc-400 hover:text-white transition-colors cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>Back to Incident Tickets</span>
@@ -937,7 +938,7 @@ export function TicketDetailPage() {
                 role="tab"
                 aria-selected={replyMode === 'customer'}
                 onClick={() => setReplyMode('customer')}
-                className={`px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-1.5 ${
+                className={`min-h-11 px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-1.5 ${
                   replyMode === 'customer'
                     ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-800/60'
                     : 'text-zinc-400 hover:text-white border border-transparent'
@@ -951,7 +952,7 @@ export function TicketDetailPage() {
                 role="tab"
                 aria-selected={replyMode === 'internal'}
                 onClick={() => setReplyMode('internal')}
-                className={`px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-1.5 ${
+                className={`min-h-11 px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-1.5 ${
                   replyMode === 'internal'
                     ? 'bg-amber-950/80 text-amber-300 border border-amber-800/60'
                     : 'text-zinc-400 hover:text-white border border-transparent'
@@ -974,12 +975,12 @@ export function TicketDetailPage() {
                 value={replyText}
                 onChange={(e) => setReplyText(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleSendReply()}
-                className="flex-1 px-4 py-2.5 bg-bg border border-border rounded-xl text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
+                className="flex-1 min-h-11 px-4 py-2.5 bg-bg border border-border rounded-xl text-base sm:text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
               />
               <button
                 onClick={handleSendReply}
                 disabled={!replyText.trim() || addMessage.isPending}
-                className={`px-4 py-2.5 border font-bold text-xs rounded-xl transition-colors disabled:opacity-50 cursor-pointer flex items-center gap-1.5 ${
+                className={`min-h-11 px-4 py-2.5 border font-bold text-xs rounded-xl transition-colors disabled:opacity-50 cursor-pointer flex items-center gap-1.5 ${
                   replyMode === 'internal'
                     ? 'bg-amber-950/60 hover:bg-amber-900/60 text-amber-300 border-amber-800/60'
                     : 'bg-surface-hover hover:bg-[#284f30] text-emerald-300 border-[#2e5e39]'

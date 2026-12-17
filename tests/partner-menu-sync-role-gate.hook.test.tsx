@@ -426,6 +426,15 @@ describe('useMenu — Petpooja sync stays a manager action', () => {
   });
 
   it('badge uses the guarded manual sync and reports an authorized completion', async () => {
+    // A successful sync wrote items; a zero-item ingest must not read Live.
+    h.syncImpl = async () => ({
+      categoriesSynced: 6,
+      itemsSynced: 63,
+      catalogueReady: true,
+      syncState: 'ok',
+      degradedReasons: [],
+      syncedAt: new Date(),
+    });
     const badge = await mountBadge();
     await act(async () => {
       badge.container.querySelector('button')!.click();
@@ -437,6 +446,24 @@ describe('useMenu — Petpooja sync stays a manager action', () => {
     expect(badge.container.textContent).toMatch(/live/i);
     expect(badge.onSyncComplete).toHaveBeenCalledTimes(1);
     expect(invalidatedKeys()).toContain(JSON.stringify(['menuItems', 'demo']));
+  });
+
+  it('badge renders Degraded, not Live, when a manual sync writes zero items / not-ready catalogue', async () => {
+    h.syncImpl = async () => ({
+      categoriesSynced: 0,
+      itemsSynced: 0,
+      catalogueReady: false,
+      syncState: 'degraded',
+      degradedReasons: ['catalogue_not_ready'],
+      syncedAt: new Date(),
+    });
+    const badge = await mountBadge();
+    await act(async () => {
+      badge.container.querySelector('button')!.click();
+      for (let i = 0; i < 24; i += 1) await Promise.resolve();
+    });
+    expect(badge.container.textContent).toMatch(/degraded/i);
+    expect(badge.container.textContent).not.toMatch(/live/i);
   });
 
   it('badge does not report or invalidate a sync retired by an outlet round trip', async () => {

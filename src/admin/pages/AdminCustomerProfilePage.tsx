@@ -35,6 +35,8 @@ import { StatusBadge } from "../components/Badges";
 import { ConfirmDialog } from "../components/Utilities";
 import { CustomerAvatar } from "../components/CustomerAvatar";
 import { customerStorage, CustomerProfile } from "./customersData";
+import { assessChurnRisk } from "./customerChurn";
+import { demoFixturesAllowed } from "../demoSurface";
 import { partnerFunctionsApi } from "../../services/partnerFunctionsApi";
 import { actorLabelFor } from "./AdminCustomersPage";
 import { useAdmin } from "../hooks/useAdmin";
@@ -90,7 +92,8 @@ export const AdminCustomerProfilePage: React.FC = () => {
   // Block Dialog State
   const [showBlockDialog, setShowBlockDialog] = useState(false);
 
-  // AI-Generated Customer Summary (Dynamic, zero-hallucinations, purely calculated from record variables)
+  // Computed customer summary (dynamic, zero-hallucinations: every clause reads
+  // a record field or the churn derivation above).
   const aiSummary = useMemo(() => {
     if (!profile) return "";
     const orders = profile.ordersCount;
@@ -99,7 +102,6 @@ export const AdminCustomerProfilePage: React.FC = () => {
     const language = profile.preferredLanguage;
     const city = profile.city;
     const store = profile.preferredStore;
-    const status = profile.status;
 
     let segmentStr = "";
     if (spent > 12000 || tier === "VIP" || tier === "Platinum") {
@@ -112,15 +114,9 @@ export const AdminCustomerProfilePage: React.FC = () => {
       segmentStr = "Moderate frequency casual consumer";
     }
 
-    let churnRisk = "Very Low Churn Risk";
-    if (orders > 0) {
-      const lastDate = new Date(profile.lastOrderDate);
-      const daysDiff = Math.ceil(Math.abs(Date.now() - lastDate.getTime()) / (1000 * 60 * 60 * 24));
-      if (daysDiff > 90) churnRisk = "Critically At-Risk (Last order 90+ days ago)";
-      else if (daysDiff > 45) churnRisk = "Medium Churn Risk (Inactive over 45 days)";
-    }
+    const churn = assessChurnRisk(profile);
 
-    return `AI Insights: ${profile.fullName} is a ${segmentStr} from ${city} who has checked out ${orders} times spending ₹${spent.toFixed(2)}. Preferred kitchen is "${store.replace("Burgonomics ", "")}". Standard support risk index is healthy, and client is flagged as ${churnRisk}. Prefers interface interactions in ${language}.`;
+    return `Summary: ${profile.fullName} is a ${segmentStr} from ${city} who has checked out ${orders} times spending ₹${spent.toFixed(2)}. Preferred kitchen is "${store.replace("Burgonomics ", "")}". Client ${churn.sentence}. Prefers interface interactions in ${language}.`;
   }, [profile]);
 
   // Fallback if customer ID is stale/missing
@@ -143,12 +139,23 @@ export const AdminCustomerProfilePage: React.FC = () => {
   }
 
   // Handlers
+  // No server action accepts a partner loyalty-point adjustment (the loyalty
+  // programme is retired and the ledger lives only in localStorage), so the
+  // adjuster must not look live in a production bundle.
+  const loyaltyDemoWrites = demoFixturesAllowed(import.meta.env.PROD);
+
   const handleSaveNotes = () => {
     customerStorage.updateCustomerNotes(profile.id, notesText, actorLabel);
   };
 
   const handleAdjustPointsSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!loyaltyDemoWrites) {
+      toast.error(
+        "Loyalty adjustments are unavailable in production: no server action is wired. This control only edits a local demo record.",
+      );
+      return;
+    }
     if (!pointsReason.trim()) {
       toast.error("Please specify a reason for point ledger audit.");
       return;
@@ -257,7 +264,7 @@ export const AdminCustomerProfilePage: React.FC = () => {
         </div>
       </div>
 
-      {/* AI Intelligence Insights Banner (Cosmic/Green Sparkle Theme) */}
+      {/* Computed customer summary (every clause traces to a record field) */}
       <motion.div
         initial={{ opacity: 0, y: -10 }}
         animate={{ opacity: 1, y: 0 }}
@@ -271,7 +278,7 @@ export const AdminCustomerProfilePage: React.FC = () => {
           <div className="space-y-1">
             <div className="flex items-center gap-1">
               <span className="text-[10px] font-black tracking-widest text-[#FF6600] uppercase font-mono">
-                BURGONOMICS CORE AI
+                CUSTOMER SUMMARY — COMPUTED FROM THIS RECORD
               </span>
               <Sparkles size={11} className="text-[#FF6600]" />
             </div>
@@ -282,10 +289,8 @@ export const AdminCustomerProfilePage: React.FC = () => {
         </div>
         <div className="shrink-0 relative z-10">
           <span className="text-[9px] font-mono px-2.5 py-1 bg-emerald-900/60 rounded-full text-emerald-400 border border-emerald-800">
-            CHURN INDEX:{" "}
-            <span className="font-extrabold text-white">
-              {profile.loyaltyTier === "VIP" || profile.ordersCount > 15 ? "STABLE" : "MONITOR"}
-            </span>
+            CHURN RISK:{" "}
+            <span className="font-extrabold text-white">{assessChurnRisk(profile).chip}</span>
           </span>
         </div>
       </motion.div>
@@ -589,13 +594,22 @@ export const AdminCustomerProfilePage: React.FC = () => {
                       Point Adjuster Audit
                     </h4>
 
+                    {!loyaltyDemoWrites && (
+                      <p className="text-[10px] font-semibold leading-relaxed text-amber-700 dark:text-amber-300">
+                        Unavailable in production: no server loyalty write is wired, so
+                        this adjuster would only edit a local demo record. Shown disabled
+                        instead of silently writing nothing.
+                      </p>
+                    )}
+
                     <div className="grid grid-cols-3 gap-1 bg-gray-50 dark:bg-gray-900 p-0.5 rounded-lg">
                       {(["ADD", "REMOVE", "EXPIRE"] as const).map((act) => (
                         <button
                           key={act}
                           type="button"
+                          disabled={!loyaltyDemoWrites}
                           onClick={() => setPointsAction(act)}
-                          className={`py-1 rounded text-[9px] font-black uppercase font-mono ${
+                          className={`py-1 rounded text-[9px] font-black uppercase font-mono disabled:opacity-40 disabled:cursor-not-allowed ${
                             pointsAction === act
                               ? "bg-[#0E4825] text-white"
                               : "text-gray-400 hover:text-gray-900"
@@ -615,9 +629,10 @@ export const AdminCustomerProfilePage: React.FC = () => {
                           type="number"
                           min={1}
                           required
+                          disabled={!loyaltyDemoWrites}
                           value={pointsAmount}
                           onChange={(e) => setPointsAmount(parseInt(e.target.value) || 0)}
-                          className="w-full bg-gray-50 border border-gray-150 p-1.5 rounded-lg focus:outline-none font-bold text-xs font-mono text-gray-800 dark:bg-gray-900 dark:border-gray-800 dark:text-white"
+                          className="w-full bg-gray-50 border border-gray-150 p-1.5 rounded-lg focus:outline-none font-bold text-xs font-mono text-gray-800 dark:bg-gray-900 dark:border-gray-800 dark:text-white disabled:opacity-40"
                         />
                       </div>
                       <div className="flex-1">
@@ -627,15 +642,22 @@ export const AdminCustomerProfilePage: React.FC = () => {
                         <input
                           type="text"
                           required
+                          disabled={!loyaltyDemoWrites}
                           placeholder="Manually adjusting delay mistake, guest gesture..."
                           value={pointsReason}
                           onChange={(e) => setPointsReason(e.target.value)}
-                          className="w-full bg-gray-50 border border-gray-150 p-1.5 rounded-lg focus:outline-none text-xs font-semibold placeholder-gray-400 dark:bg-gray-900 dark:border-gray-800 dark:text-white"
+                          className="w-full bg-gray-50 border border-gray-150 p-1.5 rounded-lg focus:outline-none text-xs font-semibold placeholder-gray-400 dark:bg-gray-900 dark:border-gray-800 dark:text-white disabled:opacity-40"
                         />
                       </div>
                     </div>
 
-                    <AdminButton type="submit" variant="primary" size="sm" className="w-full">
+                    <AdminButton
+                      type="submit"
+                      variant="primary"
+                      size="sm"
+                      className="w-full"
+                      disabled={!loyaltyDemoWrites}
+                    >
                       Apply Wallet Adjustment
                     </AdminButton>
                   </form>

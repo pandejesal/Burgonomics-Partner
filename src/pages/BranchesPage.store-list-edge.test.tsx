@@ -23,7 +23,6 @@ vi.mock('@/hooks/useBranches', () => ({
     branches: state.branches,
     isLoading: false,
     createBranch: { mutateAsync: vi.fn(), isPending: false },
-    broadcastLaunchAlert: { mutateAsync: vi.fn(), isPending: false },
     activateStore: { mutateAsync: vi.fn(), isPending: false },
     updateBranchSettings: { mutateAsync: vi.fn(), isPending: false },
     toggleBranchStatus: { mutateAsync: vi.fn(), isPending: false },
@@ -38,7 +37,6 @@ vi.mock('@/features/stores/services/storeOperatingStatus', () => ({
 vi.mock('@/features/branches/components/BranchConfigModal', () => ({ BranchConfigModal: () => null }));
 vi.mock('@/components/stores/BranchSettingsModal', () => ({ BranchSettingsModal: () => null }));
 vi.mock('@/components/stores/FranchiseLeadsPipeline', () => ({ FranchiseLeadsPipeline: () => null }));
-vi.mock('@/components/stores/LaunchBroadcastModal', () => ({ LaunchBroadcastModal: () => null }));
 vi.mock('@/utils/branchSecrets', () => ({
   canReadBranchSecrets: () => false,
   readAllBranchSecrets: async () => ({}),
@@ -118,6 +116,18 @@ describe('BranchesPage store list edge cases', () => {
     expect(container.textContent).not.toContain('No branches yet');
     clickByTextIncludes('Show all branches');
     expect(container.textContent).toContain('Only Live Outlet');
+  });
+
+  it('coming-soon outlet shows honest "Launch push unavailable", never a dead Broadcast button', () => {
+    state.branches = [branch({ id: 'soon', name: 'Soon Outlet', status: 'coming_soon' })];
+    render();
+    clickByTextIncludes('Coming Soon');
+    expect(container.textContent).toContain('Soon Outlet');
+    expect(container.textContent).toContain('Launch push unavailable');
+    // The old Broadcast button fanned out to upcoming_<branchId>, which the
+    // server rejects and no customer subscribes to. It must not reappear.
+    const buttons = [...container.querySelectorAll('button')].map((b) => b.textContent ?? '');
+    expect(buttons.some((t) => /broadcast/i.test(t))).toBe(false);
   });
 
   it('empty list for a non-creator role has no impossible Add instruction, announced as status', () => {

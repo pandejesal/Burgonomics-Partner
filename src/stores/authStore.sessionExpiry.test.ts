@@ -158,4 +158,27 @@ describe('authStore — session expiry', () => {
     expect(state.firebaseUser).toBeNull();
     expect(state.error).toBe(api.SESSION_EXPIRED_MESSAGE);
   });
+
+  it('a stale terminal-401 signal for an older uid never expires a newer login', async () => {
+    const { useAuthStore, api } = await boot();
+    const newer = fakeFirebaseUser({ uid: 'staff-2' });
+    mocks.auth.currentUser = newer;
+    const current = useAuthStore.getState().user!;
+    useAuthStore.setState({
+      user: { ...current, id: 'staff-2' } as never,
+      firebaseUser: newer as never,
+    });
+
+    window.dispatchEvent(
+      new CustomEvent(api.SESSION_EXPIRED_EVENT, {
+        detail: { message: api.SESSION_EXPIRED_MESSAGE, uid: 'staff-1' },
+      }),
+    );
+    await flush();
+
+    expect(mocks.signOut).not.toHaveBeenCalled();
+    expect(mocks.clearAppCaches).not.toHaveBeenCalled();
+    expect(useAuthStore.getState().firebaseUser).toBe(newer);
+    expect(useAuthStore.getState().error).not.toBe(api.SESSION_EXPIRED_MESSAGE);
+  });
 });

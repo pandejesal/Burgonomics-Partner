@@ -263,17 +263,19 @@ export function usePorterLogistics() {
         void fetchOrderQuote(order);
         return;
       }
+      // No live quote at all (never fetched, or fetched without a fare):
+      // refuse. Booking with quotedFare undefined spends money the staff
+      // never saw or confirmed — the same guard OrderDetailPage applies
+      // (quote present + serviceable + numeric fare). Force a fresh quote
+      // instead of booking blind.
+      if (!q || q.serviceable !== true || typeof q.estimatedFare !== 'number') {
+        toast.error('No live courier quote — refreshing it before booking.');
+        void fetchOrderQuote(order);
+        return;
+      }
       setDispatchingOrderIds((prev) => ({ ...prev, [order.id]: true }));
       try {
-        const quotedFare =
-          q && q.serviceable !== false && typeof q.estimatedFare === 'number'
-            ? q.estimatedFare
-            : undefined;
-        if (q && quotedFare === undefined) {
-          // A quote was fetched but carries no fare: nothing to confirm.
-          toast.error('Refresh the courier quote before dispatching.');
-          return;
-        }
+        const quotedFare = q.estimatedFare;
         const res = await partnerFunctionsApi.dispatchBook({
           orderId: order.id,
           staffName,

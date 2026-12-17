@@ -13,6 +13,10 @@ export function useOnlineStatus(): boolean {
   );
 
   useEffect(() => {
+    // Non-browser test/render environments (node) have no window/document;
+    // hooks are often exercised there directly. Treat connectivity as online
+    // and skip listener wiring instead of throwing during render.
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') return undefined;
     // Local liveness guard: a callback captured before unmount must not write
     // state afterwards.
     let alive = true;
@@ -32,10 +36,11 @@ export function useOnlineStatus(): boolean {
     // A hint is not proof: focus and visibility re-read the CURRENT value,
     // which may be either true or false. Never assume recovering == online.
     window.addEventListener('focus', readNow);
+    const doc = typeof document !== 'undefined' ? document : null;
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') readNow();
+      if (doc?.visibilityState === 'visible') readNow();
     };
-    document.addEventListener('visibilitychange', onVisibility);
+    doc?.addEventListener('visibilitychange', onVisibility);
 
     // The event pair is not exhaustive (e.g. resume from sleep); re-read once.
     setIsOnline(navigator.onLine);
@@ -44,7 +49,7 @@ export function useOnlineStatus(): boolean {
       window.removeEventListener('online', goOnline);
       window.removeEventListener('offline', goOffline);
       window.removeEventListener('focus', readNow);
-      document.removeEventListener('visibilitychange', onVisibility);
+      doc?.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
 

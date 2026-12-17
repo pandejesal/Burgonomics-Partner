@@ -4,6 +4,7 @@ import { useCustomer } from '@/hooks/useCustomer';
 import { summarizeCountedSales } from '@/utils/analyticsMath';
 import { CustomerOrderHistoryCard } from '@/features/customers';
 import { ArrowLeft, Phone, ShoppingBag } from 'lucide-react';
+import { navigateBackOrReplace } from '@/utils/backNavigation';
 
 /**
  * Customer 360 profile.
@@ -17,7 +18,7 @@ import { ArrowLeft, Phone, ShoppingBag } from 'lucide-react';
 export function CustomerDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { data: customer, isLoading } = useCustomer(id || '');
+  const { data: customer, isLoading, isError, error, refetch } = useCustomer(id || '');
 
   // Scoped orders come from useCustomer (customerId == id, server-filtered).
   // The old code re-downloaded the ENTIRE orders collection via useOrders()
@@ -34,17 +35,42 @@ export function CustomerDetailPage() {
     );
   }
 
+  // A read failure is not "not found": only the hook's explicit
+  // 'Customer not found' verdict means absence. Anything else is an
+  // outage/permission failure with a retry — never a confident 404.
+  const isNotFound =
+    isError && error instanceof Error && error.message === 'Customer not found';
+
   if (!customer) {
     return (
       <div className="text-center py-20 space-y-3">
-        <h2 className="text-lg font-bold text-white">Customer Record Not Found</h2>
-        <button
-          type="button"
-          onClick={() => navigate('/customers')}
-          className="px-4 py-2 rounded-xl bg-neutral-900 text-neutral-300 font-bold text-xs"
-        >
-          ← Back to CRM
-        </button>
+        <h2 className="text-lg font-bold text-white">
+          {isNotFound ? 'Customer Record Not Found' : 'Could not load customer'}
+        </h2>
+        {!isNotFound && isError && (
+          <p className="text-xs text-neutral-400 max-w-sm mx-auto">
+            The profile read failed — this is a connection or permission problem, not a deleted
+            customer.
+          </p>
+        )}
+        <div className="flex items-center justify-center gap-2">
+          {isError && !isNotFound && (
+            <button
+              type="button"
+              onClick={() => void refetch()}
+              className="min-h-11 px-4 py-2 rounded-xl bg-[#0E4825] border border-emerald-500/40 text-emerald-300 font-bold text-xs cursor-pointer"
+            >
+              Retry
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => navigateBackOrReplace(navigate, '/customers')}
+            className="min-h-11 px-4 py-2 rounded-xl bg-neutral-900 text-neutral-300 font-bold text-xs cursor-pointer"
+          >
+            ← Back to CRM
+          </button>
+        </div>
       </div>
     );
   }
@@ -68,7 +94,7 @@ export function CustomerDetailPage() {
           <button
             aria-label="Back to customers"
             type="button"
-            onClick={() => navigate('/customers')}
+            onClick={() => navigateBackOrReplace(navigate, '/customers')}
             className="p-2 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 rounded-xl text-neutral-300 hover:text-white transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-5 h-5" />

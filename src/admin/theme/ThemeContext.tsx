@@ -47,6 +47,9 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       } else {
         root.classList.remove("dark");
       }
+      // Native UI (scrollbars, form controls, overscroll) follows the theme
+      // instead of always painting light chrome under a dark admin.
+      root.style.colorScheme = activeTheme;
     };
 
     applyTheme();

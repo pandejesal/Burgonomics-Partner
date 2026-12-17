@@ -1,6 +1,63 @@
 import type { TopItem } from '@/hooks/useAnalytics';
 import { Award, Flame } from 'lucide-react';
 
+/**
+ * Widths the menu thumbnail generator emits for this app
+ * (`scripts/compress-menu-images.mjs`, target `partner`).
+ */
+const THUMB_WIDTHS = [32, 64, 96] as const;
+const MENU_PREFIX = '/images/menu/';
+const IMAGE_EXT = /\.(jpe?g|png|webp)$/i;
+const GENERATED = /-(?:32|64|96)\.webp$/;
+
+/**
+ * Mirrors `variantBase()` in `scripts/compress-menu-images.mjs`: the path
+ * relative to `/images/menu`, minus its extension, accents folded, lowercased,
+ * every non-alphanumeric run collapsed to `-`. Folder names stay in the stem so
+ * two same-named files in different folders cannot share one thumbnail.
+ */
+function thumbBase(menuRelativePath: string): string {
+  return menuRelativePath
+    .replace(IMAGE_EXT, '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+/**
+ * A 32px row thumbnail used to download the same 900-1200px JPEG the customer
+ * app served (155KB average; ~0.4KB as a 32px WebP). Only local menu photos get
+ * candidates: an upstream/CDN URL was never through the generator, so claiming
+ * a `thumbs/` file for it would turn a working image into a 404.
+ *
+ * Every candidate is also guarded at render time — a missing thumb (a photo
+ * added without re-running the script) strips `srcSet` and falls back to the
+ * original instead of showing a broken image.
+ */
+function menuThumbSrcSet(image?: string): string | null {
+  if (!image || !image.startsWith(MENU_PREFIX)) return null;
+  const rel = image.slice(MENU_PREFIX.length);
+  if (!IMAGE_EXT.test(rel) || GENERATED.test(rel) || rel.startsWith('thumbs/')) return null;
+  const base = thumbBase(rel);
+  if (!base) return null;
+  return THUMB_WIDTHS.map((width) => `${MENU_PREFIX}thumbs/${base}-${width}.webp ${width}w`).join(
+    ', ',
+  );
+}
+
+/** Drop the candidates and retry the original once; never loop. */
+function handleThumbError(image?: string) {
+  return (event: { currentTarget: HTMLImageElement }) => {
+    const img = event.currentTarget;
+    if (!img.hasAttribute('srcset')) return;
+    img.removeAttribute('srcset');
+    img.removeAttribute('sizes');
+    if (image) img.src = image;
+  };
+}
+
 interface TopItemsProps {
   items: TopItem[];
 }
@@ -34,6 +91,7 @@ export function TopItems({ items }: TopItemsProps) {
         ) : (
           items.map((item, index) => {
             const widthPercent = Math.round((item.revenue / maxRevenue) * 100);
+            const srcSet = menuThumbSrcSet(item.image);
 
             return (
               <div
@@ -59,7 +117,12 @@ export function TopItems({ items }: TopItemsProps) {
                     {item.image && (
                       <img
                         src={item.image}
+                        srcSet={srcSet ?? undefined}
+                        sizes={srcSet ? '32px' : undefined}
                         alt={item.name}
+                        loading="lazy"
+                        decoding="async"
+                        onError={handleThumbError(item.image)}
                         className="w-8 h-8 rounded-lg object-cover border border-border shrink-0"
                       />
                     )}

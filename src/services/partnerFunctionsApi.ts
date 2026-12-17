@@ -223,8 +223,38 @@ export interface DispatchCancelConfirmResult {
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 const PORTER_TIMEOUT_MS = 30_000;
+/**
+ * Petpooja catalog pulls (POST /petpooja/syncMenu) page the whole POS menu
+ * server-side and routinely outlast the 20s default — a client abort there
+ * does not stop the server pull, and the default 1 retry then launches a
+ * SECOND concurrent sync. syncPetpoojaMenu therefore runs retries: 0 with
+ * this longer ceiling (full-menu pulls at real catalog sizes).
+ */
+export const PETPOOJA_SYNC_TIMEOUT_MS = 120_000;
 const RETRY_BACKOFF_MS = 500;
-const RETRYABLE_STATUSES = new Set([502, 503, 504]);
+const RETRYABLE_STATUSES = new Set([408, 429, 502, 503, 504]);
+
+/**
+ * Parse a `Retry-After` header (delta-seconds or HTTP-date) into a bounded
+ * delay. Unparseable/absent values fall back to the default backoff; the
+ * 30s ceiling keeps a hostile/absurd server value from parking the UI.
+ */
+export function parseRetryAfterMs(
+  value: string | null | undefined,
+  nowMs: number = Date.now(),
+  fallbackMs: number = RETRY_BACKOFF_MS,
+): number {
+  if (!value) return fallbackMs;
+  const trimmed = value.trim();
+  if (/^\d+$/.test(trimmed)) {
+    return Math.min(Number(trimmed) * 1000, 30_000);
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    return Math.max(0, Math.min(dateMs - nowMs, 30_000));
+  }
+  return fallbackMs;
+}
 
 /**
  * Session-expired signal. A server-side role change/revocation revokes the
@@ -247,7 +277,15 @@ export function notifySessionExpired(uid?: string | null): void {
   sessionExpiredNotifiedForUid = key;
   if (typeof window !== 'undefined') {
     window.dispatchEvent(
-      new CustomEvent(SESSION_EXPIRED_EVENT, { detail: { message: SESSION_EXPIRED_MESSAGE } }),
+      new CustomEvent(SESSION_EXPIRED_EVENT, {
+        detail: {
+          message: SESSION_EXPIRED_MESSAGE,
+          // The uid whose request actually received the terminal 401: the
+          // store uses it to refuse expiring a newer login that replaced this
+          // session while the request/refresh was in flight.
+          uid: uid ?? auth.currentUser?.uid ?? null,
+        },
+      }),
     );
   }
 }
@@ -536,6 +574,10 @@ async function apiRequest<T>(
   }
 
   const currentUser = auth.currentUser;
+  // The uid of the token this request was sent with. A terminal 401 must only
+  // ever expire THIS identity — never a newer login that replaced it while
+  // the fetch/forced-refresh was in flight on a shared terminal.
+  const requestUid = currentUser?.uid ?? null;
   if (currentUser) {
     try {
       const token = await currentUser.getIdToken();
@@ -551,9 +593,11 @@ async function apiRequest<T>(
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   let lastError: unknown;
+  let nextRetryDelayMs = RETRY_BACKOFF_MS;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (attempt > 0) {
-      await new Promise((r) => setTimeout(r, RETRY_BACKOFF_MS));
+      await new Promise((r) => setTimeout(r, nextRetryDelayMs));
+      nextRetryDelayMs = RETRY_BACKOFF_MS;
     }
 
     const controller = new AbortController();
@@ -576,14 +620,15 @@ async function apiRequest<T>(
           if (!forcedAuthRetryAttempted) {
             forcedAuthRetryAttempted = true;
             const user = auth.currentUser;
-            const freshToken = user ? await forceRefreshIdToken(user) : null;
+            const sameUser = !!user && (!requestUid || user.uid === requestUid);
+            const freshToken = sameUser ? await forceRefreshIdToken(user!) : null;
             if (freshToken && auth.currentUser === user) {
               headers.Authorization = `Bearer ${freshToken}`;
               maxAttempts += 1;
               continue;
             }
           }
-          notifySessionExpired(auth.currentUser?.uid);
+          notifySessionExpired(requestUid);
         }
         // ── non-retryable server error (4xx etc.) ──
         if (!RETRYABLE_STATUSES.has(res.status)) {
@@ -610,15 +655,29 @@ async function apiRequest<T>(
         }
         // retryable status — fall through to retry loop, but keep the
         // server's message so the FINAL throw explains the real verdict
-        // (e.g. /dispatch/quote 503 NO_SERVICEABLE_PROVIDER).
+        // (e.g. /dispatch/quote 503 NO_SERVICEABLE_PROVIDER). Preserve the
+        // HTTP status on the exhausted error too: callers classify 503/409
+        // (badge unknown vs error) off `err.status`, which a bare
+        // `new Error(msg)` silently dropped.
         let msg = `Server error ${res.status}`;
+        let errBody: Record<string, any> = {};
         try {
           const errData = await res.json();
-          if (errData.error || errData.message) msg = errData.error || errData.message;
+          if (errData && typeof errData === 'object') {
+            errBody = errData as Record<string, any>;
+            if (errData.error || errData.message) msg = errData.error || errData.message;
+          }
         } catch {
           // body not JSON — keep the status-only message
         }
-        lastError = new Error(msg);
+        // 408/429 carry the server's own pacing: honor Retry-After (bounded)
+        // instead of hammering back on the fixed 500ms backoff.
+        nextRetryDelayMs = parseRetryAfterMs(
+          res.headers?.get?.('retry-after'),
+          Date.now(),
+          nextRetryDelayMs,
+        );
+        lastError = new ApiRequestError(res.status, errBody, msg);
         continue;
       }
 
@@ -743,34 +802,75 @@ async function apiGet<T>(endpoint: string): Promise<T> {
   } catch {
     // Attestation unavailable — server runs monitor mode until enforced.
   }
-  const currentUser = auth.currentUser;
-  if (currentUser) {
+  const requestUser = auth.currentUser;
+  const requestUid = requestUser?.uid ?? null;
+  if (requestUser) {
     try {
-      const token = await currentUser.getIdToken();
+      const token = await requestUser.getIdToken();
       if (token) headers.Authorization = `Bearer ${token}`;
     } catch {
       // A missing token surfaces as a 401 from the server, not a silent success.
     }
   }
-  // At most two sends: the first, plus the single forced-refresh 401 retry
-  // (same recovery as apiRequest — a revoked role must not 401 forever).
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const res = await fetch(targetUrl, { method: 'GET', headers });
+  // Three sends at most: the first, one forced-refresh 401 retry (same
+  // recovery as apiRequest — a revoked role must not 401 forever), and one
+  // bounded idempotent retry for transient 408/429/503 honoring Retry-After.
+  let forcedAuthRetryAttempted = false;
+  let transientRetryAttempted = false;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    // GETs timed out never before: a hung read hung the caller forever.
+    // Same 20s budget as apiRequest, kept armed across the response-body read
+    // so a headers-then-stall/trickle proxy cannot hang apiGet callers either.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
+    let res: Response;
+    let text = '';
+    try {
+      res = await fetch(targetUrl, { method: 'GET', headers, signal: controller.signal });
+      text = await res.text();
+    } catch (err) {
+      const isAbort =
+        (err instanceof Error && err.name === 'AbortError') ||
+        (typeof DOMException !== 'undefined' &&
+          err instanceof DOMException &&
+          err.name === 'AbortError');
+      if (isAbort) {
+        const timeoutErr: any = new Error('Request timed out — please try again.');
+        timeoutErr.status = 408;
+        throw timeoutErr;
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
     if (res.status === 401) {
-      if (attempt === 0) {
+      if (!forcedAuthRetryAttempted) {
+        forcedAuthRetryAttempted = true;
         const user = auth.currentUser;
-        const freshToken = user ? await forceRefreshIdToken(user) : null;
+        const sameUser = !!user && (!requestUid || user.uid === requestUid);
+        const freshToken = sameUser ? await forceRefreshIdToken(user!) : null;
         if (freshToken && auth.currentUser === user) {
           headers.Authorization = `Bearer ${freshToken}`;
           continue;
         }
       }
       // Terminal 401 — including a second 401 after a successful forced
-      // refresh — must emit the expiry signal (as apiRequest does), or the
-      // local session is never cleared and every GET fails in place.
-      notifySessionExpired(auth.currentUser?.uid);
+      // refresh — must emit the expiry signal for THIS request's identity only
+      // (a newer login on the terminal must never be signed out by a stale GET).
+      notifySessionExpired(requestUid);
+    } else if (
+      !transientRetryAttempted &&
+      (res.status === 408 || res.status === 429 || res.status === 503)
+    ) {
+      transientRetryAttempted = true;
+      const retryAfterMs = parseRetryAfterMs(
+        res.headers?.get?.('retry-after') ?? undefined,
+        Date.now(),
+        RETRY_BACKOFF_MS,
+      );
+      await new Promise((resolve) => setTimeout(resolve, retryAfterMs));
+      continue;
     }
-    const text = await res.text().catch(() => '');
     let payload: any = null;
     let parseFailed = !text;
     if (text) {
@@ -805,8 +905,78 @@ async function apiGet<T>(endpoint: string): Promise<T> {
     clearSessionExpiredSignal();
     return payload as T;
   }
-  // Unreachable: attempt 1 always returns or throws above.
+  // Unreachable: a terminal response always returns or throws above.
   throw new Error(SESSION_EXPIRED_MESSAGE);
+}
+
+/**
+ * Validates one review write before any network call and returns the park doc
+ * id for the URL plus the exact body `reviewUnmatchedPetpoojaSchema` accepts.
+ *
+ * Fails fast (TypeError) on input the server would refuse with a 400 anyway:
+ * an empty/oversized id, a path-looking id, an unknown verdict or a note past
+ * the 500-char cap. TypeError matches the existing listRefunds convention for
+ * caller-bug refusals, so a UI bug is never mistaken for a server error.
+ */
+function normalizeUnmatchedReview(
+  id: unknown,
+  payload: ReviewUnmatchedPetpoojaPayload | null | undefined,
+): { id: string; body: Record<string, any> } {
+  if (
+    typeof id !== 'string' ||
+    id.length < 1 ||
+    id.length > UNMATCHED_REVIEW_ID_MAX ||
+    id.includes('/') ||
+    id === '.' ||
+    id === '..'
+  ) {
+    throw new TypeError(
+      'Invalid Petpooja unmatched review id — the park document id is required.',
+    );
+  }
+  const input = payload ?? {};
+  const body: Record<string, any> = {};
+  if (input.status !== undefined) {
+    if (input.status !== 'reviewed' && input.status !== 'ignored') {
+      throw new TypeError(
+        `Invalid Petpooja unmatched verdict: expected 'reviewed' or 'ignored', received '${String(input.status)}'`,
+      );
+    }
+    body.status = input.status;
+  }
+  if (input.note !== undefined) {
+    if (typeof input.note !== 'string') {
+      throw new TypeError('Invalid Petpooja unmatched note — expected a string.');
+    }
+    const note = input.note.trim();
+    if (note.length > UNMATCHED_REVIEW_NOTE_MAX) {
+      throw new TypeError(
+        `Petpooja unmatched note must be ${UNMATCHED_REVIEW_NOTE_MAX} characters or fewer.`,
+      );
+    }
+    if (note) body.note = note;
+  }
+  return { id, body };
+}
+
+/**
+ * Shared POST for both park queues. The decision write is transactional and
+ * idempotent server-side (reviewUnmatchedParkedEvent): a row that already
+ * carries a verdict is returned with `alreadyReviewed: true` and is never
+ * rewritten, so a transient 503/504 replay can neither duplicate nor change
+ * the decision. That is why the default single retry is kept instead of
+ * `retries: 0` — the caller still reloads the queue after either outcome.
+ */
+async function reviewUnmatchedPetpoojaEvent(
+  kind: 'orders' | 'stock',
+  id: string,
+  payload: ReviewUnmatchedPetpoojaPayload = {},
+): Promise<ReviewUnmatchedPetpoojaResult> {
+  const normalized = normalizeUnmatchedReview(id, payload);
+  return await apiRequest<ReviewUnmatchedPetpoojaResult>(
+    `/petpooja/unmatched/${kind}/${encodeURIComponent(normalized.id)}/review`,
+    normalized.body,
+  );
 }
 
 /**
@@ -853,6 +1023,94 @@ export interface PushStockAck {
   success: boolean;
   posManaged?: boolean;
   message?: string;
+}
+
+/** `?status=` filter for GET /petpooja/unmatched (the server default is `open`). */
+export type PetpoojaUnmatchedStatusFilter = 'open' | 'all';
+
+/** The two verdicts POST /petpooja/unmatched/.../review may record. */
+export type PetpoojaUnmatchedDecision = 'reviewed' | 'ignored';
+
+/**
+ * Review note cap. Mirrors `reviewUnmatchedPetpoojaSchema` (trimmed, max 500)
+ * in functions/src/modules/petpooja/item86ingSync.ts:5180-5185 so an
+ * over-long note is refused before a guaranteed 400 round-trip.
+ */
+export const UNMATCHED_REVIEW_NOTE_MAX = 500;
+
+/** Park doc id ceiling, mirroring the server's `UNMATCHED_DOC_ID_MAX` (204). */
+const UNMATCHED_REVIEW_ID_MAX = 204;
+
+/**
+ * One parked inbound event as GET /petpooja/unmatched returns it.
+ *
+ * The server list helpers return `{ id: <park doc id>, data: <park fields> }`
+ * (item86ingSync.ts:5060-5134) — NOT a flattened row. Every evidence field is
+ * optional: legacy rows written by earlier webhook handlers carry a different
+ * subset (order parks have `reason`/`restId`/`history`, stock parks have
+ * `itemId`/`inStock`, and old rows may omit `receivedAt` entirely). The index
+ * signature keeps unknown/legacy fields readable; the UI must never fabricate
+ * a value that is not on the row.
+ */
+export interface UnmatchedPetpoojaRow {
+  /** Firestore park doc id (the review target). */
+  id?: string;
+  /** Park document fields, nested by the server list helpers. */
+  data?: Record<string, unknown> | null;
+  orderId?: string | null;
+  posOrderId?: string | null;
+  callbackOrderId?: string | null;
+  rawStatus?: string | null;
+  restId?: string | null;
+  branchId?: string | null;
+  itemId?: string | null;
+  inStock?: boolean | null;
+  status?: string | null;
+  trusted?: boolean | null;
+  reason?: string | null;
+  receivedAt?: unknown;
+  receivedAtMs?: number | null;
+  reviewedBy?: string | null;
+  reviewedAt?: unknown;
+  reviewedAtMs?: number | null;
+  reviewNote?: string | null;
+  history?: unknown;
+  [key: string]: unknown;
+}
+
+/**
+ * GET /petpooja/unmatched 200 body: bounded, newest-first rows from both
+ * server-only park queues. Arrays are optional because a proxy or older
+ * deployment may omit one queue rather than send an empty array.
+ */
+export interface UnmatchedPetpoojaListResult {
+  orders?: UnmatchedPetpoojaRow[] | null;
+  stock?: UnmatchedPetpoojaRow[] | null;
+}
+
+/**
+ * POST /petpooja/unmatched/{orders,stock}/:id/review body. The server schema
+ * is `.strict()`, so only these two keys are ever sent.
+ */
+export interface ReviewUnmatchedPetpoojaPayload {
+  status?: PetpoojaUnmatchedDecision;
+  note?: string;
+}
+
+/**
+ * POST review 200 body. Fields are optional because an older backend may omit
+ * them; `alreadyReviewed` is the server stating that a prior verdict was
+ * returned untouched rather than rewritten (safe double-tap replay).
+ */
+export interface ReviewUnmatchedPetpoojaResult {
+  kind?: 'order' | 'stock';
+  id?: string;
+  status?: string | null;
+  reviewedBy?: string | null;
+  reviewNote?: string | null;
+  reviewedAt?: unknown;
+  reviewedAtMs?: number | null;
+  alreadyReviewed?: boolean;
 }
 
 export const partnerFunctionsApi = {
@@ -1003,15 +1261,27 @@ export const partnerFunctionsApi = {
 
   /**
    * Relays one Petpooja onboarding test scenario through the test runner API
-   * (POST /petpooja/testRunner). Returns the Petpooja-side order id that
-   * support needs for reconciliation. Throws on relay failure — callers
-   * surface it per-scenario, never as a silent skip.
+   * (POST /petpooja/testRunner). `petpoojaOrderId` is the Petpooja-side order
+   * id, or null when Petpooja accepted without returning one (the sandbox
+   * norm) — and null/false/simulated in mock mode, never a fabricated POS id.
+   * Throws on relay failure — callers surface it per-scenario, never as a
+   * silent skip.
    */
   async runPetpoojaTestScenario(params: {
     scenarioId: string;
     branchId?: string;
-  }): Promise<{ success: boolean; scenarioId: string; petpoojaOrderId: string }> {
-    return await apiRequest('/petpooja/testRunner', params);
+  }): Promise<{
+    success: boolean;
+    scenarioId: string;
+    petpoojaOrderId: string | null;
+    petpoojaOrderIdReturned: boolean;
+    simulated?: boolean;
+    clientOrderID: string | null;
+  }> {
+    // No client retry: each relay can print a live KOT at the POS, so a
+    // silent replay would double-print a synthetic ticket. Surface the
+    // refusal/failure per scenario instead.
+    return await apiRequest('/petpooja/testRunner', params, { retries: 0 });
   },
 
   /**
@@ -1289,8 +1559,24 @@ export const partnerFunctionsApi = {
   /**
    * Syncs branch menu items from Petpooja POS
    */
-  async syncPetpoojaMenu(branchId: string): Promise<{ itemCount: number; categoriesCount: number }> {
-    return await apiRequest('/petpooja/syncMenu', { branchId });
+  async syncPetpoojaMenu(branchId: string): Promise<{
+    itemCount: number;
+    categoriesCount: number;
+    /** Additive readiness fields (absent from older backends). */
+    catalogueReady?: boolean | null;
+    availabilityWarning?: string | null;
+    syncState?: 'ok' | 'degraded' | 'failed' | 'unknown' | null;
+    degradedReasons?: string[];
+    prunedCount?: number | null;
+    skippedPruneReason?: string | null;
+    simulated?: boolean | null;
+    error?: string | null;
+  }> {
+    return await apiRequest(
+      '/petpooja/syncMenu',
+      { branchId },
+      { retries: 0, timeoutMs: PETPOOJA_SYNC_TIMEOUT_MS },
+    );
   },
 
   /**
@@ -1305,6 +1591,16 @@ export const partnerFunctionsApi = {
     lastSyncStatus: 'success' | 'failed' | null;
     lastError: string | null;
     lastSource: string | null;
+    /** Additive readiness fields (absent from older backends). */
+    syncState?: 'ok' | 'degraded' | 'failed' | 'unknown' | null;
+    syncReadFailed?: boolean | null;
+    catalogueReady?: boolean | null;
+    availabilityWarning?: string | null;
+    prunedCount?: number | null;
+    skippedPruneReason?: string | null;
+    simulated?: boolean | null;
+    isStale?: boolean | null;
+    degradedReasons?: string[];
   }> {
     return await apiRequest('/petpooja/status', { branchId }, { timeoutMs: 15000 });
   },
@@ -1330,6 +1626,60 @@ export const partnerFunctionsApi = {
     inStock: boolean;
   }): Promise<PushStockAck> {
     return await apiRequest('/petpooja/pushStock', params);
+  },
+
+  // ── Parked-event review queues (staff drain surface) ─────────────────────
+  //
+  // GET  /petpooja/unmatched                    (brand_owner, developer, support)
+  // POST /petpooja/unmatched/orders/:id/review  (same roles)
+  // POST /petpooja/unmatched/stock/:id/review   (same roles)
+  //
+  // These are the two `unmatched_petpooja_*` queues written by the inbound
+  // webhook handlers. v1 is ACK-ONLY: a decision is recorded on the park doc,
+  // never re-applied to an order/product/stock field, so this client must
+  // never present the action as a replay.
+
+  /**
+   * Bounded read of both park queues (GET /petpooja/unmatched?status=open|all).
+   *
+   * `open` (the server default) hides rows that already carry a terminal
+   * reviewed/ignored verdict; `all` includes them. The server filters a
+   * bounded 200-row window per queue, so this is a slice, not a full page.
+   */
+  async listUnmatchedPetpooja(
+    status: PetpoojaUnmatchedStatusFilter = 'open',
+  ): Promise<UnmatchedPetpoojaListResult> {
+    if (status !== 'open' && status !== 'all') {
+      throw new TypeError(
+        `Invalid Petpooja unmatched filter: expected 'open' or 'all', received '${String(status)}'`,
+      );
+    }
+    return await apiGet<UnmatchedPetpoojaListResult>(
+      `/petpooja/unmatched?status=${status}`,
+    );
+  },
+
+  /**
+   * Records a staff decision on one parked order-status callback. Only the
+   * review fields change on the park doc; the order itself is never touched.
+   * A missing row is a typed 404 (code PETPOOJA_UNMATCHED_NOT_FOUND).
+   */
+  async reviewUnmatchedPetpoojaOrder(
+    id: string,
+    payload: ReviewUnmatchedPetpoojaPayload = {},
+  ): Promise<ReviewUnmatchedPetpoojaResult> {
+    return await reviewUnmatchedPetpoojaEvent('orders', id, payload);
+  },
+
+  /**
+   * Records a staff decision on one parked Item On/Off toggle. Same ACK-only
+   * contract as the order variant — no product/stock mutation is applied.
+   */
+  async reviewUnmatchedPetpoojaStock(
+    id: string,
+    payload: ReviewUnmatchedPetpoojaPayload = {},
+  ): Promise<ReviewUnmatchedPetpoojaResult> {
+    return await reviewUnmatchedPetpoojaEvent('stock', id, payload);
   },
 
   /**
@@ -1402,6 +1752,16 @@ export const partnerFunctionsApi = {
       },
       { idempotencyKey: requestId },
     );
+  },
+
+  /**
+   * DPDP erasure of the CALLER's own Auth user (server: self-only +
+   * confirm:true; scrubs carts/admins/PII via trigger). No blind retry —
+   * a replayed delete must not race a re-login. Callers reauthenticate and
+   * confirm in the UI, then sign out + purge local state on success.
+   */
+  async deleteOwnAccount(): Promise<{ success: boolean }> {
+    return await apiRequest('/auth/deleteAccount', { confirm: true }, { retries: 0 });
   },
 
   /**
@@ -1698,11 +2058,6 @@ export const partnerFunctionsApi = {
     return await apiRequest('/discrepancies/resolve', params);
   },
 
-  /**
-   * Liveness probe for the Cloud Functions API (Loop 24/120): the partner
-   * health page MUST measure this instead of fabricating latency. Public
-   * /health route — no auth needed, never reports healthy without it.
-   */
   /** Stuck-capture issues (brand only). Web-only admin page; no native change. */
   async listCaptureIssues() {
     return apiGet<{ issues: CaptureRecoveryIssue[] }>('/settlements/captureIssues');
@@ -1729,13 +2084,24 @@ export const partnerFunctionsApi = {
     return apiRequest<{ ok: true }>('/settlements/resolveNotCaptured', body, { retries: 0 });
   },
 
+  /**
+   * Liveness probe for the Cloud Functions API (Loop 24/120): the partner
+   * health page MUST measure this instead of fabricating latency. Public
+   * /health route — no auth needed, never reports healthy without it.
+   */
   async checkApiHealth(): Promise<{ ok: boolean; latencyMs: number; service?: string }> {
     const baseUrl = getFunctionsBaseUrl();
     const started = Date.now();
-    const res = await fetch(`${baseUrl}/health`, { method: 'GET' });
-    if (!res.ok) throw new Error(`API health check failed with status ${res.status}`);
-    const body = (await res.json()) as { status?: string; service?: string };
-    return { ok: body.status === 'healthy', latencyMs: Date.now() - started, service: body.service };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const res = await fetch(`${baseUrl}/health`, { method: 'GET', signal: controller.signal });
+      if (!res.ok) throw new Error(`API health check failed with status ${res.status}`);
+      const body = (await res.json()) as { status?: string; service?: string };
+      return { ok: body.status === 'healthy', latencyMs: Date.now() - started, service: body.service };
+    } finally {
+      clearTimeout(timer);
+    }
   },
 
   /**
@@ -1817,19 +2183,6 @@ export const partnerFunctionsApi = {
     visibility?: 'customer' | 'internal';
   }): Promise<{ success: boolean }> {
     return await apiRequest('/tickets/message', params);
-  },
-
-  /**
-   * Staff broadcast fan-out to an FCM topic (e.g. upcoming_<branchId>).
-   * Returns the server's honest delivery outcome — never claim sent
-   * without it (Loop 5).
-   */
-  async broadcastToTopic(params: {
-    topic: string;
-    title: string;
-    body: string;
-  }): Promise<{ success: boolean }> {
-    return await apiRequest('/notifications/dispatch', params);
   },
 
   /**

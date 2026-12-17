@@ -1,5 +1,4 @@
 import React, { useEffect, useId, useRef, useState } from "react";
-import { motion, AnimatePresence } from "motion/react";
 import { AlertTriangle, X, Check, LucideIcon } from "lucide-react";
 
 // AdminAvatar
@@ -188,22 +187,23 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
     }
   };
 
+  // Motion-free by design: this dialog is imported by boot-path surfaces
+  // (OrderDetailPage), so pulling motion/react in here put the animation
+  // runtime on the first-paint path for every session. A plain conditional
+  // render + CSS transition gives the same feel at zero bundle cost.
   return (
-    <AnimatePresence>
+    <>
       {isOpen && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-6">
           {/* Overlay */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
+          <div
             onClick={requestClose}
             aria-hidden="true"
             className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
           />
 
           {/* Modal content */}
-          <motion.div
+          <div
             ref={dialogRef}
             role="dialog"
             aria-modal="true"
@@ -211,11 +211,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             aria-describedby={descriptionId}
             tabIndex={-1}
             onKeyDown={handleDialogKeyDown}
-            initial={{ opacity: 0, scale: 0.95, y: 15 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 15 }}
-            transition={{ type: "spring", duration: 0.3 }}
-            className="relative w-full max-w-md overflow-hidden rounded-[24px] border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] p-6 shadow-2xl z-50 outline-none"
+            className="relative w-full max-w-md max-h-[calc(100dvh-3rem)] overflow-y-auto rounded-[24px] border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] p-6 shadow-2xl z-50 outline-none"
           >
             <div className="flex justify-between items-start mb-4">
               <div
@@ -228,7 +224,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
                 onClick={requestClose}
                 disabled={isPending}
                 aria-label="Close confirmation"
-                className="flex h-8 w-8 items-center justify-center rounded-xl bg-gray-50 dark:bg-gray-900 text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex min-h-11 min-w-11 items-center justify-center rounded-xl bg-gray-50 dark:bg-gray-900 text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <X size={16} />
               </button>
@@ -261,7 +257,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
                 type="button"
                 onClick={requestClose}
                 disabled={isPending}
-                className="px-4 py-2.5 rounded-xl text-xs font-bold border border-gray-200 dark:border-gray-800 bg-white dark:bg-transparent text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-900 disabled:cursor-not-allowed disabled:opacity-50"
+                className="min-h-11 px-4 py-2.5 rounded-xl text-xs font-bold border border-gray-200 dark:border-gray-800 bg-white dark:bg-transparent text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-900 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {cancelLabel}
               </button>
@@ -269,7 +265,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
                 type="button"
                 onClick={handleConfirmClick}
                 disabled={isPending}
-                className={`px-5 py-2.5 rounded-xl text-xs font-bold text-white transition-colors shadow-sm disabled:cursor-not-allowed disabled:opacity-60 ${
+                className={`min-h-11 px-5 py-2.5 rounded-xl text-xs font-bold text-white transition-colors shadow-sm disabled:cursor-not-allowed disabled:opacity-60 ${
                   isDestructive
                     ? "bg-[#DC2626] hover:bg-[#B91C1C]"
                     : "bg-primary hover:bg-[#0B3A1D]"
@@ -278,10 +274,10 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
                 {confirmLabel}
               </button>
             </div>
-          </motion.div>
+          </div>
         </div>
       )}
-    </AnimatePresence>
+    </>
   );
 };
 

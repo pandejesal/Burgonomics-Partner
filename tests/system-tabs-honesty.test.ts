@@ -5,6 +5,8 @@ import { createElement, type ComponentType } from 'react';
 import { SystemQueueTab } from '../src/admin/pages/system/SystemQueueTab';
 import { SystemFeatureFlagsTab } from '../src/admin/pages/system/SystemFeatureFlagsTab';
 import { SystemLogsTab } from '../src/admin/pages/system/SystemLogsTab';
+import { SystemRedisTab } from '../src/admin/pages/system/SystemRedisTab';
+import { SystemDatabaseTab } from '../src/admin/pages/system/SystemDatabaseTab';
 
 /**
  * #30 / O6 — SystemLogsTab must not present fabricated (DEV-simulated) rows as
@@ -83,5 +85,35 @@ describe('system diagnostic tabs — honesty copy is rendered, not merely commen
       expect(html).toContain('no server log stream is wired');
       expect(html).toContain('Audit records are not available');
     }
+  });
+});
+
+describe('cache / database tabs offer no controls over an unwired source (W1-R3-F8)', () => {
+  it('SystemRedisTab renders a standby, not a key search or value inspector', () => {
+    const html = renderTab(SystemRedisTab);
+    expect(html).toContain('Cache telemetry — not wired');
+    expect(html).toMatch(/no source to read/i);
+    // No live-looking controls over an array nothing fills.
+    expect(html).not.toContain('<input');
+    expect(html).not.toContain('KEYS *');
+    expect(html).not.toContain('Key Inspector');
+    expect(html).not.toContain('memory dump');
+    expect(html).not.toMatch(/TTL:/);
+  });
+
+  it('SystemDatabaseTab keeps Firestore wording and hides the table inspector', () => {
+    const html = renderTab(SystemDatabaseTab);
+    expect(html).toContain('FIRESTORE COLLECTION METADATA');
+    expect(html).toContain('Collection Manifest');
+    // SQL vocabulary must not describe a Firestore backend.
+    expect(html).not.toMatch(/SQL/i);
+    expect(html).not.toContain('Foreign Key');
+    expect(html).not.toContain('Table Identifier');
+    expect(html).not.toContain('Table Metadata');
+    // The inspector is stated unavailable, with no selectable rows/controls.
+    expect(html).toMatch(/Collection Inspector/);
+    expect(html).toMatch(/Unavailable/i);
+    expect(html).not.toContain('<table');
+    expect(html).not.toContain('<input');
   });
 });

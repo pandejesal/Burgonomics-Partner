@@ -391,8 +391,8 @@ export function PorterDispatchCard({
   const mapsOriginParam = hasBranchOrigin ? `&origin=${branchLat},${branchLng}` : '';
 
   // No invented fallback fare: without a live quote the card says so and
-  // the booking dialog states the fare is confirmed at booking. The old
-  // '₹45' default showed a fake fare for a real paid booking.
+  // booking stays disabled (see hasLiveQuote below). The old '₹45' default
+  // showed a fake fare for a real paid booking.
   // Multi-provider (DR1): the quote's winner is the cheapest serviceable
   // provider; serviceable:false means the address is outside the 8km zone.
   const zoneOut = quote ? quote.serviceable === false : false;
@@ -408,6 +408,15 @@ export function PorterDispatchCard({
   // A quote is a timed offer: past expiresAt the fare is no longer what the
   // provider will charge, so it cannot be booked or shown as current.
   const quoteExpired = isDispatchQuoteExpired(quote);
+  // Booking spends real money at the quoted fare, so it needs a LIVE quote:
+  // present, serviceable, numeric fare, unexpired (the OrderDetailPage
+  // guard). Without one the dispatch button stays disabled and the confirm
+  // dialog refuses — staff refresh the quote instead of booking blind.
+  const hasLiveQuote =
+    !!quote &&
+    quote.serviceable === true &&
+    typeof quote.estimatedFare === 'number' &&
+    !quoteExpired;
   // Provider that owns the live booking (for cancel copy). Porter only on
   // explicit Porter evidence: the provider field, a pasted Porter order id,
   // or the driver_allocated status (Porter-era webhook only). A bare rider
@@ -884,9 +893,9 @@ export function PorterDispatchCard({
                 (confirmed — real paid booking, DR1) */}
             <button
               type="button"
-              disabled={isDispatching || zoneOut || quoteExpired}
+              disabled={isDispatching || zoneOut || quoteExpired || !hasLiveQuote}
               onClick={() => setConfirmDispatch(true)}
-              className="flex-1 py-2.5 rounded-xl bg-[#FF6600] hover:bg-[#e05a00] text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50 min-h-[44px]"
+              className="flex-1 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50 min-h-[44px]"
             >
               <Zap className="w-3.5 h-3.5 fill-current" />
               <span>
@@ -896,7 +905,11 @@ export function PorterDispatchCard({
                     ? 'Outside Delivery Zone'
                     : quoteExpired
                       ? 'Quote Expired — Refresh'
-                      : `Call ${winnerLabel ?? 'Courier'}${fareEstimate ? ` (${fareEstimate})` : ''}`}
+                      : !hasLiveQuote
+                        ? loadingQuote
+                          ? 'Getting Live Quote…'
+                          : 'No Live Quote — Refresh Above'
+                        : `Call ${winnerLabel ?? 'Courier'}${fareEstimate ? ` (${fareEstimate})` : ''}`}
               </span>
             </button>
             {confirmDispatch && (
@@ -907,7 +920,8 @@ export function PorterDispatchCard({
                   setConfirmDispatch(false);
                   // The clock can cross expiresAt between render and confirm:
                   // never book a fare the quote no longer stands behind.
-                  if (isDispatchQuoteExpired(quote)) {
+                  // Same for a quote that never arrived or carries no fare.
+                  if (!hasLiveQuote || isDispatchQuoteExpired(quote)) {
                     onFetchQuote(order);
                     return;
                   }
@@ -916,7 +930,7 @@ export function PorterDispatchCard({
                 title={`Book ${winnerLabel ?? 'courier'}?`}
                 description={fareEstimate
                   ? `This books a real paid courier via ${winnerLabel ?? 'the cheapest provider'} for order ${shortCode} at an estimated fare of ${fareEstimate} (cheapest serviceable provider). This action spends money.`
-                  : `This books a real paid courier for order ${shortCode} via ${winnerLabel ?? 'the cheapest available provider'}. No live estimate is available — the final fare is confirmed at booking. This action spends money.`}
+                  : `No live courier quote is available for order ${shortCode} yet — refresh the quote above before booking. This action spends money, so it will not run without a live fare.`}
                 confirmLabel="Book Courier"
               />
             )}

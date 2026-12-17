@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { useAuthStore } from '@/stores/authStore';
 import { useBranches } from '@/hooks/useBranches';
 import { useAppStore } from '@/stores/appStore';
@@ -18,6 +18,12 @@ export function BranchSwitcher() {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  const closeAndRefocus = useCallback(() => {
+    setIsOpen(false);
+    triggerRef.current?.focus();
+  }, []);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -27,6 +33,42 @@ export function BranchSwitcher() {
     }
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Escape closes and refocuses the trigger; Android BACK and any route
+  // change close the dropdown instead of stranding it over the new page.
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeAndRefocus();
+      }
+    };
+    const onHardwareBack = (event: Event) => {
+      event.preventDefault();
+      closeAndRefocus();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('burg:hardware-back', onHardwareBack);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('burg:hardware-back', onHardwareBack);
+    };
+  }, [isOpen, closeAndRefocus]);
+
+  // Route change closes the dropdown. Listen to history events directly
+  // (popstate for BrowserRouter, hashchange for HashRouter) instead of
+  // useLocation so the switcher also renders outside a Router (tests,
+  // error screens) without throwing.
+  useEffect(() => {
+    const close = () => setIsOpen(false);
+    window.addEventListener('popstate', close);
+    window.addEventListener('hashchange', close);
+    return () => {
+      window.removeEventListener('popstate', close);
+      window.removeEventListener('hashchange', close);
+    };
   }, []);
 
   const isGlobalRole =
@@ -88,6 +130,11 @@ export function BranchSwitcher() {
   return (
     <div className="relative min-w-0" ref={dropdownRef}>
       <button
+        ref={triggerRef}
+        type="button"
+        aria-haspopup="true"
+        aria-expanded={isOpen}
+        aria-label="Select outlet"
         onClick={() => setIsOpen(!isOpen)}
         className="w-full flex min-h-11 min-w-0 max-w-[42vw] sm:max-w-none items-center space-x-2 px-3 py-1.5 bg-surface hover:bg-[#1A351F] border border-border rounded-xl text-xs text-white transition-colors cursor-pointer overflow-hidden"
       >
@@ -113,7 +160,13 @@ export function BranchSwitcher() {
       </button>
 
       {isOpen && (
-        <div className="absolute left-0 top-full mt-2 w-72 bg-surface border border-border rounded-2xl shadow-2xl z-50 overflow-hidden text-xs text-white">
+        <div
+          role="menu"
+          data-state="open"
+          data-back-consumer="branch-switcher"
+          aria-label="Select outlet"
+          className="absolute left-0 top-full mt-2 w-72 max-w-[calc(100vw-2rem)] bg-surface border border-border rounded-2xl shadow-2xl z-50 overflow-hidden text-xs text-white"
+        >
           <div className="p-2 border-b border-border">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-2.5" />
@@ -123,7 +176,7 @@ export function BranchSwitcher() {
                 aria-label="Filter outlets or cities"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="w-full pl-8 pr-3 py-1.5 bg-bg border border-border rounded-lg text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
+                className="w-full min-h-11 pl-8 pr-3 py-1.5 bg-bg border border-border rounded-lg text-base sm:text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-accent"
               />
             </div>
           </div>
@@ -136,7 +189,7 @@ export function BranchSwitcher() {
                 setSelectedBranchId(null);
                 setIsOpen(false);
               }}
-              className={`w-full flex items-center justify-between px-3 py-2 rounded-lg hover:bg-surface-hover transition-colors text-left ${
+              className={`w-full min-h-11 flex items-center justify-between px-3 py-2 rounded-lg hover:bg-surface-hover transition-colors text-left ${
                 selectedCity === 'all' && !selectedBranchId ? 'bg-surface-hover text-accent-light font-bold' : 'text-zinc-200'
               }`}
             >
@@ -160,7 +213,7 @@ export function BranchSwitcher() {
                     setSelectedBranchId(null);
                     setIsOpen(false);
                   }}
-                  className={`w-full flex items-center justify-between px-3 py-1.5 rounded-lg hover:bg-surface-hover transition-colors text-left ${
+                  className={`w-full min-h-11 flex items-center justify-between px-3 py-1.5 rounded-lg hover:bg-surface-hover transition-colors text-left ${
                     selectedCity === city && !selectedBranchId ? 'bg-surface-hover text-emerald-400 font-bold' : 'text-zinc-300'
                   }`}
                 >
@@ -188,7 +241,7 @@ export function BranchSwitcher() {
                       setSelectedBranchId(b.id);
                       setIsOpen(false);
                     }}
-                    className={`w-full flex items-center justify-between px-3 py-1.5 rounded-lg hover:bg-surface-hover transition-colors text-left ${
+                    className={`w-full min-h-11 flex items-center justify-between px-3 py-1.5 rounded-lg hover:bg-surface-hover transition-colors text-left ${
                       selectedBranchId === b.id ? 'bg-surface-hover text-accent-light font-bold' : 'text-zinc-300'
                     }`}
                   >

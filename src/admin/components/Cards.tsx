@@ -1,5 +1,4 @@
 import React from "react";
-import { motion } from "motion/react";
 import { TrendingUp, TrendingDown, LucideIcon } from "lucide-react";
 
 // AdminCard
@@ -22,11 +21,10 @@ export const AdminCard: React.FC<AdminCardProps> = ({
   className = "",
   onClick,
 }) => {
+  // Plain div (was a motion fade-up): shared admin primitives must not pull
+  // the motion runtime into every chunk that merely imports a card/button.
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.2 }}
+    <div
       onClick={onClick}
       className={`rounded-[20px] border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] p-6 shadow-[0_4px_20px_rgba(0,0,0,0.02)] hover:shadow-[0_8px_30px_rgba(0,0,0,0.04)] transition-all duration-300 ${
         onClick ? "cursor-pointer hover:border-gray-200 dark:hover:border-gray-700" : ""
@@ -49,7 +47,7 @@ export const AdminCard: React.FC<AdminCardProps> = ({
         </div>
       )}
       {children}
-    </motion.div>
+    </div>
   );
 };
 

@@ -5,7 +5,6 @@ import {
   query,
   getDocs,
   doc,
-  addDoc,
   updateDoc,
   orderBy,
   Timestamp,
@@ -161,19 +160,9 @@ export function useFranchiseLeads() {
     },
   });
 
-  const createLead = useMutation({
-    mutationFn: async (leadData: Omit<FranchiseLead, 'id' | 'createdAt' | 'updatedAt'>) => {
-      return addDoc(collection(db, 'franchise_inquiries'), {
-        ...leadData,
-        status: leadData.status || 'new',
-        createdAt: Timestamp.now(),
-        updatedAt: Timestamp.now(),
-      });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['franchise_leads'] });
-    },
-  });
+  // No createLead: franchise inquiries are created by the customer app's
+  // public form (server-side), never from this staff dashboard. The old
+  // unused mutation wrote client-side addDoc docs with no caller.
 
-  return { leads, isLoading, error, updateLeadStatus, createLead };
+  return { leads, isLoading, error, updateLeadStatus };
 }

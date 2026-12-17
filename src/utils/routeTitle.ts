@@ -9,6 +9,9 @@ const SUFFIX = 'Burgonomics Partner';
 
 const ROUTE_TITLES: ReadonlyArray<readonly [RegExp, string]> = [
   [/^\/login\/?$/, 'Sign In'],
+  [/^\/privacy\/?$/, 'Privacy Policy'],
+  [/^\/terms\/?$/, 'Terms of Use'],
+  [/^\/support\/?$/, 'Support'],
   [/^\/kds\/?$/, 'Kitchen Display'],
   [/^\/dashboard\/?$/, 'Dashboard'],
   [/^\/orders(\/|$)/, 'Orders'],

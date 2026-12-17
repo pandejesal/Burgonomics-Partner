@@ -92,6 +92,28 @@ export function Sidebar() {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [sidebarOpen, isDocked, setSidebarOpen]);
 
+  // Route change (deep link, BACK, programmatic nav) closes the drawer —
+  // link clicks already close it, but a navigation that did not go through
+  // a sidebar link must not leave a stale drawer over the new page.
+  useEffect(() => {
+    if (sidebarOpen && !isDocked) setSidebarOpen(false);
+    // pathname only: opening the drawer does not change it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname]);
+
+  // Android BACK: the open drawer registers as an overlay (role=dialog
+  // below) so the hardware-back handler finds it; this listener is the
+  // explicit close instead of relying on the generic close-button click.
+  useEffect(() => {
+    if (!sidebarOpen || isDocked) return undefined;
+    const onHardwareBack = (event: Event) => {
+      event.preventDefault();
+      setSidebarOpen(false);
+    };
+    document.addEventListener('burg:hardware-back', onHardwareBack);
+    return () => document.removeEventListener('burg:hardware-back', onHardwareBack);
+  }, [sidebarOpen, isDocked, setSidebarOpen]);
+
   // Opening moves focus to the first nav link so keyboard/SR users land in the
   // drawer instead of behind it.
   useEffect(() => {
@@ -132,6 +154,13 @@ export function Sidebar() {
     <aside
       ref={asideRef}
       id={SIDEBAR_ID}
+      // While open below lg it is a modal drawer: role/aria-modal register it
+      // as the BACK-consuming overlay. Docked (desktop) it stays a plain
+      // complementary landmark.
+      role={sidebarOpen && !isDocked ? 'dialog' : undefined}
+      aria-modal={sidebarOpen && !isDocked ? true : undefined}
+      aria-label={sidebarOpen && !isDocked ? 'Navigation menu' : undefined}
+      data-back-consumer={sidebarOpen && !isDocked ? 'sidebar-drawer' : undefined}
       inert={isOffCanvas}
       className={clsx(
         'fixed top-0 left-0 z-50 h-full w-64 bg-bg border-r border-[#1E3A24] transition-transform duration-300 flex flex-col justify-between',
@@ -199,6 +228,7 @@ export function Sidebar() {
               <Link
                 key={item.path}
                 to={item.path}
+                aria-current={isActive ? 'page' : undefined}
                 onClick={() => setSidebarOpen(false)}
                 className={clsx(
                   'flex min-h-11 items-center justify-between rounded-xl px-3.5 py-2.5 text-xs font-semibold transition-colors',

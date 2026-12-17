@@ -216,7 +216,7 @@ describe('UX #14 — one scroller per column, no scroller inside a ticket', () =
 
   it('the makeline hands scrolling to its columns instead of nesting it', () => {
     const source = readFileSync(new URL('../src/pages/KDSPage.tsx', import.meta.url), 'utf8');
-    expect(source).toMatch(/<main className="[^"]*md:overflow-hidden/);
+    expect(source).toMatch(/<main className="[^"]*lg:overflow-hidden/);
     expect((source.match(/min-h-0/g) ?? []).length).toBeGreaterThanOrEqual(3);
   });
 });

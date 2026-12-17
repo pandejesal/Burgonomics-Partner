@@ -108,6 +108,24 @@ describe('usePorterLogistics dispatch quote expiry', () => {
     expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('expired'));
   });
 
+  it('refuses to book with NO quote at all and refreshes instead of sending quotedFare undefined', async () => {
+    api.dispatchQuote.mockResolvedValue({
+      serviceable: true,
+      estimatedFare: 55,
+      expiresAt: Date.now() + 60_000,
+      winner: 'borzo',
+    });
+
+    // dispatchPorter BEFORE any fetchOrderQuote: no cached quote exists.
+    await act(async () => {
+      await hook.dispatchPorter(order);
+    });
+
+    expect(api.dispatchBook).not.toHaveBeenCalled();
+    expect(api.dispatchQuote).toHaveBeenCalledTimes(1); // forced refresh
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('No live courier quote'));
+  });
+
   it('books a live quote at its quoted fare', async () => {
     api.dispatchQuote.mockResolvedValue({
       serviceable: true,

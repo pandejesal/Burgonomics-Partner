@@ -1,8 +1,6 @@
 import { auth, db } from "@/core/config/firebase";
 import { signInWithEmailAndPassword, signOut, onAuthStateChanged, User } from "firebase/auth";
-import { doc, getDoc, setDoc, updateDoc, collection } from "firebase/firestore";
-import { getDeviceInfo } from "../../utils/deviceInfo";
-import { secureStorage } from "@/core/storage/secureStorage";
+import { doc, getDoc } from "firebase/firestore";
 
 export interface AdminUser {
   id: string;
@@ -84,26 +82,10 @@ class AdminAuthService {
 
       const accessToken = await user.getIdToken();
 
-      // Session Tracking (best-effort): admins/{uid}/sessions is server-minted
-      // only (firestore.rules denies client writes until the batch 4Z/5
-      // server mint lands). A denied write must never fail the login itself.
-      const { device, browser, os } = getDeviceInfo();
-      try {
-        const sessionRef = doc(collection(db, "admins", user.uid, "sessions"));
-        await setDoc(sessionRef, {
-          id: sessionRef.id,
-          device,
-          browser,
-          os,
-          ip: "Unknown",
-          country: "Unknown",
-          active: true,
-          lastSeen: new Date().toISOString(),
-        });
-        await secureStorage.set("admin_session_id", sessionRef.id);
-      } catch (sessionErr) {
-        console.warn("Admin session tracking unavailable (server mint pending), login continues:", sessionErr);
-      }
+      // No client session tracking: admins/{uid}/sessions writes are denied
+      // by firestore.rules (server-minted only, and that mint never landed),
+      // so the old best-effort setDoc only ever warned. Removed — session
+      // state is the Firebase Auth session itself.
 
       return {
         accessToken,
@@ -122,19 +104,9 @@ class AdminAuthService {
   }
 
   async logout(): Promise<void> {
-    const user = auth.currentUser;
-    const sessionId = await secureStorage.get("admin_session_id");
-
-    if (user && sessionId) {
-      try {
-        const sessionRef = doc(db, "admins", user.uid, "sessions", sessionId);
-        await updateDoc(sessionRef, { active: false });
-      } catch (err) {
-        console.warn("Failed to deactivate session on logout", err);
-      }
-    }
-
-    await secureStorage.remove("admin_session_id");
+    // No legacy session-tracking id to drop: client session minting was
+    // removed entirely (see login()); the Firebase Auth session is the
+    // only session state.
     await signOut(auth);
   }
 
@@ -157,18 +129,13 @@ class AdminAuthService {
                 return;
               }
               // Suspension: a restorable Firebase session for a suspended
-              // operator restores nothing — sign out and drop the session id
-              // so the next bootstrap does not retry a dead session.
+              // operator restores nothing — sign out so the next bootstrap
+              // does not retry a dead session.
               if (adminData.active === false) {
                 try {
                   await signOut(auth);
                 } catch {
                   /* best-effort: resolving null is what matters */
-                }
-                try {
-                  await secureStorage.remove("admin_session_id");
-                } catch {
-                  /* best-effort */
                 }
                 resolve(null);
                 return;

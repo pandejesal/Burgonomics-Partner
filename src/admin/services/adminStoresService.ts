@@ -858,17 +858,26 @@ async function canonicalBranchId(
  * closure just as `storeStatusOverride` is — the server used to honour only the
  * override, which let a locally closed outlet take the open-client-write path.
  */
-function isClosedByStaffCanonical(
+export function isStaffClosedDoc(doc: Record<string, any> | null | undefined): boolean {
+  if (!doc || typeof doc !== "object") return false;
+  // Source-aware (mirrors the server's isStaffCloseMarker /
+  // resolveStoreWrite staff-marker check): a petpooja-sourced doc is
+  // POS-owned, not a staff close. Missing source stays staff (legacy).
+  if (doc.storeStatusSource === "petpooja") return false;
+  return (
+    doc.storeStatusOverride === true ||
+    doc.acceptingOrdersStatus === "closed" ||
+    doc.active === false
+  );
+}
+
+export function isClosedByStaffCanonical(
   existing: Record<string, any>,
   branch: Record<string, any> | null,
 ): boolean {
-  if (existing.storeStatusOverride === true) return true;
+  if (isStaffClosedDoc(existing)) return true;
   if (!branch) return false;
-  return (
-    branch.storeStatusOverride === true ||
-    branch.acceptingOrdersStatus === "closed" ||
-    branch.active === false
-  );
+  return isStaffClosedDoc(branch);
 }
 
 /**

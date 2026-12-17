@@ -1,5 +1,5 @@
-import React, { useState, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useMemo, useCallback } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useOrders, aliasStoreDegradedNotice } from '@/hooks/useOrders';
 import { useAuthStore } from '@/stores/authStore';
 import { canCreateWalkInOrders } from '@/core/auth/routePolicy';
@@ -28,11 +28,46 @@ export function OrdersPage() {
   // Rules admit a walk-in create only for branch_owner/branch_staff.
   const canCreateWalkInOrder = canCreateWalkInOrders(user?.role);
 
-  const [channelFilter, setChannelFilter] = useState<OrderType | 'all'>('all');
-  const [paymentFilter, setPaymentFilter] = useState<PaymentFilter>('all');
-  const [statusFilter, setStatusFilter] = useState<OrderStatus | 'all'>('all');
-  const [dateRange, setDateRange] = useState<'today' | 'week' | 'month' | 'all'>('all');
-  const [searchQuery, setSearchQuery] = useState('');
+  // Filters/search live in the URL so a detail round-trip (open an order,
+  // Android BACK) restores them exactly. Values are validated against the
+  // known vocabularies — a forged param falls back to 'all', never a crash.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const pick = <T extends string>(key: string, allowed: readonly T[], fallback: T): T => {
+    const raw = searchParams.get(key);
+    return raw !== null && (allowed as readonly string[]).includes(raw) ? (raw as T) : fallback;
+  };
+  const channelFilter = pick<OrderType | 'all'>('channel', ['all', 'delivery', 'takeaway', 'dinein'] as OrderType[], 'all');
+  const paymentFilter = pick<PaymentFilter>('payment', ['all', 'razorpay', 'cash', 'unpaid'], 'all');
+  const statusFilter = pick<OrderStatus | 'all'>(
+    'status',
+    ['all', 'pending', 'accepted', 'preparing', 'ready', 'out_for_delivery', 'delivered', 'cancelled', 'quarantine'] as OrderStatus[],
+    'all',
+  );
+  const dateRange = pick<'today' | 'week' | 'month' | 'all'>('range', ['today', 'week', 'month', 'all'], 'all');
+  const searchQuery = searchParams.get('q') ?? '';
+
+  const setParam = useCallback(
+    (key: string, value: string, fallback: string) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (value === fallback || value === '') next.delete(key);
+          else next.set(key, value);
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+  const setChannelFilter = useCallback((v: OrderType | 'all') => setParam('channel', v, 'all'), [setParam]);
+  const setPaymentFilter = useCallback((v: PaymentFilter) => setParam('payment', v, 'all'), [setParam]);
+  const setStatusFilter = useCallback((v: OrderStatus | 'all') => setParam('status', v, 'all'), [setParam]);
+  const setDateRange = useCallback(
+    (v: 'today' | 'week' | 'month' | 'all') => setParam('range', v, 'all'),
+    [setParam],
+  );
+  const setSearchQuery = useCallback((v: string) => setParam('q', v, ''), [setParam]);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [printOrder, setPrintOrder] = useState<Order | null>(null);
   const [dispatchingId, setDispatchingId] = useState<string | null>(null);
@@ -94,11 +129,25 @@ export function OrdersPage() {
     });
   }, [orders, channelFilter, paymentFilter, statusFilter, searchQuery]);
 
+  // Bulk export is a manager/brand tool: kitchen staff never see it, and
+  // customer phone numbers only leave the device for brand/developer roles.
+  const canExportOrders =
+    user?.role === 'brand_owner' ||
+    user?.role === 'developer' ||
+    user?.role === 'support' ||
+    user?.role === 'regional_manager' ||
+    user?.role === 'branch_owner';
+  const canExportPhone =
+    user?.role === 'brand_owner' || user?.role === 'developer';
+
   const handleExportCsv = () => {
+    if (!canExportOrders) return;
     exportToCsv('Burgonomics_Live_Orders_Report', filteredOrders, [
       { header: 'Order ID', accessor: (o) => (o as any).shortCode || o.id },
       { header: 'Customer Name', accessor: (o) => o.customerName },
-      { header: 'Customer Phone', accessor: (o) => o.customerPhone },
+      ...(canExportPhone
+        ? [{ header: 'Customer Phone', accessor: (o: Order) => o.customerPhone }]
+        : []),
       { header: 'Branch', accessor: (o) => o.branchName || o.branchId },
       { header: 'City', accessor: (o) => o.city || 'N/A' },
       { header: 'Order Type', accessor: (o) => o.orderType },
@@ -165,14 +214,16 @@ export function OrdersPage() {
             <span>Open Kitchen KDS</span>
           </Link>
 
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="flex min-h-11 items-center gap-2 px-4 py-2.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-neutral-300 hover:text-white rounded-xl font-semibold text-xs transition-colors shadow-xs cursor-pointer"
-          >
-            <Download className="w-4 h-4" />
-            <span>Export CSV</span>
-          </button>
+          {canExportOrders && (
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="flex min-h-11 items-center gap-2 px-4 py-2.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-neutral-300 hover:text-white rounded-xl font-semibold text-xs transition-colors shadow-xs cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>Export CSV</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -242,11 +293,10 @@ export function OrdersPage() {
         onPrintKot={handlePrintKot}
         onDispatchPorter={handleDispatchPorter}
         onClearFilters={() => {
-          setChannelFilter('all');
-          setPaymentFilter('all');
-          setStatusFilter('all');
-          setDateRange('all');
-          setSearchQuery('');
+          // ONE atomic reset: five sequential param setters would each
+          // compute from the same pre-batch location and only the last
+          // would survive the router's replace navigation.
+          setSearchParams(new URLSearchParams(), { replace: true });
         }}
       />
 

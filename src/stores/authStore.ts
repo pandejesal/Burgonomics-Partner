@@ -33,7 +33,8 @@ interface AuthState {
    * then bounce to /login. Idempotent and safe to fire from the API layer's
    * session-expired signal.
    */
-  expireSession: () => Promise<void>;
+  /** Clear the session after a terminal 401; an optional uid binds which identity expired. */
+  expireSession: (expiredUidHint?: string | null) => Promise<void>;
   initialize: () => void;
   clearOfflineNotice: () => void;
 }
@@ -364,7 +365,16 @@ let authListenerRegistered = false;
 // silently clearing it. Cleared by expireSession / the null branch.
 let pendingSessionExpiredMessage = false;
 let sessionExpiryInFlight: Promise<void> | null = null;
-let sessionExpiredListener: (() => void) | null = null;
+let sessionExpiredListener: ((event: Event) => void) | null = null;
+
+/**
+ * Monotonic session generation, bumped on every successful sign-in. A
+ * sign-out that started under generation N must never clear state when a
+ * newer login (generation N+1) has already landed — credential rotation on
+ * a shared terminal would otherwise let the OLD operator's slow sign-out
+ * destroy the NEW operator's live session.
+ */
+let authSessionGeneration = 0;
 
 /**
  * Session-end push cleanup shared by signOut, expireSession, the denied
@@ -391,6 +401,7 @@ export function __resetAuthListenersForTests(): void {
   authListenerRegistered = false;
   pendingSessionExpiredMessage = false;
   sessionExpiryInFlight = null;
+  authSessionGeneration = 0;
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -402,7 +413,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   clearOfflineNotice: () => set({ offlineNotice: null }),
 
-  expireSession: async () => {
+  expireSession: async (expiredUidHint?: string | null) => {
     if (sessionExpiryInFlight) return sessionExpiryInFlight;
     const before = get();
     // Already expired: a second signal (concurrent 401s, the null auth event)
@@ -410,7 +421,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     if (!before.user && !before.firebaseUser && before.error === SESSION_EXPIRED_MESSAGE) {
       return;
     }
-    const expiredUid = before.firebaseUser?.uid ?? null;
+    const storeUid = before.firebaseUser?.uid ?? auth.currentUser?.uid ?? null;
+    // A stale request's terminal 401 (from a previous login) must never expire
+    // the newer, healthy session that replaced it on this shared terminal.
+    if (expiredUidHint && storeUid && expiredUidHint !== storeUid) {
+      return;
+    }
+    const expiredUid = expiredUidHint ?? storeUid;
     sessionExpiryInFlight = (async () => {
       // A newer login may already have replaced the expired session (another
       // tab, or a fast re-login). Signing out "the current user" would then
@@ -527,6 +544,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const previousUid = get().firebaseUser?.uid ?? null;
       if (previousUid && previousUid !== result.user.uid) clearAppCaches();
       writeCachedProfile(result.user.uid, profile);
+      authSessionGeneration += 1;
       set({
         user: profile,
         firebaseUser: result.user,
@@ -558,17 +576,27 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   signOut: async () => {
+    // Fence: capture the uid + generation this sign-out belongs to. If a
+    // newer login lands while the awaits below are in flight, this stale
+    // sign-out must not clear the live session or its caches.
+    const generationAtStart = authSessionGeneration;
+    const uidAtStart = get().firebaseUser?.uid ?? auth.currentUser?.uid ?? null;
+    const superseded = () =>
+      authSessionGeneration !== generationAtStart ||
+      (!!auth.currentUser && !!uidAtStart && auth.currentUser.uid !== uidAtStart);
     // Release this device's push identity BEFORE signing out (the endpoints
     // require auth). Shared helper: same bounded path as expiry/denial/null.
     // A failed detach keeps the token and persists a replay record instead of
     // clearing it, so the next operator is never push-dead behind a stale
     // binding while the previous one keeps receiving.
-    await endPushSession(get().firebaseUser?.uid ?? auth.currentUser?.uid ?? null);
+    await endPushSession(uidAtStart);
+    if (superseded()) return;
     try {
       await firebaseSignOut(auth);
     } catch (err) {
       console.warn('SignOut error:', err);
     }
+    if (superseded()) return;
     clearCachedProfile();
     clearAppCaches(); // Clear all app caches (QueryClient, localStorage user-data) to prevent cross-user leaks
     set({ user: null, firebaseUser: null, error: null, loading: false, offlineNotice: null });
@@ -588,8 +616,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       typeof window !== 'undefined' &&
       typeof (window as any).addEventListener === 'function'
     ) {
-      sessionExpiredListener = () => {
-        void get().expireSession();
+      sessionExpiredListener = (event: Event) => {
+        const detail = (event as CustomEvent<{ uid?: string | null }>).detail;
+        void get().expireSession(detail?.uid ?? null);
       };
       window.addEventListener(SESSION_EXPIRED_EVENT, sessionExpiredListener);
     }

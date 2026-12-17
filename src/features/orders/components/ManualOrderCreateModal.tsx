@@ -173,7 +173,7 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
   }
 
   return <div
-    className="fixed inset-0 z-50 overflow-y-auto bg-black/80 p-4 flex items-center justify-center"
+    className="fixed inset-0 h-[100dvh] z-50 overflow-y-auto bg-black/80 p-4 flex items-center justify-center"
     style={{
       // Fixed overlays sit outside #root's bottom inset (index.css:111), so the
       // panel must clear the status bar and gesture area itself. max() keeps the
@@ -183,7 +183,7 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
     }}
   >
     <div className="bg-neutral-950 text-white border border-neutral-700 rounded-2xl w-full max-w-2xl max-h-full overflow-y-auto p-5" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="walk-in-title">
-      <div className="flex justify-between items-center"><h2 id="walk-in-title" className="text-lg font-bold">New walk-in order</h2><button type="button" onClick={onClose} aria-label="Close">Close</button></div>
+      <div className="flex justify-between items-center"><h2 id="walk-in-title" className="text-lg font-bold">New walk-in order</h2><button type="button" className="min-h-11 min-w-11 px-3 cursor-pointer" onClick={onClose} aria-label="Close">Close</button></div>
       <p className="text-sm text-neutral-300" data-testid="walk-in-tender-hint">
         {tender === 'upi'
           ? 'Payment collected at the till — confirm the UPI transfer before ringing the order'
@@ -194,8 +194,8 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
       </p>
       <form onSubmit={submit} className="space-y-4 mt-4">
         <fieldset><legend>Fulfillment mode</legend><div className="flex gap-2">
-          <button type="button" aria-pressed={orderType === 'takeaway'} onClick={() => setOrderType('takeaway')}>Takeaway</button>
-          <button type="button" aria-pressed={orderType === 'dinein'} onClick={() => setOrderType('dinein')}>Dine-In</button>
+          <button type="button" className="min-h-11 px-3 cursor-pointer" aria-pressed={orderType === 'takeaway'} onClick={() => setOrderType('takeaway')}>Takeaway</button>
+          <button type="button" className="min-h-11 px-3 cursor-pointer" aria-pressed={orderType === 'dinein'} onClick={() => setOrderType('dinein')}>Dine-In</button>
         </div></fieldset>
         <fieldset><legend>Tender</legend><div className="flex gap-2">
           <label htmlFor="tender-cash"><input id="tender-cash" type="radio" name="tender" value="cash" checked={tender === 'cash'} onChange={() => setTender('cash')} /> Cash</label>
@@ -208,16 +208,19 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
         <section><h3 className="font-bold">Add items from menu</h3>
           {menu.isLoading && <p>Loading menu…</p>}{menu.error && <p role="alert">Menu could not be loaded. Close and try again, or contact support if it keeps failing.</p>}
           {!menu.isLoading && !menu.error && menu.allItems.length === 0 && <p>No menu items available.</p>}
-          <div className="flex flex-wrap gap-2">{menu.eligibleItems.map(item => <button className="bg-neutral-800 rounded p-2" type="button" key={item.id} onClick={() => add(item.id)}>{item.name} ₹{item.price}</button>)}
-            {menu.ineligibleItems.map(item => <button className="bg-neutral-800 rounded p-2 opacity-60" type="button" key={item.id} disabled>{item.name} — {reasons[item.reason]}</button>)}</div>
+          <div className="flex flex-wrap gap-2">{menu.eligibleItems.map(item => <button className="bg-neutral-800 rounded p-2 min-h-11" type="button" key={item.id} onClick={() => add(item.id)}>{item.name} ₹{item.price}</button>)}
+            {menu.ineligibleItems.map(item => <button className="bg-neutral-800 rounded p-2 opacity-60 min-h-11" type="button" key={item.id} disabled>{item.name} — {reasons[item.reason]}</button>)}</div>
         </section>
-        <section><h3 className="font-bold">Cart items ({cart.length})</h3>{selected.map(line => <div key={line.productId} className="flex gap-3 items-center"><span>{line.item?.name ?? 'Item unavailable'} × {line.quantity}</span><button type="button" onClick={() => remove(line.productId)} aria-label={`Remove one ${line.item?.name ?? 'item'}`}>−</button><button type="button" onClick={() => add(line.productId)} aria-label={`Add one ${line.item?.name ?? 'item'}`}>+</button></div>)}{!validCart && cart.length > 0 && <p role="alert">A cart item is unavailable; remove it before creating the order.</p>}</section>
+        <section><h3 className="font-bold">Cart items ({cart.length})</h3>{selected.map(line => <div key={line.productId} className="flex gap-3 items-center"><span>{line.item?.name ?? 'Item unavailable'} × {line.quantity}</span><button type="button" className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg border border-neutral-700 text-lg font-bold cursor-pointer" onClick={() => remove(line.productId)} aria-label={`Remove one ${line.item?.name ?? 'item'}`}>−</button><button type="button" className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg border border-neutral-700 text-lg font-bold cursor-pointer" onClick={() => add(line.productId)} aria-label={`Add one ${line.item?.name ?? 'item'}`}>+</button></div>)}{!validCart && cart.length > 0 && <p role="alert">A cart item is unavailable; remove it before creating the order.</p>}</section>
         {tender === 'cash' && <section data-testid="walk-in-cash-calculator"><h3>Cash tender</h3><label>Change calculator (not recorded) <input type="number" min="0" className="bg-neutral-800 p-2" value={cash} onChange={e => setCash(e.target.value)} /></label><p>Change: ₹{payable === null ? '—' : Math.max(0, (Number(cash) || 0) - payable).toFixed(2)}</p></section>}
         <section>
           {cart.length === 0 ? <p>Add items to see the server's bill.</p> : quoteState.isLoading ? <p role="status">Bill: pricing on the server…</p> : quoteState.error ? <div role="alert"><p>{quoteState.error}</p><button type="button" onClick={quoteState.retry}>Retry bill</button></div> : totals ? (
             <>
               <p>Subtotal ₹{totals.foodSubtotal}</p>
-              <p>GST (5%, included) ₹{totals.gst.toFixed(2)}</p>
+              {/* The counter quote is always the server's exclusive model: 5%
+                  GST is ADDED at checkout on the net food + the packaging fee,
+                  so the row must not claim it is "included" in the subtotal. */}
+              <p>GST (5%) ₹{totals.gst.toFixed(2)}</p>
               <p>Store Packaging ₹{totals.packagingFee}</p>
               <p>Total ₹{totals.grandTotal}</p>
             </>
@@ -226,7 +229,7 @@ export function ManualOrderCreateModal({ isOpen, onClose, onOrderCreated }: Manu
         {error && <p role="alert">{error}</p>}
         {confirmedPrice && <p role="alert">Server total is ₹{confirmedPrice.total}. Review and submit again to confirm this price.</p>}
         {!branchId && <p role="alert">Select one outlet to continue.</p>}
-        <button type="submit" className="bg-emerald-800 rounded p-3 disabled:opacity-50" disabled={!branchId || !validCart || submitting || quotePending || quoteState.isLoading || expectedTotalPaise === null}>{submitLabel}</button>
+        <button type="submit" className="bg-emerald-800 rounded p-3 min-h-11 disabled:opacity-50" disabled={!branchId || !validCart || submitting || quotePending || quoteState.isLoading || expectedTotalPaise === null}>{submitLabel}</button>
       </form>
     </div>
   </div>;

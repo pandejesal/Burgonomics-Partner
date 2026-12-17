@@ -70,7 +70,7 @@ describe('Prompt 22: Order Details, KOT Thermal Printing & POS Actions Suite', (
       expect(asciiText).toContain('Paneer Makhani Burst Burger');
       expect(asciiText).toContain('Extra Cheese Slice');
       expect(asciiText).toContain('NO ONION / NO GARLIC');
-      expect(asciiText).toContain('Total Amount: ₹557');
+      expect(asciiText).toContain('Total Amount: Rs 557.00');
     });
   });
 

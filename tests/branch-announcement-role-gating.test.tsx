@@ -1,8 +1,10 @@
 /**
- * Rules: branch_announcements create admits brand_owner/developer/support or a
- * branch member via ownsBranch. regional_manager matches no arm, so the
- * Broadcast action must be hidden for that role instead of failing with a raw
- * permission error.
+ * The launch Broadcast action was REMOVED for every role (audit fix 3): it
+ * fanned out to `upcoming_<branchId>`, which the server rejects and no
+ * customer subscribes to. A coming_soon outlet now shows the honest
+ * "Launch push unavailable" state instead of a button that can only fail —
+ * for brand_owner/developer/support exactly as for regional_manager (this
+ * file previously pinned the old per-role Broadcast visibility).
  */
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -30,7 +32,6 @@ vi.mock('@/hooks/useBranches', () => ({
     ],
     isLoading: false,
     createBranch: {},
-    broadcastLaunchAlert: {},
     activateStore: {},
     updateBranchSettings: {},
     toggleBranchStatus: {},
@@ -40,7 +41,6 @@ vi.mock('@/features/branches/components/BranchConfigModal', () => ({
   BranchConfigModal: () => null,
 }));
 vi.mock('@/components/stores/BranchSettingsModal', () => ({ BranchSettingsModal: () => null }));
-vi.mock('@/components/stores/LaunchBroadcastModal', () => ({ LaunchBroadcastModal: () => null }));
 vi.mock('@/components/stores/FranchiseLeadsPipeline', () => ({ FranchiseLeadsPipeline: () => null }));
 
 import { BranchesPage } from '../src/pages/BranchesPage';
@@ -56,14 +56,14 @@ beforeEach(() => {
   auth.role = 'brand_owner';
 });
 
-describe('branch announcement action by role', () => {
-  it.each(['brand_owner', 'developer', 'support'])('shows Broadcast for %s', (role) => {
-    auth.role = role;
-    expect(render()).toContain('Broadcast');
-  });
-
-  it('hides Broadcast for regional_manager (no rules arm)', () => {
-    auth.role = 'regional_manager';
-    expect(render()).not.toContain('Broadcast');
-  });
+describe('coming-soon launch push — honest unavailable for every role', () => {
+  it.each(['brand_owner', 'developer', 'support', 'regional_manager'])(
+    '%s sees "Launch push unavailable" and no Broadcast action',
+    (role) => {
+      auth.role = role;
+      const html = render();
+      expect(html).toContain('Launch push unavailable');
+      expect(html).not.toContain('Broadcast');
+    },
+  );
 });

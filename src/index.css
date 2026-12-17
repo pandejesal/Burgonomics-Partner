@@ -12,6 +12,10 @@
  */
 html {
   scroll-padding-top: calc(var(--top-chrome-height, 0px) + 8px);
+  /* Partner console is a dark UI: native scrollbars/controls paint dark
+     instead of flashing light chrome. ThemeContext overrides per-theme
+     for the admin portal. */
+  color-scheme: dark;
 }
 
 @font-face {

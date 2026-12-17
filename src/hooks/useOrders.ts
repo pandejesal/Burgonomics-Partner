@@ -345,6 +345,23 @@ export function ordersBoardCompleteness(state: {
 }
 
 /**
+ * Branch-staff/owner projection for the unscoped read: keep rows from EVERY
+ * assigned outlet (the analytics `branchIds.includes(o.branchId)` rule), not
+ * just `branchIds[0]`. A multi-outlet owner assigned [y, z] must see both
+ * boards; the old first-branch clamp silently hid the second outlet. Other
+ * roles pass through untouched (their scope is enforced by the query itself).
+ */
+export function filterOrdersToAssignedBranches(
+  orders: Order[],
+  role: string | null | undefined,
+  branchIds: readonly string[] | undefined | null,
+): Order[] {
+  if (role !== 'branch_owner' && role !== 'branch_staff') return orders;
+  if (!branchIds?.length) return orders;
+  return orders.filter((o) => !!o.branchId && branchIds.includes(o.branchId));
+}
+
+/**
  * One shared empty list for the not-yet-scoped fallback. Consumers key effects
  * on these arrays (the KDS seeding effect does), so a fresh `[]` per render is
  * an identity change, not "no change".
@@ -442,9 +459,11 @@ export function useOrders(params: UseOrdersParams = {}) {
   const scopedFeed = useScopedOrderFeed(user, selectedBranchId);
 
   /**
-   * The branch scope this read is actually clamped to. Note the product filter
-   * below still narrows branch_owner/staff rows to `branchIds[0]`; this is the
-   * QUERY scope, which is what the cache entry must be keyed by.
+   * The branch scope this read is actually clamped to. The product filter
+   * below narrows branch_owner/staff rows to their FULL assigned set
+   * (`branchIds.includes(o.branchId)`), so set membership — not assignment
+   * order — drives the projection; this normalised scope is what the cache
+   * entry is keyed by.
    */
   const resolvedBranchIds = useMemo(
     () =>
@@ -454,14 +473,9 @@ export function useOrders(params: UseOrdersParams = {}) {
     [user, selectedBranchId]
   );
 
-  /**
-   * The RAW primary branch the final projection uses. `branch_owner` and
-   * `branch_staff` rows are filtered to `user.branchIds[0]` below, so swapping
-   * `[y,z]` → `[z,y]` changes which tickets can appear even though the
-   * normalised full set is identical. The normalised `resolvedBranchIds` alone
-   * cannot express that, so the raw primary is a separate key dimension.
-   */
-  const rawPrimaryBranchId = user?.branchIds?.[0] ?? null;
+  // No raw-primary key dimension: the branch_owner/staff projection below is
+  // set membership over the full assignment, so `[y,z]` → `[z,y]` serves the
+  // same rows from the same normalised scope (`resolvedBranchIds`).
 
   /**
    * The actual `in` operand of the direct read: the RAW resolver output capped
@@ -509,11 +523,11 @@ export function useOrders(params: UseOrdersParams = {}) {
   } = useQuery<OrdersPage>({
     // Provenance boundary. The key carries the dimensions proven to drive this
     // query: uid, role, city, selection, params, the full normalised branch
-    // scope, the RAW primary ("first assigned branch") projection input, the
-    // actual capped `in` operand with its raw values preserved, and the full
-    // raw scope verbatim — the alias read's exact operand. The normalised
-    // full set alone was insufficient: it hides both which branch the final row
-    // filter keeps and which ten raw branches the direct read asked for.
+    // scope, the actual capped `in` operand with its raw values preserved, and
+    // the full raw scope verbatim — the alias read's exact operand. The
+    // normalised full set alone was insufficient: it hides which ten raw
+    // branches the direct read asked for. (No raw-primary dimension: the
+    // branch projection is set membership, order-insensitive by design.)
     queryKey: [
       'orders',
       user?.id,
@@ -522,7 +536,6 @@ export function useOrders(params: UseOrdersParams = {}) {
       selectedBranchId,
       params,
       resolvedBranchIds,
-      rawPrimaryBranchId,
       directReadBranchIds,
       rawScopeBranchIds,
     ],
@@ -666,11 +679,9 @@ export function useOrders(params: UseOrdersParams = {}) {
         list = demoSeedOrders();
       }
 
-      // Branch Staff & Owner Scoping: strictly own branch
-      if (['branch_owner', 'branch_staff'].includes(user?.role || '') && user?.branchIds?.length) {
-        const myBranchId = user.branchIds[0];
-        list = list.filter((o) => o.branchId === myBranchId);
-      }
+      // Branch Staff & Owner Scoping: strictly own branches — every assigned
+      // outlet (includes), never just branchIds[0].
+      list = filterOrdersToAssignedBranches(list, user?.role, user?.branchIds);
 
       // City & Branch Filtering for Brand Owner / Dev / Support / Regional
       if (selectedCity && selectedCity !== 'all') {

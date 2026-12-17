@@ -892,6 +892,7 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
               />
               <input
                 type="text"
+                aria-label="Search transaction ledger by ID, order reference, customer or mobile"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search transaction ledger by ID, order reference, customer, mobile..."
@@ -929,6 +930,7 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
                 Store Outlet
               </label>
               <select
+                aria-label="Store outlet"
                 value={selectedStore}
                 onChange={(e) => setSelectedStore(e.target.value)}
                 className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-50 dark:border-gray-800/80 rounded-xl px-3 py-2 text-xs font-bold focus:outline-none dark:text-white"
@@ -950,6 +952,7 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
                 Ledger Status
               </label>
               <select
+                aria-label="Ledger status"
                 value={selectedStatus}
                 onChange={(e) => setSelectedStatus(e.target.value)}
                 className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-50 dark:border-gray-800/80 rounded-xl px-3 py-2 text-xs font-bold focus:outline-none dark:text-white"
@@ -971,6 +974,7 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
                 Gateway Interface
               </label>
               <select
+                aria-label="Gateway interface"
                 value={selectedGateway}
                 onChange={(e) => setSelectedGateway(e.target.value)}
                 className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-50 dark:border-gray-800/80 rounded-xl px-3 py-2 text-xs font-bold focus:outline-none dark:text-white"
@@ -988,6 +992,7 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
                 Timestamp Range
               </label>
               <select
+                aria-label="Timestamp range"
                 value={selectedDate}
                 onChange={(e) => setSelectedDate(e.target.value)}
                 className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-50 dark:border-gray-800/80 rounded-xl px-3 py-2 text-xs font-bold focus:outline-none dark:text-white"
@@ -1004,6 +1009,7 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
                 Amount bracket
               </label>
               <select
+                aria-label="Amount bracket"
                 value={amountRange}
                 onChange={(e) => setAmountRange(e.target.value)}
                 className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-50 dark:border-gray-800/80 rounded-xl px-3 py-2 text-xs font-bold focus:outline-none dark:text-white"

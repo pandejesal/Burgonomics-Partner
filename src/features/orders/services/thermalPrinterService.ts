@@ -111,6 +111,19 @@ export function formatOrderForKOT(order: Order): ThermalKOTData {
 }
 
 /**
+ * Money for the paper roll: fixed two decimals and ASCII "Rs".
+ *
+ * ESC/POS receipts are printed on code pages without the ₹ glyph, so the old
+ * `₹${itemTotal}` put a never-printed (or mangled) box on the slip. JS float
+ * arithmetic (`2 * 299.00000000000006`) also leaked tails into money lines.
+ * Nothing else on the slip is non-ASCII, so keep money ASCII too.
+ */
+export function formatPrinterMoney(amount: number): string {
+  const value = Number(amount);
+  return `Rs ${(Number.isFinite(value) ? value : 0).toFixed(2)}`;
+}
+
+/**
  * Generate Monospace Thermal KOT ASCII Text representation.
  *
  * @param columns Printable character width. 48 = standard 80mm Font A,
@@ -170,7 +183,12 @@ export function generateASCIIReceipt(kot: ThermalKOTData, columns = 48): string 
   kot.items.forEach((item) => {
     const itemTotal = item.quantity * item.price;
     text += emit(`${item.quantity}x   ${item.name}`);
-    text += `     Price: ₹${itemTotal} (₹${item.price} ea)\n`;
+    // Reflowed through `emit`: fixed-2 money is longer than the raw number and
+    // "Rs 598.00 (Rs 299.00 ea)" overflows 58mm (32-col) paper.
+    text += emit(
+      `     Price: ${formatPrinterMoney(itemTotal)} (${formatPrinterMoney(item.price)} ea)`,
+      '     ',
+    );
 
     if (item.modifiers && item.modifiers.length > 0) {
       item.modifiers.forEach((mod) => {
@@ -205,7 +223,7 @@ export function generateASCIIReceipt(kot: ThermalKOTData, columns = 48): string 
   if (kot.customerName || kot.customerPhone || kot.deliveryAddress || kot.tableNumber) {
     text += `${subDivider}\n`;
   }
-  text += `Total Amount: ₹${kot.total}\n`;
+  text += `Total Amount: ${formatPrinterMoney(kot.total)}\n`;
   text += `${divider}\n`;
   text += `${center('*** KITCHEN COPY ***')}\n`;
   text += `${divider}\n`;

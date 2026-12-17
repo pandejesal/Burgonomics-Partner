@@ -26,6 +26,8 @@ export function NotificationsPage() {
     isLoading,
     isReadError,
     readFailCopy,
+    refetchNotifications,
+    isRefetching,
     markAsRead,
     markAllAsRead,
   } = useNotifications();
@@ -59,7 +61,7 @@ export function NotificationsPage() {
           <h1 className="text-2xl font-black text-white tracking-wide flex items-center gap-2">
             <span>Notifications & Operational Alerts</span>
             {unreadCount > 0 && (
-              <span className="text-xs px-2.5 py-0.5 rounded-full bg-[#FF6600] text-white font-bold">
+              <span className="text-xs px-2.5 py-0.5 rounded-full bg-accent text-white font-bold">
                 {unreadCount} New
               </span>
             )}
@@ -103,8 +105,18 @@ export function NotificationsPage() {
             <p>
               <span className="font-black uppercase tracking-wide">Read failed — </span>
               {readFailCopy} The list below may be incomplete, and the unread badge may be
-              wrong. Pull to retry.
+              wrong.
             </p>
+          )}
+          {isReadError && (
+            <button
+              type="button"
+              onClick={() => void refetchNotifications()}
+              disabled={isRefetching}
+              className="mt-2 min-h-11 px-4 py-2 rounded-xl bg-surface hover:bg-surface-hover border border-border text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-60"
+            >
+              {isRefetching ? 'Retrying…' : 'Retry'}
+            </button>
           )}
           {markAllAsRead?.isError && (
             <p className={isReadError ? 'mt-2 border-t border-red-500/20 pt-2' : ''}>
@@ -183,8 +195,23 @@ export function NotificationsPage() {
         </div>
       ) : filteredNotifications.length === 0 ? (
         <div className="text-center py-16 bg-neutral-900/40 rounded-3xl border border-dashed border-neutral-800 p-8">
-          <Bell className="w-12 h-12 mx-auto text-neutral-600 mb-3" />
-          {notifications.length === 0 ? (
+          <Bell className="w-12 h-12 mx-auto text-neutral-600 mb-3" aria-hidden="true" />
+          {isReadError ? (
+            <>
+              <h3 className="font-bold text-white text-base">Could not load notifications</h3>
+              <p className="text-xs text-neutral-500 mt-1">
+                The inbox could not be read — showing an empty list here would be a lie.
+              </p>
+              <button
+                type="button"
+                onClick={() => void refetchNotifications()}
+                disabled={isRefetching}
+                className="mt-4 min-h-11 px-4 py-2 rounded-xl bg-[#0E4825] border border-emerald-500/40 text-emerald-300 text-xs font-bold transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {isRefetching ? 'Retrying…' : 'Retry'}
+              </button>
+            </>
+          ) : notifications.length === 0 ? (
             <>
               <h3 className="font-bold text-white text-base">All Caught Up!</h3>
               <p className="text-xs text-neutral-500 mt-1">
@@ -293,8 +320,9 @@ export function NotificationsPage() {
                       markAsRead.mutate(notif.id);
                     }}
                     disabled={markAsRead.isPending}
-                    className="p-2 text-neutral-400 hover:text-emerald-400 rounded-xl hover:bg-neutral-800 transition-colors cursor-pointer"
+                    className="min-h-11 min-w-11 inline-flex items-center justify-center p-2 text-neutral-400 hover:text-emerald-400 rounded-xl hover:bg-neutral-800 transition-colors cursor-pointer"
                     title="Mark as read"
+                    aria-label={`Mark “${notif.title}” as read`}
                   >
                     <CheckCircle2 className="w-4 h-4" />
                   </button>

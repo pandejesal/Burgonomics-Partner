@@ -91,7 +91,7 @@ export function ProtectedRoute({ allowedRoles, children }: ProtectedRouteProps) 
             <button
               type="submit"
               disabled={unlockPin.length !== 4 || isUnlocking}
-              className="w-full py-3 bg-[#FF6600] hover:bg-[#CC5200] disabled:opacity-50 text-white rounded-xl font-bold transition-all shadow-lg text-xs cursor-pointer"
+              className="w-full py-3 bg-accent hover:bg-accent-hover disabled:opacity-50 text-white rounded-xl font-bold transition-all shadow-lg text-xs cursor-pointer"
             >
               {isUnlocking ? 'Unlocking...' : 'Unlock Terminal'}
             </button>

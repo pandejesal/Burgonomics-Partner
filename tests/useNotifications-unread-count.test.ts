@@ -85,6 +85,7 @@ vi.mock('@tanstack/react-query', () => ({
   }),
 }));
 
+import { updateDoc } from 'firebase/firestore';
 import { useNotifications } from '@/hooks/useNotifications';
 
 beforeEach(() => {
@@ -92,6 +93,7 @@ beforeEach(() => {
   state.aggregateCalls.length = 0;
   state.batchSets.length = 0;
   state.invalidations.length = 0;
+  vi.mocked(updateDoc).mockClear();
 });
 
 describe('useNotifications unreadCount — server count, capped list aside', () => {
@@ -116,15 +118,16 @@ describe('useNotifications unreadCount — server count, capped list aside', () 
     ).toBe(true);
   });
 
-  it('markAllAsRead keeps set(merge) for unread docs and invalidates the count', async () => {
+  it('markAllAsRead updates unread docs per-document (no zombie create) and invalidates the count', async () => {
     const { markAllAsRead } = useNotifications();
     await markAllAsRead.mutateAsync(undefined as never);
-    // Missing-`read` doc (r2) is marked too; read doc (r3) is skipped.
-    expect(state.batchSets.map((s) => (s.ref as { id: string }).id)).toEqual([
-      'r1',
-      'r2',
-    ]);
-    expect(state.batchSets.every((s) => (s.options as { merge?: boolean })?.merge === true)).toBe(true);
+    // Per-doc updateDoc (never batch set-merge, which recreates deleted docs
+    // as {read,readAt} zombies). Missing-`read` doc (r2) is marked too; read
+    // doc (r3) is skipped.
+    const calls = vi.mocked(updateDoc).mock.calls;
+    expect(calls.map((c) => (c[0] as { id?: string })?.id)).toEqual(['r1', 'r2']);
+    expect(calls.every((c) => (c[1] as { read?: boolean })?.read === true)).toBe(true);
+    expect(state.batchSets).toHaveLength(0);
     expect(state.invalidations).toContainEqual(['notifications', 'uid_1']);
     expect(state.invalidations).toContainEqual([
       'notifications-unread-count',

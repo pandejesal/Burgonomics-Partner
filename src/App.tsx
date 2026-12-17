@@ -3,6 +3,7 @@ import { Suspense, lazy, useEffect, type ReactNode } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { PrivacyPage, SupportPage } from '@/pages/PrivacyPage';
+import { TermsPage } from '@/pages/TermsPage';
 import { LoginPage } from '@/pages/LoginPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { OrdersPage } from '@/pages/OrdersPage';
@@ -163,6 +164,10 @@ function RouterBackBridge() {
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
+      {/* MotionConfig reducedMotion="user" lives at the motion boundary
+          (AdminLayout + AdminRefundsPage, inside the lazy admin chunk):
+          a static root import here would put the motion runtime back on
+          the boot path of every session, incl. the KDS tablet. */}
       <AuthProvider>
         <AppErrorBoundary>
           <Router>
@@ -176,6 +181,7 @@ function App() {
               second login at /admin/login is gone (redirects to /login). */}
           <Route path="/login" element={<LoginPage />} />
           <Route path="/privacy" element={<PrivacyPage />} />
+          <Route path="/terms" element={<TermsPage />} />
           <Route path="/support" element={<SupportPage />} />
 
           {/* Protected partner routes — one Firebase session for everything,

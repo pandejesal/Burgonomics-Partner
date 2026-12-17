@@ -13,8 +13,12 @@ interface ApiEndpoint {
   responseSchema?: string;
 }
 
+// Resolved at runtime by getFunctionsBaseUrl(): an explicit
+// VITE_FUNCTIONS_API_URL wins, otherwise the asia-south1 endpoint is derived
+// from VITE_FIREBASE_PROJECT_ID (required in a production build). Never pin a
+// host here — a copied project URL goes stale the moment the target changes.
 const API_BASE_NOTE =
-  "Base: https://asia-south1-burgonomics-7faa8.cloudfunctions.net/api (override: VITE_FUNCTIONS_API_URL)";
+  "Base: resolved at runtime from VITE_FUNCTIONS_API_URL, otherwise asia-south1-<VITE_FIREBASE_PROJECT_ID>.cloudfunctions.net/api";
 
 const DISCOVERED_APIS: ApiEndpoint[] = [
   {

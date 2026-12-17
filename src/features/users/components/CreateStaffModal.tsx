@@ -7,6 +7,9 @@ import {
 import { useBranches } from '@/hooks/useBranches';
 import { normalizeStaffPhone } from '@/features/users/phoneNormalization';
 import type { UserRole } from '@/types';
+import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
+
+const STAFF_FORM_ERROR_ID = 'staff-form-error';
 
 interface CreateStaffModalProps {
   isOpen: boolean;
@@ -46,6 +49,12 @@ export function CreateStaffModal({
     // set their own POS PIN at first sign-in via the server-side flow.
   });
   const [validationError, setValidationError] = useState<string | null>(null);
+  // Focus trap + Escape-close + focus restore (hook before the early
+  // return so hook order is stable across open/close).
+  const dialogRef = useDialogFocusTrap<HTMLDivElement>({
+    active: isOpen,
+    onEscape: onClose,
+  });
 
   if (!isOpen) return null;
 
@@ -118,8 +127,15 @@ export function CreateStaffModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm select-none">
-      <div className="bg-[#112415] border border-[#1E3A24] rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl text-white">
+    <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm select-none">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="create-staff-title"
+        className="bg-[#112415] border border-[#1E3A24] rounded-3xl w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-2xl text-white outline-none"
+      >
         {/* Header */}
         <div className="p-6 border-b border-[#1E3A24] flex items-center justify-between">
           <div className="flex items-center space-x-3">
@@ -127,7 +143,7 @@ export function CreateStaffModal({
               <UserPlus className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-white">Onboard Staff Member</h2>
+              <h2 id="create-staff-title" className="text-base font-bold text-white">Onboard Staff Member</h2>
               <p className="text-xs text-zinc-400">
                 Grant role-based credentials and branch binding (POS PIN is set by staff at first sign-in)
               </p>
@@ -136,60 +152,68 @@ export function CreateStaffModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 text-zinc-400 hover:text-white rounded-lg hover:bg-[#0A0A0A] cursor-pointer"
+            className="min-h-11 min-w-11 inline-flex items-center justify-center p-2 text-zinc-400 hover:text-white rounded-lg hover:bg-[#0A0A0A] cursor-pointer"
            aria-label="Close">
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Form */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4 max-h-[calc(100vh-14rem)] overflow-y-auto">
+        <form onSubmit={handleSubmit} className="p-6 space-y-4">
           {validationError && (
-            <div role="alert" className="p-3 rounded-xl bg-rose-950/60 border border-rose-800/60 text-rose-300 text-xs">
+            <div id={STAFF_FORM_ERROR_ID} role="alert" className="p-3 rounded-xl bg-rose-950/60 border border-rose-800/60 text-rose-300 text-xs">
               {validationError}
             </div>
           )}
 
           <div>
-            <label className="block text-xs font-semibold text-zinc-300 mb-1">
+            <label htmlFor="staff-name" className="block text-xs font-semibold text-zinc-300 mb-1">
               Full Name <span className="text-[#4ADE80]">*</span>
             </label>
             <input
+              id="staff-name"
               type="text"
               required
+              aria-invalid={validationError ? true : undefined}
+              aria-describedby={validationError ? STAFF_FORM_ERROR_ID : undefined}
               placeholder="e.g. Ramesh Patel"
               value={formData.name}
               onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-              className="w-full px-3.5 py-2.5 text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80]"
+              className="w-full min-h-11 px-3.5 py-2.5 text-base sm:text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80]"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-zinc-300 mb-1">
+              <label htmlFor="staff-email" className="block text-xs font-semibold text-zinc-300 mb-1">
                 Email Address <span className="text-[#4ADE80]">*</span>
               </label>
               <input
+                id="staff-email"
                 type="email"
                 required
+                aria-invalid={validationError ? true : undefined}
+                aria-describedby={validationError ? STAFF_FORM_ERROR_ID : undefined}
                 placeholder="staff@burgonomics.in"
                 value={formData.email}
                 onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                className="w-full px-3.5 py-2.5 text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80]"
+                className="w-full min-h-11 px-3.5 py-2.5 text-base sm:text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80]"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-zinc-300 mb-1">
+              <label htmlFor="staff-phone" className="block text-xs font-semibold text-zinc-300 mb-1">
                 Mobile Number
               </label>
               <input
+                id="staff-phone"
                 type="tel"
                 placeholder="98765 43210"
                 value={formData.phone}
                 onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                aria-describedby="staff-phone-hint"
-                className="w-full px-3.5 py-2.5 text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80]"
+                aria-invalid={validationError ? true : undefined}
+                aria-describedby={validationError ? `${STAFF_FORM_ERROR_ID} staff-phone-hint` : 'staff-phone-hint'}
+                className="w-full min-h-11 px-3.5 py-2.5 text-base sm:text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#4ADE80]"
               />
               {/* The server wants E.164; the field takes a plain Indian mobile
                   and the submit normalizes it to +91. */}
@@ -201,13 +225,14 @@ export function CreateStaffModal({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-zinc-300 mb-1">
+              <label htmlFor="staff-role" className="block text-xs font-semibold text-zinc-300 mb-1">
                 Assigned Role Tier <span className="text-[#4ADE80]">*</span>
               </label>
               <select
+                id="staff-role"
                 value={formData.role}
                 onChange={(e) => setFormData({ ...formData, role: e.target.value as UserRole })}
-                className="w-full px-3.5 py-2.5 text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white focus:outline-none focus:border-[#4ADE80]"
+                className="w-full min-h-11 px-3.5 py-2.5 text-base sm:text-xs bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-white focus:outline-none focus:border-[#4ADE80]"
               >
                 <option value="branch_staff">Kitchen Staff (KDS Operator)</option>
                 <option value="branch_owner">Branch Owner / Store GM</option>
@@ -234,7 +259,7 @@ export function CreateStaffModal({
           {/* Branch Binding */}
           {(formData.role === 'branch_staff' || formData.role === 'branch_owner') && (
             <div>
-              <label className="block text-xs font-semibold text-zinc-300 mb-1">
+              <label htmlFor="staff-outlet" className="block text-xs font-semibold text-zinc-300 mb-1">
                 Assigned Store Outlet <span className="text-[#4ADE80]">*</span>
               </label>
               {branchesError ? (
@@ -267,6 +292,9 @@ export function CreateStaffModal({
                 </div>
               ) : (
                 <select
+                  id="staff-outlet"
+                  aria-invalid={validationError ? true : undefined}
+                  aria-describedby={validationError ? STAFF_FORM_ERROR_ID : undefined}
                   value={formData.branchIds[0] || ''}
                   onChange={(e) => {
                     const branch = branches.find((b) => b.id === e.target.value);
@@ -301,7 +329,7 @@ export function CreateStaffModal({
                 {['Surat', 'Ahmedabad', 'Vadodara', 'Mumbai', 'Pune', 'Rajkot'].map((city) => {
                   const isChecked = formData.cityIds.includes(city);
                   return (
-                    <label key={city} className="flex items-center gap-2 cursor-pointer">
+                    <label key={city} className="flex min-h-11 items-center gap-2 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={isChecked}
@@ -315,7 +343,7 @@ export function CreateStaffModal({
                             });
                           }
                         }}
-                        className="accent-[#FF6600]"
+                        className="accent-accent w-5 h-5 shrink-0"
                       />
                       <span>{city}</span>
                     </label>
@@ -330,14 +358,14 @@ export function CreateStaffModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-xs font-semibold rounded-xl bg-[#0A0A0A] text-zinc-300 hover:text-white border border-[#1E3A24] cursor-pointer"
+              className="min-h-11 px-4 py-2 text-xs font-semibold rounded-xl bg-[#0A0A0A] text-zinc-300 hover:text-white border border-[#1E3A24] cursor-pointer"
              aria-label="Close">
               Cancel
             </button>
             <button
               type="submit"
               disabled={loading}
-              className="px-5 py-2 text-xs font-bold rounded-xl bg-[#0E4825] hover:bg-[#155e32] text-white disabled:opacity-50 flex items-center space-x-1.5 shadow-md border border-[#4ADE80]/30 cursor-pointer"
+              className="min-h-11 px-5 py-2 text-xs font-bold rounded-xl bg-[#0E4825] hover:bg-[#155e32] text-white disabled:opacity-50 flex items-center space-x-1.5 shadow-md border border-[#4ADE80]/30 cursor-pointer"
             >
               <CheckCircle2 className="w-4 h-4 text-[#4ADE80]" />
               <span>{loading ? 'Onboarding...' : 'Complete Onboarding'}</span>

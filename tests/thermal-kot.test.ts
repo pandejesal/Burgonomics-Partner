@@ -13,7 +13,7 @@ import { describe, it, expect } from 'vitest';
 // made against `generateASCIIReceipt`, which is the string that actually
 // reaches paper; a case that only exercised the deleted encoder was replaced
 // by one that pins its ABSENCE, so re-adding a dead encoder fails the suite.
-import { formatOrderForKOT, generateASCIIReceipt } from '../src/features/orders/services/thermalPrinterService';
+import { formatOrderForKOT, generateASCIIReceipt, formatPrinterMoney } from '../src/features/orders/services/thermalPrinterService';
 import type { Order } from '../src/types';
 
 const sampleOrder = {
@@ -61,7 +61,7 @@ describe('Partner POS — 80mm Thermal KOT Printing Suite (real formatter)', () 
 
   it('prints the grand total and the special-instructions note', () => {
     const slip = generateASCIIReceipt(formatOrderForKOT(sampleOrder));
-    expect(slip).toContain('Total Amount: ₹784');
+    expect(slip).toContain('Total Amount: Rs 784.00');
     expect(slip).toContain('* Note: Extra crispy patties');
     expect(slip).toContain('*** KITCHEN COPY ***');
   });
@@ -82,7 +82,7 @@ describe('Partner POS — 80mm Thermal KOT Printing Suite (real formatter)', () 
 
     // Item, modifier and note lines survive the 48-column reflow.
     expect(slip).toContain('2x   Double Truffle Melt');
-    expect(slip).toContain('₹598');
+    expect(slip).toContain('Rs 598.00');
     expect(slip).toContain('- Extra Cheese Slice');
   });
 
@@ -101,7 +101,7 @@ describe('Partner POS — 80mm Thermal KOT Printing Suite (real formatter)', () 
 
     // Content is still complete at the narrower width.
     expect(slip).toContain('BURGONOMICS KOT');
-    expect(slip).toContain('Total Amount: ₹784');
+    expect(slip).toContain('Total Amount: Rs 784.00');
     expect(slip).toContain('*** KITCHEN COPY ***');
   });
 
@@ -113,7 +113,7 @@ describe('Partner POS — 80mm Thermal KOT Printing Suite (real formatter)', () 
     expect(slip.length).toBeGreaterThan(0);
     expect(slip.split('\n')[0]).toBe('='.repeat(48));
     expect(slip).toContain('BURGONOMICS KOT');
-    expect(slip).toContain('Total Amount: ₹784');
+    expect(slip).toContain('Total Amount: Rs 784.00');
     expect(slip).toContain('*** KITCHEN COPY ***');
     // The binary encoder must stay gone: no ESC @ / GS V command bytes in the
     // printable text.
@@ -212,11 +212,55 @@ describe('80mm Thermal KOT — hardening (footer, reflow, crash-proofing, QR)', 
     const kot = formatOrderForKOT(sampleOrder);
     const slip = generateASCIIReceipt(kot);
     expect(slip).toContain('BURGONOMICS KOT');
-    expect(slip).toContain('Total Amount: ₹784');
+    expect(slip).toContain('Total Amount: Rs 784.00');
     expect(slip).toContain('*** KITCHEN COPY ***');
     // The QR/ESC-POS encoder never reached paper: a printable slip carries no
     // binary command bytes at all.
     expect(slip).not.toContain('\u001d');
+  });
+});
+
+describe('KOT — money lines are printable ASCII with fixed paise (W1-R3-F6)', () => {
+  const fractionalOrder = {
+    id: 'ord_money_1',
+    orderType: 'delivery',
+    branchName: 'Surat Adajan',
+    items: [
+      // 3 × 66.67 is the classic float-tail case: 200.01000000000002
+      { itemId: 'item_f1', name: 'Garlic Bread', quantity: 3, price: 66.67 },
+      { itemId: 'item_f2', name: 'Dip', quantity: 1, price: 0.1 },
+    ],
+    subtotal: 200.11,
+    tax: 10.05,
+    total: 210.16,
+    createdAt: { toDate: () => new Date('2026-09-05T12:00:00+05:30') },
+  } as unknown as Order;
+
+  it('formats every money value to two decimals with no float tail', () => {
+    const slip = generateASCIIReceipt(formatOrderForKOT(fractionalOrder));
+
+    expect(slip).toContain('Price: Rs 200.01 (Rs 66.67 ea)');
+    expect(slip).toContain('Price: Rs 0.10 (Rs 0.10 ea)');
+    expect(slip).toContain('Total Amount: Rs 210.16');
+    // No raw JS float artefacts anywhere on the slip.
+    expect(slip).not.toMatch(/\d\.\d{3,}/);
+    expect(slip).not.toMatch(/e[+-]\d/);
+  });
+
+  it('uses ASCII money only — no ₹ glyph reaches the roll', () => {
+    const slip = generateASCIIReceipt(formatOrderForKOT(fractionalOrder));
+    expect(slip).not.toContain('₹');
+    // The whole slip is printable ASCII (no code points above 0x7E), which is
+    // what ESC/POS code pages can actually print.
+    const nonAscii = [...slip].filter((ch) => ch.charCodeAt(0) > 0x7e);
+    expect(nonAscii).toEqual([]);
+  });
+
+  it('rounds to paise without inventing money (fixed 2 decimals)', () => {
+    expect(formatPrinterMoney(784)).toBe('Rs 784.00');
+    expect(formatPrinterMoney(66.67)).toBe('Rs 66.67');
+    expect(formatPrinterMoney(200.01000000000002)).toBe('Rs 200.01');
+    expect(formatPrinterMoney(Number.NaN)).toBe('Rs 0.00');
   });
 });
 

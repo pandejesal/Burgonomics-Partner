@@ -327,6 +327,8 @@ describe('Narrow Viewport Focus Reflow & Sticky Unpin Suite', () => {
 
       await act(async () => {
         ro.trigger();
+        // Header measurement is rAF-coalesced: flush the frame.
+        await new Promise((r) => setTimeout(r, 25));
       });
 
       // Ample viewport: sticky top-0 pinned
@@ -355,6 +357,7 @@ describe('Narrow Viewport Focus Reflow & Sticky Unpin Suite', () => {
 
       await act(async () => {
         ro.trigger();
+        await new Promise((r) => setTimeout(r, 25));
       });
       expect(header?.className).toContain('sticky top-0');
 
@@ -362,6 +365,7 @@ describe('Narrow Viewport Focus Reflow & Sticky Unpin Suite', () => {
       Object.defineProperty(window, 'innerHeight', { value: 120, configurable: true, writable: true });
       await act(async () => {
         window.dispatchEvent(new Event('resize'));
+        await new Promise((r) => setTimeout(r, 25));
       });
       expect(header?.className).not.toContain('sticky top-0');
       expect(header?.className).toContain('relative');
@@ -370,6 +374,7 @@ describe('Narrow Viewport Focus Reflow & Sticky Unpin Suite', () => {
       Object.defineProperty(window, 'innerHeight', { value: 780, configurable: true, writable: true });
       await act(async () => {
         window.dispatchEvent(new Event('resize'));
+        await new Promise((r) => setTimeout(r, 25));
       });
       expect(header?.className).toContain('sticky top-0');
       expect(header?.className).not.toContain('relative');

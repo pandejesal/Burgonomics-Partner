@@ -81,6 +81,46 @@ export async function loadStoreStatuses(
   return { states, errors };
 }
 
+export type SyncReportOutcome = "ok" | "degraded" | "failed";
+
+/** What the last report actually covered — a ping is not a synchronization. */
+export type SyncReportScope = "catalogue" | "stock" | "ping";
+
+const SYNC_REPORT_TITLE: Record<SyncReportScope, string> = {
+  catalogue: "Last Synchronization Report",
+  stock: "Last Stock & Availability Pull",
+  ping: "Last Gateway Ping",
+};
+
+/**
+ * The honest verdict for one sync report. `runSync` RESOLVES even on failure
+ * (errors: 1, syncState: "failed") — the old page toasted "Success" and
+ * stamped `lastSyncTime: "Just now"` / `lastSuccessfulVersion` regardless.
+ * Only a clean report (errors === 0, no error text, and an ok/absent-legacy
+ * syncState with no warnings) is `ok`; a degraded ingest is a warning, a
+ * failed one is an error, and neither may stamp success fields.
+ */
+export function syncReportOutcome(
+  rep: Pick<SyncReport, "errors" | "warnings" | "syncState" | "degradedReasons" | "catalogueReady" | "simulated" | "error">,
+): SyncReportOutcome {
+  if (rep.syncState === "failed" || (rep.errors > 0 && rep.syncState !== "degraded")) {
+    return "failed";
+  }
+  if (
+    rep.syncState === "degraded" ||
+    rep.syncState === "unknown" ||
+    rep.warnings > 0 ||
+    rep.catalogueReady === false ||
+    rep.simulated === true ||
+    (rep.degradedReasons?.length ?? 0) > 0 ||
+    rep.error
+  ) {
+    return "degraded";
+  }
+  if (rep.errors > 0) return "failed";
+  return "ok";
+}
+
 export function PetpoojaStoresPage() {
   const [stores, setStores] = useState<GatewayStore[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -91,6 +131,9 @@ export function PetpoojaStoresPage() {
   const [storeStatusErrors, setStoreStatusErrors] = useState<Record<string, string>>({});
   // Null until a real sync operation runs; honest empty state.
   const [syncReport, setSyncReport] = useState<SyncReport | null>(null);
+  // Which surface produced the report: a gateway ping must never be rendered
+  // with catalogue/stock mutation counters.
+  const [syncReportScope, setSyncReportScope] = useState<SyncReportScope>("catalogue");
   // A failed directory read is an ERROR, not "no outlets connected": the old
   // code caught every failure into setStores([]), so a broken read looked like
   // an empty fleet forever.
@@ -145,6 +188,11 @@ export function PetpoojaStoresPage() {
   }, [loadStores]);
 
   const selectedStore = stores.find((s) => s.id === selectedStoreId) || stores[0] || null;
+  // Server branch id for sync calls (distinct from the storefront display id);
+  // the storefront id is only the legacy fallback when the server sent none.
+  const selectedSyncId = selectedStore
+    ? selectedStore.partnerBranchId?.trim() || selectedStore.id
+    : "";
 
   const selectedState: StoreOperationalState = selectedStore
     ? storeStates[selectedStore.id] || STANDBY_STATE
@@ -159,11 +207,41 @@ export function PetpoojaStoresPage() {
         store.petpoojaRestId.toLowerCase().includes(searchQuery.toLowerCase())),
   );
 
+  // Record a sync report; stamp success fields ONLY on a clean `ok` outcome.
+  // A degraded/failed report is shown in the panel but must not move
+  // `lastSyncTime`/`lastSuccessfulVersion` — those claim a successful sync.
+  // A gateway ping passes `stampSyncTime: false`: the bridge answering is not
+  // a catalogue pull, so the "last sync" clock must not move.
+  const applySyncReport = (
+    rep: SyncReport,
+    stampVersion: boolean,
+    options: { scope?: SyncReportScope; stampSyncTime?: boolean } = {},
+  ) => {
+    const scope = options.scope ?? "catalogue";
+    const stampSyncTime = options.stampSyncTime ?? true;
+    setSyncReport(rep);
+    setSyncReportScope(scope);
+    if (syncReportOutcome(rep) !== "ok" || !selectedStore) return;
+    setStoreStates((prev) => ({
+      ...prev,
+      [selectedStore.id]: {
+        ...prev[selectedStore.id],
+        ...(stampVersion
+          ? {
+              menuVersion: rep.currentVersion,
+              lastSuccessfulVersion: rep.lastSuccessfulVersion,
+            }
+          : {}),
+        ...(stampSyncTime ? { lastSyncTime: "Just now", queueState: "idle" } : {}),
+      },
+    }));
+  };
+
   const handleTriggerOperation = (
     opName: string,
     opTitle: string,
     opDescription: string,
-    actionFn: () => Promise<void>,
+    actionFn: () => Promise<SyncReport | void>,
   ) => {
     setConfirmOp({
       type: opName,
@@ -173,8 +251,28 @@ export function PetpoojaStoresPage() {
         setIsOpRunning(true);
         toast.info(`Executing administrative command: ${opName.toUpperCase()}`);
         try {
-          await actionFn();
-          toast.success(`Success: ${opTitle} completed successfully.`);
+          const rep = await actionFn();
+          // A sync report RESOLVES even when it failed/degraded — its verdict
+          // decides the toast, never the mere absence of a throw.
+          if (rep && typeof rep === "object" && "errors" in rep) {
+            const outcome = syncReportOutcome(rep);
+            const reasons = (rep.degradedReasons ?? []).filter(Boolean).join(", ");
+            if (outcome === "ok") {
+              toast.success(`Success: ${opTitle} completed successfully.`);
+            } else if (outcome === "degraded") {
+              toast.warning(
+                `Completed with warnings: ${opTitle} finished degraded (errors: ${rep.errors}` +
+                  `${reasons ? `; ${reasons}` : ""})${rep.error ? ` — ${rep.error}` : ""}.`,
+              );
+            } else {
+              toast.error(
+                `Failed: ${opTitle} did not sync (errors: ${rep.errors}` +
+                  `${rep.error ? ` — ${rep.error}` : ""}).`,
+              );
+            }
+          } else {
+            toast.success(`Success: ${opTitle} completed successfully.`);
+          }
         } catch (err) {
           const msg = err instanceof Error ? err.message : "Operation failed";
           toast.error(`Failed: ${msg}`);
@@ -455,52 +553,83 @@ export function PetpoojaStoresPage() {
               <div className="p-4 rounded-2xl bg-gray-50 dark:bg-gray-900 border border-gray-100 dark:border-gray-800/50 space-y-3 font-sans text-xs">
                 <div className="flex justify-between items-center font-bold">
                   <span className="text-primary dark:text-emerald-400 uppercase text-[10px] tracking-wider">
-                    Last Synchronization Report
+                    {SYNC_REPORT_TITLE[syncReportScope]}
                   </span>
                   <span className="font-mono text-[10px]">{syncReport.duration}</span>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 text-[10px] font-bold font-mono text-center pt-1">
-                  <div className="p-2 bg-white dark:bg-[#1A1A1A] border border-gray-100 dark:border-gray-800/80 rounded-xl">
-                    <span className="text-gray-400 block text-[9px] uppercase">Created</span>
-                    <span className="text-emerald-600 text-sm font-black">
-                      {syncReport.created}
-                    </span>
+                {syncReportScope === "ping" ? (
+                  <div className="rounded-xl border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] p-3 text-[11px] font-semibold text-gray-600 dark:text-gray-300">
+                    {syncReportOutcome(syncReport) === "ok"
+                      ? "GET /health answered. This is a reachability check only — no menu, stock or credential state was pulled."
+                      : "GET /health did not answer. No menu or stock data was pulled by this check."}
                   </div>
-                  <div className="p-2 bg-white dark:bg-[#1A1A1A] border border-gray-100 dark:border-gray-800/80 rounded-xl">
-                    <span className="text-gray-400 block text-[9px] uppercase">Updated</span>
-                    <span className="text-accent dark:text-accent-light text-sm font-black">{syncReport.updated}</span>
-                  </div>
-                  <div className="p-2 bg-white dark:bg-[#1A1A1A] border border-gray-100 dark:border-gray-800/80 rounded-xl">
-                    <span className="text-gray-400 block text-[9px] uppercase">Deleted</span>
-                    <span className="text-red-500 text-sm font-black">{syncReport.deleted}</span>
-                  </div>
-                </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-3 gap-2 text-[10px] font-bold font-mono text-center pt-1">
+                      <div className="p-2 bg-white dark:bg-[#1A1A1A] border border-gray-100 dark:border-gray-800/80 rounded-xl">
+                        <span className="text-gray-400 block text-[9px] uppercase">Created</span>
+                        <span className="text-emerald-600 text-sm font-black">
+                          {syncReport.created}
+                        </span>
+                      </div>
+                      <div className="p-2 bg-white dark:bg-[#1A1A1A] border border-gray-100 dark:border-gray-800/80 rounded-xl">
+                        <span className="text-gray-400 block text-[9px] uppercase">Updated</span>
+                        <span className="text-accent dark:text-accent-light text-sm font-black">{syncReport.updated}</span>
+                      </div>
+                      <div className="p-2 bg-white dark:bg-[#1A1A1A] border border-gray-100 dark:border-gray-800/80 rounded-xl">
+                        <span className="text-gray-400 block text-[9px] uppercase">Deleted</span>
+                        <span className="text-red-500 text-sm font-black">{syncReport.deleted}</span>
+                      </div>
+                    </div>
 
-                <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[10px] font-semibold text-gray-500 pt-1">
-                  <div className="flex justify-between">
-                    <span>Categories Updated</span>
-                    <span className="font-bold text-gray-800 dark:text-gray-200">
-                      {syncReport.categories}
-                    </span>
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[10px] font-semibold text-gray-500 pt-1">
+                      <div className="flex justify-between">
+                        <span>Categories Updated</span>
+                        <span className="font-bold text-gray-800 dark:text-gray-200">
+                          {syncReport.categories}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Modifiers Updated</span>
+                        <span className="font-bold text-gray-800 dark:text-gray-200">
+                          {syncReport.modifiers}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Sync Warnings</span>
+                        <span className="font-bold text-amber-500">{syncReport.warnings}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Sync Errors</span>
+                        <span className={`font-bold ${syncReport.errors > 0 ? "text-red-500" : "text-gray-800 dark:text-gray-200"}`}>
+                          {syncReport.errors}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Menu Conflicts</span>
+                        <span className="font-bold text-gray-800 dark:text-gray-200">
+                          {syncReport.conflicts}
+                        </span>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {syncReportOutcome(syncReport) !== "ok" && (
+                  <div
+                    role="alert"
+                    className={`rounded-xl border px-3 py-2 text-[11px] font-semibold ${
+                      syncReportOutcome(syncReport) === "failed"
+                        ? "border-red-200 bg-red-50/60 text-red-700 dark:border-red-900/40 dark:bg-red-950/10 dark:text-red-300"
+                        : "border-amber-200 bg-amber-50/60 text-amber-700 dark:border-amber-900/40 dark:bg-amber-950/10 dark:text-amber-300"
+                    }`}
+                  >
+                    {syncReportOutcome(syncReport) === "failed"
+                      ? `Sync failed — ${syncReport.errors} error(s)${syncReport.error ? `: ${syncReport.error}` : ""}. Last successful sync unchanged.`
+                      : `Sync completed with warnings${(syncReport.degradedReasons ?? []).length > 0 ? `: ${(syncReport.degradedReasons ?? []).join(", ")}` : ""}${syncReport.error ? ` — ${syncReport.error}` : ""}. Not stamped as a clean success.`}
                   </div>
-                  <div className="flex justify-between">
-                    <span>Modifiers Updated</span>
-                    <span className="font-bold text-gray-800 dark:text-gray-200">
-                      {syncReport.modifiers}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Sync Warnings</span>
-                    <span className="font-bold text-amber-500">{syncReport.warnings}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Menu Conflicts</span>
-                    <span className="font-bold text-gray-800 dark:text-gray-200">
-                      {syncReport.conflicts}
-                    </span>
-                  </div>
-                </div>
+                )}
               </div>
               )}
 
@@ -524,18 +653,9 @@ export function PetpoojaStoresPage() {
                         "Run Full Catalog Sync",
                         "Rebuild the entire store menu structure via Petpooja gateway. This triggers a full catalog synchronization and persists audit logs.",
                         async () => {
-                          const rep = await petpoojaGateway.runSync(selectedStore.id, "full");
-                          setSyncReport(rep);
-                          setStoreStates((prev) => ({
-                            ...prev,
-                            [selectedStore.id]: {
-                              ...prev[selectedStore.id],
-                              menuVersion: rep.currentVersion,
-                              lastSuccessfulVersion: rep.lastSuccessfulVersion,
-                              lastSyncTime: "Just now",
-                              queueState: "idle",
-                            },
-                          }));
+                          const rep = await petpoojaGateway.runSync(selectedSyncId, "full");
+                          applySyncReport(rep, true);
+                          return rep;
                         },
                       )
                     }
@@ -558,17 +678,11 @@ export function PetpoojaStoresPage() {
                         "Fetch items with modified flags only via the Petpooja gateway.",
                         async () => {
                           const rep = await petpoojaGateway.runSync(
-                            selectedStore.id,
+                            selectedSyncId,
                             "incremental",
                           );
-                          setSyncReport(rep);
-                          setStoreStates((prev) => ({
-                            ...prev,
-                            [selectedStore.id]: {
-                              ...prev[selectedStore.id],
-                              lastSyncTime: "Just now",
-                            },
-                          }));
+                          applySyncReport(rep, false);
+                          return rep;
                         },
                       )
                     }
@@ -584,25 +698,19 @@ export function PetpoojaStoresPage() {
                     isLoading={isOpRunning}
                     onClick={() =>
                       handleTriggerOperation(
-                        "stock sync",
-                        "Run Stock Levels Sync",
-                        "Download active inventory status (in-stock / out-of-stock) from Petpooja gateway and reconcile with Burgonomics catalog.",
+                        "stock & availability pull",
+                        "Pull Stock & Availability",
+                        "Pull the Petpooja catalogue and its item availability flags through POST /petpooja/syncMenu, then reconcile stock with the Burgonomics catalog. An empty pull is reported as degraded, never as a successful sync.",
                         async () => {
-                          const rep = await petpoojaGateway.runSync(selectedStore.id, "stock");
-                          setSyncReport(rep);
-                          setStoreStates((prev) => ({
-                            ...prev,
-                            [selectedStore.id]: {
-                              ...prev[selectedStore.id],
-                              lastSyncTime: "Just now",
-                            },
-                          }));
+                          const rep = await petpoojaGateway.runSync(selectedSyncId, "stock");
+                          applySyncReport(rep, false, { scope: "stock" });
+                          return rep;
                         },
                       )
                     }
                   >
                     <Database size={12} />
-                    <span>Run Stock Sync</span>
+                    <span>Stock &amp; Availability</span>
                   </AdminButton>
 
                   <AdminButton
@@ -612,25 +720,19 @@ export function PetpoojaStoresPage() {
                     isLoading={isOpRunning}
                     onClick={() =>
                       handleTriggerOperation(
-                        "terminal status sync",
-                        "Sync POS Terminal Status",
-                        "Check whether Petpooja POS gateway terminal is answering handshakes.",
+                        "gateway ping",
+                        "Ping Gateway",
+                        "Call GET /health to check whether the Functions bridge answers. Reachability only: no menu or stock data is pulled by this check.",
                         async () => {
-                          const rep = await petpoojaGateway.runSync(selectedStore.id, "status");
-                          setSyncReport(rep);
-                          setStoreStates((prev) => ({
-                            ...prev,
-                            [selectedStore.id]: {
-                              ...prev[selectedStore.id],
-                              lastSyncTime: "Just now",
-                            },
-                          }));
+                          const rep = await petpoojaGateway.runSync(selectedSyncId, "status");
+                          applySyncReport(rep, false, { scope: "ping", stampSyncTime: false });
+                          return rep;
                         },
                       )
                     }
                   >
                     <Wifi size={12} />
-                    <span>Terminal Sync</span>
+                    <span>Ping Gateway</span>
                   </AdminButton>
 
                   <AdminButton

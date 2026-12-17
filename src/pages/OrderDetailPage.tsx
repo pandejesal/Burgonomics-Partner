@@ -28,6 +28,8 @@ import {
 import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/authStore';
 import { canCancelOrder } from '@/features/orders/orderCancelRoles';
+import { canRunPetpoojaTestRunner } from '@/features/orders/services/petpoojaTestRunnerService';
+import { canReadBranchSecrets, readBranchSecrets } from '@/utils/branchSecrets';
 import type { OrderStatus } from '@/types';
 import { ConfirmDialog } from '../admin/components/Utilities';
 import { DeliveryOtpModal } from '@/components/DeliveryOtpModal';
@@ -40,6 +42,7 @@ import {
   PETPOOJA_KOT_FAILED_LABEL,
   PETPOOJA_KOT_UNCONFIRMED_LABEL,
   describePetpoojaSyncOutcome,
+  gstDisplayFor,
   petpoojaKotFailed,
   petpoojaKotNeedsResolution,
 } from '@/utils/orderContract';
@@ -49,6 +52,7 @@ import { hasAssignedRider } from '@/features/delivery/riderEvidence';
 import { isDispatchQuoteExpired } from '@/features/delivery/utils/dispatchability';
 import { resolveOrderTrackingUrl } from '@/utils/orderContract';
 import { isSafeTrackingUrl } from '@/utils/urlSafety';
+import { navigateBackOrReplace } from '@/utils/backNavigation';
 
 /**
  * The server reports a possibly-money-moved refund failure with code
@@ -124,6 +128,56 @@ export function OrderDetailPage() {
   const pickupBranch = branches.find((b) => b.id === (order as any)?.branchId);
   const pickupLat = pickupBranch?.coordinates?.lat;
   const pickupLng = pickupBranch?.coordinates?.lng;
+  // Test-runner outlet code: the server resolves the relay through the
+  // outlet's Petpooja store code / restID, not the Firestore branch id.
+  // Best-effort exact resolution, in order: a legacy code on the branch
+  // doc, then brand-readable branch_secrets, then the staff store
+  // directory's server-projected restId for this partnerBranchId. Falls
+  // back to the order's branchId (the modal/server then refuses honestly
+  // if it does not resolve) — never an invented code.
+  const mayRunTestRunner = canRunPetpoojaTestRunner(user?.role);
+  const [testOutletCode, setTestOutletCode] = useState<string | undefined>(undefined);
+  const orderBranchIdForTest = (order as { branchId?: string } | undefined)?.branchId;
+  useEffect(() => {
+    if (!mayRunTestRunner || !orderBranchIdForTest) return undefined;
+    const legacyCode = pickupBranch?.petpoojaStoreId?.trim();
+    if (legacyCode) {
+      setTestOutletCode(legacyCode);
+      return undefined;
+    }
+    let active = true;
+    void (async () => {
+      try {
+        if (canReadBranchSecrets(user?.role)) {
+          const secrets = await readBranchSecrets(orderBranchIdForTest);
+          const code = secrets?.petpoojaStoreId?.trim() || secrets?.restIDs?.[0]?.trim();
+          if (active && code) {
+            setTestOutletCode(code);
+            return;
+          }
+        }
+        const directory = await partnerFunctionsApi.listAdminStores();
+        const match = (directory.stores ?? []).find(
+          (entry) => entry.partnerBranchId === orderBranchIdForTest,
+        );
+        const restIdRaw = (match as unknown as { restId?: unknown } | undefined)?.restId;
+        const code =
+          (typeof match?.petpoojaRestId === 'string' && match.petpoojaRestId.trim()) ||
+          (typeof restIdRaw === 'string' && restIdRaw.trim()) ||
+          undefined;
+        if (active && code) setTestOutletCode(code);
+      } catch {
+        // Unresolved stays unresolved — the fallback branchId is used and
+        // the server's refusal (if any) surfaces per scenario.
+      }
+    })();
+    return () => {
+      active = false;
+    };
+    // pickupBranch identity churns with the branches query; the code only
+    // depends on the outlet + role.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mayRunTestRunner, orderBranchIdForTest, user?.role]);
   const isDeliveryOrder =
     order?.orderType === 'delivery' || (order as any)?.fulfillment === 'delivery';
 
@@ -546,6 +600,11 @@ export function OrderDetailPage() {
   const safeOrderTrackingUrl =
     orderTrackingUrl && isSafeTrackingUrl(orderTrackingUrl) ? orderTrackingUrl : null;
 
+  // GST truth for this order (owner decision 2026-12-16). New orders ADD 5% GST
+  // at checkout on food + packaging; legacy orders include it in the price.
+  // Printing "included" for an added tax understated what the customer paid.
+  const gstDisplay = gstDisplayFor(order);
+
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-16">
       {/* Top Header & Breadcrumbs */}
@@ -553,7 +612,7 @@ export function OrderDetailPage() {
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={() => navigate('/orders')}
+            onClick={() => navigateBackOrReplace(navigate, '/orders')}
             className="p-2.5 rounded-xl bg-neutral-950 border border-neutral-700 text-neutral-400 hover:text-white transition-colors cursor-pointer"
             title="Back to Orders Stream"
             aria-label="Back to Orders Stream"
@@ -620,8 +679,9 @@ export function OrderDetailPage() {
 
           {/* Petpooja Test Runner — the relay creates synthetic orders/KOTs in
               the live integration, so it is a development tool only. Never
-              ship it to a production bundle. */}
-          {import.meta.env.DEV && (
+              ship it to a production bundle. Role-gated to the SAME roles
+              the server admits (branch_staff deliberately excluded). */}
+          {import.meta.env.DEV && mayRunTestRunner && (
             <button
               type="button"
               onClick={() => setShowTestRunner(true)}
@@ -763,8 +823,8 @@ export function OrderDetailPage() {
                 <span className="font-mono text-white">₹{order.subtotal || order.total}</span>
               </div>
               <div className="flex justify-between">
-                <span>GST (5%, included)</span>
-                <span className="font-mono text-white">₹{order.tax || 0}</span>
+                <span>{gstDisplay.label}</span>
+                <span className="font-mono text-white">₹{gstDisplay.amount}</span>
               </div>
               {order.deliveryFee ? (
                 <div className="flex justify-between">
@@ -980,11 +1040,12 @@ export function OrderDetailPage() {
         onConfirmCancel={handleCancelAndRefund}
       />
 
-      {/* Petpooja onboarding test runner (development only) */}
-      {import.meta.env.DEV && (
+      {/* Petpooja onboarding test runner (development only, server roles) */}
+      {import.meta.env.DEV && mayRunTestRunner && (
         <PetpoojaTestRunnerModal
           isOpen={showTestRunner}
           onClose={() => setShowTestRunner(false)}
+          branchId={testOutletCode ?? orderBranchIdForTest}
         />
       )}
 

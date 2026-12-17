@@ -59,8 +59,8 @@ describe('PAR-02b — brand-level targets are locked in the edit modal', () => {
       // Profile edits stay available.
       expect(html).toContain('Full Name');
       expect(html).toContain('Mobile Number');
-      expect(html).toContain('<input type="text"');
-      expect(html).toContain('<input type="tel"');
+      expect(html).toMatch(/<input[^>]*type="text"/);
+      expect(html).toMatch(/<input[^>]*type="tel"/);
     }
   );
 

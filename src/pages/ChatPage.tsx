@@ -736,7 +736,7 @@ export const ChatPage: React.FC = () => {
   });
 
   return (
-    <div className="h-[calc(100vh-8.5rem)] flex flex-col bg-[#0A0A0A] rounded-2xl border border-border overflow-hidden shadow-2xl">
+    <div className="h-[calc(100dvh-8.5rem)] min-h-0 flex flex-col bg-[#0A0A0A] rounded-2xl border border-border overflow-hidden shadow-2xl">
       {/* Top Banner / Header */}
       <div className="bg-surface px-6 py-4 border-b border-border flex items-center justify-between">
         <div className="flex items-center space-x-3">
@@ -771,12 +771,12 @@ export const ChatPage: React.FC = () => {
       </div>
 
       {/* Main Splitter */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Left Thread List */}
         <div
           className={`${
             listPaneVisible ? 'flex' : 'hidden'
-          } md:flex flex-col w-full md:w-80 lg:w-96 border-r border-border bg-[#0E1E12]`}
+          } md:flex flex-col min-h-0 w-full md:w-80 lg:w-96 border-r border-border bg-[#0E1E12]`}
         >
           {/* Channel / DM Tabs */}
           <div className="p-3 border-b border-border space-y-3">
@@ -818,7 +818,7 @@ export const ChatPage: React.FC = () => {
                 placeholder="Search rooms or team members..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="min-h-11 w-full pl-9 pr-3 py-1.5 text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-400 focus:outline-none focus:border-accent"
+                className="min-h-11 w-full pl-9 pr-3 py-1.5 text-base sm:text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-400 focus:outline-none focus:border-accent"
               />
             </div>
 
@@ -939,7 +939,7 @@ export const ChatPage: React.FC = () => {
         <div
           className={`${
             listPaneVisible ? 'hidden' : 'flex'
-          } md:flex flex-1 flex-col min-w-0 bg-[#0A0A0A]`}
+          } md:flex flex-1 flex-col min-w-0 min-h-0 bg-[#0A0A0A]`}
         >
           {displayThread ? (
             <>
@@ -950,7 +950,7 @@ export const ChatPage: React.FC = () => {
                     type="button"
                     aria-label="Back to rooms"
                     onClick={() => setShowMobileList(true)}
-                    className="md:hidden shrink-0 p-1 text-zinc-400 hover:text-white cursor-pointer"
+                    className="md:hidden shrink-0 min-h-11 min-w-11 inline-flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer"
                   >
                     <ArrowLeft className="w-5 h-5" />
                   </button>
@@ -1043,7 +1043,7 @@ export const ChatPage: React.FC = () => {
                   followingTailRef.current =
                     el.scrollHeight - el.scrollTop - el.clientHeight <= AUTO_SCROLL_NEAR_BOTTOM_PX;
                 }}
-                className="flex-1 overflow-y-auto p-4 space-y-4"
+                className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4"
               >
                 {loadingMessages ? (
                   <div className="p-8 text-center text-xs text-zinc-400">
@@ -1178,7 +1178,7 @@ export const ChatPage: React.FC = () => {
                         type="button"
                         aria-label="Remove attached order"
                         onClick={() => setAttachedOrder(null)}
-                        className="hover:text-white ml-1 cursor-pointer"
+                        className="min-h-11 min-w-11 inline-flex items-center justify-center hover:text-white ml-1 cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -1192,7 +1192,7 @@ export const ChatPage: React.FC = () => {
                         type="button"
                         aria-label="Remove attached ticket"
                         onClick={() => setAttachedTicket(null)}
-                        className="hover:text-white ml-1 cursor-pointer"
+                        className="min-h-11 min-w-11 inline-flex items-center justify-center hover:text-white ml-1 cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -1228,7 +1228,7 @@ export const ChatPage: React.FC = () => {
                     type="button"
                     onClick={() => setShowAttachModal(true)}
                     aria-label="Attach order or ticket reference"
-                    className="p-2.5 rounded-xl bg-bg hover:bg-surface-hover text-zinc-400 hover:text-white border border-border transition-colors cursor-pointer"
+                    className="min-h-11 min-w-11 inline-flex items-center justify-center p-2.5 rounded-xl bg-bg hover:bg-surface-hover text-zinc-400 hover:text-white border border-border transition-colors cursor-pointer"
                     title="Attach Order or Incident Ticket Reference"
                   >
                     <Paperclip className="w-4 h-4" />
@@ -1241,14 +1241,14 @@ export const ChatPage: React.FC = () => {
                     placeholder={`Message ${threadLabel(displayThread)}...`}
                     value={inputMessage}
                     onChange={(e) => setInputMessage(e.target.value)}
-                    className="flex-1 min-w-0 px-4 py-2.5 text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-400 focus:outline-none focus:border-accent"
+                    className="flex-1 min-w-0 min-h-11 px-4 py-2.5 text-base sm:text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-400 focus:outline-none focus:border-accent"
                   />
 
                   <button
                     type="submit"
                     aria-label="Send message"
                     disabled={!inputMessage.trim() && !attachedOrder && !attachedTicket}
-                    className="p-2.5 shrink-0 bg-accent hover:bg-accent-hover disabled:opacity-50 text-white rounded-xl transition-colors shadow-md flex items-center justify-center cursor-pointer"
+                    className="min-h-11 min-w-11 p-2.5 shrink-0 bg-accent hover:bg-accent-hover disabled:opacity-50 text-white rounded-xl transition-colors shadow-md flex items-center justify-center cursor-pointer"
                   >
                     <Send className="w-4 h-4" />
                   </button>

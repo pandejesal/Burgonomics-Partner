@@ -19,7 +19,10 @@ export function CustomersPage() {
   const { user } = useAuthStore();
   // Loop 40/120: surface query failure loudly — an erroring directory must
   // never render as a confident empty list.
-  const { data: rawCustomers = [], isLoading, isError, error } = useCustomers();
+  const { data: rawCustomers = [], isLoading, isError, error, refetch } = useCustomers();
+  // KPIs and export are gated on a successful load: a failed/pending read
+  // must never render confident zeroes or export an empty directory as truth.
+  const directoryReady = !isLoading && !isError;
 
   const [searchQuery, setSearchQuery] = useState('');
   const [segmentFilter, setSegmentFilter] = useState<string>('all');
@@ -63,6 +66,7 @@ export function CustomersPage() {
   const vipCount = customers.filter((c) => c.segment === 'VIP').length;
 
   const handleExportCsv = () => {
+    if (!directoryReady) return;
     exportToCsv('Burgonomics_Customers_CRM', filteredCustomers, [
       { header: 'Customer ID', accessor: (c) => c.id },
       { header: 'Name', accessor: (c) => c.name },
@@ -115,7 +119,9 @@ export function CustomersPage() {
         <button
           type="button"
           onClick={handleExportCsv}
-          className="flex min-h-11 items-center gap-2 px-4 py-2.5 bg-[#0E4825] hover:bg-[#135d30] border border-emerald-500/40 text-emerald-300 rounded-xl font-bold text-xs transition-colors shadow-md cursor-pointer"
+          disabled={!directoryReady}
+          aria-disabled={!directoryReady}
+          className="flex min-h-11 items-center gap-2 px-4 py-2.5 bg-[#0E4825] hover:bg-[#135d30] border border-emerald-500/40 text-emerald-300 rounded-xl font-bold text-xs transition-colors shadow-md cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <Download className="w-4 h-4" />
           <span>Export CRM (.csv)</span>
@@ -129,7 +135,7 @@ export function CustomersPage() {
             <span className="text-xs font-bold uppercase">Total Profiles</span>
             <Users className="w-4 h-4 text-emerald-400" />
           </div>
-          <p className="text-2xl font-black text-white">{customers.length}</p>
+          <p className="text-2xl font-black text-white">{directoryReady ? customers.length : '—'}</p>
           <p className="text-[11px] text-neutral-500">Active dining customers</p>
         </div>
 
@@ -138,7 +144,7 @@ export function CustomersPage() {
             <span className="text-xs font-bold uppercase">CRM Lifetime Value</span>
             <TrendingUp className="w-4 h-4 text-emerald-400" />
           </div>
-          <p className="text-2xl font-black text-white">₹{totalRevenue.toLocaleString('en-IN')}</p>
+          <p className="text-2xl font-black text-white">{directoryReady ? `₹${totalRevenue.toLocaleString('en-IN')}` : '—'}</p>
           <p className="text-[11px] text-neutral-500">Aggregated customer spend</p>
         </div>
 
@@ -147,7 +153,7 @@ export function CustomersPage() {
             <span className="text-xs font-bold uppercase">VIP Customers</span>
             <Sparkles className="w-4 h-4 text-amber-400" />
           </div>
-          <p className="text-2xl font-black text-white">{vipCount}</p>
+          <p className="text-2xl font-black text-white">{directoryReady ? vipCount : '—'}</p>
           <p className="text-[11px] text-neutral-500">High-frequency repeat customers</p>
         </div>
       </div>
@@ -163,7 +169,7 @@ export function CustomersPage() {
             onChange={(e) => setSearchQuery(e.target.value)}
             aria-label="Search customers by phone, name, or email"
             placeholder="Search by 10-digit Phone, Name, or Email..."
-            className="min-h-11 w-full pl-10 pr-4 py-2 rounded-xl bg-neutral-950 border border-neutral-700 text-white placeholder-neutral-500 text-xs font-medium focus:outline-none focus:border-[#FF6600]"
+            className="min-h-11 w-full pl-10 pr-4 py-2 rounded-xl bg-neutral-950 border border-neutral-700 text-white placeholder-neutral-500 text-base sm:text-xs font-medium focus:outline-none focus:border-accent-light"
           />
         </div>
 
@@ -189,9 +195,18 @@ export function CustomersPage() {
       {/* Loop 40/120: query failure banner with recovery — never a silent
           empty list when the directory errors (e.g. role-denied reads). */}
       {isError && (
-        <div className="p-4 rounded-3xl bg-red-950/40 border border-red-800 text-xs text-red-300 font-semibold">
-          Couldn't load the customer directory. Check your connection and branch access, then
-          reload.
+        <div role="alert" className="p-4 rounded-3xl bg-red-950/40 border border-red-800 text-xs text-red-300 font-semibold space-y-3">
+          <p>
+            Couldn't load the customer directory. Check your connection and branch access, then
+            reload. KPIs and export are paused until fresh data arrives.
+          </p>
+          <button
+            type="button"
+            onClick={() => void refetch()}
+            className="min-h-11 px-4 py-2 rounded-xl bg-[#0E4825] border border-emerald-500/40 text-emerald-300 font-bold cursor-pointer"
+          >
+            Retry
+          </button>
         </div>
       )}
 

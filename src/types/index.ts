@@ -38,6 +38,12 @@ export interface Branch {
   acceptingOrdersStatus?: AcceptingOrdersStatus;
   /** Staff close in force (rule C); only a staff reopen clears it. */
   storeStatusOverride?: boolean;
+  /**
+   * Who stamped the close: `"manual"` (staff) vs `"petpooja"` (POS-owned).
+   * A petpooja-sourced close is NOT a staff close — see operatingGate.ts.
+   * Absent on legacy docs (reads as staff, fail closed).
+   */
+  storeStatusSource?: string;
   prepTimeMinutes?: number;
   deliveryRadiusKm?: number;
   announcementBanner?: string;
@@ -134,6 +140,21 @@ export interface Order {
   subtotal: number;
   tax: number;
   deliveryFee: number;
+  /**
+   * SERVER tax-model stamp (owner decision 2026-12-16). `"exclusive"` = menu
+   * prices EXCLUDE GST and 5% is ADDED at checkout on the net food and the
+   * packaging fee, so `tax` is ADDITIVE to `subtotal`. Absent = legacy
+   * GST-inclusive order, where `tax` is the share already inside the prices.
+   * Carried verbatim from the doc: a surface that printed "included" for an
+   * exclusive order told staff the tax was already billed when it was not.
+   */
+  taxModel?: 'exclusive' | 'inclusive';
+  /** 5% GST ADDED on the food (exclusive orders), rupees. */
+  foodGst?: number;
+  /** 5% GST ADDED on the packaging fee (exclusive orders), rupees. */
+  packagingGst?: number;
+  /** SERVER-resolved pre-GST packaging fee (rupees), as charged. */
+  packagingFee?: number;
   /**
    * Backend-written on a cash delivery order whose courier quote could not be
    * verified. Display-only: staff must confirm the fee before collecting cash.

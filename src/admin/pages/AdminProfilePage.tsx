@@ -1,25 +1,21 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { auth } from "@/core/config/firebase";
 import { EmailAuthProvider, reauthenticateWithCredential, updatePassword } from "firebase/auth";
 import {
   ShieldCheck,
-  Smartphone,
   KeyRound,
   CheckCircle,
 } from "lucide-react";
 import { useAdmin } from "../hooks/useAdmin";
-import { db } from "@/core/config/firebase";
-import { collection, onSnapshot, query, orderBy } from "firebase/firestore";
 import { PageHeader } from "../components/Headers";
 import { StatCard, AdminCard } from "../components/Cards";
 import { AdminButton } from "../components/Buttons";
 import { AdminAvatar } from "../components/Utilities";
-import { secureStorage } from "@/core/storage/secureStorage";
 
 export const AdminProfilePage: React.FC = () => {
   // Single sign-in: profile identity is the unified partner session.
   const { admin } = useAdmin();
-  const [activeTab, setActiveTab] = useState<"security" | "sessions" | "permissions">("security");
+  const [activeTab, setActiveTab] = useState<"security" | "permissions">("security");
 
   // Password fields
   const [currentPassword, setCurrentPassword] = useState("");
@@ -29,40 +25,9 @@ export const AdminProfilePage: React.FC = () => {
     null,
   );
 
-  const [sessions, setSessions] = useState<any[]>([]);
-  const [sessionsError, setSessionsError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!admin?.id) return;
-    const q = query(collection(db, "admins", admin.id, "sessions"), orderBy("lastSeen", "desc"));
-    const unsubscribe = onSnapshot(q, async (snapshot) => {
-      setSessionsError(null);
-      const activeSessionId = await secureStorage.get("admin_session_id");
-      const loaded = snapshot.docs
-        .filter((doc) => doc.data().active === true)
-        .map((doc) => {
-          const data = doc.data();
-          return {
-            id: doc.id,
-            device: data.device || "Unknown Device",
-            browser: data.browser || "Unknown Browser",
-            os: data.os || "Unknown OS",
-            ip: data.ip || "Unknown",
-            country: data.country || "Unknown",
-            active: doc.id === activeSessionId,
-            lastSeen:
-              doc.id === activeSessionId ? "Just Now" : new Date(data.lastSeen).toLocaleString(),
-          };
-        });
-      // Sort so active session is first
-      loaded.sort((a, b) => (a.active === b.active ? 0 : a.active ? -1 : 1));
-      setSessions(loaded);
-    }, (err) => {
-      console.warn('[AdminProfile] sessions listener failed:', err);
-      setSessionsError('Could not load sessions. Check connection and permissions.');
-    });
-    return () => unsubscribe();
-  }, [admin?.id]);
+  // No sessions tab: admins/{uid}/sessions was server-minted only and that
+  // mint never landed, so the tab could only ever render empty. Removed
+  // rather than implying a session inventory that does not exist.
 
   const permissions = admin?.role?.permissions || [];
   const roleName = admin?.role?.name || "Administrator";
@@ -116,7 +81,7 @@ export const AdminProfilePage: React.FC = () => {
     <div className="space-y-6 font-sans">
       <PageHeader
         title="Admin Profile & Safety"
-        description="Verify your authorization permissions, manage multi-factor authentication, modify credentials, and review session histories."
+        description="Verify your authorization permissions, manage multi-factor authentication, and modify credentials."
         breadcrumbs={[{ label: "Profile Settings" }]}
       />
 
@@ -150,12 +115,6 @@ export const AdminProfilePage: React.FC = () => {
           className={`pb-3 border-b-2 transition-all cursor-pointer ${activeTab === "security" ? "border-primary text-primary dark:text-emerald-400 dark:border-emerald-400" : "border-transparent text-gray-400 hover:text-gray-600"}`}
         >
           Security & MFA
-        </button>
-        <button
-          onClick={() => setActiveTab("sessions")}
-          className={`pb-3 border-b-2 transition-all cursor-pointer ${activeTab === "sessions" ? "border-primary text-primary dark:text-emerald-400 dark:border-emerald-400" : "border-transparent text-gray-400 hover:text-gray-600"}`}
-        >
-          Active Sessions ({sessions.length})
         </button>
         <button
           onClick={() => setActiveTab("permissions")}
@@ -260,60 +219,6 @@ export const AdminProfilePage: React.FC = () => {
               </form>
             </AdminCard>
           </div>
-        )}
-
-        {activeTab === "sessions" && (
-          <AdminCard
-            title="Session Monitor"
-            subtitle="All active devices authenticated to this administration profile"
-          >
-            {sessionsError && (
-              <p role="alert" className="mb-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-bold text-amber-600 dark:text-amber-300">
-                {sessionsError}
-              </p>
-            )}
-            <div className="divide-y divide-gray-100 dark:divide-gray-800/60 border border-gray-100 dark:border-gray-800 rounded-2xl overflow-hidden bg-white dark:bg-transparent">
-              {sessions.map((sess) => (
-                <div
-                  key={sess.id}
-                  className="flex justify-between items-center p-4 hover:bg-gray-50/50 dark:hover:bg-gray-900/10 transition-colors"
-                >
-                  <div className="flex gap-4">
-                    <div
-                      className={`flex h-10 w-10 items-center justify-center rounded-xl ${sess.active ? "bg-primary/10 text-primary dark:text-emerald-400" : "bg-gray-100 dark:bg-gray-900 text-gray-400"}`}
-                    >
-                      <Smartphone size={18} />
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-gray-900 dark:text-white">
-                          {sess.os} · {sess.browser}
-                        </span>
-                        {sess.active && (
-                          <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-50 text-[#16A34A] border border-emerald-100">
-                            Current Session
-                          </span>
-                        )}
-                      </div>
-                      <span className="block text-[11px] text-gray-400 mt-0.5">
-                        {sess.ip} · {sess.country} · Seen {sess.lastSeen}
-                      </span>
-                    </div>
-                  </div>
-                  {!sess.active && (
-                    // No session-revoke endpoint exists (session docs are server-minted) —
-                    // show the pointer instead of a dead control.
-                    <span
-                      className="text-[10px] font-black uppercase tracking-wider text-gray-400 dark:text-gray-500"
-                      title="Session records are server-managed. Revoke this device's access by revoking its role — contact Brand."
-                    >
-                      Revoke via Brand
-                    </span>
-                  )}
-                </div>
-              ))}
-            </div>
-          </AdminCard>
         )}
 
         {activeTab === "permissions" && (

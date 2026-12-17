@@ -30,21 +30,26 @@ describe('Prompt 21: POS Orders Management & Live Stream Suite', () => {
   });
 
   describe('2. Walk-in Counter Order Billing Math', () => {
-    it('reports inclusive 5% GST without adding it to the total (R9)', () => {
+    it('adds 5% GST at checkout on food + packaging (current tax model)', () => {
       const items = [
         { price: 199, quantity: 2 }, // 398
         { price: 99, quantity: 1 },  // 99
       ];
 
+      // Menu prices EXCLUDE GST (owner decision 2026-12-16): the bill ADDS 5% on
+      // the net food and on the packaging fee. Legacy how-to: an order without a
+      // `taxModel` stamp stays GST-inclusive and reports the contained share
+      // instead — see `gstDisplayFor` in utils/orderContract.
       const subtotal = items.reduce((acc, curr) => acc + curr.price * curr.quantity, 0); // 497
-      // Menu prices include GST: report the contained share, never add it.
-      const gstIncluded = Math.round(((subtotal * 0.05) / 1.05) * 100) / 100; // 23.67
+      const foodGst = Math.round(subtotal * 0.05 * 100) / 100; // 24.85
       const packaging = 15;
-      const total = subtotal + packaging; // 512
+      const packagingGst = Math.round(packaging * 0.05 * 100) / 100; // 0.75
+      const total = subtotal + foodGst + packaging + packagingGst; // 537.60
 
       expect(subtotal).toBe(497);
-      expect(gstIncluded).toBe(23.67);
-      expect(total).toBe(512);
+      expect(foodGst).toBe(24.85);
+      expect(packagingGst).toBe(0.75);
+      expect(total).toBe(537.6);
     });
 
     it('calculates change to return accurately from cash tendered', () => {

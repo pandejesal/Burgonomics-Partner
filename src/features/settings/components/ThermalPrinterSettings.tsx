@@ -127,7 +127,7 @@ export function ThermalPrinterSettings() {
           type="button"
           disabled={isTestingPrint}
           onClick={handleTestPrint}
-          className="min-h-11 px-4 py-2 rounded-xl bg-[#FF6600] hover:bg-[#e05a00] text-white font-black text-xs uppercase tracking-wider shadow-md transition-all active:scale-95 cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5 shrink-0 self-start sm:self-auto"
+          className="min-h-11 px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-white font-black text-xs uppercase tracking-wider shadow-md transition-all active:scale-95 cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5 shrink-0 self-start sm:self-auto"
         >
           <Printer className="w-3.5 h-3.5" aria-hidden="true" />
           <span>{isTestingPrint ? 'Printing Slip...' : 'Test Print KOT'}</span>

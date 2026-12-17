@@ -14,7 +14,11 @@ import { DevDiagnosticsModal } from '@/components/admin/DevDiagnosticsModal';
 import {
   LogOut,
   Smartphone,
+  TriangleAlert,
 } from 'lucide-react';
+import { auth } from '@/config/firebase';
+import { reauthenticateWithCredential, EmailAuthProvider } from 'firebase/auth';
+import { partnerFunctionsApi } from '@/services/partnerFunctionsApi';
 
 const roleLabels: Record<string, string> = {
   brand_owner: 'Brand Owner / Global Admin',
@@ -37,6 +41,43 @@ export function SettingsPage() {
   } = useBranches();
   const selectedBranchId = useAppStore((s) => s.selectedBranchId);
   const [showDevDiagnostics, setShowDevDiagnostics] = useState(false);
+
+  // Account deletion (danger zone): reauthenticate -> server erasure ->
+  // sign-out + purge. The password never reaches our API; it only re-proves
+  // possession of the session to Firebase before the self-delete call.
+  const [showDelete, setShowDelete] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteConfirmed, setDeleteConfirmed] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const handleDeleteAccount = async () => {
+    if (isDeleting) return;
+    setDeleteError(null);
+    const currentUser = auth.currentUser;
+    if (!currentUser?.email) {
+      setDeleteError('Re-authentication is unavailable for this session. Sign out and sign in again to delete your account.');
+      return;
+    }
+    try {
+      setIsDeleting(true);
+      await reauthenticateWithCredential(
+        currentUser,
+        EmailAuthProvider.credential(currentUser.email, deletePassword),
+      );
+      await partnerFunctionsApi.deleteOwnAccount();
+      // Server erasure succeeded: end the local session (signOut purges
+      // caches + push identity) so nothing of the deleted account remains.
+      await signOut();
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error && err.message
+          ? 'Account deletion did not complete — nothing was deleted. Check your password and connection, then try again.'
+          : 'Account deletion did not complete — nothing was deleted. Please try again.',
+      );
+      setIsDeleting(false);
+    }
+  };
   const canViewDiagnostics = user?.role === 'developer' || user?.role === 'brand_owner';
 
   // Bind the store controls to the outlet the operator is actually looking at.
@@ -138,6 +179,88 @@ export function SettingsPage() {
             </p>
           </div>
         </div>
+      </div>
+
+      {/* 4b. Danger zone — DPDP account deletion (self only, server-side).
+          Reauthentication + explicit confirmation before anything fires. */}
+      <div className="p-6 rounded-3xl bg-red-950/20 border border-red-900/60 space-y-4 text-white">
+        <div className="flex items-center gap-2">
+          <TriangleAlert className="w-4 h-4 text-red-400 shrink-0" />
+          <h3 className="font-black text-base text-red-300">Danger zone</h3>
+        </div>
+        <p className="text-xs text-neutral-300 leading-relaxed">
+          Permanently delete your Burgonomics Partner account. This erases your
+          sign-in and personal profile data on the server and signs you out on
+          this device. It cannot be undone.
+        </p>
+        {!showDelete ? (
+          <button
+            type="button"
+            aria-expanded={showDelete}
+            onClick={() => setShowDelete(true)}
+            className="min-h-11 px-4 py-2 rounded-xl bg-transparent hover:bg-red-950/60 border border-red-800/70 text-red-300 font-bold text-xs flex items-center justify-center cursor-pointer"
+          >
+            Delete my account…
+          </button>
+        ) : (
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <label htmlFor="delete-account-password" className="block text-xs font-semibold text-neutral-200">
+                Re-enter your password to confirm it's you
+              </label>
+              <input
+                id="delete-account-password"
+                type="password"
+                autoComplete="current-password"
+                value={deletePassword}
+                onChange={(e) => setDeletePassword(e.target.value)}
+                disabled={isDeleting}
+                aria-invalid={deleteError ? true : undefined}
+                aria-describedby={deleteError ? 'delete-account-error' : undefined}
+                className="min-h-11 w-full px-3 py-2 rounded-xl bg-neutral-950 border border-red-900/70 text-white placeholder-neutral-500 text-base sm:text-xs focus:outline-none focus:border-red-400"
+                placeholder="Your account password"
+              />
+            </div>
+            <label className="flex min-h-11 items-center gap-2 text-xs text-neutral-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={deleteConfirmed}
+                onChange={(e) => setDeleteConfirmed(e.target.checked)}
+                disabled={isDeleting}
+                className="w-5 h-5 shrink-0 accent-red-500"
+              />
+              <span>I understand this permanently deletes my account and cannot be undone.</span>
+            </label>
+            {deleteError && (
+              <p id="delete-account-error" role="alert" className="text-xs font-semibold text-red-300">
+                {deleteError}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void handleDeleteAccount()}
+                disabled={!deletePassword || !deleteConfirmed || isDeleting}
+                className="min-h-11 px-4 py-2 rounded-xl bg-red-700 hover:bg-red-600 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs flex items-center justify-center cursor-pointer"
+              >
+                {isDeleting ? 'Deleting…' : 'Permanently delete my account'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDelete(false);
+                  setDeletePassword('');
+                  setDeleteConfirmed(false);
+                  setDeleteError(null);
+                }}
+                disabled={isDeleting}
+                className="min-h-11 px-4 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-neutral-200 font-bold text-xs flex items-center justify-center cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       <LegalLinks />
