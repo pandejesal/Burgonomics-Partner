@@ -156,11 +156,6 @@ export function LoginPage() {
     })();
   }, [loading, user, firebaseUser, offlineNotice, signOut]);
 
-  // Guest-only route: a live verified session never sits on the login form.
-  if (!loading && user && firebaseUser && !offlineNotice) {
-    return <Navigate to={safeReturnPath(location.state) ?? '/dashboard'} replace />;
-  }
-
   const lockedRemainingSec =
     lockedUntil != null ? Math.max(0, Math.ceil((lockedUntil - Date.now()) / 1000)) : 0;
   const isLocked = lockedRemainingSec > 0;
@@ -200,6 +195,13 @@ export function LoginPage() {
       (target === 'email' ? emailRef.current : passwordRef.current)?.focus();
     }
   }, [hygieneDone]);
+
+  // Guest-only route: a live verified session never sits on the login form.
+  // Keep this AFTER every Hook above: react-hooks/rules-of-hooks requires
+  // unconditional hook order on every render.
+  if (!loading && user && firebaseUser && !offlineNotice) {
+    return <Navigate to={safeReturnPath(location.state) ?? '/dashboard'} replace />;
+  }
 
   const handleEmailSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
