@@ -9,6 +9,7 @@ import {
   limit,
   getDocs,
   onSnapshot,
+  Timestamp,
 } from "firebase/firestore";
 import type { RichOrder } from "../pages/ordersData";
 import type {
@@ -36,6 +37,7 @@ import {
   resolveGatewayPaymentId,
 } from "@/utils/orderContract";
 import { OPEN_ORDER_PAGE_SIZE, pageWasCapped } from "@/utils/orderWindow";
+import { startOfIstDay } from "@/utils/analyticsMath";
 import type { Order as NormalizedOrder } from "@/types";
 import { branchIdForDeliveryStore } from "@/utils/storeBranchRegistry";
 import { logger } from "@/core/logging/logger";
@@ -707,6 +709,49 @@ const HISTORY_STATUSES: ReadonlySet<RichOrder["orderStatus"]> = new Set([
   "Needs Review",
 ]);
 
+/** Today's completed work, as the OMS KPI cards must report it. */
+export interface TodayCompletedStats {
+  /** Orders COMPLETED since 00:00 IST today. */
+  completedCount: number;
+  /** Sum of `grandTotal` over those completions whose payment is Paid. */
+  paidRevenue: number;
+  /** True when the day window filled its page: older today rows may be missing. */
+  truncated: boolean;
+}
+
+type StatsOrderShape = {
+  orderStatus: RichOrder["orderStatus"];
+  paymentStatus: RichOrder["paymentStatus"];
+  totals: { grandTotal: number };
+};
+
+/**
+ * W4-R3-F2: the KPI cards' arithmetic, kept pure so it can be proven without
+ * Firestore.
+ *
+ * The defect: both cards were computed from the LIVE board rows, which the
+ * service filters to `LIVE_STATUSES` — so a "Completed today" count of a live
+ * feed is structurally zero, and the revenue card always read ₹0. A completed
+ * ticket also leaves the live board, so the number could not recover.
+ *
+ * Completed = canonical Completed (a refunded/cancelled row is not completed
+ * work). Revenue = the same money the old card claimed: Completed AND Paid.
+ */
+export function summarizeTodayCompleted(
+  rows: ReadonlyArray<StatsOrderShape>,
+): { completedCount: number; paidRevenue: number } {
+  let completedCount = 0;
+  let paidRevenue = 0;
+  for (const order of rows) {
+    if (!order || order.orderStatus !== "Completed") continue;
+    completedCount += 1;
+    if (order.paymentStatus !== "Paid") continue;
+    const total = Number(order.totals?.grandTotal);
+    if (Number.isFinite(total)) paidRevenue += total;
+  }
+  return { completedCount, paidRevenue };
+}
+
 export const adminOrdersService = {
   /**
    * Listen for live incoming orders (normalized contract — the old
@@ -900,6 +945,162 @@ export const adminOrdersService = {
     } else {
       notify(null);
     }
+    return retire;
+  },
+
+  /**
+   * W4-R3-F2: today's completed count + paid revenue, read from a DEDICATED
+   * date-bounded query instead of the live board.
+   *
+   * Why not the board rows: `listenLiveOrders` filters to LIVE_STATUSES, so a
+   * completed ticket both never appears and leaves the feed the moment it is
+   * bumped — the KPI cards were structurally 0/₹0 no matter how much work the
+   * kitchen finished. The history read is a 50-row page of finished tickets and
+   * cannot answer "how many today" either.
+   *
+   * The window is an IST calendar day (`startOfIstDay`, the same anchor the
+   * analytics fetch uses), so an operator on a UTC device does not see the
+   * business day start 5h30m early. It is a live listener, so finishing an
+   * order updates the cards without a reload, and it re-subscribes at the next
+   * IST midnight so a wall-mounted board does not keep showing yesterday.
+   *
+   * `where(createdAt >= …) + orderBy(createdAt)` on `branchId in` chunks is the
+   * exact shape `fetchOrdersForBranchChunks` (analytics) already reads, so it
+   * needs no new composite index. A Delivery-shaped doc without `createdAt` is
+   * outside this window by definition — the same limitation analytics accepts.
+   */
+  listenTodayCompletedOrders(
+    storeId: string | null,
+    onUpdate: (stats: TodayCompletedStats) => void,
+    onError: (err: Error) => void,
+  ): () => void {
+    const user = useAuthStore.getState().user;
+    const selection = storeId && storeId !== "all" ? storeId : null;
+    const sessionKey = orderSessionKey(user);
+    let cancelled = false;
+    let revision = 0;
+    let unsubscribers: Array<() => void> = [];
+    let unsubscribeAuth = () => {};
+    let midnightTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const current = () =>
+      !cancelled && orderSessionKey(useAuthStore.getState().user) === sessionKey;
+    const clearListeners = () => {
+      revision += 1;
+      unsubscribers.forEach((unsubscribe) => unsubscribe());
+      unsubscribers = [];
+    };
+    const retire = () => {
+      cancelled = true;
+      clearListeners();
+      unsubscribeAuth();
+      if (midnightTimer) {
+        clearTimeout(midnightTimer);
+        midnightTimer = null;
+      }
+    };
+    unsubscribeAuth = useAuthStore.subscribe((state) => {
+      if (orderSessionKey(state.user) !== sessionKey) {
+        retire();
+        onUpdate({ completedCount: 0, paidRevenue: 0, truncated: false });
+      }
+    });
+
+    const start = async () => {
+      if (!current()) return;
+      let registry: unknown = null;
+      if (user?.role === "regional_manager" && user.id) {
+        try {
+          registry = await readRegionalRegistry(user.id);
+        } catch (error) {
+          if (current()) onError(error instanceof Error ? error : new Error(String(error)));
+          return;
+        }
+      }
+      if (!current()) return;
+      const scope = resolveAdminOrderReadScope(user, selection, registry);
+      if (!scopeIsAuthorised(scope)) {
+        onUpdate({ completedCount: 0, paidRevenue: 0, truncated: false });
+        return;
+      }
+      const generation = revision;
+      const active = () => current() && generation === revision;
+      const pages = new Map<string, Map<string, Record<string, any>>>();
+      const capped = new Set<string>();
+      const dayStart = Timestamp.fromDate(startOfIstDay(new Date()));
+
+      const publish = () => {
+        if (!active()) return;
+        const rows: RichOrder[] = [];
+        for (const page of pages.values()) {
+          for (const [id, data] of page) {
+            if (rowBelongsToScope(data, scope, selection)) rows.push(toRichOrder(id, data));
+          }
+        }
+        const summary = summarizeTodayCompleted(rows);
+        onUpdate({ ...summary, truncated: capped.size > 0 });
+      };
+
+      const receive = (key: string) => (snapshot: QuerySnapshot) => {
+        if (!active()) return;
+        if (pageWasCapped(snapshot.size)) capped.add(key);
+        else capped.delete(key);
+        const page = new Map<string, Record<string, any>>();
+        snapshot.forEach((d) => page.set(d.id, d.data() as Record<string, any>));
+        pages.set(key, page);
+        publish();
+      };
+
+      const subscribe = (key: string, predicates: QueryConstraint[]) => {
+        if (!active()) return;
+        const unsubscribe = onSnapshot(
+          query(
+            collection(db, "orders"),
+            ...predicates,
+            where("createdAt", ">=", dayStart),
+            orderBy("createdAt", "desc"),
+            limit(OPEN_ORDER_PAGE_SIZE),
+          ),
+          receive(key),
+          (error) => {
+            if (!active()) return;
+            clearListeners();
+            onError(error instanceof Error ? error : new Error(String(error)));
+          },
+        );
+        if (active()) unsubscribers.push(unsubscribe);
+        else unsubscribe();
+      };
+
+      if (scope.global && scope.branchIds.length === 0) {
+        subscribe("all", []);
+      } else {
+        chunkOrderBranchIds(scope.branchIds).forEach((chunk, index) => {
+          subscribe(`branch:${index}`, [where("branchId", "in", chunk)]);
+        });
+      }
+      // No placeholder publish: until a snapshot lands there is no figure, and
+      // the page renders "—" rather than a confident zero.
+    };
+
+    // A board left open across midnight must move its window forward, otherwise
+    // "today" silently means the day the page was first opened.
+    const scheduleMidnight = () => {
+      if (midnightTimer) clearTimeout(midnightTimer);
+      const now = Date.now();
+      const elapsed = now - startOfIstDay(new Date(now)).getTime();
+      const wait = Math.max(1_000, 86_400_000 - elapsed + 1_000);
+      midnightTimer = setTimeout(() => {
+        midnightTimer = null;
+        if (!current()) return;
+        clearListeners();
+        void start();
+        scheduleMidnight();
+      }, wait);
+    };
+
+    void start();
+    scheduleMidnight();
     return retire;
   },
 

@@ -197,7 +197,13 @@ vi.mock('firebase/firestore', () => {
         listener.stopped = true;
       };
     },
-    Timestamp: { now: () => ({ seconds: Date.now() / 1000, nanoseconds: 0 }) },
+    // W4-R3-F2: the today-completed listener asks for an IST-midnight bound.
+    // The fake has no real Timestamp equality, so the window simply matches
+    // nothing here; `fromDate` only has to exist.
+    Timestamp: {
+      now: () => ({ seconds: Date.now() / 1000, nanoseconds: 0 }),
+      fromDate: (date: Date) => ({ seconds: date.getTime() / 1000, nanoseconds: 0 }),
+    },
   };
 });
 

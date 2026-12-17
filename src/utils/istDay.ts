@@ -1,0 +1,62 @@
+/**
+ * Asia/Kolkata calendar-day helpers for date-only form inputs.
+ *
+ * Why this exists (W4-R3-F5): a coupon "valid until" date was turned into an
+ * instant with `new Date('YYYY-MM-DDT23:59:59')`, which the JS engine reads in
+ * the DEVICE timezone. On a device set to UTC that coupon expired 5h30m *early*
+ * (18:29:59Z is already 23:59:59 IST); on a device set to IST it happened to be
+ * right, so the bug only showed up for admins travelling or on a non-IST
+ * machine. A coupon's end of day is a business-day fact and must not depend on
+ * the browser's clock settings.
+ *
+ * IST is UTC+05:30 year-round (no DST), so the last instant of an IST calendar
+ * day is a fixed UTC instant: `Date.UTC(y, m-1, d, 18, 29, 59, 999)`.
+ */
+
+/** IST's fixed offset from UTC. */
+export const IST_OFFSET_MS = (5 * 60 + 30) * 60_000;
+
+export interface IstDateParts {
+  year: number;
+  month: number;
+  day: number;
+}
+
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * Parse a `YYYY-MM-DD` calendar date into its parts.
+ *
+ * Rejects anything that is not exactly that shape and rejects roll-overs
+ * (`2026-02-31` would otherwise silently become 3 March).
+ */
+export function parseIstDateOnly(value: string | null | undefined): IstDateParts | null {
+  if (typeof value !== 'string') return null;
+  const match = DATE_ONLY.exec(value.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (![year, month, day].every((part) => Number.isFinite(part))) return null;
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  // Reject roll-overs: a real UTC date built from these parts must round-trip.
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  if (
+    probe.getUTCFullYear() !== year ||
+    probe.getUTCMonth() !== month - 1 ||
+    probe.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return { year, month, day };
+}
+
+/**
+ * The final millisecond of an IST calendar day as an absolute instant
+ * (23:59:59.999 IST). `null` when the input is not a real `YYYY-MM-DD` date.
+ */
+export function endOfIstDayMs(value: string | null | undefined): number | null {
+  const parts = parseIstDateOnly(value);
+  if (!parts) return null;
+  return Date.UTC(parts.year, parts.month - 1, parts.day, 18, 29, 59, 999);
+}

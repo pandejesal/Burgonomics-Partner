@@ -7,6 +7,7 @@ import { StatusBadge } from "../components/Badges";
 import { AdminButton } from "../components/Buttons";
 import { toast } from "sonner";
 import { partnerFunctionsApi, type PartnerCoupon, type PartnerCouponUsage } from "../../services/partnerFunctionsApi";
+import { endOfIstDayMs } from "@/utils/istDay";
 
 /**
  * Coupon manager — REAL as of 2026-11-20.
@@ -157,8 +158,11 @@ export const AdminCouponsPage: React.FC = () => {
       return;
     }
     if (form.validTo) {
-      const validToMs = new Date(`${form.validTo}T23:59:59`).getTime();
-      if (Number.isNaN(validToMs) || validToMs < Date.now()) {
+      // W4-R3-F5: the coupon's last day is an IST business day, not the
+      // device's. `new Date('…T23:59:59')` read as UTC expired the coupon
+      // 5h30m early for any admin whose device was not on IST.
+      const validToMs = endOfIstDayMs(form.validTo);
+      if (validToMs === null || validToMs < Date.now()) {
         toast.error(
           "Valid until cannot be in the past — choose today or a future date, or leave it blank for no end date.",
         );
@@ -177,7 +181,7 @@ export const AdminCouponsPage: React.FC = () => {
         maxDiscount: form.discountType === "percent" ? optionalInt(form.maxDiscount) : null,
         totalCap,
         perCustomerLimit: optionalInt(form.perCustomerLimit),
-        validToMs: form.validTo ? new Date(`${form.validTo}T23:59:59`).getTime() : null,
+        validToMs: form.validTo ? endOfIstDayMs(form.validTo) : null,
       });
       const savedCoupon = result?.coupon;
       const effectiveCap = savedCoupon?.totalCap ?? totalCap;

@@ -18,6 +18,11 @@ const h = vi.hoisted(() => ({
   releaseRefund: vi.fn(),
   listenLiveOrders: vi.fn(),
   getHistory: vi.fn(),
+  // W4-R3-F2: today's KPIs come from their own IST-day listener.
+  listenTodayCompletedOrders: vi.fn((_f: unknown, next: any) => {
+    if (typeof next === 'function') next({ completedCount: 0, paidRevenue: 0, truncated: false });
+    return () => undefined;
+  }),
   toastError: vi.fn(),
   toastInfo: vi.fn(),
   toastSuccess: vi.fn(),
@@ -85,6 +90,7 @@ vi.mock('@/admin/services/adminOrdersService', () => ({
     listenLiveOrders: h.listenLiveOrders,
     getHistory: h.getHistory,
     updateOrderStatus: h.updates,
+    listenTodayCompletedOrders: h.listenTodayCompletedOrders,
   },
 }));
 
@@ -210,7 +216,8 @@ describe('AdminOrdersPage — bulk cancel is honest and gated (F1)', () => {
     expect(h.updates).toHaveBeenCalledWith(
       'ord_paid',
       'Cancelled',
-      expect.objectContaining({ actor: 'Bulk Operations Panel' }),
+      // W4-R3-F4: the audit actor is the signed-in operator, not a team label.
+      expect.objectContaining({ actor: 'Owner (branch_owner)' }),
       // A7 #8: the board row is the status precondition. This fixture has no
       // board rows (the live listener never emits), so no precondition is sent
       // and the write stays conditional only on the server's own rules.

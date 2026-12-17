@@ -320,6 +320,19 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     type: "KOT" | "INVOICE" | "TAX_RECEIPT";
   } | null>(null);
 
+  // W4-R3-F2: today's completed count + paid revenue come from a dedicated
+  // IST-day query, NOT from the live board (`orders` holds open tickets only).
+  // Declared before `resetOwnedView`, which clears them on an operator switch.
+  // `filter` travels WITH the figure: after an outlet filter change the previous
+  // outlet's totals must not sit under the new label while the new read lands.
+  const [todayStats, setTodayStats] = useState<{
+    completedCount: number;
+    paidRevenue: number;
+    truncated: boolean;
+    filter: string | null;
+  } | null>(null);
+  const [todayStatsError, setTodayStatsError] = useState<string | null>(null);
+
   // Everything on this board belongs to one operator and one read scope: the
   // rows, the open drawer and any staged confirmation, bulk cancel or receipt.
   const ownerKey = JSON.stringify([admin?.id ?? null, selectedRole, [...assignedStoreIds].sort()]);
@@ -330,6 +343,8 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     setConfirmAction(null);
     setBulkCancelSelection(null);
     setPrintReceiptData(null);
+    setTodayStats(null);
+    setTodayStatsError(null);
   }, []);
   const [viewOwner, setViewOwner] = useState(ownerKey);
   if (viewOwner !== ownerKey) {
@@ -462,25 +477,65 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     }
   }, [hasNewOrders, isSoundEnabled]);
 
-  // Active kitchen queue count stats
+  // Active kitchen queue count stats. These two ARE board facts (they describe
+  // the rows on screen), so they stay derived from the live feed.
   const stats = useMemo(() => {
     const fresh = orders.filter((o) => o.orderStatus === "New").length;
     const preps = orders.filter(
       (o) => o.orderStatus === "Preparing" || o.orderStatus === "Accepted",
     ).length;
-    const completedToday = orders.filter((o) => o.orderStatus === "Completed").length;
-    const activeRevenue = orders
-      .filter((o) => o.orderStatus === "Completed" && o.paymentStatus === "Paid")
-      .reduce((sum, o) => sum + o.totals.grandTotal, 0);
 
-    return { fresh, preps, completedToday, activeRevenue };
+    return { fresh, preps };
   }, [orders]);
+
+  // W4-R3-F2: "Completed today" / "today's revenue" are NOT board facts — the
+  // live feed holds open tickets only (`LIVE_STATUSES`), so computing them from
+  // `orders` made both cards structurally 0/₹0. They come from a dedicated
+  // IST-day query that also covers the history tab and updates in real time.
+  useEffect(() => {
+    if (!hasAdmin) return;
+    const unsubscribe = adminOrdersService.listenTodayCompletedOrders(
+      boardStoreFilter,
+      (next) => {
+        setTodayStatsError(null);
+        setTodayStats({ ...next, filter: boardStoreFilter });
+      },
+      () => {
+        setTodayStats(null);
+        setTodayStatsError("Today's completed orders and revenue could not be read.");
+      },
+    );
+    return () => unsubscribe();
+  }, [boardStoreFilter, ownerKey, hasAdmin]);
+
+  // The signed-in operator is the audit actor for every action this board takes
+  // (never a hardcoded name, never a made-up team label).
+  const operatorLabel = admin?.fullName && selectedRole
+    ? `${admin.fullName} (${selectedRole})`
+    : selectedRole || "Staff";
+
+  // W4-R3-F2: before the first snapshot (and after a failed read) there is no
+  // figure. "—" is honest; a confident 0 was the bug. A figure read under a
+  // different outlet filter is hidden for the same reason.
+  const visibleTodayStats =
+    todayStats && todayStats.filter === boardStoreFilter ? todayStats : null;
+  const todayCompletedValue: string | number = visibleTodayStats
+    ? visibleTodayStats.completedCount
+    : "—";
+  const todayRevenueValue: string | number = visibleTodayStats
+    ? `₹${visibleTodayStats.paidRevenue.toLocaleString("en-IN")}`
+    : "—";
+  const todayStatsCaption = todayStatsError
+    ? todayStatsError
+    : visibleTodayStats?.truncated
+      ? "Placed & completed since 12:00 am IST — page filled, some tickets may be missing"
+      : "Placed & completed since 12:00 am IST";
 
   // Asynchronous state updating function + audit logging write
   const handleUpdateStatus = async (
     orderId: string,
     nextStatus: RichOrder["orderStatus"],
-    actor: string = "Store Manager",
+    actor: string = operatorLabel,
     descOverride?: string,
   ): Promise<boolean> => {
     try {
@@ -789,13 +844,19 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
         />
         <StatCard
           title="Completed Orders (Today)"
-          value={stats.completedToday}
+          value={todayCompletedValue}
           icon={CheckCircle2}
+          subtext={todayStatsCaption}
         />
         <StatCard
-          title="Active Gross Revenue"
-          value={`₹${stats.activeRevenue.toLocaleString()}`}
+          title="Paid Revenue (Today)"
+          value={todayRevenueValue}
           icon={ShoppingBag}
+          subtext={
+            todayStatsError
+              ? "Revenue could not be read"
+              : "Completed & paid, placed since 12:00 am IST"
+          }
         />
       </div>
 
@@ -1132,12 +1193,34 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
           bulkActions={[
             {
               label: "Bulk Accept Incoming",
-              onClick: (selected) => {
-                selected.forEach((o) => {
-                  if (o.orderStatus === "New") {
-                    handleUpdateStatus(o.id, "Accepted", "Bulk Operations Panel");
-                  }
-                });
+              // W4-R3-F4: the actor is the signed-in operator (the audit trail
+              // must name who accepted), and the fan-out is awaited so one
+              // aggregate result is reported instead of N silent promises.
+              onClick: async (selected) => {
+                const incoming = selected.filter((o) => o.orderStatus === "New");
+                if (incoming.length === 0) {
+                  toast.info("Nothing to accept — selected orders are already in progress.");
+                  return;
+                }
+                const results = await Promise.all(
+                  incoming.map((o) =>
+                    handleUpdateStatus(
+                      o.id,
+                      "Accepted",
+                      operatorLabel,
+                      `Accepted by ${operatorLabel}`,
+                    ),
+                  ),
+                );
+                const accepted = results.filter(Boolean).length;
+                const failed = incoming.length - accepted;
+                if (accepted > 0) {
+                  toast.success(
+                    failed === 0
+                      ? `${accepted} order${accepted === 1 ? "" : "s"} accepted.`
+                      : `${accepted} order${accepted === 1 ? "" : "s"} accepted, ${failed} failed — the board shows what is still New.`,
+                  );
+                }
               },
             },
             {
@@ -1773,7 +1856,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                 handleUpdateStatus(
                   o.id,
                   "Cancelled",
-                  "Bulk Operations Panel",
+                  operatorLabel,
                   "Bulk cancellation — no refund issued",
                 ),
               ),
@@ -1808,17 +1891,18 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
             // Loop 32/120: money/sync actions MUST hit the server (see refund
             // + petpooja branches below) — never local flips with fake logs.
             // Audit actor is the signed-in operator, never a hardcoded name.
-            const actorLabel =
-              admin?.fullName && selectedRole
-                ? `${admin.fullName} (${selectedRole})`
-                : selectedRole || "Staff";
+            const actorLabel = operatorLabel;
 
             if (confirmAction.type === "accept") {
               const ok = await handleUpdateStatus(
                 confirmAction.orderId,
                 "Accepted",
                 actorLabel,
-                "Accepted order and pushed to kitchen printer",
+                // W4-R3-F3: acceptance alone does NOT print or push to the POS
+                // (only cash/walk-in orders queue a KOT on accept; the Petpooja
+                // panel reports the real sync state). The audit line says what
+                // actually happened, not what the operator hopes happened.
+                `Accepted by ${actorLabel}`,
               );
               if (!ok) {
                 throw new Error("Failed to accept order.");
@@ -1965,7 +2049,10 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
           }
           description={
             confirmAction.type === "accept"
-              ? "This will send the order ticket and print the kitchen receipt."
+              ? // W4-R3-F3: accepting does not itself print or push to the POS.
+                // Only cash/walk-in orders queue a KOT on accept; the order's
+                // Petpooja panel reports the real print/sync state.
+                "This accepts the order and moves it into the kitchen queue. A kitchen ticket is only generated where the POS integration says so — check the order's POS state, not this confirmation."
               : confirmAction.type === "reject"
                 ? "Are you sure you want to reject this incoming order? This is permanent."
                 : confirmAction.type === "cancel"

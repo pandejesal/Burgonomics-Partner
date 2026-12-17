@@ -36,6 +36,8 @@ const serviceSpy = vi.hoisted(() => ({
   ),
   getHistory: vi.fn(async () => []),
   updateOrderStatus: vi.fn(),
+  // W4-R3-F2: the board's today KPIs read a dedicated listener.
+  listenTodayCompletedOrders: vi.fn(() => () => undefined),
 }));
 
 const toastSpy = vi.hoisted(() => ({
