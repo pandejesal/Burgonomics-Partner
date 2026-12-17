@@ -63,13 +63,44 @@ export default defineConfig({
               name: 'vendor-firebase',
               test: /[\\/]node_modules[\\/](firebase|@firebase)[\\/]/,
             },
-            {
-              name: 'vendor-motion',
-              test: /[\\/]node_modules[\\/]motion[\\/]/,
-            },
+            // Highest priority: React internals (incl. react/jsx-runtime,
+            // which motion/framer-motion import) belong to vendor-react,
+            // never to vendor-motion. The old ordering let vendor-motion's
+            // recursive dependency walk swallow jsx-runtime into the lazy
+            // motion chunk, forcing admin routes to drag a second copy of
+            // React's runtime (or duplicate it at boot).
             {
               name: 'vendor-react',
+              priority: 20,
               test: /[\\/]node_modules[\\/](react|react-dom|react-router|scheduler)[\\/]/,
+            },
+            // motion/react re-exports framer-motion (motion-dom/motion-utils
+            // under it). `includeDependenciesRecursively: false` is REQUIRED:
+            // with the default `true` the group also swallows those packages'
+            // dependencies — react/jsx-runtime above all — into this chunk.
+            // Motion is imported only by lazy admin pages, so this chunk must
+            // stay off the boot graph (checked by scripts/check-boot-budget.mjs).
+            {
+              name: 'vendor-motion',
+              priority: 5,
+              includeDependenciesRecursively: false,
+              test: /[\\/]node_modules[\\/](motion|framer-motion|motion-dom|motion-utils)[\\/]/,
+            },
+            // Distinct stable chunk names for two otherwise-synthetic `dist`
+            // chunks: @capacitor/core and sonner both produced `_dist-<hash>.js`,
+            // colliding on the boot-budget guard's stable key (`dist.js`).
+            // Explicit groups keep their identities stable across builds.
+            {
+              name: 'vendor-capacitor',
+              priority: 4,
+              includeDependenciesRecursively: false,
+              test: /[\\/]node_modules[\\/]@capacitor[\\/]core[\\/]/,
+            },
+            {
+              name: 'vendor-sonner',
+              priority: 3,
+              includeDependenciesRecursively: false,
+              test: /[\\/]node_modules[\\/]sonner[\\/]/,
             },
             {
               name: 'vendor-icons',
