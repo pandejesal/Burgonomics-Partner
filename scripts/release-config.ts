@@ -12,6 +12,11 @@ const PLACEHOLDER_SUBSTRINGS = ["example", "placeholder", "undefined", "localhos
  * the test suite enshrined that as correct. Production now needs an allowlisted
  * id (or an explicit functions URL on the production host), and a known
  * non-production id is refused even when an override is present.
+ *
+ * R4-F2: the functions-URL override used to bypass the project-id allowlist
+ * entirely, so an override plus any other project id (e.g. staging) passed.
+ * A configured project id must now always be the allowlisted production id;
+ * only an EMPTY id with a valid production functions URL is accepted.
  */
 export const PRODUCTION_PROJECT_ID = "burgonomics-prod";
 export const NON_PRODUCTION_PROJECT_IDS = ["burgonomics-7faa8"] as const;
@@ -89,6 +94,19 @@ export function assertReleaseConfig(mode: string, env: Record<string, string | u
       throw new Error(
         "Production requires VITE_FUNCTIONS_API_URL with the production Cloud Functions base " +
           `(https://<region>-${PRODUCTION_PROJECT_ID}.cloudfunctions.net/...), not a staging host.`,
+      );
+    }
+    // R4-F2: a valid functions override used to switch the project-id check
+    // off entirely, so a production bundle could carry a staging (or any
+    // other) Firebase web SDK config and merely talk to the production
+    // functions host itself. Whenever a project id IS configured it must be
+    // the allowlisted production project; only an empty id (override-only
+    // configuration) is accepted without it.
+    if (projectId !== "" && projectId.toLowerCase() !== PRODUCTION_PROJECT_ID) {
+      throw new Error(
+        `Production requires VITE_FIREBASE_PROJECT_ID to be the allowlisted production project id ` +
+          `(${PRODUCTION_PROJECT_ID}) whenever it is set; got a different project. ` +
+          "Leave it empty to rely on VITE_FUNCTIONS_API_URL alone.",
       );
     }
   } else {

@@ -82,6 +82,38 @@ test('production rejects a validly-shaped but non-allowlisted project id', () =>
   }
 });
 
+test('R4-F2: a functions override does not waive the project-id allowlist', () => {
+  // The override used to skip the project-id branch entirely, so these all
+  // passed while bundling a non-production Firebase web SDK config.
+  for (const wrong of ['burgonomics-dev', 'another-company-prod', 'example-project']) {
+    assert.throws(
+      () =>
+        assertReleaseConfig('production', {
+          VITE_FUNCTIONS_API_URL: REAL.VITE_FUNCTIONS_API_URL,
+          VITE_FIREBASE_PROJECT_ID: wrong,
+          VITE_API_BASE: REAL.VITE_API_BASE,
+        }),
+      /allowlisted production project id/,
+      wrong,
+    );
+  }
+  // An override WITHOUT a project id stays valid (nothing to contradict).
+  assert.doesNotThrow(() =>
+    assertReleaseConfig('production', { VITE_FUNCTIONS_API_URL: REAL.VITE_FUNCTIONS_API_URL }),
+  );
+  // The override still cannot rescue a known non-production project.
+  assert.throws(
+    () =>
+      assertReleaseConfig('production', {
+        VITE_FUNCTIONS_API_URL: REAL.VITE_FUNCTIONS_API_URL,
+        VITE_FIREBASE_PROJECT_ID: STAGING_PROJECT,
+      }),
+    /VITE_FIREBASE_PROJECT_ID/,
+  );
+  // Allowlisted id + valid override remains the intended shape.
+  assert.doesNotThrow(() => assertReleaseConfig('production', REAL));
+});
+
 test('production rejects the staging functions host even without a project id', () => {
   assert.throws(
     () => assertReleaseConfig('production', { VITE_FUNCTIONS_API_URL: STAGING_FUNCTIONS }),

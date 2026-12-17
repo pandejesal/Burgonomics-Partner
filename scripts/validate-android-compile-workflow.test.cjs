@@ -224,7 +224,10 @@ function inspectReleaseJob(jobObject) {
     problems.push('release-aab lost its fail-closed signing preflight');
   } else {
     const body = stepRun(failClosed);
-    for (const name of ['RELEASE_STORE_PASSWORD', 'RELEASE_KEY_PASSWORD', 'RELEASE_KEY_ALIAS']) {
+    // RELEASE_CERT_SHA256 belongs here because the post-build
+    // verify-release-cert.sh step refuses to upload without it: an empty pin
+    // must fail before the signed build, not after it.
+    for (const name of ['RELEASE_STORE_PASSWORD', 'RELEASE_KEY_PASSWORD', 'RELEASE_KEY_ALIAS', 'RELEASE_CERT_SHA256']) {
       if (!body.includes(name)) problems.push(`fail-closed preflight no longer checks ${name}`);
     }
   }
@@ -472,7 +475,7 @@ const cleanReleaseFixture = () => ({
     { run: 'npm ci' },
     { name: 'Bump release version', run: 'node scripts/bump-release-version.mjs android', env: { RELEASE_VERSION_CODE: '${{ inputs.version_code }}' } },
     { name: 'Prepare native production configuration', run: `node scripts/${PRODUCTION_HELPER} android`, env: { MOBILE_PRODUCTION_ENV: '${{ secrets.MOBILE_PRODUCTION_ENV }}', GOOGLE_SERVICES_JSON_BASE64: '${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}' } },
-    { name: 'Fail closed if release secrets missing', run: 'test -n "$RELEASE_STORE_PASSWORD"\ntest -n "$RELEASE_KEY_PASSWORD"\ntest -n "$RELEASE_KEY_ALIAS"' },
+    { name: 'Fail closed if release secrets missing', run: 'test -n "$RELEASE_STORE_PASSWORD"\ntest -n "$RELEASE_KEY_PASSWORD"\ntest -n "$RELEASE_KEY_ALIAS"\ntest -n "$RELEASE_CERT_SHA256"' },
     { run: './gradlew bundleRelease --stacktrace', env: { RELEASE_CERT_SHA256: '${{ secrets.RELEASE_CERT_SHA256 }}' } },
     { run: 'bash scripts/verify-release-cert.sh android/app/build/outputs/bundle/release/app-release.aab' },
   ],
@@ -544,7 +547,9 @@ test('release guard: rejects a fixture swap, a lost secret, or an automatic trig
 
   const weakPreflight = cleanReleaseFixture();
   weakPreflight.steps.find((s) => /fail closed/i.test(String(s.name || ''))).run = 'test -n "$RELEASE_STORE_PASSWORD"';
-  assert.match(inspectReleaseJob(weakPreflight).join('\n'), /no longer checks RELEASE_KEY_PASSWORD/);
+  const weakProblems = inspectReleaseJob(weakPreflight).join('\n');
+  assert.match(weakProblems, /no longer checks RELEASE_KEY_PASSWORD/);
+  assert.match(weakProblems, /no longer checks RELEASE_CERT_SHA256/);
 
   const noBundle = cleanReleaseFixture();
   noBundle.steps = noBundle.steps.filter((step) => !/bundleRelease/.test(step.run));

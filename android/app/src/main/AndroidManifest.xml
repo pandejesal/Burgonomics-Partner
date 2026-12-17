@@ -82,7 +82,12 @@
         </provider>
     </application>
 
-    <!-- Permissions: India QSR store operations — geolocation for branch routing, vibrate for KDS haptics, POST_NOTIFICATIONS for FCM loud alarms (Android 13+ gated) -->
+    <!-- Permissions: India QSR store operations — INTERNET and
+         ACCESS_NETWORK_STATE for the API/Firestore, VIBRATE for KDS haptics,
+         POST_NOTIFICATIONS for FCM loud alarms (Android 13+ gated). No
+         location permission is requested: the geolocation plugin is gone and
+         no src code reads position, so branch routing comes from the store
+         document, not the device. -->
 
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The geolocation plugin is dormant (no src call sites). Strip the

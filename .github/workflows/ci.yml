@@ -120,7 +120,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@dcedce43c6f43de0b836d1fe38946645c9c638dc # v2
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -332,15 +332,22 @@ jobs:
         # subject/alias, and enforces the optional RELEASE_CERT_SHA256 pin. This
         # step is the earlier, NAMED failure so an empty secret aborts before
         # Gradle configuration, not halfway through a signing task.
+        #
+        # RELEASE_CERT_SHA256 is included because it is NOT optional one step
+        # later: scripts/verify-release-cert.sh refuses to upload without a
+        # 64-hex pin. Checking it here turns a wasted signed build into an
+        # immediate, named failure.
         env:
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_CERT_SHA256: ${{ secrets.RELEASE_CERT_SHA256 }}
         run: |
           test -s android/release.keystore || { echo "::error::RELEASE_KEYSTORE_BASE64 missing or empty"; exit 1; }
           test -n "$RELEASE_STORE_PASSWORD" || { echo "::error::RELEASE_STORE_PASSWORD secret is empty"; exit 1; }
           test -n "$RELEASE_KEY_PASSWORD" || { echo "::error::RELEASE_KEY_PASSWORD secret is empty"; exit 1; }
           test -n "$RELEASE_KEY_ALIAS" || { echo "::error::RELEASE_KEY_ALIAS secret is empty"; exit 1; }
+          test -n "$RELEASE_CERT_SHA256" || { echo "::error::RELEASE_CERT_SHA256 secret is empty (verify-release-cert.sh requires the pin)"; exit 1; }
       - name: Build signed release AAB
         working-directory: android
         env:

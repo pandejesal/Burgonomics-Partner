@@ -102,9 +102,11 @@
 	     location without a feature is a store-policy rejection risk; re-add
 	     both the key and a real call site before shipping courier tracking. -->
 	<!-- Push/entitlements: UIBackgroundModes remote-notification is declared
-	     above for FCM kitchen-order pushes. aps-environment lives in the Xcode
-	     App.entitlements (added at `npx cap add ios` / Xcode open time — the
-	     .xcodeproj is not versioned here). sounds/new_order.wav must be added
-	     to the Xcode target bundle for custom push sounds on iOS. -->
+	     above for FCM kitchen-order pushes. aps-environment lives in the
+	     COMMITTED ios/App/App/App.entitlements, and the Xcode project
+	     (ios/App/App.xcodeproj/project.pbxproj) is committed too, so the Push
+	     Notifications capability ships with the repo. ios/App/App/new_order.wav
+	     is committed and already in the App target's resources; it is the
+	     custom push sound referenced by the FCM payloads. -->
 </dict>
 </plist>

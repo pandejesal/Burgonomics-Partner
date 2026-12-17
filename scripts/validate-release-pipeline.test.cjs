@@ -7,10 +7,10 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
-
 test('mac-build.sh: configure-ios-firebase runs after cap sync ios', () => {
   const script = read('mac-build.sh');
   const sync = script.indexOf('npx cap sync ios');
@@ -297,5 +297,239 @@ test('firebase-ios-sdk is an exact pin in the generator and the committed packag
     fs.readFileSync(siblingGenerator, 'utf8'),
   )?.[1];
   assert.strictEqual(siblingVersion, version, 'both apps must pin the same Firebase iOS SDK');
+});
+
+// ---------------------------------------------------------------------------
+// R4-F1 (2026-12-17): line-ending policy for the native/tooling files.
+//
+// A Windows checkout with core.autocrlf=true put CRLF into mac-build.sh,
+// scripts/select-xcode-toolchain.sh and android/gradlew. `* text=auto` only
+// normalises the REPOSITORY blob; it does not stop the working-tree checkout
+// from being CRLF, so a shell script copied off this machine failed with
+// "bad interpreter: /bin/sh^M" and the Gradle wrapper did the same on macOS.
+// The explicit eol=lf rules are what fix the checkout; this test pins them and
+// checks the repository blobs really are LF (renormalising the working tree is
+// a one-off git step, not something this test can perform).
+// ---------------------------------------------------------------------------
+
+const LF_PATTERNS = [
+  '*.sh',
+  '*.py',
+  'gradlew',
+  '*.plist',
+  '*.properties',
+  '*.java',
+  '*.swift',
+  '*.kt',
+  '*.txt',
+];
+
+/** pattern -> attribute tokens, parsed from .gitattributes (comments dropped). */
+function gitattributesRules(text) {
+  const rules = new Map();
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const [pattern, ...attributes] = line.split(/\s+/);
+    rules.set(pattern, attributes);
+  }
+  return rules;
+}
+
+const LF_SENSITIVE_FILES = [
+  'mac-build.sh',
+  'scripts/select-xcode-toolchain.sh',
+  'scripts/archive_ios.py',
+  'android/gradlew',
+  'android/app/src/main/AndroidManifest.xml',
+  'android/app/src/main/java/com/burgonomics/partner/MainActivity.java',
+  'ios/App/App/Info.plist',
+  'MAC_INSTRUCTIONS.txt',
+];
+
+const gitAvailable = () => {
+  const probe = spawnSync('git', ['--version'], { encoding: 'utf8' });
+  return !probe.error && probe.status === 0;
+};
+
+test('.gitattributes forces LF for shell, python, plist, java, swift, kotlin and gradlew', () => {
+  const rules = gitattributesRules(read('.gitattributes'));
+  for (const pattern of LF_PATTERNS) {
+    const attributes = rules.get(pattern);
+    assert.ok(attributes, `${pattern} has no .gitattributes rule`);
+    assert.ok(attributes.includes('text'), `${pattern} must be marked text`);
+    assert.ok(
+      attributes.includes('eol=lf'),
+      `${pattern} must force eol=lf, otherwise a core.autocrlf=true checkout writes CRLF`,
+    );
+  }
+  // `text=auto` alone is not a substitute: it normalises the blob, not the
+  // checkout, which is exactly how mac-build.sh/*.sh broke.
+  assert.ok(rules.get('*').includes('text=auto'), 'the broad text=auto rule must stay');
+});
+
+test('git resolves eol=lf onto the LF-sensitive files and the blobs are LF', (t) => {
+  if (!gitAvailable()) {
+    t.skip('git not available on this host — attribute resolution not verified');
+    return;
+  }
+  const check = spawnSync('git', ['check-attr', 'eol', '--', ...LF_SENSITIVE_FILES], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
+  assert.strictEqual(check.status, 0, `git check-attr failed: ${check.stderr}`);
+  for (const line of check.stdout.split(/\r?\n/).filter(Boolean)) {
+    assert.match(line, /: eol: lf$/, `${line.split(':')[0]} would still check out with CRLF`);
+  }
+
+  const eol = spawnSync('git', ['ls-files', '--eol', '--', ...LF_SENSITIVE_FILES], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
+  assert.strictEqual(eol.status, 0, `git ls-files --eol failed: ${eol.stderr}`);
+  const rows = eol.stdout.split(/\r?\n/).filter(Boolean);
+  assert.ok(rows.length >= LF_SENSITIVE_FILES.length, 'git ls-files --eol returned too few rows');
+  for (const row of rows) {
+    // i/ is the repository blob. A CRLF blob would defeat every byte-exact gate
+    // (shell on macOS/Linux, plist parsing, Gradle wrapper) on every clone.
+    assert.match(row, /^i\/lf\b/, `${row.split('\t').pop()} is stored with CRLF in the index`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// R4-F3/F4 (2026-12-17): comments that disagreed with the files next to them.
+// Both were stale prose, not behaviour, so they are pinned against the facts.
+// ---------------------------------------------------------------------------
+
+test('the AndroidManifest permission comment names only the permissions that are kept', () => {
+  const manifest = read('android/app/src/main/AndroidManifest.xml');
+  const comment = /<!-- Permissions:[\s\S]*?-->/.exec(manifest)?.[0] ?? '';
+  assert.ok(comment, 'the permission comment is missing');
+  assert.ok(
+    !/geolocation for branch routing/i.test(comment),
+    'the comment must not claim geolocation: COARSE/FINE are stripped and no plugin is installed',
+  );
+  assert.match(comment, /No\s+location permission/i);
+  assert.match(comment, /INTERNET/);
+  assert.match(comment, /VIBRATE/);
+  assert.match(comment, /POST_NOTIFICATIONS/);
+  assert.match(comment, /ACCESS_NETWORK_STATE/);
+  // The kept, non-removed permissions the comment describes.
+  for (const kept of ['INTERNET', 'ACCESS_NETWORK_STATE', 'VIBRATE', 'POST_NOTIFICATIONS']) {
+    assert.match(manifest, new RegExp(`<uses-permission android:name="android\\.permission\\.${kept}" />`));
+  }
+});
+
+test('the Info.plist push comment states the committed facts', () => {
+  const plist = read('ios/App/App/Info.plist');
+  const comment = /<!-- Push\/entitlements:[\s\S]*?-->/.exec(plist)?.[0] ?? '';
+  assert.ok(comment, 'the push/entitlements comment is missing');
+  assert.ok(
+    !/not versioned/i.test(comment),
+    'the .xcodeproj IS committed — the comment must not claim otherwise',
+  );
+  assert.ok(
+    !/must be added/i.test(comment),
+    'new_order.wav is committed and already in the App target resources',
+  );
+  assert.match(comment, /App\.entitlements/);
+  assert.match(comment, /new_order\.wav/);
+
+  // Prove the claims: all three artefacts are tracked and the wav is bundled.
+  for (const relative of ['ios/App/App/App.entitlements', 'ios/App/App/new_order.wav']) {
+    assert.ok(fs.existsSync(path.join(ROOT, relative)), `${relative} must exist`);
+  }
+  assert.match(
+    read('ios/App/App.xcodeproj/project.pbxproj'),
+    /new_order\.wav in Resources/,
+    'the custom push sound must stay in the App target Resources phase',
+  );
+});
+
+// ---------------------------------------------------------------------------
+// R4-F5 (2026-12-17): the borrowed-Mac path forgot the .env prerequisite. Both
+// build:mobile guards fail closed without it, so the doc must name them.
+// ---------------------------------------------------------------------------
+
+test('MAC_INSTRUCTIONS documents the .env prerequisite and both fail-closed guards', () => {
+  const doc = read('MAC_INSTRUCTIONS.txt');
+  assert.ok(doc.includes('.env'), '.env prerequisite missing');
+  assert.match(doc, /mobile-config-preflight\.mjs/, 'the preflight guard must be named');
+  assert.match(doc, /release-config\.ts/, 'the Vite production-config guard must be named');
+  assert.match(doc, /burgonomics-prod/, 'the allowlisted production project must be named');
+  assert.match(doc, /\.env\.example/, 'the "do not just copy .env.example" warning must stay');
+  assert.match(doc, /MOBILE_PRODUCTION_ENV/, 'the production value source must be named');
+  assert.match(doc, /fail[- ]closed/i);
+
+  // The documented chain must still be the real one: mac-build.sh -> the
+  // production-mode build:mobile (preflight + Vite production guard).
+  const pkg = JSON.parse(read('package.json'));
+  assert.match(
+    pkg.scripts['build:mobile'],
+    /mobile-config-preflight\.mjs --platform=shared/,
+    'build:mobile must still run the shared preflight',
+  );
+  assert.ok(
+    !/--mode\s+staging/.test(pkg.scripts['build:mobile']),
+    'build:mobile must stay production mode, which is what makes the .env prerequisite mandatory',
+  );
+  assert.match(read('mac-build.sh'), /npm run build:mobile\b/, 'mac-build.sh must still use build:mobile');
+  assert.match(read('scripts/release-config.ts'), /assertReleaseConfig/, 'the Vite production guard must still exist');
+});
+
+// ---------------------------------------------------------------------------
+// R4-F6 (2026-12-17): the early fail-closed release step omitted the cert pin,
+// so a missing RELEASE_CERT_SHA256 only failed AFTER a signed build.
+// ---------------------------------------------------------------------------
+
+test('the early fail-closed step names every signing secret, including RELEASE_CERT_SHA256', () => {
+  const ci = read('.github/workflows/ci.yml');
+  const start = ci.indexOf('Fail closed if release secrets missing');
+  assert.notStrictEqual(start, -1, 'fail-closed step missing');
+  const end = ci.indexOf('Build signed release AAB', start);
+  assert.ok(end > start, 'the signed build step must follow the fail-closed step');
+  const body = ci.slice(start, end);
+
+  for (const secret of [
+    'RELEASE_STORE_PASSWORD',
+    'RELEASE_KEY_PASSWORD',
+    'RELEASE_KEY_ALIAS',
+    'RELEASE_CERT_SHA256',
+  ]) {
+    assert.ok(body.includes(`secrets.${secret}`), `${secret} must be mapped into the step env`);
+    assert.match(
+      body,
+      new RegExp(`test -n "\\$${secret}"`),
+      `${secret} must be asserted non-empty before the signed build`,
+    );
+  }
+  assert.match(body, /test -s android\/release\.keystore/, 'keystore emptiness check missing');
+});
+
+// ---------------------------------------------------------------------------
+// R4-F7 (2026-12-17): the gitleaks pin was not resolvable upstream — it only
+// worked from the runner's action cache. ff98106e is the v2.3.9 tag commit
+// (verified with `gh api repos/gitleaks/gitleaks-action/git/refs/tags/v2.3.9`).
+// ---------------------------------------------------------------------------
+
+const GITLEAKS_V2_3_9 = 'ff98106e4c7b2bc287b24eaf42907196329070c7';
+
+test('the gitleaks action is pinned to the resolvable v2.3.9 commit', () => {
+  const ci = read('.github/workflows/ci.yml');
+  const pin = /gitleaks\/gitleaks-action@([0-9a-f]{40})/.exec(ci);
+  assert.ok(pin, 'gitleaks action pin missing');
+  assert.strictEqual(pin[1], GITLEAKS_V2_3_9, 'gitleaks must pin the v2.3.9 commit');
+  assert.ok(
+    !ci.includes('dcedce43c6f43de0b836d1fe38946645c9c638dc'),
+    'the upstream-unreachable pin must not come back',
+  );
+  // No other workflow may carry the dead SHA either.
+  for (const name of fs.readdirSync(path.join(ROOT, '.github', 'workflows'))) {
+    if (!/\.ya?ml$/.test(name)) continue;
+    assert.ok(
+      !read(path.join('.github', 'workflows', name)).includes('dcedce43c6f43de0b836d1fe38946645c9c638dc'),
+      `${name} still pins the unreachable gitleaks commit`,
+    );
+  }
 });
 
