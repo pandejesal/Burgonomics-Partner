@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { initializeApp } from "firebase/app";
 import { getAuth, signInAnonymously } from "firebase/auth";
 import {
@@ -14,17 +15,45 @@ import {
   limit,
 } from "firebase/firestore";
 
-const firebaseConfig = {
-  apiKey: "AIzaSyAuoa6yU-S8bNR3QDI3DjTUvbKNyBu3_Fs",
-  authDomain: "burgonomics-7faa8.firebaseapp.com",
-  projectId: "burgonomics-7faa8",
-  storageBucket: "burgonomics-7faa8.firebasestorage.app",
-  messagingSenderId: "738930066637",
-  appId: "1:738930066637:web:fc1aa0f0e2a52a19df9584",
-};
+// Live probe against the STAGING Firebase project. The web config is read at
+// runtime instead of being copied into this file: an `AIza...` literal in source
+// trips gitleaks' `gcp-api-key` / `generic-api-key` rules on a full-history scan
+// (the secret-scan job checks out with fetch-depth: 0). These values are public
+// browser-bundle config, not credentials, and they already live in the tracked
+// `.env.staging` file that the allowlist exempts — so the single copy stays there.
+const REQUIRED_ENV_KEYS = [
+  "VITE_FIREBASE_API_KEY",
+  "VITE_FIREBASE_AUTH_DOMAIN",
+  "VITE_FIREBASE_PROJECT_ID",
+  "VITE_FIREBASE_STORAGE_BUCKET",
+  "VITE_FIREBASE_MESSAGING_SENDER_ID",
+  "VITE_FIREBASE_APP_ID",
+] as const;
+
+function readFirebaseConfig() {
+  // Ambient VITE_* values win; .env.staging fills whatever is missing.
+  if (existsSync(".env.staging")) process.loadEnvFile(".env.staging");
+  const missing = REQUIRED_ENV_KEYS.filter((key) => !process.env[key]?.trim());
+  if (missing.length > 0) {
+    throw new Error(
+      `Missing Firebase web config: ${missing.join(", ")}. ` +
+        "Fill .env.staging or export the VITE_* keys before running this probe.",
+    );
+  }
+  return {
+    apiKey: process.env.VITE_FIREBASE_API_KEY as string,
+    authDomain: process.env.VITE_FIREBASE_AUTH_DOMAIN as string,
+    projectId: process.env.VITE_FIREBASE_PROJECT_ID as string,
+    storageBucket: process.env.VITE_FIREBASE_STORAGE_BUCKET as string,
+    messagingSenderId: process.env.VITE_FIREBASE_MESSAGING_SENDER_ID as string,
+    appId: process.env.VITE_FIREBASE_APP_ID as string,
+  };
+}
 
 async function runLiveSmokeTest() {
-  console.log("=== LIVE FIRESTORE SMOKE TEST (burgonomics-7faa8) ===");
+  const firebaseConfig = readFirebaseConfig();
+  const projectId = firebaseConfig.projectId;
+  console.log(`=== LIVE FIRESTORE SMOKE TEST (${projectId}) ===`);
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
   const db = getFirestore(app);

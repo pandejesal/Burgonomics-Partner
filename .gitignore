@@ -49,6 +49,9 @@ GoogleService-Info.plist
 # Playwright / harness run output
 test-results/
 
+# On-device harness output (scripts/*.ps1 write screenshots here)
+scripts/artifacts/
+
 # Generated only with a real TEAM_ID; never commit a placeholder.
 public/.well-known/apple-app-site-association
 

@@ -6,6 +6,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
@@ -478,6 +479,69 @@ test('MAC_INSTRUCTIONS documents the .env prerequisite and both fail-closed guar
 });
 
 // ---------------------------------------------------------------------------
+// W4-R4-F2 (2026-12-17): the doc claimed the AASA generator "rejects a
+// missing/placeholder" TEAM_ID. It does not: `generateAasa(undefined)` returns
+// null, the CLI deletes stale output and exits 0, so the build SUCCEEDS with dead
+// universal links and nothing warns you. Only a malformed/placeholder value
+// throws. The doc must say so, and must send the reader to the built artifact.
+// ---------------------------------------------------------------------------
+
+test('MAC_INSTRUCTIONS states the real AASA behaviour: unset omits silently, malformed throws', () => {
+  const doc = read('MAC_INSTRUCTIONS.txt');
+  const section = /c\. AASA:[\s\S]*?(?=\n {3}d\. Signing:)/.exec(doc)?.[0] ?? '';
+  assert.ok(section, 'the AASA section of MAC_INSTRUCTIONS is missing');
+  assert.ok(
+    !/rejects a\s+missing/i.test(section),
+    'the doc must not claim an unset TEAM_ID is rejected — the generator exits 0 and omits the file',
+  );
+  assert.match(section, /unset/i, 'the unset-TEAM_ID case must be spelled out');
+  assert.match(section, /exits 0/, 'the doc must say an unset TEAM_ID exits 0');
+  assert.match(section, /SUCCEEDS/i, 'the doc must say the build succeeds with dead universal links');
+  assert.match(section, /throws/, 'the doc must say a malformed TEAM_ID throws');
+  assert.match(section, /TEAMID/);
+  assert.match(section, /PLACEHOLDER/);
+  assert.match(
+    section,
+    /dist\/\.well-known\/apple-app-site-association/,
+    'the pre-archive check must name the BUILT path, not just the generator',
+  );
+
+  // Prove the wording against the generator itself, in a throwaway cwd so no
+  // repo output is created or deleted.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'partner-aasa-'));
+  const generator = path.join(ROOT, 'scripts', 'generate-aasa.mjs');
+  const target = path.join(tmp, 'public', '.well-known', 'apple-app-site-association');
+  const env = { ...process.env };
+  delete env.TEAM_ID;
+  const run = (teamId) =>
+    spawnSync(process.execPath, [generator], {
+      cwd: tmp,
+      encoding: 'utf8',
+      env: teamId === undefined ? env : { ...env, TEAM_ID: teamId },
+    });
+  try {
+    const unset = run(undefined);
+    assert.strictEqual(unset.status, 0, `unset TEAM_ID must not fail the build: ${unset.stderr}`);
+    assert.match(unset.stdout, /omitted/i, 'the generator must say the file was omitted');
+    assert.ok(!fs.existsSync(target), 'unset TEAM_ID must leave no association document behind');
+
+    const malformed = run('TEAMID');
+    assert.strictEqual(malformed.status, 1, 'a placeholder TEAM_ID must fail the build');
+    assert.match(malformed.stderr, /TEAM_ID/, 'the failure must name TEAM_ID');
+
+    const good = run('AB12CD34EF');
+    assert.strictEqual(good.status, 0, `a real team id must generate a document: ${good.stderr}`);
+    const document = JSON.parse(fs.readFileSync(target, 'utf8'));
+    assert.ok(
+      JSON.stringify(document).includes('AB12CD34EF.com.burgonomics.partner'),
+      'the generated document must bind the partner bundle',
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // R4-F6 (2026-12-17): the early fail-closed release step omitted the cert pin,
 // so a missing RELEASE_CERT_SHA256 only failed AFTER a signed build.
 // ---------------------------------------------------------------------------
@@ -580,10 +644,12 @@ test('the gitleaks config extends the default ruleset instead of replacing it', 
     /^useDefault\s*=\s*true\s*(?:#.*)?$/m,
     '[extend] must set useDefault = true, otherwise this config replaces the default ruleset with an empty one',
   );
-  // The documented false positive must stay exempt, scoped to those two files.
+  // The documented false positives must stay exempt, scoped to those files: the
+  // public staging web config and the synthetic unit-test key.
   const allowlist = tables.get('allowlist') ?? tables.get('allowlists') ?? '';
   assert.match(allowlist, /\.env\\\.staging/, 'the staging env-file exemption must stay');
   assert.match(allowlist, /\.env\\\.example/, 'the example env-file exemption must stay');
+  assert.match(allowlist, /tests\/testEnv\\\.ts/, 'the synthetic unit-test key exemption must stay');
   // gitleaks rejects a config that carries both the old and the new key.
   assert.ok(
     !(tables.has('allowlist') && tables.has('allowlists')),
@@ -615,6 +681,108 @@ test('the gitleaks config extends the default ruleset instead of replacing it', 
     allowlists.some((entry) => (entry.paths || []).some((p) => /env.*staging/.test(p))),
     'decoded allowlist lost the .env.staging path exemption',
   );
+  assert.ok(
+    allowlists.some((entry) => (entry.paths || []).some((p) => /tests\/testEnv/.test(p))),
+    'decoded allowlist lost the tests/testEnv.ts synthetic-key exemption',
+  );
+});
+
+// ---------------------------------------------------------------------------
+// W4-R4-F1 (2026-12-17): `secret-scan` checks out with fetch-depth: 0, so it
+// scans the whole history with gitleaks' DEFAULT ruleset restored by [extend].
+// `AIza` + 35-char literals match both `gcp-api-key` (entropy 4) and
+// `generic-api-key`. Two files carried one at HEAD:
+//   - scripts/test-live-firestore.ts: the staging web key. REMOVED — the probe
+//     now reads .env.staging at runtime, so no literal is left to scan.
+//   - tests/testEnv.ts: the synthetic `AIza...` fixture the Vitest lane installs
+//     (not spelled out here on purpose — this file is scanned too). Kept, and
+//     exempted by path only.
+// A full-history audit found the same two PUBLIC values only, committed under
+// four further paths (.env, docs/SMOKE_REPORT.md, and the two files above before
+// this fix); `.gitleaks.toml` exempts those paths because history cannot be
+// rewritten here. This test keeps the tree honest: only .env.staging,
+// .env.example and tests/testEnv.ts may hold a literal at HEAD, and the
+// history-only env/report paths must stay untracked. The scan reads
+// `git ls-files`, i.e. what gitleaks scans, never the untracked local .env or
+// the untracked native build output.
+// ---------------------------------------------------------------------------
+
+const AIZA_LITERAL = /\bAIza[0-9A-Za-z_-]{35}\b/g;
+const TEXT_FILE =
+  /\.(?:[cm]?[jt]sx?|json|json5|ya?ml|toml|txt|md|html?|xml|plist|gradle|properties|sh|py|ps1|swift|kt|java|env)$/i;
+
+/** The [allowlist] path regexes of .gitleaks.toml, as JS RegExps. */
+function gitleaksAllowlistPaths(configText) {
+  const body = tomlTables(configText).get('allowlist') ?? '';
+  const block = /paths\s*=\s*\[([\s\S]*?)\]/.exec(body);
+  assert.ok(block, '[allowlist] must declare a paths array');
+  const patterns = [...block[1].matchAll(/'''([^']+)'''/g)].map((match) => new RegExp(match[1]));
+  assert.ok(patterns.length > 0, '[allowlist] paths array is empty');
+  return patterns;
+}
+
+/** Tracked text files, as gitleaks sees them (forward-slash relative paths). */
+function trackedTextFiles() {
+  const listed = spawnSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' });
+  assert.ok(!listed.error && listed.status === 0, `git ls-files failed: ${listed.stderr}`);
+  return listed.stdout
+    .split('\0')
+    .filter(Boolean)
+    .filter((relative) => TEXT_FILE.test(relative) || /(^|\/)\.env/.test(relative))
+    .filter((relative) => fs.existsSync(path.join(ROOT, relative)));
+}
+
+test('no un-exempted AIza literal is committed anywhere in the tracked tree', () => {
+  const patterns = gitleaksAllowlistPaths(read('.gitleaks.toml'));
+  for (const pattern of patterns) {
+    // A path exemption must pin one file, never a directory-wide hole.
+    assert.ok(pattern.source.endsWith('$'), `allowlist pattern ${pattern.source} is not anchored to a file`);
+  }
+
+  const hits = [];
+  for (const relative of trackedTextFiles()) {
+    const text = fs.readFileSync(path.join(ROOT, relative), 'utf8');
+    for (const match of text.matchAll(AIZA_LITERAL)) hits.push({ path: relative, value: match[0] });
+  }
+  // Without a hit this test would pass for the wrong reason (scanner broken).
+  assert.ok(hits.length > 0, 'the AIza scan found no literal at all, so it proves nothing');
+
+  const unexempted = hits.filter((hit) => !patterns.some((pattern) => pattern.test(hit.path)));
+  assert.deepStrictEqual(
+    unexempted.map((hit) => hit.path),
+    [],
+    `these files carry an AIza literal that .gitleaks.toml does not exempt; move it to expect-value config ` +
+      `(tests/testEnv.ts, .env.staging) instead of embedding it:\n  ${unexempted.map((hit) => hit.path).join('\n  ')}`,
+  );
+  assert.ok(
+    !hits.some((hit) => hit.path === 'scripts/test-live-firestore.ts'),
+    'scripts/test-live-firestore.ts must read VITE_FIREBASE_* from .env.staging, not embed a key',
+  );
+  // Non-vacuous: the synthetic fixture is still found, and the allowlist is what
+  // keeps it out of the report.
+  assert.ok(
+    hits.some((hit) => hit.path === 'tests/testEnv.ts'),
+    'tests/testEnv.ts lost the synthetic API key the Vitest lane installs',
+  );
+
+  // The path exemptions also cover history-only files (their old commits cannot
+  // be rewritten). Those files must stay clean at HEAD, so the exemption never
+  // becomes a hiding place for a NEW key: only these three may hold a literal.
+  const HEAD_ALLOWED = ['.env.staging', '.env.example', 'tests/testEnv.ts'];
+  const outsideAllowed = hits.filter((hit) => !HEAD_ALLOWED.includes(hit.path));
+  assert.deepStrictEqual(
+    outsideAllowed.map((hit) => hit.path),
+    [],
+    `only ${HEAD_ALLOWED.join(', ')} may carry an AIza literal at HEAD; history-only paths must stay empty:\n  ` +
+      `${outsideAllowed.map((hit) => hit.path).join('\n  ')}`,
+  );
+  for (const neverTracked of ['.env', 'docs/SMOKE_REPORT.md']) {
+    const tracked = spawnSync('git', ['ls-files', '--error-unmatch', '--', neverTracked], {
+      cwd: ROOT,
+      encoding: 'utf8',
+    });
+    assert.notStrictEqual(tracked.status, 0, `${neverTracked} is history-only and must not be tracked again`);
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -716,5 +884,56 @@ test('the vite chunk hints name only admin pages that still exist', () => {
   assert.ok(
     !/AdminLoyalty/.test(config),
     'the deleted AdminLoyaltyConfigPage must not survive as a chunk hint',
+  );
+});
+
+// ---------------------------------------------------------------------------
+// W4-R4-F3 (2026-12-17): the 16 committed dev-harness scripts hardcoded this
+// developer's machine — the SDK path under C:\Users\<name>, one physical device
+// serial, and a .gemini "brain" folder as the artifact directory — so they ran on
+// exactly one laptop. They now take the SDK from ANDROID_HOME, the serial from
+// PARTNER_DEVICE / -Device, and write screenshots to the gitignored
+// scripts/artifacts/. Syntax is checked here; running them needs a real device.
+// ---------------------------------------------------------------------------
+
+const PS1_FILES = fs.readdirSync(path.join(ROOT, 'scripts')).filter((name) => name.endsWith('.ps1'));
+
+test('the dev-harness PowerShell scripts carry no machine-specific paths or serials', () => {
+  assert.strictEqual(PS1_FILES.length, 16, `expected the 16 harness scripts, found ${PS1_FILES.length}`);
+  for (const name of PS1_FILES) {
+    const relative = path.join('scripts', name);
+    const script = read(relative);
+    assert.ok(!/C:\\\\Users\\\\/i.test(script), `${relative} still hardcodes a user-profile path`);
+    assert.ok(!/AppData\\\\Local\\\\Android\\\\Sdk/i.test(script), `${relative} still hardcodes the SDK location`);
+    assert.ok(!/RZCX51TXRKB/.test(script), `${relative} still hardcodes a device serial`);
+    assert.ok(!/\.gemini/i.test(script), `${relative} still writes into a .gemini brain folder`);
+    assert.match(
+      script,
+      /^param\(\[string\]\$Device = \$env:PARTNER_DEVICE\)/m,
+      `${relative} must declare param([string]$Device = $env:PARTNER_DEVICE)`,
+    );
+    assert.match(
+      script,
+      /Join-Path[^\n]*ANDROID_HOME[^\n]*platform-tools/,
+      `${relative} must resolve adb under $env:ANDROID_HOME`,
+    );
+    assert.match(
+      script,
+      /Join-Path -Path \$PSScriptRoot -ChildPath "artifacts"/,
+      `${relative} must write artifacts under scripts/artifacts/`,
+    );
+    assert.ok(
+      script.includes('throw "ANDROID_HOME is not set'),
+      `${relative} must fail closed with a message when ANDROID_HOME is unset`,
+    );
+    assert.ok(
+      script.includes('throw "No device selected'),
+      `${relative} must fail closed when no device is selected`,
+    );
+  }
+  assert.match(
+    read('.gitignore'),
+    /^scripts\/artifacts\/$/m,
+    'scripts/artifacts/ must stay gitignored — the harness writes screenshots there',
   );
 });

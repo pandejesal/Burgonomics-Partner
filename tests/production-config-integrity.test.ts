@@ -171,7 +171,9 @@ describe('Production Firebase config & hermetic test boundary integrity', () => 
   it('vitest config consumes the synthetic constants instead of duplicating literals', () => {
     expect(VITEST_CONFIG_SOURCE).toContain("from './tests/testEnv.ts'");
     expect(VITEST_CONFIG_SOURCE).toContain('...SYNTHETIC_TEST_ENV');
-    expect(VITEST_CONFIG_SOURCE).not.toContain('AIzaSyFakeDemoKeyForHermeticUnitTesting');
+    // Compare against the constant, never against a spelled-out key: a literal
+    // here would itself be a gitleaks `gcp-api-key` finding (W4-R4-F1).
+    expect(VITEST_CONFIG_SOURCE).not.toContain(SYNTHETIC_TEST_ENV.VITE_FIREBASE_API_KEY);
     expect(VITEST_CONFIG_SOURCE).not.toContain('demo-burgonomics-partner');
   });
 

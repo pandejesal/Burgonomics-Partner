@@ -2,13 +2,24 @@
 //
 // Why deterministic (and why NOT github.run_number as the base): run_number
 // is per-workflow, so the Android and iOS lanes would mint different build
-// numbers for the same release. The committed version is the single source
-// of truth shared by both platforms: the candidate is committed + 1 +
-// offset, so every lane starting from the same commit mints the same build.
-// An explicit dispatch input (RELEASE_VERSION_CODE) may raise it further,
-// but it MUST exceed the committed value -- an equal value is a duplicate
-// upload Play/App Store Connect would reject, and a lower one would go
-// backwards. Both fail closed here, before any signing step runs.
+// numbers for the same release.
+//
+// Each platform's own committed number is that lane's base, and ONLY its own:
+//   android -> VERSION_CODE in android/version.properties
+//   ios     -> CURRENT_PROJECT_VERSION in ios/App/App.xcodeproj/project.pbxproj
+// The candidate is that base + 1 + offset, so a re-run from the same commit
+// mints the same build, and the number only moves forward within the lane.
+// The two numbers are deliberately independent counters kept monotonic by
+// different stores (Play uses VERSION_CODE, App Store Connect uses
+// CURRENT_PROJECT_VERSION); they are not required to match each other, and a
+// bump of one never touches the other. VERSION_CODE must never go down and a
+// released build number must never be reused.
+//
+// An explicit dispatch input (RELEASE_VERSION_CODE) may raise the candidate
+// further, but it MUST exceed the committed value of every lane being bumped
+// (`all` covers both) -- an equal value is a duplicate upload Play/App Store
+// Connect would reject, and a lower one would go backwards. Both fail closed
+// here, before any signing step runs.
 //
 // Usage: node scripts/bump-release-version.mjs android|ios|all
 // Env:   RELEASE_VERSION_CODE  explicit candidate (optional)

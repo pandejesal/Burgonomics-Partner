@@ -10,6 +10,11 @@
  * - `vitest.config.ts` (`test.env`), `vitest.setup.ts` (process.env and
  *   import.meta.env) and the integrity tests all consume this module. There is
  *   exactly one place to change a value; no duplicate literal blocks.
+ * - The API key is the only value gitleaks would flag (`gcp-api-key` and
+ *   `generic-api-key` both match an `AIza` + 35-char string). `.gitleaks.toml`
+ *   exempts THIS PATH, not the value, and
+ *   `scripts/validate-release-pipeline.test.cjs` fails if the literal appears
+ *   in any other tracked file. Do not copy it elsewhere; import it from here.
  */
 
 export const SYNTHETIC_TEST_ENV = Object.freeze({

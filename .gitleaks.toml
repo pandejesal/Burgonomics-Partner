@@ -15,9 +15,33 @@
 [extend]
 useDefault = true
 
+# W4-R4-F1 (2026-12-17): the `secret-scan` job checks out with fetch-depth: 0,
+# so it scans the WHOLE history, not just the tree, and gitleaks matches the path
+# a finding was committed under. A full-history audit of this repository (every
+# `AIza` + 35-char literal in every commit) found exactly two values: the public
+# staging *web* key and the synthetic Vitest key. They lived in the paths below.
+# Rewriting history is out of scope, so the exemptions are paths — but only the
+# three files that legitimately hold a value TODAY are current exemptions; the
+# other four are history-only and `scripts/validate-release-pipeline.test.cjs`
+# fails the build if an `AIza` literal reappears in any of them at HEAD.
+#   current:      .env.staging, .env.example (public staging web config),
+#                 tests/testEnv.ts (synthetic `AIza...` fixture the Vitest lane
+#                 installs as VITE_FIREBASE_API_KEY; never spelled out here — this
+#                 config is scanned too)
+#   history-only: .env (never tracked again; it is gitignored), docs/SMOKE_REPORT.md,
+#                 scripts/test-live-firestore.ts (now reads .env.staging at
+#                 runtime), tests/production-config-integrity.test.ts (now
+#                 compares against the imported constant)
+# Both gitleaks rules that fire here are `gcp-api-key` (entropy 4) and
+# `generic-api-key`; every other `AIza...` in the repo stays subject to them.
 [allowlist]
-  description = "Public Firebase web config in the staging env file"
+  description = "Public Firebase web config (env files, test fixture) and the history-only copies of those same public values"
   paths = [
+    '''(^|/)\.env$''',
     '''(^|/)\.env\.staging$''',
     '''(^|/)\.env\.example$''',
+    '''(^|/)docs/SMOKE_REPORT\.md$''',
+    '''(^|/)scripts/test-live-firestore\.ts$''',
+    '''(^|/)tests/production-config-integrity\.test\.ts$''',
+    '''(^|/)tests/testEnv\.ts$''',
   ]
