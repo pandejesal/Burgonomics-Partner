@@ -42,6 +42,10 @@ vi.mock('@/stores/authStore', () => ({
 vi.mock('@/stores/appStore', () => ({
   useAppStore: () => ({ selectedBranchId: 'branch_1', setSelectedBranchId: vi.fn() }),
 }));
+// W4-R3-F1: brand-wide outlet picker reads the branch directory.
+vi.mock('@/hooks/useBranches', () => ({
+  useBranches: () => ({ branches: [], isLoading: false }),
+}));
 vi.mock('@/utils/kdsAudio', () => {
   const acknowledgeState = { acknowledged: false, pendingCount: null };
   return {

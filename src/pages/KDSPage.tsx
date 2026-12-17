@@ -10,7 +10,8 @@ import {
   KDSQuick86Drawer,
   useKDSRealtimeStream,
 } from '@/features/kds';
-import { kds86BranchName, resolveKds86BranchId } from '@/features/kds/utils/kds86Outlet';
+import { kds86BranchName, kdsOutletOptions, resolveKds86BranchId } from '@/features/kds/utils/kds86Outlet';
+import { useBranches } from '@/hooks/useBranches';
 import { useKeepAwake } from '@/features/kds/hooks/keepAwake';
 import {
   isKDSAudioMuted,
@@ -276,11 +277,23 @@ export function KDSPage() {
   // the board shows every assigned outlet and the 86 drawer refuses to write
   // (no single target). This explicit selector provides that target; it also
   // drives the app-wide branch selection so board and drawer agree.
-  const assignedBranchIds = Array.from(
-    new Set((user?.branchIds ?? []).map((id) => String(id).trim()).filter(Boolean)),
+  //
+  // W4-R3-F1: `/kds` is routed OUTSIDE the app shell, so the header's
+  // BranchSwitcher is not on this screen. A brand-wide account (`branchIds`
+  // empty BY DESIGN) therefore had no selector at all while the drawer refused
+  // every 86 toggle and told staff to "pick one outlet in the toolbar outlet
+  // selector above". The option list comes from the assigned outlets, or — for
+  // a global role — the branch directory, so a picker always exists whenever
+  // there is more than one legitimate target.
+  const assignedBranchIds = useMemo(
+    () => Array.from(new Set((user?.branchIds ?? []).map((id) => String(id).trim()).filter(Boolean))),
+    [user?.branchIds],
   );
-  const resolveBranchName = (branchId: string): string | null =>
-    kds86BranchName(branchId, activeOrders);
+  const { branches: branchDirectory } = useBranches();
+  const outletOptions = useMemo(
+    () => kdsOutletOptions(assignedBranchIds, branchDirectory, user?.role, activeOrders),
+    [assignedBranchIds, branchDirectory, user?.role, activeOrders],
+  );
   // W3-R3-F1: the toolbar picker is a VIEW of the app-wide `selectedBranchId`,
   // never a second source of truth. A local copy used to diverge from the
   // header's BranchSwitcher: after the header changed the branch the board
@@ -299,6 +312,16 @@ export function KDSPage() {
     user?.branchIds,
     user?.role,
   );
+  // Show the picker whenever the board can reach more than one outlet, and also
+  // when a brand-wide account has exactly one directory outlet (otherwise the
+  // single option would still be unusable: the resolver needs an explicit pick).
+  const showOutletPicker =
+    outletOptions.length > 1 || (drawerBranchId === null && outletOptions.length > 0);
+  // Prefer the directory name (it knows an outlet with no live ticket), then a
+  // board row. The drawer stamps this so staff see what they are writing.
+  const drawerBranchName =
+    outletOptions.find((option) => option.id === drawerBranchId)?.name ??
+    kds86BranchName(drawerBranchId, activeOrders);
 
   // Item bump checklist state: key = `${orderId}_${itemIndex}`.
   // Persisted per order in this device's localStorage so a refresh or a
@@ -946,8 +969,9 @@ export function KDSPage() {
               The value is the SAME derived target the drawer writes to, so a
               change made in the header's BranchSwitcher is reflected here and
               vice versa — the picker never shows an outlet the drawer is not
-              writing. */}
-          {assignedBranchIds.length > 1 && (
+              writing. W4-R3-F1: brand-wide accounts get their options from the
+              branch directory, so this control exists for them too. */}
+          {showOutletPicker && (
             <div className="flex items-center gap-1.5">
               <label
                 htmlFor="kds-outlet-select"
@@ -964,9 +988,9 @@ export function KDSPage() {
                 className="min-h-11 px-2 py-1.5 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-200 text-xs font-bold cursor-pointer"
               >
                 <option value="">Select outlet</option>
-                {assignedBranchIds.map((branchId) => (
-                  <option key={branchId} value={branchId}>
-                    {resolveBranchName(branchId) ?? branchId}
+                {outletOptions.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.name ?? option.id}
                   </option>
                 ))}
               </select>
@@ -1188,12 +1212,12 @@ export function KDSPage() {
         isOpen={is86DrawerOpen}
         onClose={() => setIs86DrawerOpen(false)}
         branchId={drawerBranchId}
-        branchName={kds86BranchName(drawerBranchId, activeOrders)}
+        branchName={drawerBranchName}
         branchOptions={
-          assignedBranchIds.length > 1
-            ? assignedBranchIds.map((branchId) => ({
-                id: branchId,
-                name: resolveBranchName(branchId),
+          showOutletPicker
+            ? outletOptions.map((option) => ({
+                id: option.id,
+                name: option.name,
               }))
             : undefined
         }

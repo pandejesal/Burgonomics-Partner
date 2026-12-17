@@ -68,6 +68,10 @@ vi.mock('@/stores/authStore', () => ({
 vi.mock('@/stores/appStore', () => ({
   useAppStore: () => ({ selectedBranchId: 'b1', setSelectedBranchId: vi.fn() }),
 }));
+// W4-R3-F1: brand-wide outlet picker reads the branch directory.
+vi.mock('@/hooks/useBranches', () => ({
+  useBranches: () => ({ branches: [], isLoading: false }),
+}));
 
 import { KDSPage } from './KDSPage';
 

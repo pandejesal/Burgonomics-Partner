@@ -21,9 +21,11 @@ export interface KDSQuick86DrawerProps {
   /** Outlet name stamped in the header so staff can see what they are writing. */
   branchName?: string | null;
   /**
-   * When the operator owns >1 outlet, pass every assignable outlet plus
-   * `onBranchChange` and the drawer renders its own outlet selector — picking
-   * one is the explicit target instead of a dead-ended refusal.
+   * The outlets this caller may write to, plus `onBranchChange`, so the drawer
+   * renders its own outlet selector — picking one is the explicit target
+   * instead of a dead-ended refusal. A single authorised outlet is allowed here
+   * too: a brand-wide account whose directory has exactly one outlet still has
+   * to choose it (nothing may be inferred).
    */
   branchOptions?: ReadonlyArray<{ id: string; name?: string | null }>;
   onBranchChange?: (branchId: string | null) => void;
@@ -76,6 +78,11 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName, branch
   // the header said the real outlet while the confirm said "this outlet".
   const writeBranchLabel = branchName || writeBranchId || 'this outlet';
   const targetLabel = unscopedOutlet ? 'No single outlet' : writeBranchLabel;
+  // W4-R3-F1: the refusal copy must only point at a selector that is actually
+  // on screen. A brand-wide account on `/kds` (no app shell, no BranchSwitcher)
+  // used to be told to "pick one outlet in the toolbar outlet selector above"
+  // while no such control existed anywhere on the page.
+  const hasOutletOptions = Boolean(branchOptions && branchOptions.length > 0 && onBranchChange);
 
   const filtered = useMemo(
     () => filter86Items(items ?? [], query),
@@ -190,13 +197,23 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName, branch
             role="alert"
             className="mx-4 mt-3 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-[11px] font-bold text-rose-200"
           >
-            86 and stock toggles are disabled: the makeline is showing more than one outlet, so
-            there is no single branch to mark. Pick one outlet in the toolbar outlet selector
-            above (or below), then these toggles target it.
+            {hasOutletOptions ? (
+              <>
+                86 and stock toggles are disabled: no single outlet is selected for this board, so
+                there is no branch to mark. Pick one outlet in the outlet selector below, then
+                these toggles target it.
+              </>
+            ) : (
+              <>
+                86 and stock toggles are disabled: this account has no single outlet to mark and
+                there is no outlet list to choose from. Ask a brand admin to assign this account to
+                an outlet, then reopen this drawer.
+              </>
+            )}
           </div>
         )}
 
-        {branchOptions && branchOptions.length > 1 && onBranchChange && (
+        {hasOutletOptions && (
           <div className="mx-4 mt-3 flex items-center gap-2">
             <label htmlFor="kds-86-outlet-select" className="text-[11px] font-bold text-neutral-400">
               Outlet
@@ -206,11 +223,11 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName, branch
               aria-label="Outlet"
               data-testid="86-drawer-outlet-select"
               value={branchId ?? ''}
-              onChange={(e) => onBranchChange(e.target.value || null)}
+              onChange={(e) => onBranchChange?.(e.target.value || null)}
               className="min-h-11 flex-1 px-2 py-1.5 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-200 text-xs font-bold cursor-pointer"
             >
               <option value="">Select outlet</option>
-              {branchOptions.map((option) => (
+              {branchOptions?.map((option) => (
                 <option key={option.id} value={option.id}>
                   {option.name ?? option.id}
                 </option>

@@ -55,6 +55,11 @@ vi.mock('@tanstack/react-query', () => ({
   }),
 }));
 
+// W4-R3-F1: the KDS brand-wide outlet picker reads the branch directory.
+vi.mock('@/hooks/useBranches', () => ({
+  useBranches: () => ({ branches: [], isLoading: false }),
+}));
+
 vi.mock('@/services/partnerFunctionsApi', () => ({
   partnerFunctionsApi: {
     bookPorterRider: vi.fn(),

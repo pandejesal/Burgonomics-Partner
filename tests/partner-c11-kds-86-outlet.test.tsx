@@ -52,6 +52,11 @@ vi.mock('@/stores/authStore', () => ({
 
 // Real app store (the ONE source of truth this test is about), stubbed stream
 // so the page renders without Firestore.
+// W4-R3-F1: a scoped operator's picker comes from their assigned outlets; the
+// branch-directory read is stubbed empty so no Firestore call is attempted.
+vi.mock('@/hooks/useBranches', () => ({
+  useBranches: () => ({ branches: [], isLoading: false }),
+}));
 vi.mock('@/utils/kdsAudio', () => {
   const acknowledgeState = { acknowledged: false, pendingCount: null };
   return {
@@ -213,7 +218,7 @@ describe('A7 #5 — the drawer refuses an ambiguous target', () => {
     await act(async () => root.unmount());
   });
 
-  it('disables the toggles and says "pick an outlet first" when ambiguous', async () => {
+  it('disables the toggles and refuses honestly when there is no outlet list', async () => {
     const { root } = await renderDrawerClient({
       isOpen: true,
       onClose: () => {},
@@ -223,11 +228,35 @@ describe('A7 #5 — the drawer refuses an ambiguous target', () => {
     const html = document.body.innerHTML;
 
     expect(html).toContain('Pick an outlet first');
-    expect(html).toContain('more than one outlet');
+    // W4-R3-F1: with no selector rendered, the copy must not send staff to a
+    // control that does not exist on the page.
+    expect(html).toContain('no outlet list to choose from');
+    expect(html).not.toContain('outlet selector below');
     // Fail closed: every toggle is disabled, so no write can be attempted.
     expect(html.match(/86-toggle-/g)?.length).toBeGreaterThan(0);
     expect(html).toMatch(/disabled=""/);
     expect(h.mutate).not.toHaveBeenCalled();
+    await act(async () => root.unmount());
+  });
+
+  it('points at its own selector when one is rendered (W4-R3-F1)', async () => {
+    const { root } = await renderDrawerClient({
+      isOpen: true,
+      onClose: () => {},
+      branchId: null,
+      branchName: null,
+      branchOptions: [
+        { id: 'branch_a', name: 'Adajan' },
+        { id: 'branch_b', name: 'Pal Road' },
+      ],
+      onBranchChange: vi.fn(),
+    });
+    const html = document.body.innerHTML;
+
+    expect(html).toContain('Pick an outlet first');
+    expect(html).toContain('outlet selector below');
+    expect(html).not.toContain('no outlet list to choose from');
+    expect(html).toContain('86-drawer-outlet-select');
     await act(async () => root.unmount());
   });
 
