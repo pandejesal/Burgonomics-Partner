@@ -50,10 +50,7 @@ export function PetpoojaHealthPage() {
   // M15: nothing is healthy/idle until a real read returns.
   const [healthState, setHealthState] = useState<HealthRefreshState>("loading");
   const [cacheMetrics, setCacheMetrics] = useState({
-    memory: "0 KB",
     keys: 0,
-    hits: 0,
-    misses: 0,
     status: "Idle",
   });
 
@@ -73,10 +70,7 @@ export function PetpoojaHealthPage() {
       setCircuitBreakers(h.circuitBreakers);
       setServices(h.services);
       setCacheMetrics({
-        memory: h.cacheMetrics.sizeFormatted,
         keys: h.cacheMetrics.keyCount,
-        hits: 0,
-        misses: 0,
         status: h.cacheMetrics.status,
       });
       setHealthState("ready");
@@ -133,8 +127,6 @@ export function PetpoojaHealthPage() {
     setCacheMetrics((prev) => ({
       ...prev,
       keys: 0,
-      hits: 0,
-      misses: 0,
     }));
     toast.success(res.message);
   };
@@ -222,28 +214,34 @@ export function PetpoojaHealthPage() {
           </div>
         </AdminCard>
 
-        {/* Redis Cache registry stats */}
+        {/* Local gateway cache metrics — no Redis layer exists (W5-R3-F8) */}
         <AdminCard
           title="Cache & Invalidation Center"
-          subtitle="Cache distribution layer and utilization indices"
+          subtitle="In-process gateway cache — key count is measured, no Redis layer is deployed"
         >
           <div className="space-y-5 font-sans">
             <div className="grid grid-cols-2 gap-4">
               <div className="p-4 bg-gray-50 dark:bg-gray-900 border border-gray-100 dark:border-gray-800/80 rounded-2xl">
                 <span className="text-[10px] font-bold text-gray-400 block uppercase">
-                  Memory Size
+                  Cached keys
                 </span>
                 <span className="text-lg font-black font-mono text-gray-900 dark:text-white mt-1 block">
-                  {healthState === "ready" ? cacheMetrics.memory : "—"}
+                  {healthState === "ready" ? cacheMetrics.keys : "—"}
+                </span>
+                <span className="text-[9px] text-gray-400 font-mono block mt-1">
+                  Local memory entries
                 </span>
               </div>
 
               <div className="p-4 bg-gray-50 dark:bg-gray-900 border border-gray-100 dark:border-gray-800/80 rounded-2xl">
                 <span className="text-[10px] font-bold text-gray-400 block uppercase">
-                  Active Key Pairs
+                  Cache size (bytes)
                 </span>
                 <span className="text-lg font-black font-mono text-gray-900 dark:text-white mt-1 block">
-                  {healthState === "ready" ? cacheMetrics.keys : "—"}
+                  Not measured
+                </span>
+                <span className="text-[9px] text-gray-400 font-mono block mt-1">
+                  The gateway reports a key count, not bytes
                 </span>
               </div>
             </div>
@@ -254,21 +252,25 @@ export function PetpoojaHealthPage() {
               </span>
 
               <div className="flex justify-between items-center text-xs font-bold text-gray-700 dark:text-gray-300">
-                <span>Ingestion Pipeline</span>
+                <span>Cache state</span>
                 <span className="font-mono text-amber-600 dark:text-amber-400">
-                  Standby — Local Invalidation Ready
+                  {healthState === "ready" ? cacheMetrics.status : "Not measured"}
                 </span>
               </div>
 
-              {/* Progress visual bar */}
-              <div className="h-2 w-full bg-gray-100 dark:bg-gray-800 rounded-full overflow-hidden flex">
-                <div className="bg-emerald-600 h-full" style={{ width: "100%" }} />
+              <div className="flex justify-between items-center text-xs font-bold text-gray-700 dark:text-gray-300">
+                <span>Hit rate</span>
+                <span className="font-mono text-gray-400">Not measured</span>
               </div>
 
-              <div className="flex justify-between text-[10px] font-extrabold font-mono text-gray-400 uppercase">
-                <span>Cache State: {healthState === "ready" ? cacheMetrics.status : "Not measured"}</span>
-                <span>Standby mode</span>
-              </div>
+              {/* No utilisation bar: the gateway exposes neither a capacity nor a
+                  hit/miss series, so any filled width here would be invented —
+                  the old bar was a hardcoded 100%. */}
+              <p className="text-[10px] font-semibold text-gray-400 leading-relaxed">
+                No cache layer (Redis or otherwise) is deployed for this backend.
+                The gateway measures a local key count only, so no utilisation or
+                hit-rate figure is shown.
+              </p>
             </div>
 
             <div className="pt-2 border-t border-gray-50 dark:border-gray-800/50 flex justify-between items-center">

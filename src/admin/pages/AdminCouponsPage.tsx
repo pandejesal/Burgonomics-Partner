@@ -7,7 +7,7 @@ import { StatusBadge } from "../components/Badges";
 import { AdminButton } from "../components/Buttons";
 import { toast } from "sonner";
 import { partnerFunctionsApi, type PartnerCoupon, type PartnerCouponUsage } from "../../services/partnerFunctionsApi";
-import { endOfIstDayMs } from "@/utils/istDay";
+import { endOfIstDayMs, istDateLabel } from "@/utils/istDay";
 
 /**
  * Coupon manager — REAL as of 2026-11-20.
@@ -242,8 +242,14 @@ export const AdminCouponsPage: React.FC = () => {
     {
       header: "Valid until",
       accessorKey: "validToMs",
-      cell: (row) =>
-        row.validToMs ? new Date(row.validToMs).toLocaleDateString() : <span className="text-gray-400">No end date</span>,
+      cell: (row) => {
+        // W5-R3-F5: `validToMs` is the LAST millisecond of the IST end day
+        // (18:29:59.999Z). Formatting it with the device locale showed the
+        // next calendar day anywhere east of IST, so the stored business day
+        // is formatted in Asia/Kolkata — the same rule as settlementDateLabel.
+        const label = row.validToMs ? istDateLabel(row.validToMs) : null;
+        return label ?? <span className="text-gray-400">No end date</span>;
+      },
     },
     {
       header: "Status",

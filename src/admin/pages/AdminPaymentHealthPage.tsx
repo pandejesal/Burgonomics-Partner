@@ -49,9 +49,9 @@ export function countUnresolvedDiscrepancies(rows: ReadonlyArray<{ status?: unkn
 }
 
 /**
- * What the retry-queue action may claim right now. A queue that has not
- * delivered a snapshot (loading) or whose listener failed (error) measured
- * nothing, so it must never answer "already empty".
+ * What the queue re-check may claim right now. A snapshot that has not arrived
+ * (loading) or whose listener failed (error) measured nothing, so it must never
+ * answer "already empty".
  */
 export type RetryQueueAction = "denied" | "not-measured" | "empty" | "remaining";
 
@@ -64,6 +64,43 @@ export function resolveRetryQueueAction(input: {
   if (input.state !== "ready") return "not-measured";
   return input.count === 0 ? "empty" : "remaining";
 }
+
+/**
+ * W5-R3-F1: the page used to describe a platform that does not exist — a Redis
+ * broker, BullMQ workers, a five-thread concurrency pool, exponential backoff
+ * retries, a malformed `* /60 * * * *` cron and a Postgres ledger the
+ * reconciliation compared against. None of that is deployed. The KPI that the
+ * "BULLMQ RETRY QUEUE" card rendered was always this Firestore query:
+ * `payment_discrepancies` documents whose status is unresolved.
+ */
+export const DISCREPANCY_SOURCE = "payment_discrepancies";
+
+/** No cache/queue layer exists — the same truth SystemRedisTab states. */
+export const NO_CACHE_LAYER_COPY =
+  "No cache layer (Redis or otherwise) is deployed for this backend.";
+
+/**
+ * The payment-recovery schedulers that DO exist in this backend
+ * (`functions/src/index.ts`, all on Asia/Kolkata). There is no hourly
+ * Razorpay-vs-ledger comparison job, which is what the old card claimed.
+ */
+export const SCHEDULED_PAYMENT_RECOVERY_JOBS = [
+  {
+    job: "recoverStuckCaptureFulfilmentsJob",
+    cadence: "Every 5 minutes",
+    purpose: "Finishes or refunds a capture decision stuck past its gate lease",
+  },
+  {
+    job: "sweepAwaitingCaptureOrdersJob",
+    cadence: "Every 15 minutes",
+    purpose: "Re-reads authorised-but-uncaptured payments at the gateway",
+  },
+  {
+    job: "sweepStuckSettlementCapturesJob",
+    cadence: "Every 30 minutes",
+    purpose: "Recovers settlement captures that stalled mid-sweep",
+  },
+] as const;
 
 export const AdminPaymentHealthPage: React.FC = () => {
   const { role } = useAdmin();
@@ -152,22 +189,22 @@ export const AdminPaymentHealthPage: React.FC = () => {
     });
 
     if (action === "denied") {
-      toast.error("Access Denied: Your administrative role is unauthorized to clear queues.");
+      toast.error("Access Denied: Your administrative role is unauthorized to re-check this queue.");
       return;
     }
 
     if (action === "not-measured") {
-      toast.error("Retry queue not measured — nothing to claim.", {
+      toast.error("Discrepancy queue not measured — nothing to claim.", {
         description:
           discrepancyState === "error"
-            ? "The live discrepancy listener failed, so the queue count is unknown, not zero."
-            : "Waiting for the first live queue snapshot.",
+            ? "The live discrepancy listener failed, so the count is unknown, not zero."
+            : "Waiting for the first live discrepancy snapshot.",
       });
       return;
     }
 
     if (action === "empty") {
-      toast.success("Retry queue already empty — nothing to resolve.");
+      toast.success("Discrepancy queue already empty — nothing to resolve.");
       return;
     }
     toast.warning(`Re-checked: ${retryQueueCount} unresolved discrepanc${retryQueueCount === 1 ? "y" : "ies"} remain.`, {
@@ -181,7 +218,7 @@ export const AdminPaymentHealthPage: React.FC = () => {
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <PageHeader
           title="Gateway Health & Telemetry Center"
-          description="Real-time monitoring console for API latency, BullMQ retry queues, webhook response delivery, secure SSL handshakes, and circuit breaker status thresholds."
+          description="Operator console for measured API probe latency and the live unresolved payment-discrepancy count. Anything this console cannot measure (webhook dispatch time, circuit-breaker state) is labelled not measured rather than shown as healthy."
           breadcrumbs={[{ label: "Payment Health Core" }]}
         />
 
@@ -258,10 +295,10 @@ export const AdminPaymentHealthPage: React.FC = () => {
           </span>
         </AdminCard>
 
-        {/* BullMQ worker queue */}
+        {/* Unresolved payment discrepancies (Firestore), not a worker queue */}
         <AdminCard className="relative overflow-hidden">
           <span className="block text-[9px] font-black text-gray-400 uppercase tracking-widest font-mono">
-            BULLMQ RETRY QUEUE
+            UNRESOLVED PAYMENT DISCREPANCIES
           </span>
           <span className="block text-2xl font-black font-mono tracking-tight text-gray-900 dark:text-white mt-1">
             {discrepancyState === "ready"
@@ -272,10 +309,10 @@ export const AdminPaymentHealthPage: React.FC = () => {
           </span>
           <span className="block text-[10px] text-gray-400 font-mono mt-1">
             {discrepancyState === "error"
-              ? "Live queue listener failed — count unknown, not zero"
+              ? "Live discrepancy listener failed — count unknown, not zero"
               : discrepancyState === "loading"
-                ? "Waiting for the first live queue snapshot"
-                : "Failed webhooks awaiting retry loop"}
+                ? "Waiting for the first live discrepancy snapshot"
+                : `Read live from the ${DISCREPANCY_SOURCE} collection`}
           </span>
         </AdminCard>
       </div>
@@ -333,26 +370,30 @@ export const AdminPaymentHealthPage: React.FC = () => {
           </AdminCard>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-            <AdminCard title="BullMQ Workers Status" icon={Server}>
+            <AdminCard title="Discrepancy Source & Resolution Path" icon={Server}>
               <div className="space-y-3 font-sans text-xs">
-                <div className="flex items-center justify-between border-b border-gray-50 dark:border-gray-800/40 pb-2">
-                  <span className="font-bold text-gray-500">Redis Broker Cluster</span>
-                  <span className="text-gray-500 font-bold uppercase font-mono text-[10px]">
-                    Configured
+                <div className="flex items-center justify-between gap-3 border-b border-gray-50 dark:border-gray-800/40 pb-2">
+                  <span className="font-bold text-gray-500">Source</span>
+                  <span className="text-gray-800 dark:text-gray-200 font-mono font-bold text-[10px] text-right">
+                    {DISCREPANCY_SOURCE} (live listener)
                   </span>
                 </div>
-                <div className="flex items-center justify-between border-b border-gray-50 dark:border-gray-800/40 pb-2">
-                  <span className="font-bold text-gray-500">Concurrency Threads</span>
-                  <span className="text-gray-800 dark:text-gray-200 font-mono font-bold">
-                    5 workers configured
+                <div className="flex items-center justify-between gap-3 border-b border-gray-50 dark:border-gray-800/40 pb-2">
+                  <span className="font-bold text-gray-500">Resolution</span>
+                  <span className="text-gray-800 dark:text-gray-200 text-[10px] text-right">
+                    Manual per row via Refunds or Tickets — no bulk-resolve endpoint
                   </span>
                 </div>
-                <div className="flex items-center justify-between border-b border-gray-50 dark:border-gray-800/40 pb-2">
-                  <span className="font-bold text-gray-500">Failed Webhook Retry</span>
-                  <span className="text-gray-800 dark:text-gray-200 font-mono">
-                    Exponential Backoff (3 max)
+                <div className="flex items-center justify-between gap-3 border-b border-gray-50 dark:border-gray-800/40 pb-2">
+                  <span className="font-bold text-gray-500">Queue / worker runtime</span>
+                  <span className="text-gray-500 text-[10px] text-right">
+                    Not deployed — no retry queue or worker pool runs for this table
                   </span>
                 </div>
+                <p className="text-[10px] text-gray-400 leading-relaxed">
+                  {NO_CACHE_LAYER_COPY} Discrepancies are written by the payment webhook and
+                  capture paths; this console only counts and lists them.
+                </p>
 
                 {retryQueueCount > 0 && (
                   <div className="pt-2">
@@ -360,7 +401,7 @@ export const AdminPaymentHealthPage: React.FC = () => {
                       onClick={handleClearRetryQueue}
                       className="w-full text-center py-2 bg-red-50 hover:bg-red-100 text-red-600 dark:bg-red-950/15 dark:text-red-400 font-black uppercase tracking-wider text-[9px] rounded-lg transition-all cursor-pointer"
                     >
-                      Force Clear Retry Queue
+                      Re-check unresolved queue
                     </button>
                   </div>
                 )}
@@ -420,27 +461,34 @@ export const AdminPaymentHealthPage: React.FC = () => {
             </div>
           </AdminCard>
 
-          <AdminCard title="Reconciliation Automation Status" icon={Timer}>
+          <AdminCard title="Payment Recovery Automation" icon={Timer}>
             <div className="space-y-3 font-sans text-xs text-gray-500 leading-normal">
               <div>
                 <span className="block text-[9px] font-black text-gray-400 uppercase tracking-wider font-mono">
-                  CRON RECONCILIATION TASK
+                  SCHEDULED RECOVERY JOBS
                 </span>
-                <span className="font-extrabold text-gray-800 dark:text-gray-200 block mt-1">
-                  Hourly Ledger Verification Sweep
-                </span>
-                <span className="text-[10px] text-gray-400 font-mono mt-0.5 block">
-                  Trigger: Cron (* /60 * * * *)
-                </span>
+                <ul className="mt-1.5 space-y-1.5">
+                  {SCHEDULED_PAYMENT_RECOVERY_JOBS.map((entry) => (
+                    <li key={entry.job}>
+                      <span className="font-extrabold text-gray-800 dark:text-gray-200 block">
+                        {entry.cadence} — {entry.job}
+                      </span>
+                      <span className="text-[10px] text-gray-400 block">{entry.purpose}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
               <p className="text-[10px] leading-relaxed">
-                Automated scheduler triggers a comparative sync sweep every hour, fetching Razorpay
-                captured payments from the previous hour, and matching with the postgres database
-                transaction entries. Discrepancies are automatically compiled and flagged.
+                These scheduled Cloud Functions jobs (Asia/Kolkata) finish or release stuck
+                captures. No hourly Razorpay-versus-ledger comparison job is deployed, and this
+                backend has no separate ledger database: discrepancies are listed on this page from
+                the {DISCREPANCY_SOURCE} collection and resolved one at a time.
               </p>
-              <div className="flex justify-between font-mono text-[9px] text-gray-400 border-t border-gray-50 dark:border-gray-800/40 pt-2.5">
-                <span>Last executed: no run recorded yet</span>
-                <span className="text-gray-400 font-sans">Awaiting first scheduled run</span>
+              <div className="flex justify-between gap-3 font-mono text-[9px] text-gray-400 border-t border-gray-50 dark:border-gray-800/40 pt-2.5">
+                <span>Last run: not read by this console</span>
+                <span className="text-gray-400 font-sans text-right">
+                  Run history lives in Cloud Functions logs
+                </span>
               </div>
             </div>
           </AdminCard>

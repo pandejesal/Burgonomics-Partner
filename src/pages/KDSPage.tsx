@@ -24,7 +24,7 @@ import {
   getKDSAlarmAcknowledgeState,
   subscribeKDSAlarmAcknowledge,
 } from '@/utils/kdsAudio';
-import { scopeTruncationNotice } from '@/utils/branchScope';
+import { isGlobalRole, scopeTruncationNotice } from '@/utils/branchScope';
 import { orderRef } from '@/features/orders/utils/orderRef';
 import {
   deriveKdsColumnState,
@@ -289,7 +289,17 @@ export function KDSPage() {
     () => Array.from(new Set((user?.branchIds ?? []).map((id) => String(id).trim()).filter(Boolean))),
     [user?.branchIds],
   );
-  const { branches: branchDirectory } = useBranches();
+  // W5-R3-F9: a FAILED outlet-directory read is not an empty directory. The
+  // drawer used to receive no options and conclude "this account has no outlet
+  // to mark — ask a brand admin to assign this account", which is wrong advice
+  // for a global role looking at a rejected `/branches` read. The error and a
+  // working retry are threaded into the drawer so it can say what actually
+  // happened instead of dead-ending on assignment advice.
+  const {
+    branches: branchDirectory,
+    isError: branchDirectoryFailed,
+    refetch: refetchBranchDirectory,
+  } = useBranches();
   const outletOptions = useMemo(
     () => kdsOutletOptions(assignedBranchIds, branchDirectory, user?.role, activeOrders),
     [assignedBranchIds, branchDirectory, user?.role, activeOrders],
@@ -1213,6 +1223,11 @@ export function KDSPage() {
         onClose={() => setIs86DrawerOpen(false)}
         branchId={drawerBranchId}
         branchName={drawerBranchName}
+        branchDirectoryState={branchDirectoryFailed ? 'error' : 'ok'}
+        onRetryBranchDirectory={() => {
+          void refetchBranchDirectory();
+        }}
+        isGlobalRole={isGlobalRole(user?.role)}
         branchOptions={
           showOutletPicker
             ? outletOptions.map((option) => ({

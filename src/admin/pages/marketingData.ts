@@ -339,7 +339,9 @@ class MarketingDataStorage {
 
     this.campaigns.unshift(newCampaign);
 
-    toast.success(`Campaign "${campaign.name}" created and saved.`);
+    toast.success(
+      `Campaign "${campaign.name}" saved on this device as a draft — not scheduled and not sent.`,
+    );
     this.notify();
     return newCampaign;
   }
@@ -349,7 +351,11 @@ class MarketingDataStorage {
     if (campaign) {
       campaign.status = status;
 
-      toast.success(`Campaign "${campaign.name}" status updated to ${status}.`);
+      // W5-R3-F4: only the local list changes — no campaign is scheduled or
+      // delivered by any backend, so the toast must not read as a launch.
+      toast.success(
+        `Campaign "${campaign.name}" marked ${status} on this device — no send channel or scheduler is wired.`,
+      );
       this.notify();
       return true;
     }
@@ -368,7 +374,9 @@ class MarketingDataStorage {
         stats: { sent: 0, delivered: 0, clicked: 0, failed: 0, revenue: 0 },
       };
       this.campaigns.unshift(copy);
-      toast.success(`Duplicated campaign as "${copy.name}".`);
+      toast.success(
+        `Duplicated campaign as "${copy.name}" on this device — the copy is a local draft.`,
+      );
       this.notify();
       return copy;
     }
@@ -429,7 +437,9 @@ class MarketingDataStorage {
       id: `TMP-${Date.now().toString().slice(-3)}`,
     };
     this.templates.unshift(newTemplate);
-    toast.success(`Template "${template.name}" added to assets.`);
+    toast.success(
+      `Template "${template.name}" saved on this device — not pushed to any message provider.`,
+    );
     this.notify();
     return newTemplate;
   }
@@ -449,7 +459,9 @@ class MarketingDataStorage {
       stats: { triggered: 0, completed: 0, conversions: 0 },
     };
     this.automations.unshift(newAutomation);
-    toast.success(`Journey Automation "${automation.name}" configured.`);
+    toast.success(
+      `Journey Automation "${automation.name}" saved on this device — no automation runtime is deployed, so it will not fire.`,
+    );
     this.notify();
     return newAutomation;
   }
@@ -458,7 +470,9 @@ class MarketingDataStorage {
     const aut = this.automations.find((a) => a.id === id);
     if (aut) {
       aut.status = status;
-      toast.success(`Journey flow "${aut.name}" toggled to ${status}.`);
+      toast.success(
+        `Journey flow "${aut.name}" marked ${status} on this device — no automation runtime is deployed, so it will not fire.`,
+      );
       this.notify();
       return true;
     }

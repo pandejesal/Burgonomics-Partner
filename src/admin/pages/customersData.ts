@@ -207,7 +207,7 @@ class CustomerDataStorage {
       device: "Admin Panel / Chrome",
     });
 
-    toast.success("Customer internal file notes updated successfully.");
+    toast.success("Customer internal file notes saved on this device only.");
     this.notify();
     return true;
   }
@@ -330,14 +330,18 @@ class CustomerDataStorage {
 
   createCustomSegment(segment: SavedSegment) {
     this.segments.push(segment);
-    toast.success(`Reusable segment "${segment.name}" saved to customer marketing filter-vault.`);
+    // W5-R3-F4: the segment only filters this device's local list — no server
+    // audience is created, so the toast must not call it a saved vault entry.
+    toast.success(
+      `Reusable segment "${segment.name}" saved on this device — it filters this local list only, not a server audience.`,
+    );
     this.notify();
     return true;
   }
 
   deleteSegment(id: string) {
     this.segments = this.segments.filter((s) => s.id !== id);
-    toast.info("Reusable customer segment deleted.");
+    toast.info("Reusable customer segment removed from this device.");
     this.notify();
     return true;
   }

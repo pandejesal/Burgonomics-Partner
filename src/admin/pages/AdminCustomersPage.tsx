@@ -28,6 +28,7 @@ import {
 } from "./customersData";
 import { useAdmin } from "../hooks/useAdmin";
 import { demoFixturesAllowed } from "../demoSurface";
+import { IST_OFFSET_MS } from "@/utils/istDay";
 import { toast } from "sonner";
 
 // Loop 9/120: audit attribution names the ACTING admin — never a hardcoded identity.
@@ -64,6 +65,98 @@ export function isInactiveForAtLeast(
   if (!Number.isFinite(minDays)) return false;
   const elapsedDays = elapsedDaysSince(lastOrderDate, nowMs);
   return elapsedDays !== null && elapsedDays >= minDays;
+}
+
+/** IST is UTC+05:30 year-round, so a month key needs no DST handling. */
+function istYearMonth(ms: number): { year: number; month: number } {
+  const shifted = new Date(ms + IST_OFFSET_MS);
+  return { year: shifted.getUTCFullYear(), month: shifted.getUTCMonth() + 1 };
+}
+
+function istMonthKey(ms: number): string {
+  const { year, month } = istYearMonth(ms);
+  return `${year}-${String(month).padStart(2, "0")}`;
+}
+
+function previousIstMonthKey(ms: number): string {
+  const { year, month } = istYearMonth(ms);
+  return month === 1
+    ? `${year - 1}-12`
+    : `${year}-${String(month - 1).padStart(2, "0")}`;
+}
+
+export interface MonthlyJoinGrowth {
+  thisMonthJoined: number;
+  previousMonthJoined: number;
+  /**
+   * Month-over-month change in NEW profiles, or `null` when the previous IST
+   * month has no join data to compare against. Null is the honest answer — the
+   * old card printed a constant "+14.2% Growth (MoM)" that no data produced.
+   */
+  percent: number | null;
+}
+
+/**
+ * Real month-over-month growth of new profiles, bucketed on the IST calendar
+ * month of `joinedAt`. A missing/unparseable join date is skipped rather than
+ * counted as zero-day growth.
+ */
+export function monthlyJoinGrowth(
+  customers: ReadonlyArray<{ joinedAt?: string | null }>,
+  nowMs: number = Date.now(),
+): MonthlyJoinGrowth {
+  if (!Number.isFinite(nowMs)) {
+    return { thisMonthJoined: 0, previousMonthJoined: 0, percent: null };
+  }
+  const thisKey = istMonthKey(nowMs);
+  const previousKey = previousIstMonthKey(nowMs);
+  let thisMonthJoined = 0;
+  let previousMonthJoined = 0;
+  for (const customer of customers) {
+    if (!customer?.joinedAt) continue;
+    const joinedMs = new Date(customer.joinedAt).getTime();
+    if (!Number.isFinite(joinedMs)) continue;
+    const key = istMonthKey(joinedMs);
+    if (key === thisKey) thisMonthJoined += 1;
+    else if (key === previousKey) previousMonthJoined += 1;
+  }
+  return {
+    thisMonthJoined,
+    previousMonthJoined,
+    percent:
+      previousMonthJoined > 0
+        ? ((thisMonthJoined - previousMonthJoined) / previousMonthJoined) * 100
+        : null,
+  };
+}
+
+/**
+ * W5-R3-F3: what an empty table actually means.
+ *
+ * The list is the device-local `customerStorage` scratch pad, so "nothing
+ * matches your filters" and "this device has no records" are different facts.
+ * The old copy merged them and told staff to "reset filters to fetch profiles",
+ * implying a server read that does not happen on this page.
+ */
+export function directoryEmptyState(customerCount: number): {
+  heading: string;
+  body: string;
+} {
+  if (customerCount === 0) {
+    return {
+      heading: "No customer records on this device",
+      body:
+        "This admin list is a device-local scratch pad kept in browser storage; no " +
+        "customer directory is wired to it, so nothing was filtered out. The live " +
+        "customer records are on the Customers page.",
+    };
+  }
+  return {
+    heading: "No profiles match the active filters",
+    body:
+      `None of the ${customerCount} profiles stored on this device match the ` +
+      "current search or filters. Clear the search box or filters to show them again.",
+  };
 }
 
 export const AdminCustomersPage: React.FC = () => {
@@ -165,6 +258,8 @@ export const AdminCustomersPage: React.FC = () => {
       avgSpend,
       avgOrderValue,
       blockedCount,
+      // W5-R3-F2: real join growth from `joinedAt`, never a constant.
+      joinsGrowth: monthlyJoinGrowth(customers),
     };
   }, [customers]);
 
@@ -375,10 +470,14 @@ export const AdminCustomersPage: React.FC = () => {
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
-        toast.success(`CRM database downloaded successfully.`);
+        toast.success(`CRM export downloaded — device-local records only.`);
       }
     }, 1200);
   };
+
+  // W5-R3-F3: the empty table names which fact is true — no records on this
+  // device, or records that the active filters exclude.
+  const emptyState = directoryEmptyState(customers.length);
 
   return (
     <div className="space-y-6 font-sans text-xs">
@@ -386,7 +485,7 @@ export const AdminCustomersPage: React.FC = () => {
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <PageHeader
           title="Customer Intelligence & Loyalty CRM"
-          description="Consolidated customer records, loyalty tiers, segment builders, support desk compliance, and automated notification engines."
+          description="Consolidated customer records, loyalty tiers, segment builders, support desk notes and locally drafted campaigns. Rows are device-local; no live customer directory is wired here."
           breadcrumbs={[{ label: "Customer CRM Desk" }]}
         />
 
@@ -439,10 +538,30 @@ export const AdminCustomersPage: React.FC = () => {
           <span className="block text-2xl font-black font-mono tracking-tight text-gray-900 mt-1 dark:text-white">
             {stats.total}
           </span>
-          <div className="flex items-center gap-1 text-[10px] text-emerald-600 font-bold mt-1.5">
-            <TrendingUp size={10} />
-            <span>+14.2% Growth (MoM)</span>
-          </div>
+          {/* W5-R3-F2: the card used to print a constant "+14.2% Growth (MoM)".
+              Growth is now computed from joinedAt in IST months; with no prior
+              month to compare against it says so instead of inventing a trend. */}
+          {stats.joinsGrowth.percent === null ? (
+            <div className="flex items-center gap-1.5 text-[10px] text-gray-400 font-mono mt-1.5">
+              <span>No prior-month join baseline</span>
+            </div>
+          ) : (
+            <div
+              className={`flex items-center gap-1 text-[10px] font-bold mt-1.5 ${
+                stats.joinsGrowth.percent >= 0 ? "text-emerald-600" : "text-rose-600"
+              }`}
+            >
+              <TrendingUp size={10} />
+              <span>
+                {stats.joinsGrowth.percent > 0 ? "+" : ""}
+                {stats.joinsGrowth.percent.toFixed(1)}% new profiles (MoM)
+              </span>
+            </div>
+          )}
+          <span className="block text-[10px] text-gray-400 font-mono mt-1">
+            {stats.joinsGrowth.thisMonthJoined} joined this month,{" "}
+            {stats.joinsGrowth.previousMonthJoined} last month
+          </span>
         </AdminCard>
 
         <AdminCard className="relative overflow-hidden border-l-4 border-l-[#0E4825]">
@@ -622,18 +741,23 @@ export const AdminCustomersPage: React.FC = () => {
       </AdminCard>
 
       {/* Main CRM Table Directory */}
+      {/* W5-R3-F3: this list is the device-local `customerStorage` scratch pad
+          (localStorage `burg_crm_customers`), NOT a database ledger. The card
+          used to say "profiles from database ledger" and, when nothing
+          matched, told staff to "reset filters to fetch profiles" — implying a
+          server read that does not exist on this page. */}
       <AdminCard
-        title="CRM Customer Directory Ledger"
-        subtitle={`Displaying ${filteredCustomers.length} profiles from database ledger`}
+        title="Local CRM scratch list (this device)"
+        subtitle={`Showing ${filteredCustomers.length} of ${customers.length} profiles stored in this browser — not the live customer directory`}
       >
         {filteredCustomers.length === 0 ? (
           <div className="py-12 text-center text-gray-400 font-mono">
             <AlertCircle size={24} className="mx-auto mb-2 opacity-40" />
             <h4 className="font-bold text-gray-900 dark:text-white text-xs">
-              No Customer Matches
+              {emptyState.heading}
             </h4>
-            <p className="text-[10px] text-gray-400 mt-1">
-              Reset your active search query or segments to fetch profiles.
+            <p className="text-[10px] text-gray-400 mt-1 max-w-md mx-auto leading-relaxed">
+              {emptyState.body}
             </p>
           </div>
         ) : (

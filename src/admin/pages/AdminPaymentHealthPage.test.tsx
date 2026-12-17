@@ -81,7 +81,7 @@ describe("AdminPaymentHealthPage retry queue state", () => {
     });
 
     const text = (container.textContent ?? "").replace(/\s+/g, " ");
-    expect(text).toContain("BULLMQ RETRY QUEUE");
+    expect(text).toContain("UNRESOLVED PAYMENT DISCREPANCIES");
     expect(text).toContain("Unavailable");
     expect(text).toContain("count unknown, not zero");
     expect(text).not.toContain("0 items");
@@ -91,7 +91,7 @@ describe("AdminPaymentHealthPage retry queue state", () => {
     await renderPage();
 
     // Before any snapshot: not measured.
-    expect(container.textContent).toContain("Waiting for the first live queue snapshot");
+    expect(container.textContent).toContain("Waiting for the first live discrepancy snapshot");
 
     await act(async () => {
       listener.onUpdate?.([]);
@@ -111,7 +111,7 @@ describe("AdminPaymentHealthPage retry queue state", () => {
     });
 
     const clearButton = [...container.querySelectorAll("button")].find((button) =>
-      button.textContent?.includes("Force Clear Retry Queue"),
+      button.textContent?.includes("Re-check unresolved queue"),
     );
     expect(clearButton).toBeDefined();
 
@@ -121,7 +121,7 @@ describe("AdminPaymentHealthPage retry queue state", () => {
 
     expect(toastMock.success).not.toHaveBeenCalled();
     expect(toastMock.error).toHaveBeenCalledWith(
-      "Retry queue not measured — nothing to claim.",
+      "Discrepancy queue not measured — nothing to claim.",
       expect.objectContaining({
         description: expect.stringContaining("unknown, not zero"),
       }),

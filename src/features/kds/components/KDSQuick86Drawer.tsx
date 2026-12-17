@@ -29,6 +29,21 @@ export interface KDSQuick86DrawerProps {
    */
   branchOptions?: ReadonlyArray<{ id: string; name?: string | null }>;
   onBranchChange?: (branchId: string | null) => void;
+  /**
+   * W5-R3-F9: why no outlet list is available. `'error'` means the directory
+   * read REJECTED (network/rules), which is not the same fact as "this account
+   * has no outlet": the refusal must name the failed read and offer a retry
+   * instead of telling staff to ask for an assignment that would not help.
+   */
+  branchDirectoryState?: 'ok' | 'error';
+  /** Retry the failed outlet-directory read from the refusal panel. */
+  onRetryBranchDirectory?: () => void;
+  /**
+   * Global roles (brand owner / developer / support / regional manager) may
+   * target any outlet in the directory, so "ask a brand admin to assign this
+   * account" is never the right advice for them.
+   */
+  isGlobalRole?: boolean;
 }
 
 /**
@@ -61,7 +76,17 @@ export function get86ToggleArgs(item: MenuItem): { itemId: string; available: bo
   return { itemId: item.id, available: !isItemInStock(item) };
 }
 
-export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName, branchOptions, onBranchChange }: KDSQuick86DrawerProps) {
+export function KDSQuick86Drawer({
+  isOpen,
+  onClose,
+  branchId,
+  branchName,
+  branchOptions,
+  onBranchChange,
+  branchDirectoryState = 'ok',
+  onRetryBranchDirectory,
+  isGlobalRole = false,
+}: KDSQuick86DrawerProps) {
   const [query, setQuery] = useState('');
   const online = useOnlineStatus();
   const { items, toggleAvailability, markItem86 } = useBranchMenu(branchId);
@@ -193,24 +218,54 @@ export function KDSQuick86Drawer({ isOpen, onClose, branchId, branchName, branch
         )}
 
         {unscopedOutlet && (
-          <div
-            role="alert"
-            className="mx-4 mt-3 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-[11px] font-bold text-rose-200"
-          >
-            {hasOutletOptions ? (
-              <>
-                86 and stock toggles are disabled: no single outlet is selected for this board, so
-                there is no branch to mark. Pick one outlet in the outlet selector below, then
-                these toggles target it.
-              </>
-            ) : (
-              <>
-                86 and stock toggles are disabled: this account has no single outlet to mark and
-                there is no outlet list to choose from. Ask a brand admin to assign this account to
-                an outlet, then reopen this drawer.
-              </>
-            )}
-          </div>
+          <>
+            <div
+              role="alert"
+              className="mx-4 mt-3 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-[11px] font-bold text-rose-200"
+            >
+              {hasOutletOptions ? (
+                <>
+                  86 and stock toggles are disabled: no single outlet is selected for this board,
+                  so there is no branch to mark. Pick one outlet in the outlet selector below, then
+                  these toggles target it.
+                </>
+              ) : branchDirectoryState === 'error' ? (
+                <>
+                  86 and stock toggles are disabled: the outlet list could not be loaded, so there
+                  is no outlet to select as the target. Retry the outlet list, then pick the outlet
+                  this board should mark.
+                </>
+              ) : isGlobalRole ? (
+                <>
+                  86 and stock toggles are disabled: this board has no single outlet target and the
+                  outlet directory lists no outlets yet. Add an outlet in Stores, then reopen this
+                  drawer.
+                </>
+              ) : (
+                <>
+                  86 and stock toggles are disabled: this account has no single outlet to mark and
+                  there is no outlet list to choose from. Ask a brand admin to assign this account
+                  to an outlet, then reopen this drawer.
+                </>
+              )}
+            </div>
+            {/* The retry lives OUTSIDE the alert so the live region carries only
+                the sentence, not an interactive control. */}
+            {!hasOutletOptions &&
+            branchDirectoryState === 'error' &&
+            onRetryBranchDirectory ? (
+              <div className="mx-4 mt-2">
+                <button
+                  type="button"
+                  data-testid="86-drawer-retry-directory"
+                  onClick={onRetryBranchDirectory}
+                  className="min-h-11 px-3 py-1.5 rounded-lg border border-rose-400/60 bg-rose-900/40 text-[11px] font-black text-rose-100 hover:bg-rose-900/70 transition-colors cursor-pointer"
+                >
+                  Retry outlet list
+                </button>
+              </div>
+            ) : null}
+          </>
         )}
 
         {hasOutletOptions && (

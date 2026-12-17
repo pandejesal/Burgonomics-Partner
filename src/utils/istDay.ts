@@ -60,3 +60,52 @@ export function endOfIstDayMs(value: string | null | undefined): number | null {
   if (!parts) return null;
   return Date.UTC(parts.year, parts.month - 1, parts.day, 18, 29, 59, 999);
 }
+
+const IST_DATE_FORMAT = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric',
+});
+
+const IST_SHORT_DAY_FORMAT = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Kolkata',
+  month: 'short',
+  day: 'numeric',
+});
+
+function toValidDate(
+  instant: number | string | Date | null | undefined,
+): Date | null {
+  if (instant === null || instant === undefined || instant === '') return null;
+  const date = instant instanceof Date ? instant : new Date(instant);
+  return Number.isFinite(date.getTime()) ? date : null;
+}
+
+/**
+ * Format an absolute instant as an IST calendar date ("17 Dec 2026").
+ *
+ * W5-R3-F5: a stored end-of-IST-day instant (18:29:59.999Z) rendered with
+ * `toLocaleDateString()` shows the NEXT day on a device east of IST, so the
+ * calendar date must be formatted in `Asia/Kolkata` rather than the device
+ * timezone. `null` when the value is not a finite instant.
+ */
+export function istDateLabel(
+  instant: number | string | Date | null | undefined,
+): string | null {
+  const date = toValidDate(instant);
+  if (!date) return null;
+  return IST_DATE_FORMAT.format(date);
+}
+
+/**
+ * Format an absolute instant as a short IST day ("Dec 17") — the chart/bucket
+ * label shape. `null` when the value is not a finite instant.
+ */
+export function istShortDayLabel(
+  instant: number | string | Date | null | undefined,
+): string | null {
+  const date = toValidDate(instant);
+  if (!date) return null;
+  return IST_SHORT_DAY_FORMAT.format(date);
+}

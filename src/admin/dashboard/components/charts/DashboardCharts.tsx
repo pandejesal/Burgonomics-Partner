@@ -12,6 +12,7 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { BarChart3, LineChart, AlertTriangle, RefreshCw } from "lucide-react";
+import { istShortDayLabel } from "@/utils/istDay";
 
 interface DashboardChartsProps {
   dateRange: { from: string; to: string };
@@ -54,18 +55,12 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({ dateRange, sto
   const isError = chartTab === "revenue" ? isRevError : isOrdError;
   const rawData = chartTab === "revenue" ? revenueSeries : orderSeries;
 
-  // Format data for charts
+  // Format data for charts. W5-R3-F6: a `YYYY-MM-DD` bucket parsed by
+  // `new Date()` is UTC midnight and an ISO instant is absolute, so both were
+  // rendered in the device timezone — one day off for a US device, and in the
+  // screen-reader table too. Labels are rendered on the IST business day.
   const chartData = (rawData || []).map((item) => {
-    let label = item.bucket;
-    // Format timestamp label nicely if possible
-    try {
-      const d = new Date(item.bucket);
-      if (!isNaN(d.getTime())) {
-        label = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-      }
-    } catch (_) {
-      // Ignore conversion error and fall back to raw bucket string
-    }
+    const label = chartBucketLabel(item.bucket);
 
     return {
       name: label,
@@ -94,7 +89,7 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({ dateRange, sto
             Failed to build analytics curves
           </span>
           <p className="text-xs text-gray-400 font-semibold mt-1">
-            Timeout or connectivity failure occurred on Postgres time-series aggregates.
+            The partner time-series API did not answer — the request failed or timed out.
           </p>
         </div>
         <button
@@ -262,14 +257,26 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({ dateRange, sto
   );
 };
 
-/** "Nov 1 to Nov 3" from ISO bounds; unparseable input stays visible, never blank. */
-function formatPeriodLabel(from: string, to: string): string {
-  const fromDate = new Date(from);
-  const toDate = new Date(to);
-  const fmt = (d: Date) =>
-    d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime())) {
+/**
+ * "Dec 17" for one series bucket, on the IST business day. A `YYYY-MM-DD`
+ * bucket is UTC midnight and an ISO bucket is an absolute instant; neither may
+ * be formatted in the device timezone (a US device rendered the previous day).
+ * Unparseable values stay visible as the raw bucket string.
+ */
+export function chartBucketLabel(bucket: string): string {
+  return istShortDayLabel(bucket) ?? bucket;
+}
+
+/**
+ * "Nov 1 to Nov 3" from ISO bounds in IST; unparseable input stays visible,
+ * never blank. W5-R3-F6: the bounds are ISO instants from the partner API, so
+ * formatting them with the device locale shifted the range by a day off-IST.
+ */
+export function formatPeriodLabel(from: string, to: string): string {
+  const fromLabel = istShortDayLabel(from);
+  const toLabel = istShortDayLabel(to);
+  if (!fromLabel || !toLabel) {
     return `${from} to ${to}`;
   }
-  return `${fmt(fromDate)} to ${fmt(toDate)}`;
-};
+  return `${fromLabel} to ${toLabel}`;
+}
