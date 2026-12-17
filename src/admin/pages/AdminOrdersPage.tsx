@@ -34,7 +34,7 @@ import { AdminButton } from "../components/Buttons";
 import { ConfirmDialog } from "../components/Utilities";
 import { motion, AnimatePresence } from "motion/react";
 import { toast } from "sonner";
-import { RichOrder, getThermalReceiptText } from "./ordersData";
+import { RichOrder, getThermalReceiptText, receiptTxnReference } from "./ordersData";
 import { adminOrdersService } from "../services/adminOrdersService";
 import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
 import { buildOpsRefundRequest, boardRefundConfirmDescription, opsRefundAllowance } from "@/utils/refundRequestIdentity";
@@ -1466,9 +1466,12 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
 
                     <div className="space-y-1.5 border-t border-gray-100 dark:border-gray-800/40 pt-2.5 text-[11px] font-mono font-semibold text-gray-400">
                       <div className="flex justify-between">
-                        <span>Razorpay ID:</span>
+                        <span>Payment reference:</span>
                         <span className="text-gray-700 dark:text-gray-300 select-all">
-                          {selectedOrder.payment.transactionId || "CASH_SETTLED"}
+                          {receiptTxnReference(
+                            selectedOrder.payment,
+                            selectedOrder.paymentStatus,
+                          )}
                         </span>
                       </div>
                       {selectedOrder.payment.paidAt && (

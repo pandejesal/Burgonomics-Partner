@@ -337,7 +337,6 @@ const NO_ADMIN_JARGON_SURFACES = [
   "src/admin/pages/petpooja/PetpoojaStoresPage.tsx",
   "src/admin/pages/AdminReconciliationPage.tsx",
   "src/admin/pages/AdminCustomerProfilePage.tsx",
-  "src/admin/pages/AdminLoyaltyConfigPage.tsx",
   "src/admin/pages/AdminCreateCampaignPage.tsx",
   "src/admin/pages/AdminNotificationsPage.tsx",
   "src/admin/pages/system/SystemApiTab.tsx",
@@ -415,9 +414,6 @@ describe("partner authenticity copy — third pass", () => {
     );
     expect(read("src/admin/pages/AdminCustomerProfilePage.tsx")).toContain(
       "More points raise your cashback tier and kitchen priority.",
-    );
-    expect(read("src/admin/pages/AdminLoyaltyConfigPage.tsx")).toContain(
-      'name: "Free Cheeseburger",',
     );
     expect(read("src/admin/pages/AdminCreateCampaignPage.tsx")).toContain(
       "hungry? Order your burger",

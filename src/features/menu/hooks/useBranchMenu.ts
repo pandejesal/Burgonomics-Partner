@@ -32,6 +32,7 @@ import {
   type PosSyncDivergence,
 } from "../services/posSyncDivergence";
 import type { EightSixDuration } from "../components/Instant86ingModal";
+import { nextIstSixAm } from "../utils/eightSixExpiry";
 import type { MenuItem, User } from "@/types";
 
 /**
@@ -633,15 +634,11 @@ export function useBranchMenu(branchIdOverride?: string | null) {
       if (duration === "2_hours") {
         disabledUntil = new Date(now.getTime() + 2 * 60 * 60 * 1000);
       } else if (duration === "rest_of_day") {
-        // Next 06:00 boundary: today if now is before 06:00 (e.g. an 86 at
-        // 02:00 expires today at 06:00), otherwise tomorrow at 06:00. The
-        // old always-tomorrow logic stretched early-morning 86s to ~28h.
-        const boundary = new Date(now);
-        boundary.setHours(6, 0, 0, 0);
-        if (boundary <= now) {
-          boundary.setDate(boundary.getDate() + 1);
-        }
-        disabledUntil = boundary;
+        // Next 06:00 IST boundary: today if now is before 06:00 IST (e.g. an
+        // 86 at 02:00 expires today at 06:00), otherwise tomorrow at 06:00.
+        // Computed from IST parts, never the device clock (W2-R3-F6): a till
+        // set to UTC used to stretch a "rest of day" 86 by 5.5 hours.
+        disabledUntil = nextIstSixAm(now);
       }
 
       const itemRef = doc(db, "products", itemId);

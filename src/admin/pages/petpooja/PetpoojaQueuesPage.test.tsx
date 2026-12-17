@@ -63,6 +63,30 @@ const outboxOverview: QueueOverview = {
   ],
 };
 
+const failedOverview: QueueOverview = {
+  status: 'active',
+  activeJobsCount: 0,
+  waitingJobsCount: 0,
+  failedJobsCount: 1,
+  delayedJobsCount: 0,
+  completedJobsCount: 0,
+  jobs: [
+    {
+      id: 'ob_2',
+      name: 'pushOrder ord_2',
+      queue: 'petpooja-outbox',
+      state: 'failed',
+      attempts: 10,
+      maxAttempts: 10,
+      createdAt: '2026-12-16T09:00:00.000Z',
+      processedAt: '2026-12-16T10:30:00.000Z',
+      durationMs: null,
+      payload: { orderId: 'ord_2' },
+      errorMessage: 'proxy down — replay did not reach the POS',
+    },
+  ],
+};
+
 function buttonByExactText(container: HTMLElement, label: string): HTMLButtonElement {
   const btn = Array.from(container.querySelectorAll('button')).find(
     (b) => (b.textContent ?? '').trim() === label,
@@ -134,6 +158,39 @@ describe('PetpoojaQueuesPage getQueues failure state', () => {
     expect(labels).not.toContain('Pause Queue');
     expect(labels).not.toContain('Drain Queue');
     expect(labels).not.toContain('Clean Completed');
+  });
+
+  it('renders the persisted last error and a bounded attempt count for a failed job', async () => {
+    gateway.getQueues.mockResolvedValue(failedOverview);
+    await act(async () => { root?.render(<PetpoojaQueuesPage />); });
+
+    // The failed job is on the 'failed' tab, not silently hidden under waiting.
+    const failedTab = Array.from(container.querySelectorAll('button')).find((b) =>
+      (b.textContent ?? '').trim().toLowerCase().startsWith('failed'),
+    );
+    expect(failedTab).toBeDefined();
+    await act(async () => { failedTab!.click(); });
+
+    const text = container.textContent ?? '';
+    expect(text).toContain('pushOrder ord_2');
+    expect(text).toContain('Attempt: 10 of 10');
+    expect(text).not.toMatch(/Attempt: 1[1-9] of 10/);
+    expect(text).toContain('Fault Threshold Triggered');
+    // Honest panel name + the persisted reason, never "No error recorded".
+    expect(text).toContain('Last Attempt Error');
+    expect(text).not.toContain('Diagnostics Stacktrace');
+    expect(text).toContain('proxy down — replay did not reach the POS');
+    expect(text).not.toContain('No failed attempt recorded');
+  });
+
+  it('a waiting job with no recorded failure says so without inventing a stacktrace', async () => {
+    gateway.getQueues.mockResolvedValue(outboxOverview);
+    await act(async () => { root?.render(<PetpoojaQueuesPage />); });
+
+    const text = container.textContent ?? '';
+    expect(text).toContain('Last Attempt Error');
+    expect(text).toContain('No failed attempt recorded for this job yet.');
+    expect(text).not.toContain('Diagnostics Stacktrace');
   });
 
   it('Retry Pushes replays the real outbox and reports the acknowledged outcome', async () => {

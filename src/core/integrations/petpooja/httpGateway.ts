@@ -63,7 +63,19 @@ interface OutboxEntry {
   payload: PetpoojaSaveOrderPayload;
   enqueuedAt: string;
   attempts: number;
+  /** W2-R3-F4: the last failure a replay may show the operator. */
+  lastError?: string | null;
+  /** When `lastError` was recorded (the enqueue attempt or the last replay). */
+  lastAttemptAt?: string | null;
 }
+
+/**
+ * Replay cap. The console prints "Attempt N of maxAttempts", so an unbounded
+ * counter produced "Attempt 30 of 10". Attempts stop counting at the cap and
+ * the job reads `failed` (it stays queued — replay is still the only way to
+ * clear it once the POS recovers).
+ */
+const MAX_OUTBOX_ATTEMPTS = 10;
 
 const DEFAULT_OUTBOX_KEY = "burgonomics.petpooja.outbox.v1";
 const CACHE_TTL_MS = 60_000;
@@ -508,7 +520,11 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
     }
   }
 
-  private enqueueOutbox(orderId: string, payload: PetpoojaSaveOrderPayload) {
+  private enqueueOutbox(
+    orderId: string,
+    payload: PetpoojaSaveOrderPayload,
+    lastError: string | null,
+  ) {
     const entries = this.readOutbox();
     if (entries.length >= OUTBOX_CAPACITY) {
       // The 51st ticket would need the oldest one dropped. Refuse instead.
@@ -523,6 +539,10 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
       payload,
       enqueuedAt: new Date().toISOString(),
       attempts: 0,
+      // The enqueue IS a failed push attempt: persist why, so the queues page
+      // never shows a blank "No error recorded" for a job that just failed.
+      lastError,
+      lastAttemptAt: lastError ? new Date().toISOString() : null,
     });
     this.writeOutbox(entries);
   }
@@ -565,13 +585,15 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
     // or unwritable) that error has to reach the caller — returning
     // { acknowledged: false } after a failed enqueue would claim the ticket
     // was safely queued when it was not.
+    const pushDetail =
+      pushFailure instanceof Error
+        ? pushFailure.message
+        : "Push was not acknowledged — the proxy returned no { success: true }";
     try {
-      this.enqueueOutbox(orderId, payload);
+      this.enqueueOutbox(orderId, payload, pushDetail);
     } catch (queueErr) {
-      const pushDetail =
-        pushFailure instanceof Error ? `; push failed: ${pushFailure.message}` : '';
       console.error(
-        `HttpPetpoojaGateway: KOT for ${orderId} could not be queued for replay${pushDetail}`,
+        `HttpPetpoojaGateway: KOT for ${orderId} could not be queued for replay; push failed: ${pushDetail}`,
         queueErr
       );
       throw queueErr;
@@ -981,6 +1003,13 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
     if (entries.length === 0) return { acknowledged: true };
     const remaining: OutboxEntry[] = [];
     for (const entry of entries) {
+      // Bounded: the console prints "Attempt N of maxAttempts", so the counter
+      // must never run past the cap ("Attempt 30 of 10").
+      const attempts = Math.min(
+        (Number.isFinite(entry.attempts) ? Math.max(0, entry.attempts) : 0) + 1,
+        MAX_OUTBOX_ATTEMPTS,
+      );
+      const attemptedAt = new Date().toISOString();
       try {
         const res = await this.post<{ success?: boolean } | null>(
           "/petpooja/pushOrder",
@@ -994,10 +1023,22 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         // success: true may clear an outbox entry. An HTTP 200 with an empty
         // or undefined body proves nothing and must STAY queued for replay.
         if ((res as { success?: boolean } | null | undefined)?.success !== true) {
-          remaining.push({ ...entry, attempts: entry.attempts + 1 });
+          remaining.push({
+            ...entry,
+            attempts,
+            lastError:
+              "Replay was not acknowledged — the proxy returned no { success: true }",
+            lastAttemptAt: attemptedAt,
+          });
         }
-      } catch {
-        remaining.push({ ...entry, attempts: entry.attempts + 1 });
+      } catch (err) {
+        remaining.push({
+          ...entry,
+          attempts,
+          lastError:
+            err instanceof Error && err.message ? err.message : "Replay failed",
+          lastAttemptAt: attemptedAt,
+        });
       }
     }
     this.writeOutbox(remaining);
@@ -1090,26 +1131,39 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
 
   async getQueues(): Promise<QueueOverview> {
     const outbox = this.readOutbox();
-    return {
-      status: outbox.length > 0 ? "active" : "standby",
-      activeJobsCount: 0,
-      waitingJobsCount: outbox.length,
-      failedJobsCount: 0,
-      delayedJobsCount: 0,
-      completedJobsCount: 0,
-      jobs: outbox.map((e) => ({
+    // W2-R3-F4: derive state/counts/error from the persisted entry instead of
+    // hard-coding `waiting` + `errorMessage: null` + `failedJobsCount: 0`.
+    const jobs = outbox.map((e) => {
+      const attempts = Math.min(
+        Number.isFinite(e.attempts) ? Math.max(0, e.attempts) : 0,
+        MAX_OUTBOX_ATTEMPTS,
+      );
+      const exhausted = attempts >= MAX_OUTBOX_ATTEMPTS;
+      return {
         id: e.id,
         name: `pushOrder ${e.orderId}`,
         queue: "petpooja-outbox",
-        state: "waiting" as const,
-        attempts: e.attempts,
-        maxAttempts: 10,
+        // Exhausted retries are failed, not still "waiting" — the entry stays
+        // queued because replay is the only recovery once the POS returns.
+        state: exhausted ? ("failed" as const) : ("waiting" as const),
+        attempts,
+        maxAttempts: MAX_OUTBOX_ATTEMPTS,
         createdAt: e.enqueuedAt,
-        processedAt: null,
+        processedAt: e.lastAttemptAt ?? null,
         durationMs: null,
         payload: { orderId: e.orderId },
-        errorMessage: null,
-      })),
+        errorMessage: e.lastError ?? null,
+      };
+    });
+    const failedJobsCount = jobs.filter((job) => job.state === "failed").length;
+    return {
+      status: outbox.length > 0 ? "active" : "standby",
+      activeJobsCount: 0,
+      waitingJobsCount: jobs.length - failedJobsCount,
+      failedJobsCount,
+      delayedJobsCount: 0,
+      completedJobsCount: 0,
+      jobs,
     };
   }
 

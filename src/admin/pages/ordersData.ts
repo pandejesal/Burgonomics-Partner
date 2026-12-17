@@ -589,6 +589,32 @@ function formatPaise(paise: number): string {
   return (paise / 100).toFixed(2);
 }
 
+/**
+ * W2-R3-F1: the reference printed beside TXN ID.
+ *
+ * `transactionId` is the gateway's captured payment id — it only exists for a
+ * payment a gateway actually took. Counter-UPI, counter cash and COD tickets
+ * have no such id, and printing `CASH_SETTLED` for them was a false claim (a
+ * UPI-at-counter invoice read as cash-settled). Only a COD ticket whose status
+ * is actually Paid may claim cash settlement; everything else prints an honest
+ * placeholder so the operator knows no gateway reference exists.
+ */
+export function receiptTxnReference(
+  payment:
+    | { method?: string | null; transactionId?: string | null }
+    | null
+    | undefined,
+  paymentStatus: string | null | undefined,
+): string {
+  const txn =
+    typeof payment?.transactionId === "string" ? payment.transactionId.trim() : "";
+  if (txn) return txn;
+  const method =
+    typeof payment?.method === "string" ? payment.method.trim().toLowerCase() : "";
+  if (method === "cod" && paymentStatus === "Paid") return "CASH_SETTLED";
+  return "NO GATEWAY REFERENCE";
+}
+
 export function getThermalReceiptText(
   order: RichOrder,
   type: "KOT" | "INVOICE" | "TAX_RECEIPT",
@@ -886,7 +912,7 @@ export function getThermalReceiptText(
     emit(money(`SGST ${gstPartLabel}`, formatPaise(sgstPaise)));
     emit(doubleLineSeparator);
     emit(kv("PAYMENT METHOD", order.payment.label.toUpperCase()));
-    emit(kv("TXN ID", order.payment.transactionId || "CASH_SETTLED"));
+    emit(kv("TXN ID", receiptTxnReference(order.payment, order.paymentStatus)));
     emit(kv("STATUS", order.paymentStatus.toUpperCase()));
     emit(lineSeparator);
     emit(center("Thank you for your business!"));

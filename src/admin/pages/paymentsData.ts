@@ -39,6 +39,7 @@ export interface TransactionDetails {
     time: string;
   }>;
   metadata: Record<string, string>;
+  /** A stored gateway signature — EMPTY/placeholder in the demo ledger. */
   signature: string;
   webhookEvents: Array<{
     id: string;
@@ -155,6 +156,15 @@ export interface DuplicateAttempt {
 // `import.meta.env.DEV` (`false` in production), so the minifier folds the
 // ternary to `[]` and these fixture bytes never reach `dist`. A dynamic
 // `import()` would still emit a fixture chunk, so the arrays stay inline.
+//
+// W2-R4: the demo rows used realistic `sha256_<hex>` strings. Those read as a
+// captured Razorpay webhook HMAC on the payment-detail page (and in its
+// copy-to-clipboard payload), even though nothing verified or signed them.
+// The detail surface is blocked in production (admin/demoSurface), but a fake
+// signature must still never look real: this placeholder cannot be mistaken
+// for a hash by an operator or a support screenshot.
+const FIXTURE_SIGNATURE_PLACEHOLDER = "NOT_A_GATEWAY_SIGNATURE — demo fixture";
+
 const INITIAL_TRANSACTIONS: TransactionDetails[] = import.meta.env.DEV ? [
   {
     id: "pay_P1b7d8fa82b1",
@@ -198,7 +208,7 @@ const INITIAL_TRANSACTIONS: TransactionDetails[] = import.meta.env.DEV ? [
       "VPA Address": "aaravmehta@okaxis",
       "API Version": "v2/payments",
     },
-    signature: "sha256_d8fa82b1c8f1e2f3d4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7",
+    signature: FIXTURE_SIGNATURE_PLACEHOLDER,
     webhookEvents: [
       {
         id: "wh_1",
@@ -273,7 +283,7 @@ const INITIAL_TRANSACTIONS: TransactionDetails[] = import.meta.env.DEV ? [
       "Card Mask": "**** **** **** 8201",
       "Merchant Code": "BURG_NEHRU_01",
     },
-    signature: "sha256_3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c",
+    signature: FIXTURE_SIGNATURE_PLACEHOLDER,
     webhookEvents: [
       {
         id: "wh_3",
@@ -321,7 +331,7 @@ const INITIAL_TRANSACTIONS: TransactionDetails[] = import.meta.env.DEV ? [
       "VPA Address": "rohanv@okicici",
       "Gateway Channel": "GPay-UPI",
     },
-    signature: "sha256_9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c",
+    signature: FIXTURE_SIGNATURE_PLACEHOLDER,
     webhookEvents: [
       {
         id: "wh_4",
@@ -374,7 +384,7 @@ const INITIAL_TRANSACTIONS: TransactionDetails[] = import.meta.env.DEV ? [
     metadata: {
       "VPA Address": "ananyaiyer@okpaytm",
     },
-    signature: "sha256_1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e",
+    signature: FIXTURE_SIGNATURE_PLACEHOLDER,
     webhookEvents: [],
     refunds: [],
     auditLogs: [],
@@ -420,7 +430,7 @@ const INITIAL_TRANSACTIONS: TransactionDetails[] = import.meta.env.DEV ? [
       "Bank Channel": "SBI Netbanking",
       "SBI Txn Reference": "SBI-68212192",
     },
-    signature: "sha256_e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4",
+    signature: FIXTURE_SIGNATURE_PLACEHOLDER,
     webhookEvents: [],
     refunds: [],
     auditLogs: [],
@@ -472,7 +482,7 @@ const INITIAL_TRANSACTIONS: TransactionDetails[] = import.meta.env.DEV ? [
       "VPA Address": "nehapatel@okaxis",
       "Refund Reference": "rfnd_R1a89d0f1234",
     },
-    signature: "sha256_f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5",
+    signature: FIXTURE_SIGNATURE_PLACEHOLDER,
     webhookEvents: [
       {
         id: "wh_5",
@@ -594,7 +604,7 @@ const INITIAL_TRANSACTIONS: TransactionDetails[] = import.meta.env.DEV ? [
       "VPA Address": "amitshah@okaxis",
       "Flagged Duplicate": "TRUE",
     },
-    signature: "sha256_duplicate_test_signature_xyz_12345",
+    signature: FIXTURE_SIGNATURE_PLACEHOLDER,
     webhookEvents: [],
     refunds: [],
     auditLogs: [],
@@ -646,7 +656,7 @@ const INITIAL_TRANSACTIONS: TransactionDetails[] = import.meta.env.DEV ? [
       "VPA Address": "amitverma@okaxis",
       "Refund Status": "Partially Refunded (₹150.00)",
     },
-    signature: "sha256_partially_refunded_signature_xyz",
+    signature: FIXTURE_SIGNATURE_PLACEHOLDER,
     webhookEvents: [],
     refunds: [
       {
@@ -710,7 +720,7 @@ const INITIAL_TRANSACTIONS: TransactionDetails[] = import.meta.env.DEV ? [
     metadata: {
       "Card Network": "Mastercard Debit (ICICI Bank)",
     },
-    signature: "sha256_sanjay_dutt_test_signature",
+    signature: FIXTURE_SIGNATURE_PLACEHOLDER,
     webhookEvents: [],
     refunds: [],
     auditLogs: [],
@@ -756,7 +766,7 @@ const INITIAL_TRANSACTIONS: TransactionDetails[] = import.meta.env.DEV ? [
       "Dispute Reason": "Product not received / Non-delivery escalation",
       "Dispute ID": "disp_V3b7d8fa82b1",
     },
-    signature: "sha256_disputed_test_signature",
+    signature: FIXTURE_SIGNATURE_PLACEHOLDER,
     webhookEvents: [
       {
         id: "wh_8",

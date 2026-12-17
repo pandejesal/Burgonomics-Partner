@@ -241,6 +241,70 @@ describe('petpooja gateway wiring', () => {
     expect(queues.jobs[0].attempts).toBe(1);
   });
 
+  it('persists the enqueue failure as the job error instead of "No error recorded" (W2-R3-F4)', async () => {
+    const { order, store } = createValidOrderAndStore();
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl: failingFetch,
+      outboxKey: 'test.outbox.enqueue-error',
+      breakerThreshold: 100,
+    });
+    await gw.pushOrder('ord_enqueue_error', order, store);
+
+    const queues = await gw.getQueues();
+    expect(queues.jobs[0].errorMessage).toContain('proxy down');
+    expect(queues.jobs[0].state).toBe('waiting');
+    expect(queues.jobs[0].attempts).toBe(0);
+    expect(queues.failedJobsCount).toBe(0);
+  });
+
+  it('bounds replay attempts at maxAttempts and reports the job failed, not "Attempt 30 of 10"', async () => {
+    const { order, store } = createValidOrderAndStore();
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl: failingFetch,
+      outboxKey: 'test.outbox.attempt-cap',
+      breakerThreshold: 100,
+    });
+    await gw.pushOrder('ord_attempt_cap', order, store);
+
+    // Replay far past the cap: the earlier code incremented unbounded.
+    for (let i = 0; i < 12; i += 1) {
+      const replay = await gw.replayWebhook('any');
+      expect(replay.acknowledged).toBe(false);
+    }
+
+    const queues = await gw.getQueues();
+    const job = queues.jobs[0];
+    expect(job.attempts).toBe(job.maxAttempts);
+    expect(job.maxAttempts).toBe(10);
+    expect(job.state).toBe('failed');
+    expect(job.errorMessage).toBeTruthy();
+    expect(job.processedAt).toBeTruthy();
+    expect(queues.failedJobsCount).toBe(1);
+    expect(queues.waitingJobsCount).toBe(0);
+  });
+
+  it('a replayed entry that finally succeeds leaves no failed job behind', async () => {
+    const { order, store } = createValidOrderAndStore();
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl: failingFetch,
+      outboxKey: 'test.outbox.recover',
+      breakerThreshold: 100,
+    });
+    await gw.pushOrder('ord_recover', order, store);
+    await gw.replayWebhook('any');
+    expect((await gw.getQueues()).failedJobsCount).toBe(0);
+
+    (gw as unknown as { fetchImpl: typeof fetch }).fetchImpl = okFetch({ success: true });
+    expect((await gw.replayWebhook('any')).acknowledged).toBe(true);
+    const queues = await gw.getQueues();
+    expect(queues.jobs).toHaveLength(0);
+    expect(queues.failedJobsCount).toBe(0);
+    expect(queues.waitingJobsCount).toBe(0);
+  });
+
   it('sends the same X-Idempotency-Key on the original push and on replay', async () => {
     const { order, store } = createValidOrderAndStore();
     const calls: Array<{ url: string; init: RequestInit | undefined }> = [];

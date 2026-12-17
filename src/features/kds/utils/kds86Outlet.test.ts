@@ -28,8 +28,22 @@ describe("resolveKds86BranchId ('all' is a view, never a write target)", () => {
   });
 
   it('lets a brand-wide operator (empty registry) use an explicit outlet', () => {
-    expect(resolveKds86BranchId('branch_z', [])).toBe('branch_z');
-    expect(resolveKds86BranchId('all', [])).toBeNull();
+    expect(resolveKds86BranchId('branch_z', [], 'brand_owner')).toBe('branch_z');
+    expect(resolveKds86BranchId('branch_z', [], 'developer')).toBe('branch_z');
+    expect(resolveKds86BranchId('all', [], 'brand_owner')).toBeNull();
+  });
+
+  it('refuses an empty registry for a scoped role (missing profile scope)', () => {
+    // W2-R3-F2: branch staff whose assigned list failed to load must not be
+    // treated as brand-wide. The old empty-registry branch resolved fail-open.
+    expect(resolveKds86BranchId('branch_x', [], 'branch_staff')).toBeNull();
+    expect(resolveKds86BranchId('branch_x', [], 'branch_owner')).toBeNull();
+    expect(resolveKds86BranchId('branch_x', [], undefined)).toBeNull();
+    expect(resolveKds86BranchId(undefined, [], 'branch_staff')).toBeNull();
+  });
+
+  it('still resolves a global role with an empty registry (control)', () => {
+    expect(resolveKds86BranchId('branch_x', [], 'brand_owner')).toBe('branch_x');
   });
 
   it('ignores junk entries in the registry', () => {

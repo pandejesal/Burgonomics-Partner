@@ -300,6 +300,61 @@ describe('server tax-model truth through the Partner contract', () => {
   });
 });
 
+describe('Thermal receipt TXN ID (W2-R3-F1)', () => {
+  const base = INITIAL_RICH_ORDERS[0];
+
+  function txnLine(text: string): string {
+    return lineStartingWith(text, 'TXN ID');
+  }
+
+  it('prints the captured gateway reference when one exists', () => {
+    const order: RichOrder = {
+      ...base,
+      payment: { ...base.payment, method: 'upi', transactionId: 'pay_RzpLIVE123' },
+      paymentStatus: 'Paid',
+    };
+    expect(txnLine(getThermalReceiptText(order, 'INVOICE'))).toContain('pay_RzpLIVE123');
+  });
+
+  it('does NOT claim CASH_SETTLED for a counter-UPI order with no gateway id', () => {
+    const order: RichOrder = {
+      ...base,
+      payment: { method: 'upi', label: 'UPI (counter)', status: 'paid' },
+      paymentStatus: 'Paid',
+    };
+    const line = txnLine(getThermalReceiptText(order, 'INVOICE'));
+    expect(line).not.toContain('CASH_SETTLED');
+    expect(line).toContain('NO GATEWAY REFERENCE');
+  });
+
+  it('does NOT claim CASH_SETTLED for a paid card/wallet order with no gateway id', () => {
+    const card: RichOrder = {
+      ...base,
+      payment: { method: 'card', label: 'Card (counter)', status: 'paid' },
+      paymentStatus: 'Paid',
+    };
+    expect(txnLine(getThermalReceiptText(card, 'INVOICE'))).not.toContain('CASH_SETTLED');
+  });
+
+  it('prints CASH_SETTLED only for a settled COD ticket', () => {
+    const cod: RichOrder = {
+      ...base,
+      payment: { method: 'cod', label: 'Cash on Delivery', status: 'paid' },
+      paymentStatus: 'Paid',
+    };
+    expect(txnLine(getThermalReceiptText(cod, 'INVOICE'))).toContain('CASH_SETTLED');
+  });
+
+  it('never says CASH_SETTLED while COD is still pending', () => {
+    const pending: RichOrder = {
+      ...base,
+      payment: { method: 'cod', label: 'Cash on Delivery', status: 'pending' },
+      paymentStatus: 'Pending',
+    };
+    expect(txnLine(getThermalReceiptText(pending, 'INVOICE'))).not.toContain('CASH_SETTLED');
+  });
+});
+
 describe('gstDisplayFor labelling (R-GST)', () => {
   it('labels an exclusive order "GST (5%)" and marks the amount as ADDED', () => {
     expect(

@@ -50,31 +50,52 @@ export function SettingsPage() {
   const [deleteConfirmed, setDeleteConfirmed] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  // Set only after the SERVER erasure succeeds. From that point the account is
+  // gone and the UI must never offer (or describe) a retry as if nothing had
+  // been deleted.
+  const [accountDeleted, setAccountDeleted] = useState(false);
 
   const handleDeleteAccount = async () => {
-    if (isDeleting) return;
+    if (isDeleting || accountDeleted) return;
     setDeleteError(null);
     const currentUser = auth.currentUser;
     if (!currentUser?.email) {
       setDeleteError('Re-authentication is unavailable for this session. Sign out and sign in again to delete your account.');
       return;
     }
+    setIsDeleting(true);
+    // Phase 1 — reauthenticate + server erasure. Nothing exists to purge until
+    // this returns; any failure here genuinely deleted nothing.
     try {
-      setIsDeleting(true);
       await reauthenticateWithCredential(
         currentUser,
         EmailAuthProvider.credential(currentUser.email, deletePassword),
       );
       await partnerFunctionsApi.deleteOwnAccount();
-      // Server erasure succeeded: end the local session (signOut purges
-      // caches + push identity) so nothing of the deleted account remains.
-      await signOut();
-    } catch (err) {
+    } catch {
       setDeleteError(
-        err instanceof Error && err.message
-          ? 'Account deletion did not complete — nothing was deleted. Check your password and connection, then try again.'
-          : 'Account deletion did not complete — nothing was deleted. Please try again.',
+        'Account deletion did not complete — nothing was deleted. Check your password and connection, then try again.',
       );
+      setIsDeleting(false);
+      return;
+    }
+    // Phase 2 — the account is GONE. The old single try/catch reported a
+    // sign-out failure as "nothing was deleted" after an irreversible erasure.
+    setAccountDeleted(true);
+    try {
+      // signOut purges caches + this device's push identity.
+      await signOut();
+    } catch {
+      // Best effort: purge the local caches ourselves so the deleted
+      // account's data does not stay on this terminal.
+      try {
+        const { clearAppCaches } = await import('@/core/session/clearAppCaches');
+        clearAppCaches();
+      } catch {
+        // The message below already tells the operator to close the app.
+      }
+      setDeleteError('Account deleted. Sign-out failed — close the app.');
+    } finally {
       setIsDeleting(false);
     }
   };
@@ -214,8 +235,8 @@ export function SettingsPage() {
                 autoComplete="current-password"
                 value={deletePassword}
                 onChange={(e) => setDeletePassword(e.target.value)}
-                disabled={isDeleting}
-                aria-invalid={deleteError ? true : undefined}
+                disabled={isDeleting || accountDeleted}
+                aria-invalid={deleteError && !accountDeleted ? true : undefined}
                 aria-describedby={deleteError ? 'delete-account-error' : undefined}
                 className="min-h-11 w-full px-3 py-2 rounded-xl bg-neutral-950 border border-red-900/70 text-white placeholder-neutral-500 text-base sm:text-xs focus:outline-none focus:border-red-400"
                 placeholder="Your account password"
@@ -226,7 +247,7 @@ export function SettingsPage() {
                 type="checkbox"
                 checked={deleteConfirmed}
                 onChange={(e) => setDeleteConfirmed(e.target.checked)}
-                disabled={isDeleting}
+                disabled={isDeleting || accountDeleted}
                 className="w-5 h-5 shrink-0 accent-red-500"
               />
               <span>I understand this permanently deletes my account and cannot be undone.</span>
@@ -240,10 +261,14 @@ export function SettingsPage() {
               <button
                 type="button"
                 onClick={() => void handleDeleteAccount()}
-                disabled={!deletePassword || !deleteConfirmed || isDeleting}
+                disabled={!deletePassword || !deleteConfirmed || isDeleting || accountDeleted}
                 className="min-h-11 px-4 py-2 rounded-xl bg-red-700 hover:bg-red-600 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs flex items-center justify-center cursor-pointer"
               >
-                {isDeleting ? 'Deleting…' : 'Permanently delete my account'}
+                {accountDeleted
+                  ? 'Account deleted'
+                  : isDeleting
+                    ? 'Deleting…'
+                    : 'Permanently delete my account'}
               </button>
               <button
                 type="button"
@@ -253,7 +278,7 @@ export function SettingsPage() {
                   setDeleteConfirmed(false);
                   setDeleteError(null);
                 }}
-                disabled={isDeleting}
+                disabled={isDeleting || accountDeleted}
                 className="min-h-11 px-4 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-neutral-200 font-bold text-xs flex items-center justify-center cursor-pointer"
               >
                 Cancel

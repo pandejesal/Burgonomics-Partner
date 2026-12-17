@@ -240,7 +240,12 @@ const APPROVED_PINNED_ACTIONS = {
     v8: '9000827ccba6bdab643e8b6fd33ac0654aef8333',
   },
   'gitleaks/gitleaks-action': {
-    v2: 'dcedce43c6f43de0b836d1fe38946645c9c638dc',
+    // v2.3.9 tag commit (verified: `gh api repos/gitleaks/gitleaks-action/
+    // git/refs/tags/v2.3.9` -> ff98106e..., and the commit endpoint returns 200
+    // upstream). The previous pin dcedce43... resolved only from the runner's
+    // action cache and 404/422'd against the API, so a fresh runner could not
+    // fetch it.
+    v2: 'ff98106e4c7b2bc287b24eaf42907196329070c7',
   },
 };
 

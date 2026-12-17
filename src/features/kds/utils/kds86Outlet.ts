@@ -5,7 +5,8 @@
  * resolve the outlet without pulling the drawer's menu hook (and, in tests, the
  * whole Firestore graph behind it).
  */
-import { normalizeBranchTargetId } from '@/utils/branchScope';
+import { isGlobalRole, normalizeBranchTargetId } from '@/utils/branchScope';
+import type { UserRole } from '@/types';
 
 /**
  * The makeline can show every outlet a scoped user owns. A write needs EXACTLY
@@ -14,13 +15,19 @@ import { normalizeBranchTargetId } from '@/utils/branchScope';
  *   - an explicit outlet selection wins only when the caller's registry
  *     contains it (a forged/foreign stored id must never become a target);
  *   - a user assigned to a single outlet is unambiguous;
- *   - anything else (two or more outlets, or a brand role with none and no
- *     selection) returns `null` — callers must refuse instead of writing to
- *     branchIds[0] or to the aggregate sentinel.
+ *   - an empty registry is brand-wide ONLY for a global role (brand_owner /
+ *     developer / support / regional_manager). A scoped operator with no
+ *     assigned branch (a branch profile whose scope failed to load) must
+ *     receive `null` — the old empty-registry branch let them write to any
+ *     selected outlet;
+ *   - anything else (two or more outlets, or a scoped role with none) returns
+ *     `null` — callers must refuse instead of writing to branchIds[0] or to
+ *     the aggregate sentinel.
  */
 export function resolveKds86BranchId(
   selectedBranchId: string | null | undefined,
   assignedBranchIds: readonly string[] | null | undefined,
+  role?: UserRole | null,
 ): string | null {
   const selected = normalizeBranchTargetId(selectedBranchId);
   const assigned = Array.isArray(assignedBranchIds)
@@ -33,8 +40,9 @@ export function resolveKds86BranchId(
       ]
     : [];
   if (selected) {
-    // Empty registry = brand-wide operator: any concrete outlet is legitimate.
-    if (assigned.length === 0 || assigned.includes(selected)) return selected;
+    // Empty registry = brand-wide operator ONLY when the role is global.
+    if (assigned.length === 0) return isGlobalRole(role ?? undefined) ? selected : null;
+    if (assigned.includes(selected)) return selected;
     // Forged/foreign id: fall back only to an unambiguous own outlet.
     return assigned.length === 1 ? assigned[0] : null;
   }

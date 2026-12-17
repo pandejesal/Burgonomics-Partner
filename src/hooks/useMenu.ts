@@ -40,9 +40,9 @@ import { canSyncPetpoojaMenu, MENU_SYNC_DENIED_COPY } from '@/services/petpoojaM
 import { isGlobalRole, resolveScopedBranchIds } from '@/utils/branchScope';
 
 /**
- * Seed catalog is DEV-only (Runbook Â§8) and gate to a GENUINELY empty
+ * Seed catalog is DEV-only (Runbook §8) and gate to a GENUINELY empty
  * backend. Production with an empty/errored menu backend shows an honest
- * empty/error menu â€” never 63 invented items; a failed read never seeds.
+ * empty/error menu — never 63 invented items; a failed read never seeds.
  */
 const ALLOW_SEED_CATALOG = import.meta.env.DEV;
 
@@ -52,7 +52,7 @@ const ALLOW_SEED_CATALOG = import.meta.env.DEV;
  * silently syncing the first assigned branch would misstate what refreshed.
  */
 export const ALL_OUTLETS_SYNC_DISABLED_COPY =
-  'All Outlets view cannot sync â€” select a single outlet to sync from Petpooja.';
+  'All Outlets view cannot sync — select a single outlet to sync from Petpooja.';
 
 /** True brand-wide data roles (regional_manager is selection-global only). */
 const TRUE_GLOBAL_ROLES: ReadonlySet<string> = new Set(['brand_owner', 'developer', 'support']);
@@ -69,7 +69,7 @@ export interface MenuBranchSelection {
 
 /**
  * Resolve the menu outlet selection. `null`/`'all'` means All Outlets and is
- * PRESERVED as null â€” never substituted with `user.branchIds[0]`, which made
+ * PRESERVED as null — never substituted with `user.branchIds[0]`, which made
  * "All Outlets" silently read/sync only the first outlet. All Outlets reads
  * aggregate the resolved scope: assigned branches for scoped/regional roles,
  * brand-wide for true global roles; sync never runs for it.
@@ -141,7 +141,7 @@ function effectiveBranchId(_user?: { branchIds?: string[] } | null): string | nu
 /**
  * Live authorisation AND ownership check for a menu SYNC (never for a menu
  * read). Permission (`canSyncPetpoojaMenu`, fails closed) first, then
- * ownership: the operator must still be working on the outlet being synced â€”
+ * ownership: the operator must still be working on the outlet being synced —
  * for every role, checked before the global-role answer.
  */
 function maySyncMenuNow(branchId: string): boolean {
@@ -344,7 +344,7 @@ export function mapProductDoc(id: string, data: Record<string, any>): MenuItem {
   const explicitlyDisabled = data.isAvailable === false || data.available === false;
   // Fail closed on price, as strict walk-in does: only a finite, non-negative
   // NUMBER is a price. Missing/non-numeric/non-finite/negative values are
-  // invalid â€” never coerced to â‚¹0 â€” and make the item unavailable even when
+  // invalid — never coerced to ₹0 — and make the item unavailable even when
   // inStock. `price` is NaN (not 0) so no surface can render it as free.
   // Canonical money-path bound (strict walk-in + server order creation):
   // a price above it is corrupt sync data, never a sellable price.
@@ -395,7 +395,7 @@ export function mapProductDoc(id: string, data: Record<string, any>): MenuItem {
 }
 
 /**
- * Dev-only demo menu for a GENUINELY EMPTY backend (Runbook Â§8), built only
+ * Dev-only demo menu for a GENUINELY EMPTY backend (Runbook §8), built only
  * inside the DEV ternary so no fixture array exists in production bundles.
  */
 const DEMO_SEED_MENU_ITEMS: MenuItem[] = import.meta.env.DEV
@@ -416,7 +416,7 @@ export function useMenu(overrideBranchId?: string | null) {
   const queryClient = useQueryClient();
 
   // `selectedBranchId === null` means All Outlets (BranchSwitcher): preserve
-  // it as null and aggregate the resolved scope â€” never substitute
+  // it as null and aggregate the resolved scope — never substitute
   // `branchIds[0]`, which silently read/synced only the first outlet.
   const selection = resolveMenuBranchSelection(overrideBranchId, selectedBranchId, user);
   const branchId = selection.branchId;
@@ -467,7 +467,7 @@ export function useMenu(overrideBranchId?: string | null) {
             // All Outlets: sync is per-outlet, so no recovery sync and no
             // demo seeds (the demo catalog belongs to a selected outlet).
             if (!ALLOW_SEED_CATALOG) {
-              throw new Error('Menu is empty for these outlets â€” select a single outlet to sync from Petpooja.');
+              throw new Error('Menu is empty for these outlets — select a single outlet to sync from Petpooja.');
             }
             return [];
           }
@@ -482,18 +482,18 @@ export function useMenu(overrideBranchId?: string | null) {
                 return freshSnap.docs.map((d) => mapProductDoc(d.id, d.data() as Record<string, any>));
               }
             } catch {
-              // sync denied â€” fall through to seeds (dev) / empty (prod)
+              // sync denied — fall through to seeds (dev) / empty (prod)
             }
           }
           if (!ALLOW_SEED_CATALOG) {
-            throw new Error('Menu is empty for this outlet â€” sync from Petpooja.');
+            throw new Error('Menu is empty for this outlet — sync from Petpooja.');
           }
           return demoSeedMenuItems();
         }
 
         return toItems(initialDocs);
       } catch (err: any) {
-        // A failed read must never swap in the demo catalog (Runbook Â§8).
+        // A failed read must never swap in the demo catalog (Runbook §8).
         throw err instanceof Error ? err : new Error('Menu failed to load.');
       }
     },
@@ -541,7 +541,7 @@ export function useMenu(overrideBranchId?: string | null) {
   }, [branchId, queryClient]);
 
   // Manual sync: null (All Outlets) fails locally with
-  // ALL_OUTLETS_SYNC_DISABLED_COPY â€” never a silent first-outlet sync.
+  // ALL_OUTLETS_SYNC_DISABLED_COPY — never a silent first-outlet sync.
   const syncPetpooja = useManualMenuSyncMutation(branchId, ownerRef, queryClient);
 
   const lastSyncedAt = useMemo(() => oldestLastSyncedAt(items), [items]);

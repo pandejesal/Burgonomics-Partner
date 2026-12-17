@@ -443,10 +443,12 @@ export function PetpoojaQueuesPage() {
                     </pre>
                   </div>
 
-                  {/* Diagnostic / Error stack */}
+                  {/* Last recorded error for this outbox entry. There is no
+                      stacktrace client-side; the gateway stores the message
+                      (network/refusal) from the last push or replay. */}
                   <div className="space-y-1.5 font-sans">
                     <span className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                      Diagnostics Stacktrace
+                      Last Attempt Error
                     </span>
                     {job.errorMessage ? (
                       <pre className="p-3 rounded-lg bg-red-950/10 text-red-500 border border-red-900/35 font-mono text-[10px] leading-relaxed max-h-32 overflow-y-auto no-scrollbar font-semibold">
@@ -454,7 +456,7 @@ export function PetpoojaQueuesPage() {
                       </pre>
                     ) : (
                       <div className="p-3 rounded-lg bg-emerald-50/10 border border-emerald-900/10 text-emerald-600 font-mono text-[10px] italic">
-                        No error recorded for this job.
+                        No failed attempt recorded for this job yet.
                       </div>
                     )}
                   </div>

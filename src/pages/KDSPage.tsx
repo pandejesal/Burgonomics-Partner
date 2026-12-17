@@ -294,6 +294,7 @@ export function KDSPage() {
   const drawerBranchId = resolveKds86BranchId(
     selectedOutletId ?? selectedBranchId,
     user?.branchIds,
+    user?.role,
   );
 
   // Item bump checklist state: key = `${orderId}_${itemIndex}`.
