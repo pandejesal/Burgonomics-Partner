@@ -43,7 +43,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      # --ignore-scripts is the dependency policy (DEPENDENCIES.md): a frozen
+      # install must not execute package lifecycle hooks. Every lane here uses
+      # it, and scripts/validate-release-pipeline.test.cjs fails the build if a
+      # new `npm ci` appears without it.
+      - run: npm ci --ignore-scripts
       # Static guards for the native/release tooling (2026-11-30): the iOS and
       # Android workflow validators, AASA generator, native-config preflight and
       # dependency guards. They ran in no CI, so a broken pin sat unnoticed on
@@ -148,7 +152,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - name: Prepare synthetic Android compile configuration
         # Refuses unless GITHUB_ACTIONS=true, RUNNER_OS=Linux and the flag below.
         # Writes .env, .env.staging and android/app/google-services.json only.
@@ -287,7 +291,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      # This job holds every signing secret (keystore, store/key passwords,
+      # alias, cert pin). An npm lifecycle hook running here would execute
+      # untrusted package code inside the one job that can sign a release, so
+      # the install is scripts-disabled like the iOS lanes.
+      - run: npm ci --ignore-scripts
       # Deterministic bump before native prep/signing; duplicates fail here.
       - name: Bump release version (deterministic, fail on duplicate)
         id: bump-version

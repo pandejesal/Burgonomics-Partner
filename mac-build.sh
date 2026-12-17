@@ -34,13 +34,14 @@ echo "   Installing Dependencies & Building Partner App"
 echo "================================================="
 echo ""
 
-# Install dependencies
+# Install dependencies. Lifecycle scripts stay disabled (DEPENDENCIES.md):
+# a native build host must not run arbitrary package install hooks.
 if [ -f "package-lock.json" ]; then
-    echo "📦 Running npm ci..."
-    npm ci
+    echo "📦 Running npm ci --ignore-scripts..."
+    npm ci --ignore-scripts
 else
-    echo "📦 Running npm install..."
-    npm install
+    echo "📦 Running npm install --ignore-scripts..."
+    npm install --ignore-scripts
 fi
 
 # Build the Vite React app

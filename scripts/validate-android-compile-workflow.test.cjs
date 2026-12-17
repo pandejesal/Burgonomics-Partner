@@ -364,7 +364,7 @@ test('ci.yml: the approval preflight refuses loose values and accepts the exact 
 const cleanCompileFixture = () => ({
   'runs-on': 'ubuntu-latest',
   steps: [
-    { run: 'npm ci' },
+    { run: 'npm ci --ignore-scripts' },
     { name: 'Prepare synthetic Android compile configuration', run: `node scripts/${COMPILE_HELPER}`, env: { [COMPILE_FLAG]: 'true' } },
     { run: 'npm run build:mobile -- --mode staging' },
     { run: 'npx cap sync android' },
@@ -472,7 +472,7 @@ const cleanReleaseFixture = () => ({
         EXPECTED_REF: "${{ format('refs/heads/{0}', github.event.repository.default_branch) }}",
       },
     },
-    { run: 'npm ci' },
+    { run: 'npm ci --ignore-scripts' },
     { name: 'Bump release version', run: 'node scripts/bump-release-version.mjs android', env: { RELEASE_VERSION_CODE: '${{ inputs.version_code }}' } },
     { name: 'Prepare native production configuration', run: `node scripts/${PRODUCTION_HELPER} android`, env: { MOBILE_PRODUCTION_ENV: '${{ secrets.MOBILE_PRODUCTION_ENV }}', GOOGLE_SERVICES_JSON_BASE64: '${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}' } },
     { name: 'Fail closed if release secrets missing', run: 'test -n "$RELEASE_STORE_PASSWORD"\ntest -n "$RELEASE_KEY_PASSWORD"\ntest -n "$RELEASE_KEY_ALIAS"\ntest -n "$RELEASE_CERT_SHA256"' },

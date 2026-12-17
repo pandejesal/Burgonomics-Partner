@@ -533,3 +533,188 @@ test('the gitleaks action is pinned to the resolvable v2.3.9 commit', () => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// W3-R4-F1 (2026-12-17): a project `.gitleaks.toml` REPLACES the default ruleset,
+// it is not merged into it. This file used to declare only `[allowlist]`, so the
+// `secret-scan` job loaded zero rules and stayed green on anything. `[extend]
+// useDefault = true` is what restores the upstream rules; the allowlist only
+// narrows them. Asserted by parsing the file as TOML (python's tomllib, the same
+// parser class gitleaks uses for TOML), never by grepping for a substring that a
+// commented-out line could satisfy.
+// ---------------------------------------------------------------------------
+
+/** Top-level TOML tables: table name -> its raw body (comments and blanks dropped). */
+function tomlTables(text) {
+  const tables = new Map();
+  let current = null;
+  let body = [];
+  const flush = () => {
+    if (current) tables.set(current, body.join('\n'));
+  };
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const header = /^\[\[?([A-Za-z0-9_.]+)\]\]?\s*(?:#.*)?$/.exec(line);
+    if (header) {
+      flush();
+      current = header[1];
+      body = [];
+      continue;
+    }
+    body.push(line);
+  }
+  flush();
+  return tables;
+}
+
+test('the gitleaks config extends the default ruleset instead of replacing it', (t) => {
+  const config = read('.gitleaks.toml');
+  const tables = tomlTables(config);
+
+  // Structural fallback (always runs): the default ruleset must be extended.
+  // An allowlist-only file is exactly the bug this pins; a config that
+  // deliberately ships its own [[rules]] instead must change this test too.
+  assert.ok(tables.has('extend'), 'missing [extend] table');
+  assert.match(
+    tables.get('extend'),
+    /^useDefault\s*=\s*true\s*(?:#.*)?$/m,
+    '[extend] must set useDefault = true, otherwise this config replaces the default ruleset with an empty one',
+  );
+  // The documented false positive must stay exempt, scoped to those two files.
+  const allowlist = tables.get('allowlist') ?? tables.get('allowlists') ?? '';
+  assert.match(allowlist, /\.env\\\.staging/, 'the staging env-file exemption must stay');
+  assert.match(allowlist, /\.env\\\.example/, 'the example env-file exemption must stay');
+  // gitleaks rejects a config that carries both the old and the new key.
+  assert.ok(
+    !(tables.has('allowlist') && tables.has('allowlists')),
+    '[allowlist] and [[allowlists]] cannot be used side by side',
+  );
+
+  // Strict parse when python is on the host: proves the file is valid TOML and
+  // that the decoded truth is what the assertions above claim.
+  const probe = spawnSync('python', ['--version'], { encoding: 'utf8' });
+  if (probe.error || probe.status !== 0) {
+    t.diagnostic('python not available — gitleaks config verified structurally only');
+    return;
+  }
+  const script = [
+    'import json, sys, tomllib',
+    'with open(sys.argv[1], "rb") as fh:',
+    '    cfg = tomllib.load(fh)',
+    'print(json.dumps({',
+    '    "use_default": cfg.get("extend", {}).get("useDefault"),',
+    '    "allowlist": cfg.get("allowlist") or cfg.get("allowlists") or [],',
+    '}))',
+  ].join('\n');
+  const parsed = spawnSync('python', ['-c', script, path.join(ROOT, '.gitleaks.toml')], { encoding: 'utf8' });
+  assert.strictEqual(parsed.status, 0, `.gitleaks.toml is not valid TOML:\n${parsed.stderr}`);
+  const decoded = JSON.parse(parsed.stdout);
+  assert.strictEqual(decoded.use_default, true, 'decoded config does not extend the default ruleset');
+  const allowlists = Array.isArray(decoded.allowlist) ? decoded.allowlist : [decoded.allowlist];
+  assert.ok(
+    allowlists.some((entry) => (entry.paths || []).some((p) => /env.*staging/.test(p))),
+    'decoded allowlist lost the .env.staging path exemption',
+  );
+});
+
+// ---------------------------------------------------------------------------
+// W3-R4-F2 (2026-12-17): three installs ran with lifecycle scripts enabled —
+// including `release-aab`, the job that holds every signing secret. A package
+// install hook is arbitrary code; it must not run in that job, and the iOS lanes
+// already install with --ignore-scripts. This scans every occurrence, so a new
+// `npm ci` anywhere in the partner CI or the Mac script is caught.
+// ---------------------------------------------------------------------------
+
+const INSTALL_SOURCES = [
+  ...fs
+    .readdirSync(path.join(ROOT, '.github', 'workflows'))
+    .filter((name) => /\.ya?ml$/.test(name))
+    .map((name) => path.join('.github', 'workflows', name)),
+  'mac-build.sh',
+];
+
+/** Every `npm ci` / `npm install` in a file as { line, command }. */
+function installCommands(text) {
+  const found = [];
+  text.split(/\r?\n/).forEach((raw, index) => {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) return;
+    const command = line.replace(/^-\s*run:\s*/, '');
+    if (/^npm\s+(ci|install|i)\b/.test(command)) found.push({ line: index + 1, command });
+  });
+  return found;
+}
+
+test('every npm install in the partner workflows and mac-build.sh disables lifecycle scripts', () => {
+  // A broken scanner would make this test green forever; prove it sees a
+  // violation first (comments and echo strings must not count).
+  assert.deepStrictEqual(
+    installCommands([
+      '- run: npm ci',
+      '    npm install',
+      '- run: npm ci --ignore-scripts',
+      '# npm ci',
+      'echo "Running npm ci"',
+    ].join('\n')).map((entry) => entry.command),
+    ['npm ci', 'npm install', 'npm ci --ignore-scripts'],
+  );
+
+  const offenders = [];
+  let seen = 0;
+  for (const relative of INSTALL_SOURCES) {
+    for (const { line, command } of installCommands(read(relative))) {
+      seen += 1;
+      if (!command.includes('--ignore-scripts')) offenders.push(`${relative}:${line}: ${command}`);
+    }
+  }
+  assert.deepStrictEqual(
+    offenders,
+    [],
+    `install lifecycle scripts must stay disabled (DEPENDENCIES.md, and release-aab holds signing secrets):\n  ${offenders.join('\n  ')}`,
+  );
+  // No vacuous pass: the lanes that install must still be found.
+  assert.ok(seen >= 5, `expected the CI and Mac installs to be scanned, found ${seen}`);
+  for (const required of ['.github/workflows/ci.yml', 'mac-build.sh']) {
+    assert.ok(
+      installCommands(read(required)).length > 0,
+      `${required} should still install dependencies; the scan found nothing`,
+    );
+  }
+  // The signed lane is the one that matters most: assert its install directly.
+  const perLine = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8').split(/\r?\n/);
+  const releaseStart = perLine.findIndex((line) => line.startsWith('  release-aab:'));
+  assert.notStrictEqual(releaseStart, -1, 'release-aab job not found');
+  const releaseInstall = perLine
+    .slice(releaseStart)
+    .map((line) => line.trim())
+    .filter((line) => /^-\s*run:\s*npm\s+ci\b/.test(line) || /^npm\s+ci\b/.test(line));
+  assert.ok(releaseInstall.length > 0, 'release-aab install line not found');
+  for (const command of releaseInstall) {
+    assert.match(command, /--ignore-scripts/, 'release-aab must install without running lifecycle scripts');
+  }
+});
+
+// ---------------------------------------------------------------------------
+// W3-R4-F3 (2026-12-17): a chunk hint still named AdminLoyalty, whose page was
+// deleted with the loyalty console. The hint then grouped nothing; worse, a
+// stale hint is indistinguishable from a page that silently stopped splitting.
+// Every named hint must match a page that exists.
+// ---------------------------------------------------------------------------
+
+test('the vite chunk hints name only admin pages that still exist', () => {
+  const config = read('vite.config.ts');
+  const hints = [...config.matchAll(/['"]\/src\/admin\/pages\/([A-Za-z0-9_]+)['"]/g)].map((match) => match[1]);
+  assert.ok(hints.length >= 5, `expected several chunk hints, found ${hints.length}`);
+  // Directories count too: `petpooja` and `system` are grouped as folders.
+  const entries = fs.readdirSync(path.join(ROOT, 'src', 'admin', 'pages'));
+  for (const hint of hints) {
+    assert.ok(
+      entries.some((entry) => entry.startsWith(hint)),
+      `chunk hint '${hint}' matches no page or folder in src/admin/pages — the page was deleted or renamed`,
+    );
+  }
+  assert.ok(
+    !/AdminLoyalty/.test(config),
+    'the deleted AdminLoyaltyConfigPage must not survive as a chunk hint',
+  );
+});

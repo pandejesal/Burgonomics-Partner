@@ -128,7 +128,6 @@ export default defineConfig({
             return 'admin-system'
           }
           if (
-            normalizedId.includes('/src/admin/pages/AdminMarketing') ||
             normalizedId.includes('/src/admin/pages/marketing') ||
             normalizedId.includes('/src/admin/pages/AdminCampaigns') ||
             normalizedId.includes('/src/admin/pages/AdminCreateCampaign') ||
@@ -155,8 +154,7 @@ export default defineConfig({
           if (
             normalizedId.includes('/src/admin/pages/AdminCustomers') ||
             normalizedId.includes('/src/admin/pages/AdminCustomerProfile') ||
-            normalizedId.includes('/src/admin/pages/AdminSegments') ||
-            normalizedId.includes('/src/admin/pages/AdminLoyalty')
+            normalizedId.includes('/src/admin/pages/AdminSegments')
           ) {
             return 'admin-customers'
           }

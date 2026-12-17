@@ -1,10 +1,20 @@
 # Gitleaks configuration.
 #
+# [extend] useDefault = true is load-bearing, not decoration. When a
+# `.gitleaks.toml` is present, gitleaks REPLACES its default ruleset with this
+# file. A config that only declares an allowlist therefore contributed zero
+# rules: `secret-scan` could never fail, whatever was committed. Extending the
+# default set keeps the ~150 upstream rules, and the allowlist below only
+# narrows them.
+#
 # `.env.staging` contains only the Firebase *web* configuration. Those values
 # are shipped in every browser bundle by design (apiKey, authDomain, projectId,
 # appId) and are not credentials. Tracking the file is deliberate: without it a
 # production `vite build` silently loads `.env.production.local` and the staging
 # host talks to the production Firebase project.
+[extend]
+useDefault = true
+
 [allowlist]
   description = "Public Firebase web config in the staging env file"
   paths = [
