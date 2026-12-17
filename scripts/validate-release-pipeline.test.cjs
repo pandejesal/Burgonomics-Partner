@@ -1037,13 +1037,34 @@ test('the vite chunk hints name only admin pages that still exist', () => {
 
 const PS1_FILES = fs.readdirSync(path.join(ROOT, 'scripts')).filter((name) => name.endsWith('.ps1'));
 
+// W6-R4-F2: the previous literals were written as /C:\\\\Users\\\\/, which
+// matches two backslashes, so they never fired on a real single-backslash
+// Windows path and the 16-script guard passed vacuously. Accept either
+// separator, one or more, so both spellings of the leaked path are caught.
+const WINDOWS_USER_PATH = /C:[\\/]+Users[\\/]/i;
+const ANDROID_SDK_PATH = /AppData[\\/]+Local[\\/]+Android[\\/]+Sdk/i;
+
+test('the machine-path detector fires on real Windows path spellings', () => {
+  // Self-check fixture: prove the detector is not vacuous before trusting it.
+  for (const leaked of [
+    'C:\\Users\\dev\\AppData\\Local\\Android\\Sdk',
+    'C:/Users/dev/AppData/Local/Android/Sdk',
+    '$sdk = "C:\\Users\\dev\\AppData\\Local\\Android\\Sdk\\platform-tools"',
+  ]) {
+    assert.ok(WINDOWS_USER_PATH.test(leaked), `user-profile detector missed ${leaked}`);
+    assert.ok(ANDROID_SDK_PATH.test(leaked), `SDK detector missed ${leaked}`);
+  }
+  assert.ok(!WINDOWS_USER_PATH.test('$env:ANDROID_HOME\\platform-tools'), 'a portable path must not trip the user-profile detector');
+  assert.ok(!ANDROID_SDK_PATH.test('$env:ANDROID_HOME\\platform-tools'), 'a portable path must not trip the SDK detector');
+});
+
 test('the dev-harness PowerShell scripts carry no machine-specific paths or serials', () => {
   assert.strictEqual(PS1_FILES.length, 16, `expected the 16 harness scripts, found ${PS1_FILES.length}`);
   for (const name of PS1_FILES) {
     const relative = path.join('scripts', name);
     const script = read(relative);
-    assert.ok(!/C:\\\\Users\\\\/i.test(script), `${relative} still hardcodes a user-profile path`);
-    assert.ok(!/AppData\\\\Local\\\\Android\\\\Sdk/i.test(script), `${relative} still hardcodes the SDK location`);
+    assert.ok(!WINDOWS_USER_PATH.test(script), `${relative} still hardcodes a user-profile path`);
+    assert.ok(!ANDROID_SDK_PATH.test(script), `${relative} still hardcodes the SDK location`);
     assert.ok(!/RZCX51TXRKB/.test(script), `${relative} still hardcodes a device serial`);
     assert.ok(!/\.gemini/i.test(script), `${relative} still writes into a .gemini brain folder`);
     assert.match(
@@ -1155,4 +1176,71 @@ test('README pins npm ci --ignore-scripts and carries no stale test counts', () 
     !/\b\d+\s+test\s+suites?\b/i.test(readme),
     'README must not hardcode a test-suite count either',
   );
+});
+
+// ---------------------------------------------------------------------------
+// W6-R4-F1 (2026-12-18): README §6 named six files that no longer exist
+// (tests/porter-logistics, menu-86ing-combo, menu-inventory, tickets-sla,
+// crm-royalty-ledger and src/test/kdsRoyalty.benchmark) and quoted a deleted
+// benchmark's "1.32 Million operations/second". A reader following the list
+// got ENOENT, and the number was unverifiable. Every test file named in the
+// section must exist, and no perf/benchmark claim may come back.
+// ---------------------------------------------------------------------------
+
+test('every test file named in README §6 exists and no stale benchmark claim survives', () => {
+  const readme = read('README.md');
+  const start = readme.indexOf('## 6.');
+  const end = readme.indexOf('## 7.', start);
+  assert.ok(start !== -1 && end > start, 'README §6 (Mandatory Verification & Test Suite) not found');
+  const section = readme.slice(start, end);
+
+  assert.ok(
+    !/million operations|ops\/sec|operations per second|benchmark\.test/i.test(section),
+    'README §6 must not quote a benchmark number or name a benchmark file that no longer exists',
+  );
+
+  const refs = [...new Set(
+    [...section.matchAll(/`((?:src|tests)\/[^`\s]+\.test\.tsx?)`/g)].map((match) => match[1]),
+  )];
+  assert.ok(refs.length >= 10, `expected the §6 domain list to name real suites, found ${refs.length}`);
+  const missing = refs.filter((relative) => !fs.existsSync(path.join(ROOT, relative)));
+  assert.deepStrictEqual(
+    missing,
+    [],
+    `README §6 names test files that do not exist (npm test is the authority, but a dead path is still a lie):\n  ${missing.join('\n  ')}`,
+  );
+});
+
+// ---------------------------------------------------------------------------
+// W6-R4-F4 (2026-12-18): package.json still said 1.0.0 while
+// android/version.properties (VERSION_NAME) and the pbxproj (MARKETING_VERSION)
+// both said 1.0.1. The bump script now keeps package.json in sync; this pins
+// the committed state so the drift cannot be reintroduced.
+// ---------------------------------------------------------------------------
+
+test('package.json version matches android VERSION_NAME and every committed iOS MARKETING_VERSION', () => {
+  const pkg = JSON.parse(read('package.json'));
+  assert.match(pkg.version, /^\d+\.\d+\.\d+$/, `package.json version must be X.Y.Z, got ${JSON.stringify(pkg.version)}`);
+
+  const props = read('android/version.properties');
+  const androidName = /^VERSION_NAME=(.+)$/m.exec(props)?.[1]?.trim();
+  assert.ok(androidName, 'android/version.properties has no VERSION_NAME');
+  assert.strictEqual(pkg.version, androidName, 'package.json version must equal android VERSION_NAME');
+
+  const pbx = read('ios/App/App.xcodeproj/project.pbxproj');
+  const marketing = [
+    ...new Set(
+      [...pbx.matchAll(/MARKETING_VERSION\s*=\s*([^;]+);/g)].map((match) => match[1].trim().replace(/^"|"$/g, '')),
+    ),
+  ];
+  assert.ok(marketing.length >= 1, 'project.pbxproj has no MARKETING_VERSION');
+  for (const value of marketing) {
+    assert.strictEqual(pkg.version, value, `package.json version must equal MARKETING_VERSION ${value}`);
+  }
+
+  // The lockfile duplicates the root version; keep all three in lockstep so
+  // `npm ci` and the manifest never disagree about what is installed.
+  const lock = JSON.parse(read('package-lock.json'));
+  assert.strictEqual(lock.version, pkg.version, 'package-lock.json top-level version must equal package.json');
+  assert.strictEqual(lock.packages[''].version, pkg.version, 'package-lock.json root package version must equal package.json');
 });

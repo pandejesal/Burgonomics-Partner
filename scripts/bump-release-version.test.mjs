@@ -7,6 +7,7 @@ import {
   bumpPbxproj,
   bumpAndroid,
   bumpIos,
+  bumpPackageVersion,
 } from "./bump-release-version.mjs";
 
 test("deterministic candidate is committed + 1 + offset", () => {
@@ -61,12 +62,40 @@ test("android bump rewrites version.properties in place", () => {
 });
 
 test("bumpAndroid refuses a duplicate explicit code end-to-end (in-memory io)", () => {
-  const files = new Map([["android/version.properties", "VERSION_CODE=5\nVERSION_NAME=1.0.0\n"]]);
+  const manifest = '{\n  "name": "burgonomics-partner",\n  "version": "1.0.0"\n}\n';
+  const files = new Map([
+    ["android/version.properties", "VERSION_CODE=5\nVERSION_NAME=1.2.0\n"],
+    ["package.json", manifest],
+  ]);
   const io = { read: (p) => files.get(p), write: (p, s) => files.set(p, s) };
   assert.throws(() => bumpAndroid({ RELEASE_VERSION_CODE: "5" }, io), /duplicate or backwards/);
   const got = bumpAndroid({}, io);
-  assert.deepEqual(got, { VERSION_CODE: 6, VERSION_NAME: "1.0.0" });
+  assert.deepEqual(got, { VERSION_CODE: 6, VERSION_NAME: "1.2.0" });
   assert.match(files.get("android/version.properties"), /VERSION_CODE=6/);
+  // W6-R4-F4: a bump must not leave package.json claiming an older release.
+  assert.equal(JSON.parse(files.get("package.json")).version, "1.2.0");
+});
+
+test("bumpPackageVersion rewrites only the top-level version field", () => {
+  const text = '{\n  "name": "burgonomics-partner",\n  "version": "1.0.0",\n  "description": "\\"version\\": \\"9.9.9\\""\n}\n';
+  const out = bumpPackageVersion(text, "1.0.1");
+  assert.equal(JSON.parse(out).version, "1.0.1");
+  assert.match(out, /"name": "burgonomics-partner"/);
+  assert.throws(() => bumpPackageVersion('{"name": "x"}', "1.0.1"), /no top-level version field/);
+  assert.throws(() => bumpPackageVersion(text, "1.0"), /X\.Y\.Z/);
+});
+
+test("bumpIos syncs package.json only when an explicit marketing version is supplied", () => {
+  const manifest = '{\n  "name": "burgonomics-partner",\n  "version": "1.0.0"\n}\n';
+  const files = new Map([
+    ["ios/App/App.xcodeproj/project.pbxproj", pbxFixture],
+    ["package.json", manifest],
+  ]);
+  const io = { read: (p) => files.get(p), write: (p, s) => files.set(p, s) };
+  bumpIos({}, io);
+  assert.equal(JSON.parse(files.get("package.json")).version, "1.0.0");
+  bumpIos({ RELEASE_VERSION_NAME: "1.1.0", RELEASE_VERSION_OFFSET: "1" }, io);
+  assert.equal(JSON.parse(files.get("package.json")).version, "1.1.0");
 });
 
 const pbxFixture = [

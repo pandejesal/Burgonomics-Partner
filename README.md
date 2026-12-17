@@ -120,14 +120,14 @@ Styled according to the **Burgonomics Strict 60-30-10 Design System**:
 
 `npm test` is the authority on how many tests exist and whether they pass; no
 count is hardcoded here because it would go stale between runs. The suites are
-grouped by domain:
+grouped by domain; the files below are representatives, and `npm test` runs
+every suite:
 - **KDS & Orders Stream**: `src/pages/KDSPage.test.tsx`, `src/pages/OrdersPage.test.tsx`, `src/pages/OrderDetailPage.test.tsx`
-- **Porter Logistics & Delivery Queue**: `tests/porter-logistics.test.ts`, `src/pages/DeliveryQueuePage.test.tsx`
-- **Menu & 86ing Inventory**: `tests/menu-86ing-combo.test.tsx`, `tests/menu-inventory.test.ts`
-- **Support Tickets SLA Escalator**: `tests/tickets-sla.test.ts`, `src/pages/TicketsPage.test.tsx`
+- **Porter Logistics & Delivery Queue**: `src/pages/DeliveryQueuePage.test.tsx`, `tests/porter-card-customer-phone.test.tsx`, `tests/porter-dispatch-pending-cancel.test.tsx`
+- **Menu & 86ing Inventory**: `src/pages/MenuPage.defects.test.tsx`, `src/features/kds/components/KDSQuick86Drawer.test.tsx`, `tests/partner-menu-pos-divergence.test.ts`
+- **Support Tickets SLA Escalator**: `src/pages/TicketsPage.test.tsx`, `tests/ticket-actor-role.test.ts`
 - **Staff PIN & RBAC**: `tests/auth-rbac.test.ts`, `tests/staff-pin-lockout.test.ts`, `tests/users-page.test.tsx`
-- **Analytics & Route Royalty Ledger**: `src/pages/AnalyticsPage.test.tsx`, `tests/crm-royalty-ledger.test.ts`
-- **Performance Benchmark**: `src/test/kdsRoyalty.benchmark.test.ts` (1.32 Million operations/second)
+- **Analytics & Route Royalty Ledger**: `src/pages/AnalyticsPage.test.tsx`, `tests/analytics-financial-truth.test.ts`
 
 ```bash
 # Run unit & component test suite

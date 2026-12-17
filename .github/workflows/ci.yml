@@ -2,8 +2,8 @@
 
 on:
   push:
-    # Default branch is feat/partner-device-smoke - CI must fire there too,
-    # otherwise the gate never runs on the branch we actually ship from.
+    # The default and shipped branch is main. The feat/**, fix/** and
+    # release/** filters keep long-lived work branches gated before merge.
     branches: [main, master, "feat/**", "fix/**", "release/**"]
   pull_request:
   workflow_dispatch:

@@ -27,11 +27,17 @@
 //        RELEASE_VERSION_OFFSET non-negative int added after the +1 (default 0)
 // Outputs (when GITHUB_OUTPUT is set): VERSION_CODE/VERSION_NAME for
 // android, CURRENT_PROJECT_VERSION/MARKETING_VERSION for ios.
+//
+// package.json's top-level `version` is kept equal to the marketing version:
+// an android bump always rewrites it, and an ios bump rewrites it when
+// RELEASE_VERSION_NAME supplies a new X.Y.Z. It must never drift from
+// android/version.properties VERSION_NAME.
 import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 export const VERSION_PROPERTIES = "android/version.properties";
 export const PBXPROJ = "ios/App/App.xcodeproj/project.pbxproj";
+export const PACKAGE_JSON = "package.json";
 
 function parseNonNegativeInt(raw, name) {
   if (raw === undefined || raw === null || String(raw).trim() === "") return null;
@@ -85,6 +91,18 @@ export function validateVersionName(name) {
   return name;
 }
 
+/**
+ * Keep package.json's top-level `version` equal to the marketing version, so a
+ * release bump never leaves the npm manifest claiming an older release. Only
+ * the first `"version"` field is rewritten; the rest of the file is untouched.
+ */
+export function bumpPackageVersion(text, name) {
+  validateVersionName(name);
+  const pattern = /("version"\s*:\s*")[^"]*(")/;
+  if (!pattern.test(String(text))) throw new Error(`${PACKAGE_JSON} has no top-level version field`);
+  return String(text).replace(pattern, `$1${name}$2`);
+}
+
 /** Distinct values of a pbxproj setting; a release bump requires exactly one. */
 export function pbxprojSettingValues(text, setting) {
   const values = [...String(text).matchAll(new RegExp(`${setting}\\s*=\\s*([^;]+);`, "g"))].map((m) => m[1].trim().replace(/^"|"$/g, ""));
@@ -124,7 +142,10 @@ export function bumpAndroid(env = process.env, io = {}) {
   const opts = envOptions(env);
   const code = resolveCandidate(committed, opts);
   const name = opts.name ?? validateVersionName(props.VERSION_NAME ?? "1.0.0");
+  const manifest = read(PACKAGE_JSON);
+  if (typeof manifest !== "string") throw new Error(`${PACKAGE_JSON} is missing; its version must stay in sync with VERSION_NAME`);
   write(VERSION_PROPERTIES, bumpVersionProperties(text, { code, name }));
+  write(PACKAGE_JSON, bumpPackageVersion(manifest, name));
   return { VERSION_CODE: code, VERSION_NAME: name };
 }
 
@@ -141,7 +162,15 @@ export function bumpIos(env = process.env, io = {}) {
   const names = pbxprojSettingValues(text, "MARKETING_VERSION");
   const name = opts.name ?? (names.length === 1 ? names[0] : undefined);
   if (name) validateVersionName(name);
+  let manifest;
+  // An explicit marketing-version bump must also move package.json; keeping the
+  // committed iOS version alone does not touch the npm manifest.
+  if (opts.name) {
+    manifest = read(PACKAGE_JSON);
+    if (typeof manifest !== "string") throw new Error(`${PACKAGE_JSON} is missing; its version must stay in sync with MARKETING_VERSION`);
+  }
   write(PBXPROJ, bumpPbxproj(text, { build, name }));
+  if (opts.name) write(PACKAGE_JSON, bumpPackageVersion(manifest, opts.name));
   return { CURRENT_PROJECT_VERSION: build, MARKETING_VERSION: name };
 }
 
