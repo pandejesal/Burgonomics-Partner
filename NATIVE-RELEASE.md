@@ -5,6 +5,7 @@ Set these GitHub Actions secrets separately in each repository (never commit val
 - GOOGLE_SERVICES_JSON_BASE64: matching Android Firebase config, base64 encoded.
 - GOOGLE_SERVICE_INFO_PLIST_BASE64: matching registered Apple Firebase config, base64 encoded.
 - RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_PASSWORD, RELEASE_KEY_ALIAS: Android upload signing inputs.
+- RELEASE_CERT_SHA256: the SHA-256 of the upload certificate as 64 hex characters. Normalised before comparison (`scripts/verify-release-cert.sh` strips every non-hex character and lowercases), so `AB:CD:...` with colons or uppercase is accepted as long as 64 hex digits remain. Hard-required, not optional: `scripts/verify-release-cert.sh` exits 1 without it and `ci.yml`'s `Fail closed if release secrets missing` step names it before the signed build, so a missing pin fails immediately instead of after signing. `android/app/build.gradle` also compares it against the signing keystore. Rotate it with the keystore and `public/.well-known/assetlinks.json` (see the fingerprint pin below).
 
 Preparation fails with the missing key name, never its value. Ignored generated files are .env.production, android/app/google-services.json and ios/App/App/GoogleService-Info.plist. Apple registrations/APNs keys must be configured by the account owner.
 

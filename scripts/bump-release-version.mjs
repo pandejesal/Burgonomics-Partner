@@ -25,6 +25,9 @@
 // Env:   RELEASE_VERSION_CODE  explicit candidate (optional)
 //        RELEASE_VERSION_NAME  X.Y.Z marketing version (optional)
 //        RELEASE_VERSION_OFFSET non-negative int added after the +1 (default 0)
+// A committed VERSION_NAME that is missing or malformed is an error naming
+// android/version.properties, never a 1.0.0 default: the marketing version comes
+// from that file or from an explicit RELEASE_VERSION_NAME, which rewrites it.
 // Outputs (when GITHUB_OUTPUT is set): VERSION_CODE/VERSION_NAME for
 // android, CURRENT_PROJECT_VERSION/MARKETING_VERSION for ios.
 //
@@ -92,6 +95,29 @@ export function validateVersionName(name) {
 }
 
 /**
+ * W8-R4-F1: a missing VERSION_NAME used to be filled in as 1.0.0 right here.
+ * That minted a marketing version out of a file that had lost the key, and it
+ * re-added the key, so android/app/build.gradle's fail-closed check saw a
+ * complete file and the release shipped a version nobody chose. The committed
+ * file is the only source of truth, so a missing or malformed key is an error
+ * that names the file -- exactly what the Gradle guard reports. An explicit
+ * RELEASE_VERSION_NAME is the only way to supply it, and it rewrites the file.
+ */
+export function committedVersionName(props, fileName = VERSION_PROPERTIES) {
+  const raw = props?.VERSION_NAME;
+  if (raw === undefined || raw === null || String(raw).trim() === "") {
+    throw new Error(
+      `${fileName} is missing VERSION_NAME; it must define VERSION_CODE and VERSION_NAME (there is no default marketing version). ` +
+        "Restore the key or dispatch with RELEASE_VERSION_NAME=X.Y.Z.",
+    );
+  }
+  if (!/^\d+\.\d+\.\d+$/.test(String(raw).trim())) {
+    throw new Error(`${fileName} has VERSION_NAME=${JSON.stringify(raw)}; it must be X.Y.Z`);
+  }
+  return String(raw).trim();
+}
+
+/**
  * Keep package.json's top-level `version` equal to the marketing version, so a
  * release bump never leaves the npm manifest claiming an older release. Only
  * the first `"version"` field is rewritten; the rest of the file is untouched.
@@ -141,7 +167,7 @@ export function bumpAndroid(env = process.env, io = {}) {
   if (committed === null) throw new Error("android/version.properties has no VERSION_CODE");
   const opts = envOptions(env);
   const code = resolveCandidate(committed, opts);
-  const name = opts.name ?? validateVersionName(props.VERSION_NAME ?? "1.0.0");
+  const name = opts.name ?? committedVersionName(props);
   const manifest = read(PACKAGE_JSON);
   if (typeof manifest !== "string") throw new Error(`${PACKAGE_JSON} is missing; its version must stay in sync with VERSION_NAME`);
   write(VERSION_PROPERTIES, bumpVersionProperties(text, { code, name }));

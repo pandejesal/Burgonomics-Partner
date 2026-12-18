@@ -8,6 +8,7 @@ import {
   bumpAndroid,
   bumpIos,
   bumpPackageVersion,
+  committedVersionName,
 } from "./bump-release-version.mjs";
 
 test("deterministic candidate is committed + 1 + offset", () => {
@@ -74,6 +75,60 @@ test("bumpAndroid refuses a duplicate explicit code end-to-end (in-memory io)", 
   assert.match(files.get("android/version.properties"), /VERSION_CODE=6/);
   // W6-R4-F4: a bump must not leave package.json claiming an older release.
   assert.equal(JSON.parse(files.get("package.json")).version, "1.2.0");
+});
+
+// W8-R4-F1: a missing VERSION_NAME was filled in as 1.0.0, so a version.properties
+// that had lost the key produced a marketing version nobody chose -- and the write
+// re-added the key, which left android/app/build.gradle's fail-closed check looking
+// at a complete file. A missing or malformed key must throw and name the file.
+test("bumpAndroid refuses a version.properties without VERSION_NAME instead of minting 1.0.0", () => {
+  const manifest = '{\n  "name": "burgonomics-partner",\n  "version": "1.0.0"\n}\n';
+  const files = new Map([
+    ["android/version.properties", "VERSION_CODE=5\n"],
+    ["package.json", manifest],
+  ]);
+  const io = { read: (p) => files.get(p), write: (p, s) => files.set(p, s) };
+  assert.throws(
+    () => bumpAndroid({}, io),
+    /android\/version\.properties is missing VERSION_NAME/,
+    "a missing key must throw, naming android/version.properties",
+  );
+  // Nothing may be written when the file cannot be resolved.
+  assert.equal(files.get("android/version.properties"), "VERSION_CODE=5\n");
+  assert.equal(files.get("package.json"), manifest);
+
+  const malformed = new Map([
+    ["android/version.properties", "VERSION_CODE=5\nVERSION_NAME=1.0\n"],
+    ["package.json", manifest],
+  ]);
+  assert.throws(
+    () => bumpAndroid({}, { read: (p) => malformed.get(p), write: (p, s) => malformed.set(p, s) }),
+    /android\/version\.properties has VERSION_NAME="1\.0"; it must be X\.Y\.Z/,
+    "a malformed key must also name the file",
+  );
+
+  // The documented repair path: an explicit marketing version rewrites the key.
+  const repaired = new Map([
+    ["android/version.properties", "VERSION_CODE=5\n"],
+    ["package.json", manifest],
+  ]);
+  const got = bumpAndroid(
+    { RELEASE_VERSION_NAME: "2.0.0" },
+    { read: (p) => repaired.get(p), write: (p, s) => repaired.set(p, s) },
+  );
+  assert.deepEqual(got, { VERSION_CODE: 6, VERSION_NAME: "2.0.0" });
+  assert.match(repaired.get("android/version.properties"), /VERSION_NAME=2\.0\.0/);
+  assert.equal(JSON.parse(repaired.get("package.json")).version, "2.0.0");
+});
+
+test("committedVersionName accepts only a committed X.Y.Z", () => {
+  assert.equal(committedVersionName({ VERSION_NAME: "1.4.2" }), "1.4.2");
+  assert.equal(committedVersionName({ VERSION_NAME: " 1.4.2 " }), "1.4.2");
+  assert.throws(() => committedVersionName({}), /is missing VERSION_NAME/);
+  assert.throws(() => committedVersionName({ VERSION_NAME: "   " }), /is missing VERSION_NAME/);
+  assert.throws(() => committedVersionName({ VERSION_NAME: "1.4" }), /must be X\.Y\.Z/);
+  // Custom file name is threaded through both errors.
+  assert.throws(() => committedVersionName({}, "some/version.properties"), /^.*some\/version\.properties is missing/);
 });
 
 test("bumpPackageVersion rewrites only the top-level version field", () => {

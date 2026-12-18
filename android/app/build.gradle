@@ -48,13 +48,19 @@ if (!missingVersionKeys.isEmpty()) {
         "${missingVersionKeys.join(' and ')}. Both keys are required; this build has no version defaults."
     )
 }
-if (!(rawVersionCode ==~ /\d+/)) {
+// W8-R4-O3 (2026-12-18): the old check was `==~ /\d+/`, which accepts "0" --
+// a versionCode Play Console rejects, and one scripts/bump-release-version.mjs
+// refuses to derive (its committed base must be a positive integer). BigInteger
+// parsing also turns a huge value into this named error instead of a
+// NumberFormatException stack, and 2100000000 is Google's ceiling for AABs.
+def versionCodeValue = (rawVersionCode ==~ /\d+/) ? rawVersionCode.toBigInteger() : null
+if (versionCodeValue == null || versionCodeValue < 1 || versionCodeValue > 2100000000) {
     throw new GradleException(
         "android/version.properties has VERSION_CODE='${rawVersionCode}' at ${versionPropsFile.absolutePath}; " +
-        'it must be a positive integer (the Play Console versionCode).'
+        'it must be a positive integer from 1 to 2100000000 (the Play Console versionCode); 0 is refused.'
     )
 }
-def vCode = rawVersionCode.toInteger()
+def vCode = versionCodeValue.intValue()
 def vName = rawVersionName
 
 android {

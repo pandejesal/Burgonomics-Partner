@@ -646,6 +646,63 @@ test('the early fail-closed step names every signing secret, including RELEASE_C
 });
 
 // ---------------------------------------------------------------------------
+// W8-R4-F2 (2026-12-18): the NATIVE-RELEASE.md "Set these GitHub Actions
+// secrets" inventory omitted RELEASE_CERT_SHA256 — the upload-certificate pin
+// that scripts/verify-release-cert.sh hard-requires before it will upload
+// anything and that the fail-closed step above now checks first. The doc is the
+// only operator-facing inventory, so every hard-required secret is pinned here
+// with the certificate pin described in the same terms as the script.
+// ---------------------------------------------------------------------------
+
+const NATIVE_RELEASE_SECRETS = [
+  'MOBILE_PRODUCTION_ENV',
+  'GOOGLE_SERVICES_JSON_BASE64',
+  'GOOGLE_SERVICE_INFO_PLIST_BASE64',
+  'RELEASE_KEYSTORE_BASE64',
+  'RELEASE_STORE_PASSWORD',
+  'RELEASE_KEY_PASSWORD',
+  'RELEASE_KEY_ALIAS',
+  'RELEASE_CERT_SHA256',
+];
+
+test('NATIVE-RELEASE.md lists every hard-required secret, including RELEASE_CERT_SHA256', () => {
+  const doc = read('NATIVE-RELEASE.md');
+  const start = doc.indexOf('Set these GitHub Actions secrets');
+  assert.notStrictEqual(start, -1, 'the "Set these GitHub Actions secrets" inventory is missing');
+  // The inventory is the paragraph plus its bullets, up to the first blank line.
+  const block = doc.slice(start).split(/\r?\n\s*\r?\n/)[0];
+  const bullets = block.split(/\r?\n/).filter((line) => /^- /.test(line));
+  assert.ok(bullets.length >= 4, `expected a bulleted secret inventory, got ${bullets.length} bullets`);
+
+  for (const secret of NATIVE_RELEASE_SECRETS) {
+    const bullet = bullets.find((line) => new RegExp(`^- (?:[A-Z0-9_, ]*\\b)?${secret}\\b`).test(line));
+    assert.ok(bullet, `${secret} must be listed as a GitHub Actions secret in NATIVE-RELEASE.md`);
+  }
+
+  // The cert pin must carry the facts the script enforces: 64 hex chars of the
+  // upload certificate, normalised (colons/case tolerated), and not optional.
+  const certBullet = bullets.find((line) => /^- .*\bRELEASE_CERT_SHA256\b/.test(line)) || '';
+  assert.ok(certBullet, 'RELEASE_CERT_SHA256 must be its own bullet, not a mention in prose');
+  assert.match(certBullet, /64[- ]?hex/i, 'the pin must be described as 64 hex characters');
+  assert.match(certBullet, /normalis|normaliz/i, 'the doc must say the value is normalised before comparison');
+  assert.match(certBullet, /upload certificate/i, 'the doc must say WHICH certificate the pin describes');
+  assert.match(certBullet, /verify-release-cert\.sh/, 'the hard-required consumer must be named');
+  assert.match(certBullet, /exit 1|refus|hard-required/i, 'the doc must say a missing pin blocks the upload');
+  assert.match(certBullet, /android\/app\/build\.gradle/, 'the Gradle-side comparison must be named');
+
+  // Prove the doc against the script rather than trusting the wording.
+  const script = read('scripts/verify-release-cert.sh');
+  assert.match(script, /\$\{#expected\}"\s+-ne\s+64/, 'verify-release-cert.sh must keep requiring exactly 64 hex chars');
+  assert.match(script, /tr -cd '0-9a-fA-F'/, 'the normalisation the doc describes must stay in the script');
+  assert.match(script, /RELEASE_CERT_SHA256/);
+
+  // And the early CI guard the doc points at must still map the secret.
+  const ci = read('.github/workflows/ci.yml');
+  assert.match(ci, /Fail closed if release secrets missing/);
+  assert.match(ci, /RELEASE_CERT_SHA256: \$\{\{ secrets\.RELEASE_CERT_SHA256 \}\}/);
+});
+
+// ---------------------------------------------------------------------------
 // R4-F7 (2026-12-17): the gitleaks pin was not resolvable upstream — it only
 // worked from the runner's action cache. ff98106e is the v2.3.9 tag commit
 // (verified with `gh api repos/gitleaks/gitleaks-action/git/refs/tags/v2.3.9`).
@@ -1153,6 +1210,41 @@ test('every typecheck:* script runs in CI and the config program typechecks rele
 });
 
 // ---------------------------------------------------------------------------
+// W8-R4-F3 (2026-12-18): partner AGENTS.md's "Mandatory Verification Gate" was
+// `npm run typecheck && npm run build`, weaker than the CI web job (typecheck,
+// typecheck:config, typecheck:test-harness, typecheck:new-tests, lint, test,
+// build). An agent following it can call a change verified while CI is red.
+// ---------------------------------------------------------------------------
+
+test('partner AGENTS.md states the full web-job gate, not just typecheck + build', () => {
+  const doc = read('AGENTS.md');
+  const section = /#+[^\n]*Mandatory Verification Gate[\s\S]*$/.exec(doc)?.[0] ?? '';
+  assert.ok(section, 'the Mandatory Verification Gate section is missing');
+
+  const pkg = JSON.parse(read('package.json'));
+  const typecheckScripts = Object.keys(pkg.scripts).filter((name) => name.startsWith('typecheck'));
+  const commands = [...typecheckScripts, 'lint', 'test', 'build'];
+
+  const codeBlock = /```bash\r?\n([\s\S]*?)```/.exec(section)?.[1] ?? '';
+  assert.ok(codeBlock, 'the gate must show a runnable bash block');
+  for (const name of commands) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.match(
+      codeBlock,
+      new RegExp(`npm run ${escaped}(?![\\w:-])`),
+      `the gate must run "npm run ${name}", as CI's web job does`,
+    );
+  }
+
+  assert.match(section, /\.github\/workflows\/ci\.yml/, 'the gate must point at the CI job it mirrors');
+  assert.ok(
+    !/^\s*npm run typecheck && npm run build\s*$/m.test(codeBlock),
+    'the two-command pair alone is not the gate: it skips lint, the unit suite and three tsconfig programs',
+  );
+  assert.match(section, /not\b[^\n]*\bgate/i, 'the section must say the two-command pair is not the gate');
+});
+
+// ---------------------------------------------------------------------------
 // W5-R4-F6 (2026-12-18): README still said "npm or pnpm", told readers to run a
 // bare `npm install` (lifecycle scripts enabled, lockfile not authoritative),
 // and claimed "118 automated tests passing across 22 test suites". `npm test`
@@ -1409,6 +1501,29 @@ function versionFallbackOffenders(gradleCode) {
   if (!/VERSION_CODE/.test(gradleCode) || !/VERSION_NAME/.test(gradleCode)) {
     offenders.push('both required keys must be named');
   }
+  // W8-R4-O3 (2026-12-18): `==~ /\d+/` accepts "0", which Play Console rejects
+  // and scripts/bump-release-version.mjs refuses to derive from (its committed
+  // base must be a positive integer). Any explicit lower bound of 1 will do.
+  const boundsVersionCode =
+    /<\s*1\b/.test(gradleCode) || // value < 1
+    /\[\s*1-9\s*\]\s*(?:\[0-9\]|\\d)\*/.test(gradleCode) || // /[1-9][0-9]*/ or /[1-9]\d*/
+    /VERSION_CODE[^\n]*\b(?:min|minimum)\b/i.test(gradleCode);
+  if (!boundsVersionCode) offenders.push('VERSION_CODE is not bounded to >= 1 (0 would build)');
+  return offenders;
+}
+
+/**
+ * Silent marketing-version fallbacks still present in the bump script
+ * (W8-R4-F1). Comments are stripped by codeLines before this runs, so prose may
+ * name the old fallback but code may not contain one.
+ */
+function bumpScriptFallbackOffenders(scriptCode) {
+  const offenders = [];
+  if (/\?\?\s*["']\d+\.\d+\.\d+["']/.test(scriptCode)) offenders.push('VERSION_NAME has a literal ?? default');
+  if (/\|\|\s*["']\d+\.\d+\.\d+["']/.test(scriptCode)) offenders.push('VERSION_NAME has a literal || default');
+  if (/VERSION_NAME\s*\?\?\s*["']/.test(scriptCode)) offenders.push('VERSION_NAME still falls through to a default');
+  if (!/missing VERSION_NAME/.test(scriptCode)) offenders.push('a missing VERSION_NAME must be named in the error');
+  if (!/version\.properties/.test(scriptCode)) offenders.push('the error text must name android/version.properties');
   return offenders;
 }
 
@@ -1450,6 +1565,80 @@ test('the version fallback guard is not vacuous: the pre-fix block is flagged', 
   assert.ok(
     offenders.some((entry) => entry.includes('GradleException')),
     'the pre-fix block must be flagged for having no fail-closed branch',
+  );
+});
+
+// ---------------------------------------------------------------------------
+// W8-R4-O3 (2026-12-18): the replacement regex for the old fallback was
+// `rawVersionCode ==~ /\d+/`, which still accepts "0" — the one value Play
+// Console refuses to upload and scripts/bump-release-version.mjs refuses to
+// derive from (committed + 1 + offset needs a committed base >= 1). The build
+// must refuse it by name instead of signing versionCode 0.
+// ---------------------------------------------------------------------------
+
+test('Gradle requires a VERSION_CODE >= 1 and refuses 0, matching the bump script', () => {
+  const gradleCode = codeLines(read('android/app/build.gradle'));
+  assert.ok(
+    !versionFallbackOffenders(gradleCode).some((entry) => entry.includes('bounded to >= 1')),
+    'android/app/build.gradle must bound VERSION_CODE below by 1; /\\d+/ alone accepts 0',
+  );
+  // The bound must be a real comparison, not a comment that mentions one.
+  assert.match(gradleCode, /<\s*1\b/, 'the versionCode guard needs an explicit `< 1` refusal');
+
+  // The bump script is the other half of the contract: it cannot derive from a
+  // committed 0 either (resolveCandidate requires a positive integer).
+  const bumpScript = codeLines(read('scripts/bump-release-version.mjs'));
+  assert.match(
+    bumpScript,
+    /committed\s*<\s*1\b/,
+    'resolveCandidate must keep refusing a committed base below 1',
+  );
+
+  // Non-vacuous: a `\d+`-only guard with no lower bound is flagged.
+  const zeroAccepts = [
+    "def versionPropsFile = rootProject.file('version.properties')",
+    'if (!versionPropsFile.canRead()) {',
+    '    throw new GradleException("Unreadable version.properties")',
+    '}',
+    "def rawVersionCode = versionProps.getProperty('VERSION_CODE')?.trim()",
+    'if (!(rawVersionCode ==~ /\\d+/)) {',
+    '    throw new GradleException("Bad VERSION_CODE / VERSION_NAME in version.properties")',
+    '}',
+    'def vCode = rawVersionCode.toInteger()',
+  ].join('\n');
+  assert.ok(
+    versionFallbackOffenders(zeroAccepts).some((entry) => entry.includes('bounded to >= 1')),
+    'a //d+/-only guard must be flagged: it builds versionCode 0',
+  );
+});
+
+// ---------------------------------------------------------------------------
+// W8-R4-F1 (2026-12-18): scripts/bump-release-version.mjs defaulted a missing
+// VERSION_NAME to 1.0.0, then wrote the key back — so Gradle's fail-closed check
+// saw a complete version.properties and the release shipped a marketing version
+// nobody chose. bump-release-version.test.mjs pins the runtime behaviour; this
+// pins the source against the fallback coming back.
+// ---------------------------------------------------------------------------
+
+test('bump-release-version.mjs has no silent VERSION_NAME default and names the file', () => {
+  const script = codeLines(read('scripts/bump-release-version.mjs'));
+  assert.deepStrictEqual(
+    bumpScriptFallbackOffenders(script),
+    [],
+    'the bump must fail closed on a missing VERSION_NAME, never substitute 1.0.0',
+  );
+
+  // Non-vacuous: the pre-fix expression is flagged for both the default and the
+  // absent file-naming error.
+  const preFix = 'const name = opts.name ?? validateVersionName(props.VERSION_NAME ?? "1.0.0");';
+  const offenders = bumpScriptFallbackOffenders(preFix);
+  assert.ok(
+    offenders.some((entry) => /literal \?\? default|falls through/.test(entry)),
+    `the pre-fix default must be flagged, got ${offenders.join('; ')}`,
+  );
+  assert.ok(
+    offenders.some((entry) => entry.includes('missing VERSION_NAME')),
+    'the pre-fix expression must be flagged for never naming the missing key',
   );
 });
 
