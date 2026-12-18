@@ -36,7 +36,7 @@ export const CustomerInsights: React.FC<{
               Customer Cohorts
             </h4>
             <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mt-0.5">
-              Demographic slice of newly acquired vs. returning customers
+              Account age: created in the last 7 days vs. older accounts
             </p>
           </div>
           <Users size={16} className="text-primary dark:text-emerald-400 shrink-0" />
@@ -86,7 +86,10 @@ export const CustomerInsights: React.FC<{
   };
   const total = customers.totalActive || customers.newCustomers + customers.returningCustomers || 1;
   const newPct = Math.round((customers.newCustomers / total) * 100);
-  const retPct = Math.round((customers.returningCustomers / total) * 100);
+  // W11-R3-F9: this share is account age, not repeat purchasing. The older
+  // cohort is accounts recorded as created more than 7 days ago; no order
+  // history is consulted.
+  const olderPct = Math.round((customers.returningCustomers / total) * 100);
 
   // Calculate circular SVG progress values
   const radius = 35;
@@ -102,7 +105,7 @@ export const CustomerInsights: React.FC<{
               Customer Cohorts
             </h4>
             <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mt-0.5">
-              Demographic slice of newly acquired vs. returning customers
+              Account age: created in the last 7 days vs. older accounts
             </p>
           </div>
           <Users size={16} className="text-primary dark:text-emerald-400 shrink-0" />
@@ -148,7 +151,7 @@ export const CustomerInsights: React.FC<{
           <div className="flex-1 space-y-4">
             <div className="space-y-1">
               <div className="flex justify-between items-center text-[10px] font-bold">
-                <span className="text-gray-400 uppercase">Newly Acquired</span>
+                <span className="text-gray-400 uppercase">New accounts (last 7d)</span>
                 <span className="font-mono text-gray-800 dark:text-gray-200">
                   {customers.newCustomers} ({newPct}%)
                 </span>
@@ -160,13 +163,13 @@ export const CustomerInsights: React.FC<{
 
             <div className="space-y-1">
               <div className="flex justify-between items-center text-[10px] font-bold">
-                <span className="text-gray-400 uppercase">Returning</span>
+                <span className="text-gray-400 uppercase">Existing accounts (&gt;7d)</span>
                 <span className="font-mono text-gray-800 dark:text-gray-200">
-                  {customers.returningCustomers} ({retPct}%)
+                  {customers.returningCustomers} ({olderPct}%)
                 </span>
               </div>
               <div className="w-full h-1.5 bg-gray-50 dark:bg-gray-900 rounded-full overflow-hidden">
-                <div className="h-full rounded-full bg-accent" style={{ width: `${retPct}%` }} />
+                <div className="h-full rounded-full bg-accent" style={{ width: `${olderPct}%` }} />
               </div>
             </div>
             {storeId ? (
@@ -207,10 +210,13 @@ export const CustomerInsights: React.FC<{
             </div>
             <div>
               <span className="block text-[8px] font-bold text-gray-400 uppercase tracking-wider">
-                Repeat Rate
+                Accounts &gt; 7 days
               </span>
               <span className="text-xs font-black font-mono text-gray-800 dark:text-white">
-                {retPct}%
+                {olderPct}%
+              </span>
+              <span className="block text-[9px] font-bold text-gray-400">
+                By account age
               </span>
             </div>
           </div>

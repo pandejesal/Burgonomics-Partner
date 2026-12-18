@@ -50,6 +50,7 @@ import {
   AdminPaymentHealthPage,
   resolveRetryQueueAction,
 } from "./AdminPaymentHealthPage";
+import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -189,6 +190,50 @@ describe("W6-R3-F11: unmeasured security config is not badged CONFIGURED", () =>
     ).toBeGreaterThanOrEqual(2);
     expect(text).toContain("Webhook Signature Verification");
     expect(text).toContain("SSL / TLS Configuration");
+  });
+});
+
+describe("W11-R3-F2: a failed probe leaves no current latency reading", () => {
+  const probeButton = () =>
+    [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Run Probe Check"),
+    )!;
+
+  async function clickProbe() {
+    await act(async () => {
+      probeButton().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+  }
+
+  it("clears the stale ping and adds no history point when the probe rejects", async () => {
+    await renderPage();
+    await clickProbe();
+    expect(container.textContent).toContain("Last measured: 42ms");
+
+    vi.mocked(partnerFunctionsApi.checkApiHealth).mockRejectedValueOnce(
+      new Error("proxy down"),
+    );
+    await clickProbe();
+
+    const text = container.textContent ?? "";
+    expect(text).not.toContain("Last measured");
+    expect(text).toContain("Unavailable — API unreachable");
+  });
+
+  it("clears the stale ping when the API answers but reports unhealthy", async () => {
+    await renderPage();
+    await clickProbe();
+    expect(container.textContent).toContain("Last measured: 42ms");
+
+    vi.mocked(partnerFunctionsApi.checkApiHealth).mockResolvedValueOnce({
+      ok: false,
+      latencyMs: 12,
+    });
+    await clickProbe();
+
+    const text = container.textContent ?? "";
+    expect(text).not.toContain("Last measured");
+    expect(text).toContain("Unavailable — API answered unhealthy");
   });
 });
 

@@ -10,6 +10,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * must now render a grey "Status unknown" badge, never a green "Open".
  */
 const stores = vi.hoisted(() => ({ rows: [] as Array<Record<string, unknown>> }));
+const navigateSpy = vi.hoisted(() => vi.fn());
+
+vi.mock("react-router-dom", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react-router-dom")>();
+  return { ...actual, useNavigate: () => navigateSpy };
+});
 
 vi.mock("../../hooks/useDashboardData", () => ({
   useStores: () => ({
@@ -27,6 +33,7 @@ let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  navigateSpy.mockClear();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -68,5 +75,34 @@ describe("StoreOverview operating-state badges", () => {
     expect(host.textContent).toContain("Open");
     expect(host.textContent).toContain("Closed");
     expect(host.textContent).not.toContain("Status unknown");
+  });
+});
+
+describe("StoreOverview outlet row keyboard access", () => {
+  it("is a focusable control activated by Enter and Space", async () => {
+    stores.rows = [
+      { id: "a", name: "Open Outlet", city: "Surat", state: "GJ", status: "OPEN" },
+    ];
+    await render();
+
+    const row = [...host.querySelectorAll('[role="button"]')].find((el) =>
+      (el.textContent ?? "").includes("Open Outlet"),
+    ) as HTMLElement | undefined;
+    expect(row).toBeTruthy();
+    // Reachable by Tab and announced as a control.
+    expect(row!.tabIndex).toBe(0);
+    expect(row!.getAttribute("aria-label")).toContain("Open Outlet");
+
+    navigateSpy.mockClear();
+    await act(async () => {
+      row!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(navigateSpy).toHaveBeenCalledWith("/admin/stores");
+
+    navigateSpy.mockClear();
+    await act(async () => {
+      row!.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+    });
+    expect(navigateSpy).toHaveBeenCalledWith("/admin/stores");
   });
 });

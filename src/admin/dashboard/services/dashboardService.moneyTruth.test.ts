@@ -47,7 +47,7 @@ vi.mock('@/stores/authStore', () => ({
   useAuthStore: { getState: () => ({ user: session.user }) },
 }));
 
-import { DashboardService } from './dashboardService';
+import { DashboardService, NEW_CUSTOMER_WINDOW_MS, summarizeCustomerRecency } from './dashboardService';
 import type { BoundedRead, PaymentStats, RefundStats } from '../types';
 
 type FakeDoc = { id: string; data: Record<string, unknown> };
@@ -376,8 +376,7 @@ class SnapshotSeriesService extends DashboardService {
   }
 }
 
-describe('revenue series agrees with the snapshot KPI', () => {
-  const orders = [
+describe('revenue series agrees with the snapshot KPI', () => {  const orders = [
     {
       id: 'ord_a',
       createdAt: '2026-01-01T10:00:00.000Z',
@@ -435,5 +434,113 @@ describe('order read ordering', () => {
       field: 'createdAt',
       direction: 'desc',
     });
+  });
+});
+
+/**
+ * W11-R3-F13: an undated row must not be stamped with the read time. The old
+ * `data.createdAt || new Date()` put it in today's bucket and inflated the 24h
+ * payment count.
+ */
+describe('undated ledger rows are not stamped with the read time', () => {
+  it('a captured payment with no recorded time keeps null timestamps and is not counted in the last 24h', async () => {
+    serve({
+      orders: [
+        {
+          id: 'ord_undated',
+          data: { payment: { status: 'captured', capturedAmountPaise: 5000 } },
+        },
+      ],
+    });
+
+    const payments = await service.readPayments();
+    expect(payments.rows).toHaveLength(1);
+    expect(payments.rows[0].createdAt).toBeNull();
+    expect(payments.rows[0].capturedAt).toBeNull();
+    expect(payments.undatedCount).toBe(1);
+
+    const counts = await service.getLiveCounts();
+    expect(counts.paymentsCapturedLast24h).toBe(0);
+    expect(counts.paymentsUndatedCount).toBe(1);
+  });
+
+  it('an undated refund keeps a null createdAt instead of "now"', async () => {
+    serve({ refunds: [{ id: 'ref_1', data: { status: 'PENDING', amountPaise: 1000 } }] });
+
+    const refunds = await service.readRefunds();
+    expect(refunds.rows).toHaveLength(1);
+    expect(refunds.rows[0].createdAt).toBeNull();
+    expect(refunds.undatedCount).toBe(1);
+  });
+});
+
+/**
+ * W11-R3-F5: narrowing the payment ledger to one outlet intersects it with the
+ * order-id set, so when that order read is capped the narrowed payment count is
+ * a lower bound too.
+ */
+class CappedOrdersService extends ExposedDashboardService {
+  protected async fetchOrdersRead(): Promise<{ orders: any[]; capped: boolean }> {
+    return { orders: [{ id: 'ord_1' }], capped: true };
+  }
+  protected async fetchPayments(): Promise<BoundedRead<PaymentStats>> {
+    const at = new Date().toISOString();
+    return {
+      rows: [
+        {
+          id: 'ord_1',
+          orderId: 'ord_1',
+          amountPaise: 100,
+          currency: 'INR',
+          gateway: 'RAZORPAY',
+          status: 'CAPTURED',
+          capturedAt: at,
+          createdAt: at,
+        },
+      ],
+      available: true,
+      capped: false,
+    };
+  }
+}
+
+describe('store-narrowed payment cap (W11-R3-F5)', () => {
+  it('inherits the orders cap when the ledger is narrowed by store', async () => {
+    const counts = await new CappedOrdersService().getLiveCounts('store_1');
+    expect(counts.ordersCapped).toBe(true);
+    expect(counts.paymentsCapped).toBe(true);
+  });
+
+  it('does not claim a payments cap for the un-narrowed brand-wide read', async () => {
+    const counts = await new CappedOrdersService().getLiveCounts();
+    expect(counts.ordersCapped).toBe(true);
+    expect(counts.paymentsCapped).toBe(false);
+  });
+});
+
+/** W11-R3-F9: the cohort boundary is account age, not purchase behaviour. */
+describe('customer recency cohorts', () => {
+  const now = Date.parse('2026-12-18T12:00:00.000Z');
+  const cutoff = now - NEW_CUSTOMER_WINDOW_MS;
+
+  it('includes an account exactly seven days old and excludes one a millisecond older', () => {
+    const summary = summarizeCustomerRecency(
+      [
+        { createdAt: new Date(cutoff).toISOString() },
+        { createdAt: new Date(cutoff - 1).toISOString() },
+        { createdAt: new Date(now).toISOString() },
+      ],
+      now,
+    );
+    expect(summary.newCustomers).toBe(2);
+    expect(summary.returningCustomers).toBe(1);
+    expect(summary.totalActive).toBe(3);
+  });
+
+  it('does not classify an undated account as returning', () => {
+    const summary = summarizeCustomerRecency([{ createdAt: undefined }], now);
+    expect(summary.newCustomers).toBe(0);
+    expect(summary.returningCustomers).toBe(0);
+    expect(summary.totalActive).toBe(1);
   });
 });

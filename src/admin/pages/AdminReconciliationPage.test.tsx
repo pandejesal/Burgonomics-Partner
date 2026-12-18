@@ -90,6 +90,14 @@ describe("AdminReconciliationPage KPI honesty", () => {
     expect(text()).toContain("Discrepancy queue unavailable");
   });
 
+  it("labels the duplicate queue as a demo fixture instead of fingerprinting analytics", async () => {
+    // This build is not a production bundle, so the demo surface is shown.
+    await renderPage();
+
+    expect(text()).toContain("Demo fixture queue from the local payment store");
+    expect(text()).not.toContain("Matched by fingerprinting analytics");
+  });
+
   it("renders a loading placeholder, never 0/0, before the first snapshot", async () => {
     await renderPage();
 

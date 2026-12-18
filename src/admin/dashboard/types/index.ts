@@ -8,6 +8,12 @@ export interface BoundedRead<T> {
   rows: T[];
   available: boolean;
   capped: boolean;
+  /**
+   * Rows that carry no usable timestamp (W11-R3-F13). They are excluded from
+   * every time window instead of being stamped with the read time; the count
+   * is disclosed so the exclusion is visible.
+   */
+  undatedCount?: number;
 }
 
 /** Same contract for a single bounded count. */
@@ -40,6 +46,10 @@ export interface DashboardCounts {
   ordersCapped: boolean;
   /** true = the store directory page hit its cap: `storesActive` is a lower bound. */
   storesCapped: boolean;
+  /** Captured payments that carry no recorded time: excluded from the 24h count. */
+  paymentsUndatedCount?: number;
+  /** Refunds that carry no recorded time: excluded from time-window totals. */
+  refundsUndatedCount?: number;
 }
 
 export interface RevenueSummary {
@@ -155,8 +165,10 @@ export interface PaymentStats {
   gateway: string;
   gatewayPaymentId?: string;
   status: "PENDING" | "CAPTURED" | "FAILED" | "REFUNDED";
-  capturedAt?: string;
-  createdAt: string;
+  /** null = no time was recorded (never the read time). */
+  capturedAt?: string | null;
+  /** null = no time was recorded (never the read time). */
+  createdAt: string | null;
 }
 
 export interface RefundStats {
@@ -167,8 +179,8 @@ export interface RefundStats {
   amountPaise: number;
   status: "PENDING" | "COMPLETED" | "FAILED";
   reason?: string;
-  /** Request time (the row was created). */
-  createdAt: string;
+  /** Request time (the row was created); null when none was recorded. */
+  createdAt: string | null;
   /** Settlement time, written when the gateway finishes the refund. */
   completedAt?: string;
 }

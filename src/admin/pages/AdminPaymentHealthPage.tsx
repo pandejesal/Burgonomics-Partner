@@ -109,6 +109,12 @@ export const AdminPaymentHealthPage: React.FC = () => {
   );
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [apiPing, setApiPing] = useState<number | null>(null);
+  // W11-R3-F2: what the LAST probe measured. `idle` = never run; a failed or
+  // unhealthy probe leaves NO current reading (the previous latency belongs to
+  // an earlier moment and must not render as "now").
+  const [probeState, setProbeState] = useState<"idle" | "measured" | "unhealthy" | "error">(
+    "idle",
+  );
   const [discrepancies, setDiscrepancies] = useState<any[]>([]);
   // Real probe history — appended on each successful Run Probe Check.
   const [latencyHistory, setLatencyHistory] = useState<{ time: string; apiPingMs: number }[]>([]);
@@ -146,23 +152,34 @@ export const AdminPaymentHealthPage: React.FC = () => {
     try {
       const res = await partnerFunctionsApi.checkApiHealth();
       const latency = Math.round(res.latencyMs);
-      setApiPing(latency);
-      setLatencyHistory((prev) => [
-        ...prev.slice(-23),
-        {
-          time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
-          apiPingMs: latency,
-        },
-      ]);
-      toast.dismiss();
       if (res.ok) {
+        setApiPing(latency);
+        setProbeState("measured");
+        // Only a successful probe is a point on the latency history.
+        setLatencyHistory((prev) => [
+          ...prev.slice(-23),
+          {
+            time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
+            apiPingMs: latency,
+          },
+        ]);
+        toast.dismiss();
         toast.success("API responding normally.", {
           description: `Measured latency: ${Math.round(res.latencyMs)}ms${res.service ? ` · ${res.service}` : ""}`,
         });
       } else {
+        // The API answered but reported unhealthy: there is no current
+        // latency reading, and the old one must not survive as if it were.
+        setApiPing(null);
+        setProbeState("unhealthy");
+        toast.dismiss();
         toast.error("API answered but reported unhealthy — investigate before lunch rush.");
       }
     } catch (err) {
+      // An unreachable API measured nothing: clear the stale ping and add no
+      // history point.
+      setApiPing(null);
+      setProbeState("error");
       toast.dismiss();
       toast.error("API unreachable — no health signal.", {
         description: err instanceof Error ? err.message : String(err),
@@ -273,7 +290,15 @@ export const AdminPaymentHealthPage: React.FC = () => {
           </span>
           <div className="flex items-center gap-1 text-[10px] text-gray-500 font-bold mt-1">
             <Wifi size={10} />
-            <span>{apiPing === null ? "No probe run yet" : `Last measured: ${apiPing}ms`}</span>
+            <span>
+              {apiPing !== null
+                ? `Last measured: ${apiPing}ms`
+                : probeState === "idle"
+                  ? "No probe run yet"
+                  : probeState === "unhealthy"
+                    ? "Unavailable — API answered unhealthy"
+                    : "Unavailable — API unreachable"}
+            </span>
           </div>
         </AdminCard>
 

@@ -66,4 +66,21 @@ describe("CustomerInsights conversion rate", () => {
     // Real cohort counts still render.
     expect(text).toContain("7 (70%)");
   });
+
+  it("labels the age-based cohort truthfully instead of calling it repeat rate", async () => {
+    await act(async () =>
+      root.render(
+        <CustomerInsights dateRange={{ from: "2026-11-01T00:00:00.000Z", to: "2026-11-08T00:00:00.000Z" }} />,
+      ),
+    );
+
+    const text = host.textContent ?? "";
+    // 3 of 10 accounts are older than 7 days: an account-age share, not a
+    // repeat-purchase rate.
+    expect(text).toContain("Existing accounts (>7d)");
+    expect(text).toContain("3 (30%)");
+    expect(text).toContain("Accounts > 7 days");
+    expect(text).not.toContain("Repeat Rate");
+    expect(text).not.toContain("Returning");
+  });
 });

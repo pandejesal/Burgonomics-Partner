@@ -33,6 +33,7 @@ const DashboardCharts = lazy(() =>
 );
 import { Store, MapPin, RefreshCw, Download, CheckCircle, Info } from "lucide-react";
 import { useStores, useAnalyticsSummary } from "../dashboard/hooks/useDashboardData";
+import { downloadCsv, escapeCsvValue } from "@/utils/exportCsv";
 
 export type DashboardRangeKey = "today" | "yesterday" | "7days" | "30days";
 
@@ -98,6 +99,74 @@ export function dashboardScope(
       ? `outlet:${scopeStoreId}`
       : "all outlets in your read scope",
   };
+}
+
+/**
+ * The dashboard's CSV export, as a pure function so the header/values can be
+ * pinned by tests.
+ *
+ * W11-R3-F3: the new-customer column is a ROLLING 7-DAY brand-wide count (the
+ * summary ignores the selected window and outlet), so its header says exactly
+ * that, and it is only exported when the caller can actually read `users`.
+ * A role-denied read used to export a numeric 0 under a window-scoped-looking
+ * header.
+ *
+ * W11-R3-F4: every cell goes through the shared `escapeCsvValue` (RFC 4180
+ * quoting + spreadsheet formula neutralisation); the download lifecycle lives
+ * in the shared `downloadCsv`.
+ */
+export interface DashboardCsvInput {
+  windowFrom: string;
+  windowTo: string;
+  storeFilter: string;
+  cityFilter: string;
+  metricsScope: string;
+  cityFilterApplied: string;
+  operatorRole: string;
+  revenueTotalPaise: number;
+  orderCount: number;
+  aovPaise: number;
+  newCustomers: number;
+  customersAvailable: boolean;
+  statusBreakdown: ReadonlyArray<{ status: string; count: number }>;
+}
+
+export function buildDashboardCsv(input: DashboardCsvInput): string {
+  const header = [
+    "window_from",
+    "window_to",
+    "store_filter",
+    "city_filter",
+    "metrics_scope",
+    "city_filter_applied_to_metrics",
+    "operatorRole",
+    "revenue_total_paise_net_of_refunds",
+    "order_count",
+    "aov_paise_net",
+    "new_customers_last_7d_brand_wide",
+  ];
+  const metricsRow = [
+    input.windowFrom,
+    input.windowTo,
+    input.storeFilter,
+    input.cityFilter,
+    input.metricsScope,
+    input.cityFilterApplied,
+    input.operatorRole,
+    input.revenueTotalPaise,
+    input.orderCount,
+    input.aovPaise,
+    // No readable customer directory: say so instead of exporting a 0 that
+    // reads as a measured count.
+    input.customersAvailable ? input.newCustomers : "unavailable",
+  ];
+  const statusRows = input.statusBreakdown.map((entry) => [
+    `orders_${entry.status.toLowerCase()}`,
+    entry.count,
+  ]);
+  return [header, metricsRow, ...statusRows]
+    .map((row) => row.map((value) => escapeCsvValue(value)).join(","))
+    .join("\r\n");
 }
 
 export const AdminDashboardPlaceholder: React.FC = () => {
@@ -218,60 +287,35 @@ export const AdminDashboardPlaceholder: React.FC = () => {
     // would be labelled with this window's from/to but carry stale numbers.
     if (!summaryData || summaryFetching || summaryFailed) return;
 
-    const cell = (value: unknown): string => {
-      const s = String(value ?? "");
-      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
-
     // W10-R3-F1: the export describes the scope the numbers were READ at, not
     // the filter widgets. The summary query is keyed by `scopeStoreId`, so the
     // old `store_filter` column (raw select value) mislabelled brand-wide
     // numbers as one outlet's whenever the city filter alone was active.
-    const header = [
-      "window_from",
-      "window_to",
-      "store_filter",
-      "city_filter",
-      "metrics_scope",
-      "city_filter_applied_to_metrics",
-      "operatorRole",
-      "revenue_total_paise_net_of_refunds",
-      "order_count",
-      "aov_paise_net",
-      "new_customers_brand_wide",
-    ];
-    const metricsRow = [
-      dateRange.from,
-      dateRange.to,
-      selectedStore,
-      selectedCity,
-      metricsScopeLabel,
-      selectedCity === "all"
-        ? "no city filter"
-        : cityFilterDoesNotScopeMetrics
-          ? "no — city narrows the outlet list only"
-          : "yes — via the single outlet in this city",
-      role,
-      summaryData.revenue.totalRevenuePaise,
-      summaryData.revenue.orderCount,
-      summaryData.revenue.aov,
-      summaryData.customers.newCustomers,
-    ];
-    const statusRows = summaryData.statusBreakdown.map((entry) => [
-      `orders_${entry.status.toLowerCase()}`,
-      entry.count,
-    ]);
-    const csv = [header, metricsRow, ...statusRows]
-      .map((row) => row.map(cell).join(","))
-      .join("\n");
+    const csv = buildDashboardCsv({
+      windowFrom: dateRange.from,
+      windowTo: dateRange.to,
+      storeFilter: selectedStore,
+      cityFilter: selectedCity,
+      metricsScope: metricsScopeLabel,
+      cityFilterApplied:
+        selectedCity === "all"
+          ? "no city filter"
+          : cityFilterDoesNotScopeMetrics
+            ? "no — city narrows the outlet list only"
+            : "yes — via the single outlet in this city",
+      operatorRole: role,
+      revenueTotalPaise: summaryData.revenue.totalRevenuePaise,
+      orderCount: summaryData.revenue.orderCount,
+      aovPaise: summaryData.revenue.aov,
+      newCustomers: summaryData.customers.newCustomers,
+      customersAvailable: summaryData.customersAvailable,
+      statusBreakdown: summaryData.statusBreakdown,
+    });
 
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `burgonomics-ops-export-${selectedRange}-${new Date().getTime()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadCsv(
+      `burgonomics-ops-export-${selectedRange}-${new Date().getTime()}.csv`,
+      csv,
+    );
   };
 
   const adminFetching = useIsFetching({ queryKey: ["admin"] }) > 0;

@@ -462,7 +462,7 @@ export const AdminReconciliationPage: React.FC = () => {
           </span>
           <span className="block text-[10px] text-gray-400 font-mono mt-1">
             {duplicatesAvailable
-              ? "Matched by fingerprinting analytics"
+              ? "Demo fixture queue from the local payment store — no live duplicate source; actions touch demo rows only"
               : "Not measured — no live duplicate source; demo queue disabled in this build"}
           </span>
         </AdminCard>

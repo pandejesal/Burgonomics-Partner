@@ -67,6 +67,41 @@ export function deriveStoreStatus(raw: Record<string, unknown>): StoreStatus {
   return "UNKNOWN";
 }
 
+/** Rolling window for the "new account" cohort: the last seven days. */
+export const NEW_CUSTOMER_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Account-age summary for the customer insights widget.
+ *
+ * W11-R3-F9: `returningCustomers` is NOT a repeat-purchase metric. The only
+ * fact this data supports is account age: accounts created inside the rolling
+ * 7-day window versus older accounts. An account with no recorded creation
+ * time is neither (it cannot be placed), so it stays out of both cohorts while
+ * still counting towards `totalActive`. The UI must label these cohorts by age,
+ * never as "Repeat Rate" or "Returning customers".
+ */
+export function summarizeCustomerRecency(
+  users: ReadonlyArray<{ createdAt?: unknown }>,
+  now: number = Date.now(),
+): CustomerInsight {
+  const cutoff = now - NEW_CUSTOMER_WINDOW_MS;
+  let newCustomers = 0;
+  let olderCustomers = 0;
+  for (const user of users) {
+    const created = toMillis(user.createdAt);
+    if (!created) continue;
+    // The boundary is inclusive: exactly seven days old is still inside the
+    // rolling window; one millisecond older is not.
+    if (created >= cutoff) newCustomers++;
+    else olderCustomers++;
+  }
+  return {
+    newCustomers,
+    returningCustomers: olderCustomers,
+    totalActive: users.length,
+  };
+}
+
 /** Map one `admin_stores` document onto the dashboard directory row. */
 export function mapStoreDoc(id: string, raw: Record<string, unknown>): StoreResponse {
   const text = (value: unknown, fallback = ""): string =>
@@ -544,15 +579,18 @@ export class DashboardService {
         if (!Number.isFinite(capturedPaise) || capturedPaise <= 0) continue;
         // Attribution timestamp: the server's capture verification time
         // (`payment.verifiedAt`), then the settlement capture stamp, then the
-        // order creation time as the last recorded fallback.
+        // order creation time as the last RECORDED fallback. W11-R3-F13: when
+        // none exists the value stays null — stamping `new Date()` put an
+        // undated row into today's bucket and inflated the 24h count.
         const verifiedAt = readPaymentField("verifiedAt");
         const settlementMs = Number(data.settlementEffectiveAtMs);
+        const createdAt = data.createdAt ?? null;
         const capturedAt =
           verifiedAt !== undefined && verifiedAt !== null && verifiedAt !== ""
             ? (verifiedAt as string)
             : Number.isFinite(settlementMs) && settlementMs > 0
               ? new Date(settlementMs).toISOString()
-              : data.createdAt || new Date().toISOString();
+              : createdAt;
         payments.push({
           id,
           orderId: id,
@@ -563,10 +601,21 @@ export class DashboardService {
           status:
             data.refundStatus === "refunded" ? "REFUNDED" : "CAPTURED",
           capturedAt,
-          createdAt: data.createdAt || new Date().toISOString(),
+          createdAt,
         });
       }
-      return { rows: payments, available: true, capped };
+      // Undated rows are excluded from every time window; disclose how many
+      // instead of fabricating a timestamp for them. Zero stays absent so an
+      // empty/fully-dated page keeps its exact shape.
+      const undatedCount = payments.filter(
+        (payment) => !toMillis(payment.capturedAt || payment.createdAt),
+      ).length;
+      return {
+        rows: payments,
+        available: true,
+        capped,
+        ...(undatedCount > 0 ? { undatedCount } : {}),
+      };
     } catch (err) {
       logger.warn("dashboardService.fetchPayments_failed", {
         message: err instanceof Error ? err.message : String(err),
@@ -609,11 +658,20 @@ export class DashboardService {
           amountPaise: data.amountPaise || (data.amount ? Math.round(data.amount * 100) : 0),
           status: data.status || "PENDING",
           reason: data.reason || "",
-          createdAt: data.createdAt || new Date().toISOString(),
+          // W11-R3-F13: no fabricated "now" for an undated refund.
+          createdAt: data.createdAt ?? null,
           completedAt: data.completedAt || data.settledAt || undefined,
         });
       });
-      return { rows: refunds, available: true, capped: snap.size >= 100 };
+      const undatedCount = refunds.filter(
+        (refund) => !toMillis(refund.completedAt || refund.createdAt),
+      ).length;
+      return {
+        rows: refunds,
+        available: true,
+        capped: snap.size >= 100,
+        ...(undatedCount > 0 ? { undatedCount } : {}),
+      };
     } catch (err) {
       logger.warn("dashboardService.fetchRefunds_failed", {
         message: err instanceof Error ? err.message : String(err),
@@ -760,9 +818,17 @@ export class DashboardService {
       paymentBacklogAvailable: paymentBacklog.available,
       petpoojaBacklogAvailable: petpoojaBacklog.available,
       storesAvailable: storesRead.available,
-      paymentsCapped: paymentsRead.capped,
+      // A ledger narrowed to the selected outlet inherits the order read's
+      // cap: when the order page is saturated, the outlet's id set is a lower
+      // bound, so the narrowed payment count is one too (W11-R3-F5).
+      paymentsCapped:
+        paymentsRead.capped || (!!scopedOrderIds && ordersRead.capped),
       // A narrowed ledger inherits the order read's cap: both are lower bounds.
       refundsCapped: refundsRead.capped || (!!scopedOrderIds && ordersRead.capped),
+      // Undated rows are excluded from the 24h/time-window figures; disclose
+      // them instead of hiding the exclusion (W11-R3-F13).
+      paymentsUndatedCount: paymentsRead.undatedCount ?? 0,
+      refundsUndatedCount: refundsRead.undatedCount ?? 0,
       paymentBacklogCapped: paymentBacklog.capped,
       petpoojaBacklogCapped: petpoojaBacklog.capped,
       ordersCapped: ordersRead.capped,
@@ -926,22 +992,9 @@ export class DashboardService {
     // honest empty and the availability flag tells the widget to say so.
     const customersAvailable = this.canReadBrandOnly();
     const users = await this.fetchUsers();
-    const totalActive = users.length;
-    let newCustomers = 0;
-    const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-    for (const u of users) {
-      const created = toMillis(u.createdAt);
-      if (created >= sevenDaysAgo) {
-        newCustomers++;
-      }
-    }
-
-    const returningCustomers = Math.max(0, totalActive - newCustomers);
-    const customers: CustomerInsight = {
-      newCustomers,
-      returningCustomers,
-      totalActive,
-    };
+    // Account-age cohorts only (W11-R3-F9): the labels in the widget must say
+    // "older than 7 days", never "repeat"/"returning purchase".
+    const customers: CustomerInsight = summarizeCustomerRecency(users);
 
     // Offer redemptions come from the snapshot's own orders read (already
     // date- and store-scoped there) — re-fetching orders here repeated the

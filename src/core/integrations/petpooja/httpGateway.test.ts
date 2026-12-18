@@ -181,6 +181,31 @@ describe('petpooja gateway wiring', () => {
     expect(health.connected).toBe(false);
   });
 
+  it('W11-R3-F1: the gateway status gauge is Standby after a failed health probe', async () => {
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl: failingFetch,
+      outboxKey: 'test.outbox.gauge-fail',
+    });
+    const health = await gw.getHealth();
+    expect(health.connected).toBe(false);
+    const metrics = await gw.getMetrics();
+    expect(metrics.prometheusText).toContain('petpooja_gateway_status 0');
+    expect(metrics.prometheusText).not.toContain('petpooja_gateway_status 1');
+  });
+
+  it('W11-R3-F1: the gauge is Live only from a healthy measured probe', async () => {
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl: okFetch({ status: 'healthy' }),
+      outboxKey: 'test.outbox.gauge-ok',
+    });
+    // Nothing has been probed yet: Standby, never a pre-claimed Live.
+    expect((await gw.getMetrics()).prometheusText).toContain('petpooja_gateway_status 0');
+    expect((await gw.getHealth()).connected).toBe(true);
+    expect((await gw.getMetrics()).prometheusText).toContain('petpooja_gateway_status 1');
+  });
+
   it('a 200 with an empty body is NOT an acknowledgement — the push is queued', async () => {
     const { order, store } = createValidOrderAndStore();
     const gw = new HttpPetpoojaGateway({

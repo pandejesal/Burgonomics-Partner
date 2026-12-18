@@ -5,13 +5,13 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * The Admin â†’ Stores console open/close (owner rule C).
+ * The Admin → Stores console open/close (owner rule C).
  *
  * Pre-fix: `handleConfirmToggleStoreState` flipped ONLY `admin_stores.isOpen`
  * via `adminStoresService.bulkUpsert` and toasted success. Three problems:
  *
  *   1. On a deployment served from `stores/*`, that write moved a document the
- *      customer app never reads â€” staff "closed" the outlet and customers kept
+ *      customer app never reads — staff "closed" the outlet and customers kept
  *      ordering. (Same class of bug as the Settings toggle.)
  *   2. A POS "open" simply overwrote it, so the staff decision had no authority.
  *   3. A row with no branch link could still be "toggled" and reported saved.
@@ -253,7 +253,10 @@ describe("Admin Stores open/close goes through the server gate (rule C)", () => 
 
   it("keeps the row's state and reports the refusal when the server says no", async () => {
     apiSpy.setStoreOperatingStatus.mockRejectedValue(
-      new Error("This outlet is not linked to a storefront â€” nothing was saved."),
+      // The exact server refusal (functions/src/modules/stores/storeStatus.ts).
+      new Error(
+        "This outlet is not linked to a storefront — nothing was saved. Customers are served from the store directory, so there is no gate to open or close.",
+      ),
     );
     await render();
     await openToggleFor("str_linked");

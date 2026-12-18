@@ -50,9 +50,27 @@ export type CircuitBreakerState = "closed" | "open";
  * persisting `NaN` (parseFloat of a blank input), which renders as the literal
  * string "NaN" and makes the customer directory silently drop the outlet.
  */
-export interface RichStore extends Omit<Store, "lat" | "lng"> {
+export interface RichStore
+  extends Omit<
+    Store,
+    | "lat"
+    | "lng"
+    | "etaMinutes"
+    | "pickupEtaMinutes"
+    | "deliveryFee"
+    | "deliveryRadiusKm"
+  > {
   lat: number | null;
   lng: number | null;
+  /**
+   * null = no operator-configured value exists. A newly registered outlet must
+   * not persist an invented operational default (30 min ETA, ₹29 fee, 5 km
+   * radius …) that later reads as if an operator had set it.
+   */
+  etaMinutes: number | null;
+  /** Absent/null = no operator-configured value (never an invented default). */
+  pickupEtaMinutes?: number | null;
+  deliveryFee?: number | null;
   richHours: WeeklySchedule;
   // null until the operator actually provides contact details — the create
   // path must not invent @burgonomics.com addresses or manager names.
@@ -106,9 +124,10 @@ export interface RichStore extends Omit<Store, "lat" | "lng"> {
   staff: StaffMember[];
 
   // Delivery
-  deliveryRadiusKm: number;
-  deliveryMinOrder: number;
-  deliveryMaxDistance: number;
+  /** null = not configured by an operator (never a fabricated default). */
+  deliveryRadiusKm: number | null;
+  deliveryMinOrder: number | null;
+  deliveryMaxDistance: number | null;
   deliveryPolygonCoords?: { lat: number; lng: number }[];
 
   // Media Gallery — null URLs = no image uploaded yet; render the existing

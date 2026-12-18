@@ -132,6 +132,18 @@ describe("P0-3: buildNewStore writes only user input + honest defaults", () => {
     expect("repeatCustomerPercentage" in fresh).toBe(false);
   });
 
+  it("does not invent delivery parameters the operator never entered", () => {
+    // W11-R3-F11: these used to be 30 / 15 / 29 / 5 / 150 / 7 and were
+    // persisted as if configured. Unconfigured is null, and the write
+    // projections drop null.
+    expect(fresh.etaMinutes).toBeNull();
+    expect(fresh.pickupEtaMinutes).toBeNull();
+    expect(fresh.deliveryFee).toBeNull();
+    expect(fresh.deliveryRadiusKm).toBeNull();
+    expect(fresh.deliveryMinOrder).toBeNull();
+    expect(fresh.deliveryMaxDistance).toBeNull();
+  });
+
   it("generates a timestamp/random id, never a list-length counter", () => {
     expect(fresh.id).toMatch(/^str_[a-z0-9]+_[a-z0-9]{2,8}$/);
     expect(fresh.id).not.toMatch(/^str_0\d+$/);

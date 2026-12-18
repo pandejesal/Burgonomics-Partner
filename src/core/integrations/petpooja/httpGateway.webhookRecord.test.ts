@@ -57,4 +57,38 @@ describe("toWebhookRecord — no fabricated status/type/timestamp", () => {
     expect(record.status).toBe("IGNORED");
     expect(record.executionTimeMs).toBe(0);
   });
+
+  it("W11-R3-F7: accepts ISO strings, {seconds} and epoch millis", () => {
+    const expected = new Date(1_766_030_400_000).toISOString();
+    expect(
+      toWebhookRecord("iso", { createdAt: "2026-12-18T04:00:00.000Z" }).timestamp?.toISOString(),
+    ).toBe("2026-12-18T04:00:00.000Z");
+    expect(
+      toWebhookRecord("seconds", { createdAt: { seconds: 1_766_030_400 } }).timestamp?.toISOString(),
+    ).toBe(expected);
+    expect(
+      toWebhookRecord("millis", { createdAt: 1_766_030_400_000 }).timestamp?.toISOString(),
+    ).toBe(expected);
+    expect(
+      toWebhookRecord("received", { receivedAt: "2026-12-18T05:00:00.000Z" }).timestamp?.toISOString(),
+    ).toBe("2026-12-18T05:00:00.000Z");
+  });
+
+  it("W11-R3-F7: a throwing or invalid toDate yields null instead of rejecting", () => {
+    const throwing = toWebhookRecord("bad", {
+      createdAt: {
+        toDate: () => {
+          throw new Error("boom");
+        },
+      },
+    });
+    expect(throwing.timestamp).toBeNull();
+
+    // An unusable createdAt still falls back to a readable receivedAt.
+    const fallback = toWebhookRecord("fallback", {
+      createdAt: { toDate: () => new Date(Number.NaN) },
+      receivedAt: { seconds: 1_766_030_400 },
+    });
+    expect(fallback.timestamp?.toISOString()).toBe(new Date(1_766_030_400_000).toISOString());
+  });
 });

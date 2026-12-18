@@ -475,11 +475,13 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
         lastUpdated={summaryFreshness}
         caption={
           // W10-R3-F2: the value IS net of refunds (`orderNetRevenue` subtracts
-          // each order's refunded total), so the caption must say net — the old
-          // "before refunds" label described a different number.
+          // each order's refunded total), so the caption must say net.
+          // W11-R3-F12: it is also the INVOICED value before the courier fee is
+          // deducted, so the caption states that basis rather than implying
+          // the branch's post-fee take.
           ordersCapped
-            ? "Paid + completed cash, net of refunds · bounded read, at least this total"
-            : "Paid + completed cash, net of refunds"
+            ? "Invoiced value before courier fee, net of refunds · bounded read, at least this total"
+            : "Invoiced value before courier fee, net of refunds"
         }
         isLoading={isSummaryLoading}
         isError={isSummaryError}
@@ -552,7 +554,7 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
         icon={Calculator}
         trend={aovTrend}
         lastUpdated={summaryFreshness}
-        caption="Net revenue ÷ counted orders"
+        caption="Invoiced value before courier fee, net of refunds ÷ counted orders"
         isLoading={isSummaryLoading}
         isError={isSummaryError}
         refetch={refetchSummary}

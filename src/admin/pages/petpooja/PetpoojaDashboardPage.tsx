@@ -2,6 +2,7 @@ import React from "react";
 import { motion } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { petpoojaGateway } from "@/core/integrations/petpooja";
+import { gatewayStatusLabel } from "./gatewayStatus";
 import { StatCard, AdminCard } from "@/admin/components/Cards";
 import { AdminButton } from "@/admin/components/Buttons";
 import {
@@ -91,6 +92,11 @@ export function PetpoojaDashboardPage() {
   const hasLatencySeries = timeSeriesData.length > 0;
   const hasMenuSyncSeries = menuSyncDurationData.length > 0;
   const hasPrometheusText = prometheusText.length > 0;
+  // W11-R3-F1: the badge follows the gauge the gateway actually reported.
+  // A non-empty feed is not proof of a live gateway (the counters always
+  // render); only `petpooja_gateway_status 1` from a healthy probe is Live.
+  const gatewayStatus = gatewayStatusLabel(prometheusText);
+  const gatewayLive = gatewayStatus === "Live";
 
   const containerVariants = {
     hidden: { opacity: 0 },
@@ -375,14 +381,19 @@ export function PetpoojaDashboardPage() {
             title="Prometheus Metrics Feed"
             subtitle="Client-side gateway counters and local order outbox depth"
             extra={
-              hasPrometheusText ? (
-                <span className="flex h-2 w-2 items-center justify-center relative">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-amber-500"></span>
+              <span className="inline-flex items-center gap-1.5">
+                {gatewayLive ? (
+                  <span className="flex h-2 w-2 items-center justify-center relative">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
+                    <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-amber-500"></span>
+                  </span>
+                ) : (
+                  <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-gray-300 dark:bg-gray-700" />
+                )}
+                <span className="text-[9px] font-black uppercase tracking-wider text-gray-400">
+                  {gatewayStatus}
                 </span>
-              ) : (
-                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-gray-300 dark:bg-gray-700" />
-              )
+              </span>
             }
           >
             <div className="space-y-4">

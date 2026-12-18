@@ -125,9 +125,9 @@ export function generateStoreId(): string {
 //   isRecentlyOpened      true (it was literally just registered)
 //   supports              { delivery, takeaway, dineIn } = true
 //   etaMinutes/pickupEtaMinutes/deliveryFee
-//                         30 / 15 / 29 (delivery params)
+//                         null — not configured (no invented 30/15/29)
 //   deliveryRadiusKm/MinOrder/MaxDistance
-//                         5 / 150 / 7 (delivery params)
+//                         null — not configured (no invented 5/150/7)
 //   richHours             opening/closing times applied to every day
 //   email                 null → "No contact email on file"
 //   managerName/managerPhone null (nobody hired yet)
@@ -244,9 +244,13 @@ export function buildNewStore(
     isBusy: false,
     isRecentlyOpened: true,
     supports: { delivery: true, takeaway: true, dineIn: true },
-    etaMinutes: 30,
-    pickupEtaMinutes: 15,
-    deliveryFee: 29,
+    // W11-R3-F11: operational parameters the operator never entered stay
+    // unconfigured (null) instead of being invented here and later read as
+    // configured values. The write projections drop null, so nothing is
+    // persisted until an operator sets them.
+    etaMinutes: null,
+    pickupEtaMinutes: null,
+    deliveryFee: null,
     petpoojaRestId,
     richHours: {
       monday: { open: openingTime, close: closingTime },
@@ -284,9 +288,9 @@ export function buildNewStore(
     cashOnDeliveryEnabled: true,
     staff: [],
     documents: [],
-    deliveryRadiusKm: 5,
-    deliveryMinOrder: 150,
-    deliveryMaxDistance: 7,
+    deliveryRadiusKm: null,
+    deliveryMinOrder: null,
+    deliveryMaxDistance: null,
     media: { heroBanner: null, logo: null, gallery: [] },
   };
 }

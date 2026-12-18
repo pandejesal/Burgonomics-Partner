@@ -289,26 +289,56 @@ const SYNC_LOG_STATUSES = new Set([
 const SYNC_LOG_SCOPES = new Set(["FULL", "INCREMENTAL", "STOCK", "STATUS", "PACKAGING"]);
 
 function isoStringOrNull(value: unknown): string | null {
+  // Invalid Date / out-of-range epoch values throw from toISOString(); a bad
+  // stored timestamp must read as "not recorded", never crash the feed.
+  const toIso = (date: Date): string | null =>
+    Number.isNaN(date.getTime()) ? null : date.toISOString();
   if (typeof value === "string" && value.trim()) return value;
-  if (value instanceof Date) return value.toISOString();
+  if (value instanceof Date) return toIso(value);
   if (value && typeof value === "object") {
     const v = value as { toDate?: unknown; seconds?: unknown };
     if (typeof v.toDate === "function") {
       try {
         const d = (v.toDate as () => unknown)();
-        if (d instanceof Date) return d.toISOString();
+        if (d instanceof Date) return toIso(d);
       } catch {
         return null;
       }
     }
     if (typeof v.seconds === "number" && Number.isFinite(v.seconds)) {
-      return new Date(v.seconds * 1000).toISOString();
+      return toIso(new Date(v.seconds * 1000));
     }
   }
   if (typeof value === "number" && Number.isFinite(value)) {
-    return new Date(value).toISOString();
+    return toIso(new Date(value));
   }
   return null;
+}
+
+/**
+ * A stored timestamp as a real Date, through the SAME guarded normalizer the
+ * sync-log mapper uses. It accepts a Firestore Timestamp, ISO string, epoch
+ * millis, a `{ seconds }` map or a Date, and answers null for anything absent,
+ * unparseable or throwing (a `toDate()` that throws used to reject the whole
+ * webhook feed).
+ */
+function dateOrNull(value: unknown): Date | null {
+  // Preserve an already-valid Date (or the Date returned by Firestore's
+  // toDate()) instead of cloning it, so callers keep the same timestamp object
+  // a successful read handed them while invalid/throwing values still map null.
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  if (value && typeof value === "object" && typeof (value as { toDate?: unknown }).toDate === "function") {
+    try {
+      const date = (value as { toDate: () => unknown }).toDate();
+      return date instanceof Date && !Number.isNaN(date.getTime()) ? date : null;
+    } catch {
+      return null;
+    }
+  }
+  const iso = isoStringOrNull(value);
+  if (!iso) return null;
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? null : date;
 }
 
 function stringOrNull(value: unknown): string | null {
@@ -397,14 +427,11 @@ export function toSyncLogRecord(id: string, data: Record<string, any>): SyncLogR
  * `receivedAt`). Neither field is invented when absent.
  */
 export function toWebhookRecord(id: string, data: Record<string, any>): WebhookRecord {
-  const rawTimestamp = data?.createdAt?.toDate?.();
-  const timestamp =
-    rawTimestamp instanceof Date && !Number.isNaN(rawTimestamp.getTime()) ? rawTimestamp : null;
-  const receivedCandidate = data?.receivedAt?.toDate?.();
-  const receivedAt =
-    receivedCandidate instanceof Date && !Number.isNaN(receivedCandidate.getTime())
-      ? receivedCandidate
-      : null;
+  // W11-R3-F7: only `createdAt.toDate()` was understood, so an ISO string,
+  // epoch millis or `{ seconds }` row was dropped, and a toDate() that threw
+  // rejected the whole feed. Both timestamps now go through dateOrNull.
+  const timestamp = dateOrNull(data?.createdAt);
+  const receivedAt = dateOrNull(data?.receivedAt);
   const executionTimeMs =
     typeof data?.executionTimeMs === "number" && Number.isFinite(data.executionTimeMs)
       ? data.executionTimeMs
@@ -440,6 +467,12 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
   private failures = 0;
   private lastLatencyMs = 0;
   private lastError: string | null = null;
+  /**
+   * The last MEASURED bridge health (`getHealth`), or null when no probe has
+   * completed yet. `getMetrics` derives the gateway-status gauge from this and
+   * the breaker state instead of hard-coding "Live".
+   */
+  private lastHealthConnected: boolean | null = null;
   private readonly lastSyncAt = new Map<string, string>();
   /** Storefront id -> server partnerBranchId, learned from getStores(). */
   private readonly branchByStoreId = new Map<string, string>();
@@ -1043,6 +1076,9 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
       message = err instanceof Error ? err.message : message;
     }
     const openBreakers = [...this.breakers.values()].filter((b) => b.state === "open").length;
+    // Record the measurement for getMetrics (a failed probe is a measurement
+    // too: it proves the bridge did not answer).
+    this.lastHealthConnected = connected;
     return {
       status: connected ? "healthy" : "degraded",
       connected,
@@ -1318,6 +1354,12 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
   async getMetrics(): Promise<GatewayMetrics> {
     const outboxDepth = this.readOutbox().length;
     const openBreakersCount = [...this.breakers.values()].filter((b) => b.state === "open").length;
+    // W11-R3-F1: the gauge used to be a literal `1`, so the console showed
+    // "Live" even when the health probe had just failed. It is Live only from
+    // a MEASURED healthy probe with no open breaker; before any probe (or
+    // after a failed one) the honest value is Standby.
+    const gatewayStatus =
+      this.lastHealthConnected === true && openBreakersCount === 0 ? 1 : 0;
     return {
       connectedStoresCount: 0,
       totalStoresCount: 0,
@@ -1338,7 +1380,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         `petpooja_outbox_depth ${outboxDepth}`,
         "# HELP petpooja_gateway_status Gateway operational status (0=Standby, 1=Live)",
         "# TYPE petpooja_gateway_status gauge",
-        "petpooja_gateway_status 1",
+        `petpooja_gateway_status ${gatewayStatus}`,
       ].join("\n"),
       simulated: false,
     };

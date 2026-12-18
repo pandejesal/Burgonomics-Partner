@@ -39,6 +39,25 @@ export function escapeCsvValue(
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
+/**
+ * Trigger a CSV download for already-built content.
+ *
+ * The anchor is appended, clicked and removed, and the blob URL is revoked on
+ * a LATER task: browsers start reading the blob URL asynchronously, and
+ * revoking in the same tick can abort the download silently in some engines.
+ */
+export function downloadCsv(filename: string, csvContent: string): void {
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.setAttribute("href", url);
+  link.setAttribute("download", filename);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function exportToCsv<T>(
   filename: string,
   data: T[],
@@ -58,20 +77,8 @@ export function exportToCsv<T>(
   );
 
   const csvContent = "\uFEFF" + [headerRow, ...rows].join("\r\n");
-  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.setAttribute("href", url);
-  link.setAttribute(
-    "download",
+  downloadCsv(
     `${filename}_${new Date().toISOString().slice(0, 10)}.csv`,
+    csvContent,
   );
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  // Revoke on a later task: browsers start reading the blob URL
-  // asynchronously, and revoking in the same tick can abort the download
-  // silently in some engines.
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

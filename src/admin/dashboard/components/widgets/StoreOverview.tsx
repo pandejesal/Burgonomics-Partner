@@ -121,11 +121,24 @@ export const StoreOverview: React.FC<{
               ? "bg-emerald-500"
               : "bg-red-500";
 
+          const openStoreDirectory = () => navigate(`/admin/stores` as any );
+
           return (
             <div
               key={store.id}
-              onClick={() => navigate(`/admin/stores` as any )} // clicking opens /admin/stores
-              className="group p-4 rounded-2xl border border-gray-50 dark:border-gray-900 bg-gray-50/20 dark:bg-[#1E1E1E]/20 hover:border-primary dark:hover:border-emerald-800/60 hover:shadow-sm transition-all duration-300 cursor-pointer flex flex-col md:flex-row md:items-center justify-between gap-4"
+              role="button"
+              tabIndex={0}
+              aria-label={`Open ${store.name} in the store directory`}
+              onClick={openStoreDirectory}
+              onKeyDown={(event) => {
+                // A div is not a button: it needs the keyboard activation a
+                // native control gets (Enter/Space) and a visible focus ring.
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  openStoreDirectory();
+                }
+              }}
+              className="group p-4 rounded-2xl border border-gray-50 dark:border-gray-900 bg-gray-50/20 dark:bg-[#1E1E1E]/20 hover:border-primary dark:hover:border-emerald-800/60 hover:shadow-sm transition-all duration-300 cursor-pointer flex flex-col md:flex-row md:items-center justify-between gap-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#1A1A1A]"
             >
               <div className="flex items-start gap-3.5">
                 <div className="p-2.5 rounded-xl bg-white dark:bg-gray-900 border border-gray-100 dark:border-gray-800 text-primary dark:text-emerald-400 group-hover:bg-primary group-hover:text-white dark:group-hover:bg-emerald-800 dark:group-hover:text-white transition-all shrink-0">
