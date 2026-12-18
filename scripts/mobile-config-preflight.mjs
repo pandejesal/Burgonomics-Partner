@@ -58,6 +58,8 @@ const unquote = (value) => {
 export function parsePublicEnv(text) {
   const publicKeys = new Set([
     ...REQUIRED_PUBLIC_FIREBASE_KEYS,
+    // Legacy, no src consumer: parsed only so demo/simulator fixtures that
+    // still write them round-trip. Never required.
     'VITE_FCM_ENABLED',
     'VITE_FCM_VAPID_KEY',
   ]);

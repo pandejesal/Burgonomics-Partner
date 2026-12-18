@@ -211,14 +211,62 @@ test('android/.gitignore ignores local Gradle and Kotlin build state', () => {
 
 // ---------------------------------------------------------------------------
 // W11-F7 (2026-12-18): the Capacitor WebView shipped without a CSP. A policy
-// that names a bare scheme (`https:`) or allows eval is not a policy, so this
-// guard parses the meta tag and pins both the required origins and the
-// forbidden sources.
+// that names a bare scheme (`https:`) or allows eval is not a policy.
+// W12-R4-F3 (2026-12-18): the first version was a required-list, not an
+// allowlist: it proved the expected origins were named but accepted any extra
+// source, so `https://*` (every HTTPS host) would have passed. The policy is now
+// pinned as the exact reviewed token set per directive, plus an independent
+// wildcard/scheme scan. Only index.html is read; no build, no network.
 // ---------------------------------------------------------------------------
 
-/** The CSP directives of index.html as a name -> sources map. */
-function readPartnerCsp() {
-  const html = read('index.html');
+/**
+ * The reviewed policy: every directive and every source. A new origin is a
+ * security decision, so it fails here until a human adds it deliberately.
+ * Order inside a directive is not significant (compared sorted).
+ */
+const EXPECTED_CSP = Object.freeze({
+  'default-src': ["'self'", 'capacitor://localhost'],
+  'script-src': [
+    "'self'",
+    'https://checkout.razorpay.com',
+    'https://*.razorpay.com',
+    'https://apis.google.com',
+    'https://www.google.com',
+    'https://www.gstatic.com',
+  ],
+  'frame-src': [
+    "'self'",
+    'https://checkout.razorpay.com',
+    'https://*.razorpay.com',
+    'https://*.firebaseapp.com',
+    'https://accounts.google.com',
+    'https://www.google.com',
+  ],
+  'style-src': ["'self'", "'unsafe-inline'"],
+  'font-src': ["'self'"],
+  // Arbitrary menu CDNs: https: is deliberate here, and nowhere else.
+  'img-src': ["'self'", 'data:', 'blob:', 'https:'],
+  'connect-src': [
+    "'self'",
+    'capacitor://localhost',
+    'https://*.googleapis.com',
+    'https://*.firebaseio.com',
+    'wss://*.firebaseio.com',
+    'https://asia-south1-burgonomics-prod.cloudfunctions.net',
+    'https://asia-south1-burgonomics-7faa8.cloudfunctions.net',
+    'https://*.razorpay.com',
+    'https://api.razorpay.com',
+    'https://lumberjack.razorpay.com',
+  ],
+  'worker-src': ["'self'"],
+  'object-src': ["'none'"],
+  'base-uri': ["'self'"],
+});
+
+const sortedTokens = (tokens) => [...tokens].sort();
+
+/** The CSP directives of `html` as a name -> sources map. */
+function parsePartnerCsp(html) {
   const match = html.match(/http-equiv="Content-Security-Policy"[\s\S]*?content="([^"]+)"/);
   assert.ok(match, 'index.html must ship a Content-Security-Policy meta tag');
   const directives = new Map();
@@ -229,46 +277,105 @@ function readPartnerCsp() {
   return directives;
 }
 
-test('index.html ships an explicit CSP for the Capacitor WebView', () => {
-  const directives = readPartnerCsp();
-  for (const required of ['default-src', 'script-src', 'connect-src', 'frame-src', 'object-src', 'base-uri']) {
-    assert.ok(directives.has(required), `the CSP must name ${required}`);
-  }
-  assert.deepEqual(directives.get('object-src'), ["'none'"]);
-  assert.deepEqual(directives.get('base-uri'), ["'self'"]);
-  // The packaged shell must stay loadable on iOS (capacitor://) and Android
-  // (https://localhost is the page origin, i.e. 'self').
-  assert.ok(directives.get('default-src').includes("'self'"));
-  assert.ok(directives.get('default-src').includes('capacitor://localhost'));
+/**
+ * A host wildcard is reviewed only when it names a real subdomain of a real
+ * domain (`https://*.googleapis.com`). `*`, `https://*` and `https://*.com`
+ * sponsor an arbitrary host, which no review can approve.
+ */
+function isWildcardHostSource(source) {
+  if (source === '*') return true;
+  const match = /^[a-z][a-z0-9+.-]*:\/\/([^/]*)/i.exec(source);
+  if (!match) return false;
+  const host = match[1];
+  if (host === '*') return true;
+  if (!host.startsWith('*.')) return false;
+  const domain = host.slice(2);
+  return !domain.includes('.') || domain.startsWith('.') || domain.endsWith('.');
+}
 
-  // A bare scheme source sponsors every origin of that scheme.
-  for (const name of ['default-src', 'script-src', 'connect-src', 'frame-src']) {
-    for (const source of directives.get(name)) {
-      assert.doesNotMatch(source, /^(https?|wss?):$/, `${name} must not sponsor every ${source} origin`);
-      assert.notEqual(source, '*', `${name} must not sponsor every origin`);
+/** Validates one parsed policy against the reviewed allowlist. */
+function assertPartnerCsp(directives) {
+  for (const name of directives.keys()) {
+    assert.ok(name in EXPECTED_CSP, `unreviewed CSP directive ${name}: review it and add it to EXPECTED_CSP`);
+  }
+  for (const [name, expected] of Object.entries(EXPECTED_CSP)) {
+    assert.ok(directives.has(name), `the CSP must name ${name}`);
+    const actual = directives.get(name);
+    assert.equal(new Set(actual).size, actual.length, `${name} repeats a source`);
+    assert.deepEqual(
+      sortedTokens(actual),
+      sortedTokens(expected),
+      `${name} sources drifted from the reviewed allowlist`,
+    );
+  }
+
+  // Independent of EXPECTED_CSP: even if someone edits the allowlist, a bare
+  // scheme or host wildcard sponsors every origin of its kind.
+  for (const [name, sources] of directives) {
+    for (const source of sources) {
+      assert.equal(isWildcardHostSource(source), false, `${name} must not sponsor an arbitrary host (${source})`);
+      if (['default-src', 'script-src', 'connect-src', 'frame-src'].includes(name)) {
+        assert.doesNotMatch(source, /^(https?|wss?):$/, `${name} must not sponsor every ${source} origin`);
+      }
     }
   }
-  for (const forbidden of ["'unsafe-eval'", "'unsafe-inline'"]) {
-    assert.ok(!directives.get('script-src').includes(forbidden), `script-src must not allow ${forbidden}`);
+  for (const name of ['default-src', 'script-src']) {
+    for (const forbidden of ["'unsafe-eval'", "'unsafe-inline'"]) {
+      assert.ok(!directives.get(name).includes(forbidden), `${name} must not allow ${forbidden}`);
+    }
   }
+  // The packaged shell must stay loadable on iOS (capacitor://); Android serves
+  // https://localhost, which is the page origin ('self').
+  assert.ok(directives.get('default-src').includes("'self'"));
+  assert.ok(directives.get('default-src').includes('capacitor://localhost'));
+}
 
-  // The destinations the app actually calls.
-  const connect = directives.get('connect-src').join(' ');
-  for (const origin of [
+test('index.html ships exactly the reviewed CSP for the Capacitor WebView', () => {
+  assertPartnerCsp(parsePartnerCsp(read('index.html')));
+});
+
+test('host-wildcard detection separates reviewed subdomain wildcards from arbitrary hosts', () => {
+  for (const bad of ['*', 'https://*', 'https://*.com', 'wss://*', 'https://*.*']) {
+    assert.equal(isWildcardHostSource(bad), true, `${bad} sponsors an arbitrary host`);
+  }
+  for (const reviewed of [
+    "'self'",
+    'capacitor://localhost',
     'https://*.googleapis.com',
-    'https://*.firebaseio.com',
     'wss://*.firebaseio.com',
     'https://asia-south1-burgonomics-prod.cloudfunctions.net',
-    'https://asia-south1-burgonomics-7faa8.cloudfunctions.net',
-    'https://api.razorpay.com',
-    'https://lumberjack.razorpay.com',
+    'data:',
+    'https:',
   ]) {
-    assert.ok(connect.includes(origin), `connect-src must name ${origin}`);
+    assert.equal(isWildcardHostSource(reviewed), false, `${reviewed} is a reviewed source`);
   }
-  const script = directives.get('script-src').join(' ');
-  for (const origin of ['https://checkout.razorpay.com', 'https://apis.google.com', 'https://www.gstatic.com']) {
-    assert.ok(script.includes(origin), `script-src must name ${origin}`);
+});
+
+test('the CSP guard rejects wildcard hosts, bare schemes and unreviewed sources', () => {
+  const shipped = parsePartnerCsp(read('index.html'));
+  const withSources = (name, extra) => new Map(shipped).set(name, [...shipped.get(name), ...extra]);
+  for (const [name, source] of [
+    ['connect-src', 'https://*'],
+    ['connect-src', 'https://*.com'],
+    ['connect-src', 'https:'],
+    ['script-src', '*'],
+    ['default-src', 'wss://*'],
+    ['frame-src', 'https://*.*'],
+  ]) {
+    assert.throws(() => assertPartnerCsp(withSources(name, [source])), `${name} accepted ${source}`);
   }
+  assert.throws(
+    () => assertPartnerCsp(withSources('connect-src', ['https://unreviewed.example'])),
+    'an unreviewed extra connect-src token must fail',
+  );
+  assert.throws(() => assertPartnerCsp(withSources('script-src', ["'unsafe-eval'"])));
+  const missingDirective = new Map(shipped);
+  missingDirective.delete('object-src');
+  assert.throws(() => assertPartnerCsp(missingDirective), 'a missing directive must fail');
+  const unreviewedDirective = new Map(shipped).set('report-uri', ['https://collector.example']);
+  assert.throws(() => assertPartnerCsp(unreviewedDirective), 'an unreviewed directive must fail');
+  // The shipped policy is the positive control for every rejection above.
+  assertPartnerCsp(shipped);
 });
 
 // ---------------------------------------------------------------------------
@@ -302,4 +409,75 @@ test('MAC_INSTRUCTIONS names the pinned production region instead of a <region> 
   const doc = read('MAC_INSTRUCTIONS.txt');
   assert.doesNotMatch(doc, /<region>-burgonomics-prod/, 'the production functions region is asia-south1, not a placeholder');
   assert.match(doc, /asia-south1-burgonomics-prod\.cloudfunctions\.net/);
+});
+
+// ---------------------------------------------------------------------------
+// W12-R4-F2 (2026-12-18): MAC_INSTRUCTIONS still described the retired
+// override-only release path ("empty project id plus a functions URL"). The
+// guard has no such branch: VITE_FIREBASE_PROJECT_ID must be burgonomics-prod
+// AND VITE_API_BASE must be the production host. Instructions are followed
+// literally on a borrowed Mac, so the prose is pinned to the code.
+// ---------------------------------------------------------------------------
+
+test('MAC_INSTRUCTIONS requires the production project id and API base, not the retired override path', () => {
+  const doc = read('MAC_INSTRUCTIONS.txt');
+  const start = doc.indexOf('scripts/release-config.ts');
+  assert.notStrictEqual(start, -1, 'the release-config guard must stay documented');
+  const block = doc.slice(start, doc.indexOf('`cp .env.example .env`', start));
+  assert.doesNotMatch(block, /empty project id/i, 'the override-only escape is retired; do not document it');
+  assert.match(block, /VITE_FIREBASE_PROJECT_ID/);
+  assert.match(block, /burgonomics-prod/);
+  assert.match(block, /VITE_API_BASE/);
+  assert.match(block, /cloudfunctions\.net/);
+
+  // Prove the doc against the guard: the placeholder branch throws and the API
+  // base is checked as a required destination.
+  const source = read('scripts/release-config.ts');
+  assert.match(source, /if \(isPlaceholderProjectId\(projectId\)\)/);
+  assert.match(source, /requireProductionDestination\("VITE_API_BASE", apiBase\)/);
+});
+
+// ---------------------------------------------------------------------------
+// W12-R4-F4 (2026-12-18): .env.example documented VITE_ADMIN_MAINTENANCE_PIN as
+// a live safety PIN, but no code reads it. A documented-but-dead key is worse
+// than none: an operator sets it and believes a lock engaged.
+// ---------------------------------------------------------------------------
+
+test('.env.example documents no maintenance PIN while no code reads one', () => {
+  const self = fileURLToPath(import.meta.url);
+  const code = ['src', 'scripts']
+    .flatMap((dir) => walk(path.join(APP_ROOT, dir), ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs']))
+    .filter((file) => file !== self) // this pin names the key on purpose
+    .map((file) => readFileSync(file, 'utf8'))
+    .join('\n');
+  for (const key of ['VITE_ADMIN_MAINTENANCE_PIN']) {
+    assert.ok(!code.includes(key), `${key} is now read by code: document it as a live setting`);
+    assert.ok(!read('.env.example').includes(key), `${key} is read by no code: do not document it as a live setting`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// W12-R4-F5 (2026-12-18): VITE_FCM_ENABLED / VITE_PUSH_ENABLED were documented
+// as push switches, but no src file reads them. The demo/simulator fixtures
+// still write them, so keep them there; the docs must stop implying they gate
+// push, and NATIVE-RELEASE must say push is not tested.
+// ---------------------------------------------------------------------------
+
+test('push flags are documented as legacy/no-code, never as working switches', () => {
+  const src = walk(path.join(APP_ROOT, 'src'), ['.ts', '.tsx', '.js', '.jsx'])
+    .map((file) => readFileSync(file, 'utf8'))
+    .join('\n');
+  for (const key of ['VITE_FCM_ENABLED', 'VITE_PUSH_ENABLED']) {
+    assert.ok(!src.includes(key), `${key} is now read by src: the legacy relabel is stale`);
+  }
+  assert.match(
+    read('.env.example'),
+    /LEGACY \/ NO CODE[\s\S]*VITE_FCM_ENABLED/,
+    '.env.example must label the push flags as legacy/no-code',
+  );
+  const doc = read('NATIVE-RELEASE.md');
+  const section = doc.slice(doc.indexOf('## Staging-demo lanes')).split(/\r?\n## /)[0];
+  assert.doesNotMatch(section, /Push\/FCM are forced off/i, 'the flags gate nothing; do not claim they force push off');
+  assert.match(section, /push[^\n]*not tested/i, 'the doc must say push is not tested');
+  assert.match(section, /no source reads|read by no/i, 'the doc must say the flags have no consumer');
 });

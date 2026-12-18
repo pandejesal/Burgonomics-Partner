@@ -41,12 +41,13 @@
           VITE_FIREBASE_STORAGE_BUCKET, VITE_FIREBASE_MESSAGING_SENDER_ID,
           VITE_FIREBASE_APP_ID in `.env`. It prints those key NAMES and exits
           non-zero, never the values.
-        - scripts/release-config.ts (Vite plugin) needs
-          VITE_FIREBASE_PROJECT_ID to be the allowlisted production project
-          burgonomics-prod (a functions override does not waive the allowlist),
-          or an empty project id plus a
-          https://asia-south1-burgonomics-prod.cloudfunctions.net/... override
-          (asia-south1 is the only accepted production region).
+        - scripts/release-config.ts (Vite plugin) requires BOTH
+          VITE_FIREBASE_PROJECT_ID=burgonomics-prod and VITE_API_BASE on the
+          production host
+          https://asia-south1-burgonomics-prod.cloudfunctions.net/...
+          (asia-south1 is the only accepted production region). There is no
+          override escape: a functions URL does not waive the project
+          allowlist.
       `cp .env.example .env` is therefore NOT a working shortcut: that file
       still carries the staging project burgonomics-7faa8 and the production
       build refuses it. Fill `.env` with the same production VITE_* set the

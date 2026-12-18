@@ -40,7 +40,8 @@ export function prepareDemoConfig(env, bundleId) {
   if (!native.includes('<plist') || field('BUNDLE_ID') !== bundleId || field('PROJECT_ID') !== PROJECT ||
       field('GCM_SENDER_ID') !== values.VITE_FIREBASE_MESSAGING_SENDER_ID || !/^A[\w-]{38}$/.test(field('API_KEY') || '') ||
       !field('GOOGLE_APP_ID')?.includes(':ios:')) throw new Error('Native staging Firebase configuration mismatch');
-  // Push/APNs needs physical-device verification; it is not claimed by this lane.
+  // The legacy push flags are written false for fixture compatibility; no
+  // source reads them, and push/APNs delivery is not claimed by this lane.
   const configured = { ...values, ...Object.fromEntries(ALIASES.map(key => [key, API])), VITE_PAYMENTS_API_BASE_URL: `${API}/payments`, VITE_PUSH_ENABLED: 'false', VITE_FCM_ENABLED: 'false' };
   return { dotenv: Object.entries(configured).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join('\n') + '\n', native };
 }
@@ -75,6 +76,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const bundleId = name === 'burgonomics-partner' ? 'com.burgonomics.partner' : name === 'burgonomics' ? 'com.burgonomics' : '';
     const result = prepareDemoConfig(process.env, bundleId);
     writeDemoFiles(result);
-    console.log('Staging-shaped demo configuration validated (push forced off); no values logged.');
+    console.log('Staging-shaped demo configuration validated (legacy push flags false; push not tested); no values logged.');
   } catch (error) { console.error(`::error::${error.message}`); process.exitCode = 1; }
 }

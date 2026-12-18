@@ -757,7 +757,8 @@ test('NATIVE-RELEASE.md documents the staging-demo lane prerequisites, not just 
   assert.match(block, /burgonomics-7faa8/, 'the designated staging project id must be stated');
   assert.match(block, /rzp_test_/, 'the test-key requirement must be stated');
   assert.match(block, /rzp_live_|no live key/i, 'the live-key prohibition must be stated');
-  assert.match(block, /push[^\n]*forced off|forced off/i, 'push-disabled must be stated as the outcome');
+  assert.match(block, /push[^\n]*not tested|not tested[^\n]*push/i, 'push must be stated as not tested, not as disabled by a flag');
+  assert.match(block, /no source reads|read by no/i, 'the legacy push flags must be described as gating nothing');
   assert.match(block, /prepare-demo-simulator\.mjs/, 'the consumer that throws must be named');
   assert.match(block, /hard-required/i, 'the secrets must be described as required, not optional');
   assert.match(block, /never (?:archives|archive|signs|sign)\b|not (?:a )?(?:staging deployment|production)/i,
@@ -770,7 +771,7 @@ test('NATIVE-RELEASE.md documents the staging-demo lane prerequisites, not just 
   assert.match(script, /VITE_FIREBASE_PROJECT_ID !== PROJECT/, 'the project pin must stay in the script');
   assert.match(script, /\^rzp_test_/, 'the test-key requirement must stay in the script');
   assert.match(script, /rzp_live_/, 'the live-key refusal must stay in the script');
-  assert.match(script, /VITE_PUSH_ENABLED: 'false'/, 'push must stay forced off in the script');
+  assert.match(script, /VITE_PUSH_ENABLED: 'false'/, 'the legacy push flag must stay written false by the fixture');
   assert.match(script, /Missing MOBILE_STAGING_ENV/);
   assert.match(script, /Missing STAGING_GOOGLE_SERVICE_INFO_PLIST_BASE64/);
 

@@ -29,10 +29,12 @@ hard-required by these lanes and are not production credentials:
   GCM sender id. A production plist substituted here mismatches and fails.
 
 Outcome: a demo build for a simulator or sideload artifact, never a staging
-deployment. Push/FCM are forced off (`VITE_PUSH_ENABLED=false`,
-`VITE_FCM_ENABLED=false`) because APNs delivery needs a physical device; the
-simulator smoke evidence records `push=not-tested`, and neither lane archives,
-signs or submits anything.
+deployment. Push is not tested by these lanes: the fixture still writes the
+legacy `VITE_PUSH_ENABLED=false` / `VITE_FCM_ENABLED=false` values for
+compatibility, but no source reads them, so they force nothing off. Push
+registration is driven by the native platform, and APNs delivery needs a
+physical device and real credentials; the simulator smoke evidence records
+`push=not-tested`, and neither lane archives, signs or submits anything.
 
 ## Apple distribution secrets
 
