@@ -8,15 +8,18 @@ const PLACEHOLDER_SUBSTRINGS = ["example", "placeholder", "undefined", "localhos
  *
  * The old guard only asked "is this string shaped like a project id?". Both
  * `burgonomics-prod` and the STAGING project `burgonomics-7faa8` are validly
- * shaped, so a production-mode build pointed at staging passed the guard — and
- * the test suite enshrined that as correct. Production now needs an allowlisted
- * id (or an explicit functions URL on the production host), and a known
- * non-production id is refused even when an override is present.
+ * shaped, so a production-mode build pointed at staging passed the guard.
+ * Production now requires the allowlisted production project id, and a known
+ * non-production id is refused outright.
  *
- * R4-F2: the functions-URL override used to bypass the project-id allowlist
- * entirely, so an override plus any other project id (e.g. staging) passed.
- * A configured project id must now always be the allowlisted production id;
- * only an EMPTY id with a valid production functions URL is accepted.
+ * W11-F1/F2: the guard also owns every API DESTINATION variable, not just the
+ * functions override. `VITE_API_BASE` is required (the app cannot boot without
+ * it) and, like `VITE_FUNCTIONS_API_URL` and `VITE_PETPOOJA_PROXY_URL` when
+ * set, must be HTTPS on the exact production Cloud Functions host. A staging,
+ * other-region or look-alike host fails closed. Firebase SDK URLs (auth domain,
+ * storage bucket, ...) are deliberately not inspected here: they are not
+ * destinations this guard owns, and the project-id allowlist is what pins the
+ * SDK identity.
  */
 export const PRODUCTION_PROJECT_ID = "burgonomics-prod";
 export const NON_PRODUCTION_PROJECT_IDS = ["burgonomics-7faa8"] as const;
@@ -30,10 +33,8 @@ export const NON_PRODUCTION_PROJECT_IDS = ["burgonomics-7faa8"] as const;
  */
 export const PRODUCTION_FUNCTIONS_REGION = "asia-south1";
 
-/** `https://asia-south1-burgonomics-prod.cloudfunctions.net/...` */
-const PRODUCTION_FUNCTIONS_HOST = new RegExp(
-  `^${PRODUCTION_FUNCTIONS_REGION}-${PRODUCTION_PROJECT_ID}\\.cloudfunctions\\.net$`,
-);
+/** `asia-south1-burgonomics-prod.cloudfunctions.net` */
+const PRODUCTION_FUNCTIONS_HOSTNAME = `${PRODUCTION_FUNCTIONS_REGION}-${PRODUCTION_PROJECT_ID}.cloudfunctions.net`;
 
 function isKnownNonProductionProjectId(value: string): boolean {
   const lowered = value.trim().toLowerCase();
@@ -44,9 +45,24 @@ function isProductionFunctionsUrl(value: string): boolean {
   if (isPlaceholder(value)) return false;
   try {
     const url = new URL(value.trim());
-    return url.protocol === "https:" && PRODUCTION_FUNCTIONS_HOST.test(url.hostname);
+    return url.protocol === "https:" && url.hostname === PRODUCTION_FUNCTIONS_HOSTNAME;
   } catch {
     return false;
+  }
+}
+
+/**
+ * W11-F1: a destination variable is the address the bundle will call. Pointing
+ * one at staging, another region or a look-alike host is not a cosmetic
+ * mistake, so it fails closed with the variable named.
+ */
+function requireProductionDestination(key: string, value: string): void {
+  if (!isProductionFunctionsUrl(value)) {
+    throw new Error(
+      `Production requires ${key} to point at the production Cloud Functions base ` +
+        `(https://${PRODUCTION_FUNCTIONS_HOSTNAME}/...; region must be ${PRODUCTION_FUNCTIONS_REGION}), ` +
+        "not a staging, other-region or look-alike host.",
+    );
   }
 }
 
@@ -84,7 +100,6 @@ export function assertReleaseConfig(mode: string, env: Record<string, string | u
   if (mode === "staging") return;
   if (mode !== "production") return;
 
-  const functionsOverride = env.VITE_FUNCTIONS_API_URL?.trim() || "";
   const projectId = env.VITE_FIREBASE_PROJECT_ID?.trim() || "";
 
   // A known non-production project is refused outright: pointing a production
@@ -93,52 +108,51 @@ export function assertReleaseConfig(mode: string, env: Record<string, string | u
   // authenticate and read/write against staging.
   if (isKnownNonProductionProjectId(projectId)) {
     throw new Error(
-      `Production requires VITE_FIREBASE_PROJECT_ID to be the production project id ` +
+      `Production requires VITE_FIREBASE_PROJECT_ID to be the allowlisted production project id ` +
         `(${PRODUCTION_PROJECT_ID}); ${projectId} is a non-production (staging/demo) project.`,
     );
   }
 
-  if (functionsOverride !== "") {
-    if (!isProductionFunctionsUrl(functionsOverride)) {
-      throw new Error(
-        "Production requires VITE_FUNCTIONS_API_URL with the production Cloud Functions base " +
-          `(https://${PRODUCTION_FUNCTIONS_REGION}-${PRODUCTION_PROJECT_ID}.cloudfunctions.net/...; ` +
-          `region must be ${PRODUCTION_FUNCTIONS_REGION}), not a staging or other-region host.`,
-      );
-    }
-    // R4-F2: a valid functions override used to switch the project-id check
-    // off entirely, so a production bundle could carry a staging (or any
-    // other) Firebase web SDK config and merely talk to the production
-    // functions host itself. Whenever a project id IS configured it must be
-    // the allowlisted production project; only an empty id (override-only
-    // configuration) is accepted without it.
-    if (projectId !== "" && projectId.toLowerCase() !== PRODUCTION_PROJECT_ID) {
-      throw new Error(
-        `Production requires VITE_FIREBASE_PROJECT_ID to be the allowlisted production project id ` +
-          `(${PRODUCTION_PROJECT_ID}) whenever it is set; got a different project. ` +
-          "Leave it empty to rely on VITE_FUNCTIONS_API_URL alone.",
-      );
-    }
-  } else {
-    if (isPlaceholderProjectId(projectId)) {
-      throw new Error(
-        "Production requires VITE_FIREBASE_PROJECT_ID with the real Firebase project id " +
-          "(or set VITE_FUNCTIONS_API_URL to the real HTTPS Cloud Functions base).",
-      );
-    }
-    if (projectId.toLowerCase() !== PRODUCTION_PROJECT_ID) {
-      throw new Error(
-        `Production requires VITE_FIREBASE_PROJECT_ID to be the allowlisted production project id ` +
-          `(${PRODUCTION_PROJECT_ID}), got a different project.`,
-      );
-    }
+  // W11-F2: an empty project id used to be accepted when a functions override
+  // was present ("override-only configuration"). That bundle still cannot boot:
+  // src/config/firebase.ts and partnerFunctionsApi read the project id. It must
+  // now always be the allowlisted production project.
+  if (isPlaceholderProjectId(projectId)) {
+    throw new Error(
+      `Production requires VITE_FIREBASE_PROJECT_ID to be the allowlisted production project id ` +
+        `(${PRODUCTION_PROJECT_ID}); the value is missing or a placeholder.`,
+    );
+  }
+  if (projectId.toLowerCase() !== PRODUCTION_PROJECT_ID) {
+    throw new Error(
+      `Production requires VITE_FIREBASE_PROJECT_ID to be the allowlisted production project id ` +
+        `(${PRODUCTION_PROJECT_ID}), got a different project.`,
+    );
   }
 
+  const functionsOverride = env.VITE_FUNCTIONS_API_URL?.trim() || "";
+  if (functionsOverride !== "") {
+    requireProductionDestination("VITE_FUNCTIONS_API_URL", functionsOverride);
+  }
+
+  // W11-F1/F2: VITE_API_BASE is the base for direct API calls (ratings read,
+  // payments) and is required to boot (src/core/config/env.ts calls
+  // requireConfiguredEnv). Leaving it unset or pointing it elsewhere ships a
+  // bundle that either crashes or calls another backend.
   const apiBase = env.VITE_API_BASE?.trim() || "";
-  if (apiBase !== "" && isPlaceholder(apiBase)) {
+  if (apiBase === "") {
     throw new Error(
-      "Production requires VITE_API_BASE with a real HTTPS URL (not a placeholder).",
+      "Production requires VITE_API_BASE with the production Cloud Functions base " +
+        `(https://${PRODUCTION_FUNCTIONS_HOSTNAME}/...); the app cannot boot without it.`,
     );
+  }
+  requireProductionDestination("VITE_API_BASE", apiBase);
+
+  // The Petpooja proxy is optional (the functions base is the default), but
+  // when configured it is the destination for every POS call.
+  const petpoojaProxy = env.VITE_PETPOOJA_PROXY_URL?.trim() || "";
+  if (petpoojaProxy !== "") {
+    requireProductionDestination("VITE_PETPOOJA_PROXY_URL", petpoojaProxy);
   }
 }
 

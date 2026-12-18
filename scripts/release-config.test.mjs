@@ -21,10 +21,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { assertReleaseConfig, PRODUCTION_FUNCTIONS_REGION, PRODUCTION_PROJECT_ID } from './release-config.ts';
 
+const PRODUCTION_HOST = 'https://asia-south1-burgonomics-prod.cloudfunctions.net';
 const REAL = {
-  VITE_FUNCTIONS_API_URL: 'https://asia-south1-burgonomics-prod.cloudfunctions.net/api',
+  VITE_FUNCTIONS_API_URL: `${PRODUCTION_HOST}/api`,
   VITE_FIREBASE_PROJECT_ID: 'burgonomics-prod',
-  VITE_API_BASE: 'https://burgonomics.netlify.app',
+  // W11-F1/F2: VITE_API_BASE is a destination too, and the app cannot boot
+  // without it. The old fixture used the Netlify site origin, which is not a
+  // backend host the production guard can vouch for.
+  VITE_API_BASE: `${PRODUCTION_HOST}/api`,
 };
 
 const STAGING_PROJECT = 'burgonomics-7faa8';
@@ -49,14 +53,20 @@ test('non-production modes stay green without credentials', () => {
   assert.doesNotThrow(() => assertReleaseConfig('test', {}));
 });
 
-test('production accepts the production project id or the production functions host', () => {
+test('production accepts only the fully configured production backend', () => {
   assert.doesNotThrow(() => assertReleaseConfig('production', REAL));
+  // The functions override is optional (the project id derives the host), but
+  // VITE_API_BASE is required either way (W11-F2).
   assert.doesNotThrow(() =>
-    assertReleaseConfig('production', { VITE_FIREBASE_PROJECT_ID: PRODUCTION_PROJECT_ID }),
+    assertReleaseConfig('production', {
+      VITE_FIREBASE_PROJECT_ID: PRODUCTION_PROJECT_ID,
+      VITE_API_BASE: REAL.VITE_API_BASE,
+    }),
   );
-  // An explicit production-host override needs no project id at all.
-  assert.doesNotThrow(() =>
-    assertReleaseConfig('production', { VITE_FUNCTIONS_API_URL: REAL.VITE_FUNCTIONS_API_URL }),
+  // W11-F2: a functions override no longer substitutes for the project id.
+  assert.throws(
+    () => assertReleaseConfig('production', { VITE_FUNCTIONS_API_URL: REAL.VITE_FUNCTIONS_API_URL }),
+    /VITE_FIREBASE_PROJECT_ID/,
   );
 });
 
@@ -100,9 +110,11 @@ test('R4-F2: a functions override does not waive the project-id allowlist', () =
       wrong,
     );
   }
-  // An override WITHOUT a project id stays valid (nothing to contradict).
-  assert.doesNotThrow(() =>
-    assertReleaseConfig('production', { VITE_FUNCTIONS_API_URL: REAL.VITE_FUNCTIONS_API_URL }),
+  // W11-F2: an override WITHOUT a project id is no longer "valid, nothing to
+  // contradict" — the bundle cannot boot without the project id.
+  assert.throws(
+    () => assertReleaseConfig('production', { VITE_FUNCTIONS_API_URL: REAL.VITE_FUNCTIONS_API_URL }),
+    /VITE_FIREBASE_PROJECT_ID/,
   );
   // The override still cannot rescue a known non-production project.
   assert.throws(
@@ -117,9 +129,9 @@ test('R4-F2: a functions override does not waive the project-id allowlist', () =
   assert.doesNotThrow(() => assertReleaseConfig('production', REAL));
 });
 
-test('production rejects the staging functions host even without a project id', () => {
+test('production rejects the staging functions host', () => {
   assert.throws(
-    () => assertReleaseConfig('production', { VITE_FUNCTIONS_API_URL: STAGING_FUNCTIONS }),
+    () => assertReleaseConfig('production', { ...REAL, VITE_FUNCTIONS_API_URL: STAGING_FUNCTIONS }),
     /VITE_FUNCTIONS_API_URL/,
   );
   // A look-alike host that merely contains the production name is not enough.
@@ -129,7 +141,7 @@ test('production rejects the staging functions host even without a project id', 
     'https://asia-south1-notburgonomics-prod.cloudfunctions.net/api',
   ]) {
     assert.throws(
-      () => assertReleaseConfig('production', { VITE_FUNCTIONS_API_URL: bad }),
+      () => assertReleaseConfig('production', { ...REAL, VITE_FUNCTIONS_API_URL: bad }),
       /VITE_FUNCTIONS_API_URL/,
       bad,
     );
@@ -150,16 +162,16 @@ test('production pins the functions region to asia-south1 (India-only)', () => {
     'https://asia-south1-burgonomics-prod.cloudfunctions.net.evil.example/api',
   ]) {
     assert.throws(
-      () => assertReleaseConfig('production', { VITE_FUNCTIONS_API_URL: bad }),
+      () => assertReleaseConfig('production', { ...REAL, VITE_FUNCTIONS_API_URL: bad }),
       /VITE_FUNCTIONS_API_URL/,
       bad,
     );
   }
-  // The pinned region, and only it, is accepted — with and without a project id.
+  // The pinned region, and only it, is accepted on every destination.
   const pinned = `https://${PRODUCTION_FUNCTIONS_REGION}-${PRODUCTION_PROJECT_ID}.cloudfunctions.net/api`;
-  assert.doesNotThrow(() => assertReleaseConfig('production', { VITE_FUNCTIONS_API_URL: pinned }));
+  assert.doesNotThrow(() => assertReleaseConfig('production', { ...REAL, VITE_FUNCTIONS_API_URL: pinned }));
   assert.doesNotThrow(() =>
-    assertReleaseConfig('production', { VITE_FUNCTIONS_API_URL: pinned, VITE_FIREBASE_PROJECT_ID: PRODUCTION_PROJECT_ID }),
+    assertReleaseConfig('production', { VITE_FIREBASE_PROJECT_ID: PRODUCTION_PROJECT_ID, VITE_API_BASE: pinned }),
   );
   // Staging stays explicitly out of scope: staging-mode builds may target the
   // staging project (any region) and are not rewritten by the production pin.
@@ -174,8 +186,21 @@ test('production pins the functions region to asia-south1 (India-only)', () => {
 test('production rejects a missing backend', () => {
   assert.throws(() => assertReleaseConfig('production', {}), /VITE_FIREBASE_PROJECT_ID/);
   assert.throws(
-    () => assertReleaseConfig('production', { VITE_API_BASE: 'https://real.example.net' }),
+    () => assertReleaseConfig('production', { VITE_API_BASE: REAL.VITE_API_BASE }),
     /VITE_FIREBASE_PROJECT_ID/,
+  );
+  // W11-F2: the project id is not enough on its own either.
+  assert.throws(
+    () => assertReleaseConfig('production', { VITE_FIREBASE_PROJECT_ID: PRODUCTION_PROJECT_ID }),
+    /VITE_API_BASE/,
+  );
+  assert.throws(
+    () =>
+      assertReleaseConfig('production', {
+        VITE_FIREBASE_PROJECT_ID: PRODUCTION_PROJECT_ID,
+        VITE_API_BASE: '   ',
+      }),
+    /VITE_API_BASE/,
   );
 });
 
@@ -200,10 +225,72 @@ test('production rejects placeholder project ids', () => {
       () =>
         assertReleaseConfig('production', {
           VITE_FIREBASE_PROJECT_ID: bad,
-          VITE_API_BASE: 'https://burgh.example.net',
+          VITE_API_BASE: REAL.VITE_API_BASE,
         }),
       /VITE_FIREBASE_PROJECT_ID/,
       bad,
     );
   }
+});
+
+test('W11-F1: VITE_API_BASE must be the production functions host', () => {
+  for (const bad of [
+    STAGING_FUNCTIONS,
+    'https://us-central1-burgonomics-prod.cloudfunctions.net/api',
+    'https://asia-south2-burgonomics-prod.cloudfunctions.net/api',
+    'https://asia-south1-burgonomics-prod.cloudfunctions.net.evil.example/api',
+    'https://asia-south1-notburgonomics-prod.cloudfunctions.net/api',
+    'http://asia-south1-burgonomics-prod.cloudfunctions.net/api',
+    'https://burgonomics.netlify.app',
+    'https://api.burgonomics.com',
+  ]) {
+    assert.throws(
+      () => assertReleaseConfig('production', { ...REAL, VITE_API_BASE: bad }),
+      /VITE_API_BASE/,
+      bad,
+    );
+  }
+  // The exact production host, with any path, is accepted.
+  assert.doesNotThrow(() =>
+    assertReleaseConfig('production', { ...REAL, VITE_API_BASE: `${PRODUCTION_HOST}` }),
+  );
+  assert.doesNotThrow(() =>
+    assertReleaseConfig('production', { ...REAL, VITE_API_BASE: `${PRODUCTION_HOST}/api/` }),
+  );
+});
+
+test('W11-F1: VITE_PETPOOJA_PROXY_URL when set must be the production functions host', () => {
+  // Unset is fine: the functions base is the default.
+  assert.doesNotThrow(() => assertReleaseConfig('production', REAL));
+  assert.doesNotThrow(() =>
+    assertReleaseConfig('production', {
+      ...REAL,
+      VITE_PETPOOJA_PROXY_URL: `${PRODUCTION_HOST}/api`,
+    }),
+  );
+  for (const bad of [
+    STAGING_FUNCTIONS,
+    'https://us-central1-burgonomics-prod.cloudfunctions.net/api',
+    'https://asia-south1-burgonomics-prod.cloudfunctions.net.evil.example/api',
+    'http://asia-south1-burgonomics-prod.cloudfunctions.net/api',
+    'undefined',
+  ]) {
+    assert.throws(
+      () => assertReleaseConfig('production', { ...REAL, VITE_PETPOOJA_PROXY_URL: bad }),
+      /VITE_PETPOOJA_PROXY_URL/,
+      bad,
+    );
+  }
+});
+
+test('W11-F1: only destination keys are pinned; Firebase SDK config is not inspected here', () => {
+  // The guard owns the addresses the bundle calls. The Firebase web SDK config
+  // identity is pinned by the project-id allowlist above, not by this check.
+  assert.doesNotThrow(() =>
+    assertReleaseConfig('production', {
+      ...REAL,
+      VITE_FIREBASE_AUTH_DOMAIN: 'burgonomics-7faa8.firebaseapp.com',
+      VITE_FIREBASE_STORAGE_BUCKET: 'burgonomics-7faa8.firebasestorage.app',
+    }),
+  );
 });

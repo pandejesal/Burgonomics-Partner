@@ -2,12 +2,19 @@
 // No production keys, signing or store submission, and no local invocation:
 // the CLI entry refuses unless GITHUB_ACTIONS/RUNNER_OS/CI_SIMULATOR_ONLY match
 // the workflow. prepareDemoConfig() itself is pure and import-safe.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const PROJECT = 'burgonomics-7faa8';
 const API = `https://asia-south1-${PROJECT}.cloudfunctions.net/api`;
 const ALIASES = ['VITE_API_BASE_URL', 'VITE_API_BASE', 'VITE_FUNCTIONS_API_URL'];
+
+// 0600 = owner read/write only. POSIX honours those bits; Windows has no
+// equivalent (Node maps only the read-only attribute onto the mode), which is
+// why the lane never depends on the mode there. Defence in depth for the unix
+// runner, not an access-control boundary on Windows.
+const FILE_MODE = 0o600;
 
 export function prepareDemoConfig(env, bundleId) {
   if (!['com.burgonomics', 'com.burgonomics.partner'].includes(bundleId)) throw new Error('Unknown demo bundle');
@@ -38,15 +45,36 @@ export function prepareDemoConfig(env, bundleId) {
   return { dotenv: Object.entries(configured).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join('\n') + '\n', native };
 }
 
+/**
+ * Writes the demo configuration and returns the relative paths written.
+ * Exported so a test can prove content and POSIX modes without relying on the
+ * CI-lane env, but it still runs only when called explicitly.
+ *
+ * `mode` on writeFileSync only decides permissions when the file is CREATED:
+ * an existing `.env`, `.env.staging` or plist would silently keep its old bits.
+ * chmod after the write makes the owner-only promise true on every run.
+ */
+export function writeDemoFiles(result, { cwd = process.cwd() } = {}) {
+  const files = [
+    ['.env.staging', result.dotenv],
+    ['.env', result.dotenv],
+    [join('ios', 'App', 'App', 'GoogleService-Info.plist'), result.native],
+  ];
+  for (const [relative, contents] of files) {
+    const target = join(cwd, relative);
+    writeFileSync(target, contents, { mode: FILE_MODE });
+    if (process.platform !== 'win32') chmodSync(target, FILE_MODE);
+  }
+  return files.map(([relative]) => relative);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     if (process.env.GITHUB_ACTIONS !== 'true' || process.env.RUNNER_OS !== 'macOS' || process.env.CI_SIMULATOR_ONLY !== 'true') throw new Error('Demo configuration is restricted to the manual macOS simulator lane');
     const name = JSON.parse(readFileSync('package.json', 'utf8')).name;
     const bundleId = name === 'burgonomics-partner' ? 'com.burgonomics.partner' : name === 'burgonomics' ? 'com.burgonomics' : '';
     const result = prepareDemoConfig(process.env, bundleId);
-    writeFileSync('.env.staging', result.dotenv, { mode: 0o600 });
-    writeFileSync('.env', result.dotenv, { mode: 0o600 });
-    writeFileSync('ios/App/App/GoogleService-Info.plist', result.native, { mode: 0o600 });
+    writeDemoFiles(result);
     console.log('Staging-shaped demo configuration validated (push forced off); no values logged.');
   } catch (error) { console.error(`::error::${error.message}`); process.exitCode = 1; }
 }

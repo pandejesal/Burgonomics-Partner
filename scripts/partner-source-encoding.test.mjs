@@ -10,6 +10,11 @@
 // It is deliberately narrow: legitimate UTF-8 (₹, —, ’, •, é, ×, °) is expected
 // and passes. Only the classic mojibake sequences fail.
 //
+// W11-F6: the defect survived outside src/ too (a tests/ suite carried
+// double-encoded arrows and dashes). The scan now covers tests/ and scripts/
+// as well; this guard's own file is the one exception, because it must contain
+// the broken sequences as detector fixtures.
+//
 // Run:  node --test scripts/partner-source-encoding.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,6 +24,10 @@ import { fileURLToPath } from 'node:url';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SOURCE_ROOT = path.join(APP_ROOT, 'src');
+const TESTS_ROOT = path.join(APP_ROOT, 'tests');
+const SCRIPTS_ROOT = path.join(APP_ROOT, 'scripts');
+/** This guard's fixtures are mojibake on purpose; it is the only excluded file. */
+const SELF_PATH = path.resolve(fileURLToPath(import.meta.url));
 const TEXT_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.css', '.scss', '.json', '.html', '.md', '.txt'];
 
 /**
@@ -53,9 +62,10 @@ function walk(dir) {
 }
 
 /** Every mojibake hit under `dir`, as `relative:line: pattern — snippet`. */
-function findMojibake(dir) {
+function findMojibake(dir, { exclude = new Set() } = {}) {
   const hits = [];
   for (const file of walk(dir)) {
+    if (exclude.has(path.resolve(file))) continue;
     const relative = path.relative(APP_ROOT, file);
     const lines = readFileSync(file, 'utf8').split(/\r?\n/);
     lines.forEach((line, index) => {
@@ -99,6 +109,32 @@ test('partner src/ carries no mojibake sequences', () => {
     hits,
     [],
     'mojibake in src/: re-save the file as UTF-8 (fix the text, do not just hide the sequence):\n  ' +
+      hits.join('\n  '),
+  );
+});
+
+test('partner tests/ carries no mojibake sequences', () => {
+  assert.ok(existsSync(TESTS_ROOT), 'tests/ is missing — refusing to pass a scan that read nothing');
+  const files = walk(TESTS_ROOT);
+  assert.ok(files.length > 200, `the scan found only ${files.length} test files; refusing a vacuous pass`);
+  const hits = findMojibake(TESTS_ROOT);
+  assert.deepEqual(
+    hits,
+    [],
+    'mojibake in tests/: re-save the file as UTF-8 (fix the text, do not just hide the sequence):\n  ' +
+      hits.join('\n  '),
+  );
+});
+
+test('partner scripts/ carries no mojibake sequences (this guard excepted)', () => {
+  assert.ok(existsSync(SCRIPTS_ROOT), 'scripts/ is missing — refusing to pass a scan that read nothing');
+  const files = walk(SCRIPTS_ROOT);
+  assert.ok(files.length >= 20, `the scan found only ${files.length} script files; refusing a vacuous pass`);
+  const hits = findMojibake(SCRIPTS_ROOT, { exclude: new Set([SELF_PATH]) });
+  assert.deepEqual(
+    hits,
+    [],
+    'mojibake in scripts/: re-save the file as UTF-8 (fix the text, do not just hide the sequence):\n  ' +
       hits.join('\n  '),
   );
 });

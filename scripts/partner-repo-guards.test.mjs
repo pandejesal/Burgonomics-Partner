@@ -194,6 +194,84 @@ test('.gitignore ignores agent swarm worktrees and state', () => {
 });
 
 // ---------------------------------------------------------------------------
+// W11-F4 (2026-12-18): android/.kotlin/ is local Kotlin compiler/build state
+// (like .gradle/ and build/). It was left unignored, so a local Android build
+// could be committed as source. The Android gitignore owns that boundary.
+// ---------------------------------------------------------------------------
+
+test('android/.gitignore ignores local Gradle and Kotlin build state', () => {
+  const patterns = read('android/.gitignore')
+    .split(/\r?\n/)
+    .map((line) => line.trim());
+  for (const required of ['.gradle/', '.kotlin/', 'build/']) {
+    assert.ok(patterns.includes(required), `android/.gitignore must ignore ${required} (local build state, never source)`);
+    assert.ok(!patterns.includes(`!${required}`), `android/.gitignore must not re-include ${required}`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// W11-F7 (2026-12-18): the Capacitor WebView shipped without a CSP. A policy
+// that names a bare scheme (`https:`) or allows eval is not a policy, so this
+// guard parses the meta tag and pins both the required origins and the
+// forbidden sources.
+// ---------------------------------------------------------------------------
+
+/** The CSP directives of index.html as a name -> sources map. */
+function readPartnerCsp() {
+  const html = read('index.html');
+  const match = html.match(/http-equiv="Content-Security-Policy"[\s\S]*?content="([^"]+)"/);
+  assert.ok(match, 'index.html must ship a Content-Security-Policy meta tag');
+  const directives = new Map();
+  for (const part of match[1].split(';')) {
+    const tokens = part.trim().split(/\s+/).filter(Boolean);
+    if (tokens.length > 0) directives.set(tokens[0], tokens.slice(1));
+  }
+  return directives;
+}
+
+test('index.html ships an explicit CSP for the Capacitor WebView', () => {
+  const directives = readPartnerCsp();
+  for (const required of ['default-src', 'script-src', 'connect-src', 'frame-src', 'object-src', 'base-uri']) {
+    assert.ok(directives.has(required), `the CSP must name ${required}`);
+  }
+  assert.deepEqual(directives.get('object-src'), ["'none'"]);
+  assert.deepEqual(directives.get('base-uri'), ["'self'"]);
+  // The packaged shell must stay loadable on iOS (capacitor://) and Android
+  // (https://localhost is the page origin, i.e. 'self').
+  assert.ok(directives.get('default-src').includes("'self'"));
+  assert.ok(directives.get('default-src').includes('capacitor://localhost'));
+
+  // A bare scheme source sponsors every origin of that scheme.
+  for (const name of ['default-src', 'script-src', 'connect-src', 'frame-src']) {
+    for (const source of directives.get(name)) {
+      assert.doesNotMatch(source, /^(https?|wss?):$/, `${name} must not sponsor every ${source} origin`);
+      assert.notEqual(source, '*', `${name} must not sponsor every origin`);
+    }
+  }
+  for (const forbidden of ["'unsafe-eval'", "'unsafe-inline'"]) {
+    assert.ok(!directives.get('script-src').includes(forbidden), `script-src must not allow ${forbidden}`);
+  }
+
+  // The destinations the app actually calls.
+  const connect = directives.get('connect-src').join(' ');
+  for (const origin of [
+    'https://*.googleapis.com',
+    'https://*.firebaseio.com',
+    'wss://*.firebaseio.com',
+    'https://asia-south1-burgonomics-prod.cloudfunctions.net',
+    'https://asia-south1-burgonomics-7faa8.cloudfunctions.net',
+    'https://api.razorpay.com',
+    'https://lumberjack.razorpay.com',
+  ]) {
+    assert.ok(connect.includes(origin), `connect-src must name ${origin}`);
+  }
+  const script = directives.get('script-src').join(' ');
+  for (const origin of ['https://checkout.razorpay.com', 'https://apis.google.com', 'https://www.gstatic.com']) {
+    assert.ok(script.includes(origin), `script-src must name ${origin}`);
+  }
+});
+
+// ---------------------------------------------------------------------------
 // W10-R4-F1 / W10-R4-F3 (2026-12-18): documented commands are not decoration —
 // a Windows dev box follows them literally. PowerShell 5.1 cannot chain with
 // &&, and macOS has no bare `python`. The AGENTS.md gate is asserted in

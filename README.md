@@ -10,7 +10,7 @@
 The **Burgonomics Partner App** is the central operational command centre for Burgonomics franchise outlets and brand headquarters. It manages the full restaurant operations lifecycle:
 
 - **Live Orders & KOT Stream**: Real-time kitchen order ticketing with preparation stage progression and looping audible alert chimes.
-- **Dedicated Porter Logistics Screen**: Live delivery address verification, instant Porter bike courier quotes, manual 1-tap rider booking, and in-house delivery fallback.
+- **Delivery Queue & Dispatch**: Live delivery address verification, multi-provider courier quotes (Borzo/Shadowfax/Porter), 1-tap rider booking, rebook and cancel, and in-house rider assignment fallback.
 - **3-Tier Support Ticket Escalator**: Direct resolution for customer order complaints with Razorpay full/partial refunds, goodwill coupons, or escalation to Brand Support and Developer diagnostics.
 - **Branch Combo & Offer Creator**: Branch Managers create outlet-specific bundles; Brand Owners and Developers deploy brand-wide promotions.
 - **Role-Based Scoping (RBAC)**: Branch Managers and Kitchen Staff operate strictly within their assigned branch scope, while Brand Owners have global multi-branch oversight and Royalty split visibility.
@@ -29,9 +29,9 @@ burgonomics-partner/
 │   ├── admin/                  # 44 Admin Portal views & dashboards
 │   │   ├── branches/           # Dynamic branch provisioning & lead pipeline
 │   │   ├── menu/               # Menu catalog & combo creator
-│   │   ├── orders/             # Order management & Porter dispatch
+│   │   ├── orders/             # Order management & courier dispatch
 │   │   ├── tickets/            # 3-tier support ticket resolution queue
-│   │   ├── analytics/          # Sales trends & royalty ledger
+│   │   ├── analytics/          # Sales trends & franchise payouts
 │   │   ├── users/              # Staff & role assignments
 │   │   └── system/             # Dev diagnostics, logs & system monitors
 │   ├── config/                 # Firebase Auth & Firestore client configuration
@@ -123,11 +123,11 @@ count is hardcoded here because it would go stale between runs. The suites are
 grouped by domain; the files below are representatives, and `npm test` runs
 every suite:
 - **KDS & Orders Stream**: `src/pages/KDSPage.test.tsx`, `src/pages/OrdersPage.test.tsx`, `src/pages/OrderDetailPage.test.tsx`
-- **Porter Logistics & Delivery Queue**: `src/pages/DeliveryQueuePage.test.tsx`, `tests/porter-card-customer-phone.test.tsx`, `tests/porter-dispatch-pending-cancel.test.tsx`
+- **Delivery Queue & Rider Dispatch**: `src/pages/DeliveryQueuePage.test.tsx`, `tests/porter-card-customer-phone.test.tsx`, `tests/porter-dispatch-pending-cancel.test.tsx`
 - **Menu & 86ing Inventory**: `src/pages/MenuPage.defects.test.tsx`, `src/features/kds/components/KDSQuick86Drawer.test.tsx`, `tests/partner-menu-pos-divergence.test.ts`
 - **Support Tickets SLA Escalator**: `src/pages/TicketsPage.test.tsx`, `tests/ticket-actor-role.test.ts`
 - **Staff PIN & RBAC**: `tests/auth-rbac.test.ts`, `tests/staff-pin-lockout.test.ts`, `tests/users-page.test.tsx`
-- **Analytics & Route Royalty Ledger**: `src/pages/AnalyticsPage.test.tsx`, `tests/analytics-financial-truth.test.ts`
+- **Analytics & Franchise Payouts**: `src/pages/AnalyticsPage.test.tsx`, `tests/analytics-financial-truth.test.ts`
 
 ```bash
 # Run unit & component test suite
