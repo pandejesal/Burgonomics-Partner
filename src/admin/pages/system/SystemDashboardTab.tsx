@@ -46,6 +46,18 @@ const MiniStatCard: React.FC<StatCardProps> = ({ title, value, icon: Icon, statu
   );
 };
 
+/**
+ * W9-R3-F4 — a missing latency reading is NOT a healthy one. The old card
+ * mapped `respTime === null` to "healthy", so a probe that never answered (or
+ * one that failed before reading a latency) painted green.
+ */
+export function apiLatencyStatus(
+  respTime: number | null,
+): "healthy" | "warning" | "offline" {
+  if (respTime === null) return "offline";
+  return respTime > 300 ? "warning" : "healthy";
+}
+
 export const SystemDashboardTab: React.FC = () => {
   const [cpuVal] = useState<number | null>(null);
   const [memVal] = useState<number | null>(null);
@@ -193,10 +205,12 @@ export const SystemDashboardTab: React.FC = () => {
           subtext={activeUsers === null ? "No live session telemetry" : "Measured active sessions"}
         />
         <MiniStatCard
-          title="Avg API Response Time"
+          title="Last API Response Time"
           value={respTime === null ? "—" : `${respTime}ms`}
           icon={Activity}
-          status={respTime !== null && respTime > 300 ? "warning" : "healthy"}
+          // No reading is not a healthy reading: an unmeasured latency is
+          // offline, never green.
+          status={apiLatencyStatus(respTime)}
           subtext={respTime === null ? "No successful probe yet" : "Measured API probe"}
         />
       </div>

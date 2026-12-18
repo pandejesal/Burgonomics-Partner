@@ -93,7 +93,13 @@ describe('system diagnostic tabs — honesty copy is rendered, not merely commen
       expect(html).not.toMatch(/DATADOG/i);
       expect(html).not.toContain('No audit records found');
       expect(html).toContain('no server log stream is wired');
-      expect(html).toContain('Audit records are not available');
+      // W9-R3-F2: the audit ledger is real — the panel points at it instead of
+      // denying an endpoint exists.
+      expect(html).toContain('admin_audit_logs');
+      expect(html).toContain('Administrative Audit Ledger');
+      expect(html).toContain('href="/admin/system/audit"');
+      expect(html).not.toMatch(/no audit endpoint/i);
+      expect(html).not.toContain('Audit records are not available');
     }
   });
 });

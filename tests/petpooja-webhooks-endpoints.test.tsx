@@ -87,6 +87,21 @@ describe('PetpoojaWebhooksPage real routes and live listener state', () => {
     for (const header of headers) {
       expect(header.getAttribute('scope')).toBe('col');
     }
+
+    // W9-R3-F7: the dead "Payload" column and its permanently empty cell are
+    // gone — five real columns, no sixth header, exactly five cells per row.
+    expect(headers.map((header) => (header.textContent ?? '').trim())).toEqual([
+      'Timestamp',
+      'Merchant Node',
+      'Event Topic',
+      'Status',
+      'Latency',
+    ]);
+    await act(async () => {
+      emit?.([record('wh_cols', 'Burgonomics Surat Adajan')]);
+    });
+    const dataCells = container.querySelectorAll('tbody tr td');
+    expect(dataCells.length).toBe(5);
   });
 
   it('derives an absolute callback URL once a Functions base is configured', () => {

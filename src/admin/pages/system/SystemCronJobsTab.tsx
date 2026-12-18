@@ -1,29 +1,22 @@
 import React from "react";
 import { AlertTriangle, Clock } from "lucide-react";
-import { SCHEDULED_PAYMENT_RECOVERY_JOBS } from "@/admin/pages/scheduledJobs";
+import { DEPLOYED_SCHEDULED_JOBS } from "@/admin/pages/scheduledJobs";
 
 /**
  * W8-R3-F8 — "Cron Jobs" and "Queue Manager" both rendered `SystemQueueTab`,
  * so two tabs described the same (absent) queue while this backend DOES run a
- * set of real Cloud Scheduler jobs. This tab is a static reference to the
- * schedulers that exist in `functions/src/index.ts`, with the schedule strings
- * copied from that source; it is explicitly not a live Cloud Scheduler read.
+ * set of real Cloud Scheduler jobs.
+ *
+ * W9-R3-F5 — this tab listed 5 of the 25 deployed schedulers as if that were
+ * the estate. It now renders the full manifest from
+ * `@/admin/pages/scheduledJobs` (every `onSchedule` export in
+ * `functions/src/index.ts`, same file the payment-health page reads) and
+ * states the count, so the table can never claim to be complete while listing
+ * a subset. It is still explicitly not a live Cloud Scheduler read.
  */
-const SCHEDULED_JOBS = [
-  ...SCHEDULED_PAYMENT_RECOVERY_JOBS,
-  {
-    job: "retryPetpoojaOrders",
-    cadence: "Every 5 minutes",
-    purpose: "Re-posts KOTs the POS did not acknowledge, from the server-side outbox",
-  },
-  {
-    job: "hourlyPetpoojaMenuSync",
-    cadence: "Hourly",
-    purpose: "Pulls each active outlet's menu from Petpooja",
-  },
-] as const;
-
 export const SystemCronJobsTab: React.FC = () => {
+  const jobs = DEPLOYED_SCHEDULED_JOBS;
+
   return (
     <div className="space-y-6">
       <div className="p-4 rounded-xl bg-[#0c130e] border border-gray-800 font-mono text-xs flex items-start gap-3">
@@ -33,9 +26,10 @@ export const SystemCronJobsTab: React.FC = () => {
             Schedule reference — not a live scheduler read
           </span>
           <p className="mt-1 leading-relaxed text-gray-400">
-            These jobs are deployed as Cloud Functions schedulers. This console cannot
-            query Cloud Scheduler, so it shows the job names and cadences from the
-            functions source, not last-run times, results or next-run timestamps.
+            All {jobs.length} deployed schedulers are listed below. This console
+            cannot query Cloud Scheduler, so it shows the job names and cadences
+            from the functions source, not last-run times, results or next-run
+            timestamps.
           </p>
         </div>
       </div>
@@ -46,7 +40,8 @@ export const SystemCronJobsTab: React.FC = () => {
             SCHEDULED FUNCTIONS
           </h3>
           <p className="text-[10px] text-gray-500 font-mono mt-0.5">
-            Names and cadences read from functions/src/index.ts — all times Asia/Kolkata
+            {jobs.length} of {jobs.length} onSchedule jobs in functions/src/index.ts — all times
+            Asia/Kolkata
           </p>
         </div>
 
@@ -69,7 +64,7 @@ export const SystemCronJobsTab: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-800/60">
-              {SCHEDULED_JOBS.map((entry) => (
+              {jobs.map((entry) => (
                 <tr key={entry.job}>
                   <td className="py-3 px-4 font-bold text-gray-200 break-all">{entry.job}</td>
                   <td className="py-3 px-4 text-gray-400">{entry.cadence}</td>

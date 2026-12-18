@@ -38,7 +38,7 @@ export interface StoreDocument {
 // P0-3 honesty: server-owned Petpooja link state. A store that was never
 // linked/synced is "unknown" — never "active", never "failed".
 export type WebhookStatus = "active" | "failed" | "disabled" | "unknown";
-export type CircuitBreakerState = "closed" | "open" | "half-open";
+export type CircuitBreakerState = "closed" | "open";
 
 /**
  * Admin store directory record.

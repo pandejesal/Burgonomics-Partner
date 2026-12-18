@@ -4,114 +4,25 @@ import { PageHeader } from "../components/Headers";
 import { StatCard } from "../components/Cards";
 import { ResponsiveTable, TableColumn } from "../components/TableSystem";
 import { PermissionChip } from "../components/Badges";
-import { db } from "@/core/config/firebase";
 import {
-  collection,
-  query,
-  orderBy,
-  limit,
-  getDocs,
-} from "firebase/firestore";
-
-interface AuditLog {
-  id: string;
-  adminEmail: string;
-  action: string;
-  resource: string;
-  // The server audit writer records no client IP — absent rows render "—"
-  // (a row that does carry one is shown, never silently dropped).
-  ipAddress?: string;
-  createdAt: string;
-}
-
-/** Only scalar text is renderable; objects/arrays must never reach JSX or
- *  the table cells (React throws on object children, String(obj) lies). */
-function textValue(value: unknown): string | undefined {
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    return trimmed ? trimmed : undefined;
-  }
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  return undefined;
-}
+  AUDIT_ROW_LIMIT,
+  loadAuditRows,
+  type AuditLog,
+  type AuditReadSource,
+} from "./auditLogRows";
 
 /**
- * Firestore timestamps arrive as Timestamp ({toMillis}/{toDate}), plain
- * {seconds,nanoseconds} (serialized copies), Date, epoch ms, or ISO strings
- * depending on the writer. Anything unparseable renders "—" (unknown),
- * never "[object Object]" or a blank cell that looks merely empty.
- * Output is explicitly UTC because toISOString() is UTC.
+ * W9-R3-F2: the ledger mapping/read lives in `auditLogRows.ts` so the system
+ * console's Audits & Events tab reads the SAME `admin_audit_logs` rows under
+ * the same cap. Re-exported here because existing callers and tests import
+ * these helpers from this module.
  */
-export function formatAuditTimestamp(value: unknown): string {
-  let ms: number | undefined;
-  if (typeof value === "number" && Number.isFinite(value)) {
-    ms = value;
-  } else if (typeof value === "string" && value.trim()) {
-    const trimmed = value.trim();
-    if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
-      // Serialized epoch (number-as-string): Date.parse("1700000000000") is
-      // NaN/implementation-defined, which silently dropped real timestamps.
-      // <1e11 is epoch seconds (1973–5138), otherwise epoch milliseconds.
-      const n = Number(trimmed);
-      ms = Math.abs(n) < 100_000_000_000 ? n * 1000 : n;
-    } else {
-      const parsed = Date.parse(trimmed);
-      if (Number.isFinite(parsed)) ms = parsed;
-    }
-  } else if (value instanceof Date) {
-    ms = value.getTime();
-  } else if (value && typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    try {
-      if (typeof record.toMillis === "function") {
-        const result = (record.toMillis as () => unknown)();
-        if (typeof result === "number" && Number.isFinite(result)) ms = result;
-      } else if (typeof record.toDate === "function") {
-        const result = (record.toDate as () => unknown)();
-        if (result instanceof Date) ms = result.getTime();
-      }
-    } catch {
-      ms = undefined;
-    }
-    if (ms === undefined && typeof record.seconds === "number" && Number.isFinite(record.seconds)) {
-      const nanos = typeof record.nanoseconds === "number" && Number.isFinite(record.nanoseconds)
-        ? record.nanoseconds
-        : 0;
-      ms = record.seconds * 1000 + nanos / 1_000_000;
-    }
-  }
-  if (ms === undefined || !Number.isFinite(ms)) return "—";
-  const date = new Date(ms);
-  if (Number.isNaN(date.getTime())) return "—";
-  return `${date.toISOString().slice(0, 19).replace("T", " ")} UTC`;
-}
-
-/** Map one untrusted Firestore document to a renderable row. Pure/testable. */
-export function mapAuditLogDoc(id: string, data: unknown): AuditLog {
-  const v: Record<string, unknown> =
-    data && typeof data === "object" ? (data as Record<string, unknown>) : {};
-  return {
-    id,
-    adminEmail: textValue(v.actorEmail) ?? textValue(v.actorUid) ?? "server",
-    action: textValue(v.action) ?? "UNKNOWN",
-    resource: `${textValue(v.targetType) ?? "—"}:${textValue(v.targetId) ?? "—"}`,
-    ipAddress: textValue(v.ipAddress),
-    createdAt: formatAuditTimestamp(v.createdAt),
-  };
-}
-
-export const AUDIT_ROW_LIMIT = 100;
-
-/** Cap rendered rows, reporting truncation instead of hiding it: an audit
- *  trail silently cut at the fetch limit reads as a complete log. */
-export function capAuditRows<T>(
-  rows: readonly T[],
-  max: number = AUDIT_ROW_LIMIT,
-): { rows: T[]; truncated: boolean } {
-  return rows.length > max
-    ? { rows: rows.slice(0, max), truncated: true }
-    : { rows: [...rows], truncated: false };
-}
+export {
+  AUDIT_ROW_LIMIT,
+  capAuditRows,
+  formatAuditTimestamp,
+  mapAuditLogDoc,
+} from "./auditLogRows";
 
 export const AdminDeveloperPage: React.FC = () => {
   // #31: live server rows only — no fixtures. The old page rendered a
@@ -119,46 +30,17 @@ export const AdminDeveloperPage: React.FC = () => {
   // collection was empty, denied, or offline. Nothing is invented here: the
   // table shows server rows or an explicit not-connected state (P1-11 pattern).
   const [logs, setLogs] = useState<AuditLog[]>([]);
-  const [source, setSource] = useState<"loading" | "live" | "empty" | "unavailable">(
-    "loading",
-  );
+  const [source, setSource] = useState<AuditReadSource | "loading">("loading");
   const [truncated, setTruncated] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      try {
-        // Fetch one past the cap so truncation is detectable and disclosed,
-        // never silently presented as the complete trail.
-        const snap = await getDocs(
-          query(
-            collection(db, "admin_audit_logs"),
-            orderBy("createdAt", "desc"),
-            limit(AUDIT_ROW_LIMIT + 1),
-          ),
-        );
-        if (cancelled) return;
-        const fetched: AuditLog[] = [];
-        snap.forEach((d) => {
-          fetched.push(mapAuditLogDoc(d.id, d.data()));
-        });
-        const capped = capAuditRows(fetched);
-        setTruncated(capped.truncated);
-        if (capped.rows.length > 0) {
-          setLogs(capped.rows);
-          setSource("live");
-        } else {
-          setLogs([]);
-          setSource("empty");
-        }
-      } catch {
-        if (!cancelled) {
-          setLogs([]);
-          setTruncated(false);
-          setSource("unavailable");
-        }
-      }
-    })();
+    void loadAuditRows().then((read) => {
+      if (cancelled) return;
+      setLogs(read.rows);
+      setTruncated(read.truncated);
+      setSource(read.source);
+    });
     return () => {
       cancelled = true;
     };

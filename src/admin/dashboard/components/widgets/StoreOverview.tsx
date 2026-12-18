@@ -94,7 +94,20 @@ export const StoreOverview: React.FC = () => {
 
       <div className="flex-1 overflow-y-auto space-y-3 pr-1 max-h-[480px] no-scrollbar">
         {stores.map((store) => {
+          // W9-R3-F1: an outlet whose document carries no readable operating
+          // state is UNKNOWN — grey and labelled, never a green "Open".
+          const statusUnknown = store.status === "UNKNOWN";
           const isOpen = store.status === "OPEN";
+          const badgeClass = statusUnknown
+            ? "bg-gray-50 text-gray-500 border-gray-200/60 dark:bg-gray-900/40 dark:text-gray-400"
+            : isOpen
+              ? "bg-emerald-50 text-emerald-600 border-emerald-200/40 dark:bg-emerald-950/20 dark:text-emerald-400"
+              : "bg-red-50 text-red-600 border-red-200/40 dark:bg-red-950/20 dark:text-red-400";
+          const dotClass = statusUnknown
+            ? "bg-gray-400"
+            : isOpen
+              ? "bg-emerald-500"
+              : "bg-red-500";
 
           return (
             <div
@@ -114,18 +127,13 @@ export const StoreOverview: React.FC = () => {
                     {store.city}, {store.state}
                   </span>
                   <div className="flex flex-wrap gap-2.5 mt-2.5">
-                    {/* Open/Closed badge */}
+                    {/* Open/Closed/Unknown badge — the dot is decorative, the
+                        label carries the state (never colour alone). */}
                     <span
-                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[9px] font-black uppercase border ${
-                        isOpen
-                          ? "bg-emerald-50 text-emerald-600 border-emerald-200/40 dark:bg-emerald-950/20 dark:text-emerald-400"
-                          : "bg-red-50 text-red-600 border-red-200/40 dark:bg-red-950/20 dark:text-red-400"
-                      }`}
+                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[9px] font-black uppercase border ${badgeClass}`}
                     >
-                      <span
-                        className={`h-1 w-1 rounded-full ${isOpen ? "bg-emerald-500" : "bg-red-500"}`}
-                      />
-                      {isOpen ? "Open" : "Closed"}
+                      <span className={`h-1 w-1 rounded-full ${dotClass}`} />
+                      {statusUnknown ? "Status unknown" : isOpen ? "Open" : "Closed"}
                     </span>
 
                     </div>

@@ -25,6 +25,18 @@ vi.mock("@/core/config/firebase", () => ({
   db: {},
 }));
 
+// W9-R3-F6: the broadcast control is role-gated. `session.role` is mutable so a
+// test can render the page as a role the server denies.
+const session = vi.hoisted(() => ({ role: "brand_owner" as string }));
+
+vi.mock("@/stores/authStore", () => {
+  const useAuthStore = Object.assign(
+    () => ({ user: { id: "u1", role: session.role } }),
+    { getState: () => ({ user: { id: "u1", role: session.role } }) },
+  );
+  return { useAuthStore };
+});
+
 import { AdminNotificationsPage } from "./AdminNotificationsPage";
 import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
 
@@ -43,6 +55,7 @@ let root: Root;
 
 beforeEach(() => {
   localStorage.clear();
+  session.role = "brand_owner";
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -219,5 +232,45 @@ describe("AdminNotificationsPage - the broadcast cannot skip confirmation", () =
       title: "Test campaign",
       body: "Test body copy",
     });
+  });
+});
+
+describe("AdminNotificationsPage - broadcast role gate (W9-R3-F6)", () => {
+  it("branch_owner: broadcast is disabled with the server-denial reason and cannot open the confirm gate", async () => {
+    session.role = "branch_owner";
+    const sendSpy = vi
+      .spyOn(partnerFunctionsApi, "sendBroadcast")
+      .mockResolvedValue(broadcastResult);
+
+    await renderPage();
+    const button = findButton("Broadcast to Devices");
+    expect(button.disabled).toBe(true);
+    expect(document.body.textContent).toContain(
+      "Broadcast is unavailable for your role",
+    );
+    expect(document.body.textContent).toContain("brand owner and developer only");
+
+    setValue(document.querySelector<HTMLInputElement>('input[type="text"]')!, "Test campaign");
+    setValue(document.querySelector<HTMLTextAreaElement>("textarea")!, "Test body copy");
+    await click(button);
+    await flush();
+
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(sendSpy).not.toHaveBeenCalled();
+    // The local draft path still works for a denied role.
+    expect(document.body.textContent).toContain("Saving a local draft still works");
+  });
+
+  it("brand_owner: the broadcast control is enabled and opens the confirm gate", async () => {
+    session.role = "brand_owner";
+    await renderPage();
+    const button = findButton("Broadcast to Devices");
+    expect(button.disabled).toBe(false);
+    expect(document.body.textContent).not.toContain("Broadcast is unavailable for your role");
+
+    setValue(document.querySelector<HTMLInputElement>('input[type="text"]')!, "Test campaign");
+    setValue(document.querySelector<HTMLTextAreaElement>("textarea")!, "Test body copy");
+    await click(button);
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
   });
 });

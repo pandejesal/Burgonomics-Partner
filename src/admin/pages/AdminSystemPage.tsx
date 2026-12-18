@@ -44,6 +44,13 @@ const SystemLogsTab = lazy(() =>
     default: m.SystemLogsTab,
   }))
 );
+// W9-R3-F2: Audits & Events is its own surface reading the real
+// admin_audit_logs ledger, not the console log buffer.
+const SystemAuditTab = lazy(() =>
+  import("./system/SystemAuditTab").then((m) => ({
+    default: m.SystemAuditTab,
+  }))
+);
 const SystemFeatureFlagsTab = lazy(() =>
   import("./system/SystemFeatureFlagsTab").then((m) => ({
     default: m.SystemFeatureFlagsTab,
@@ -139,7 +146,6 @@ class SystemTabErrorBoundary extends React.Component<
 interface AdminSystemPageProps {
   activeView:
     | "overview"
-    | "health"
     | "metrics"
     | "queues"
     | "cache"
@@ -157,7 +163,6 @@ export const AdminSystemPage: React.FC<AdminSystemPageProps> = ({ activeView }) 
   const renderTabContent = () => {
     switch (activeView) {
       case "overview":
-      case "health":
         return <SystemDashboardTab />;
       case "metrics":
         return (
@@ -184,8 +189,9 @@ export const AdminSystemPage: React.FC<AdminSystemPageProps> = ({ activeView }) 
       case "apis":
         return <SystemApiTab />;
       case "logs":
-      case "audit":
         return <SystemLogsTab />;
+      case "audit":
+        return <SystemAuditTab />;
       case "feature-flags":
         return <SystemFeatureFlagsTab />;
       case "security":

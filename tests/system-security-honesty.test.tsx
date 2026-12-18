@@ -16,7 +16,14 @@ it('does not offer a local maintenance control or claim a live status', async ()
   try {
     await act(async () => root.render(<SystemSecurityTab />));
     expect(container.textContent).toMatch(/maintenance status.*(?:unavailable|cannot be read)/i);
-    expect(container.textContent).toMatch(/no server-side session revocation/i);
+    // W9-R3-F2: staff role revocation and the audit ledger ARE wired; the tab
+    // must say so instead of denying both, and must still name what is not.
+    expect(container.textContent).toContain("/auth/revokeRole");
+    expect(container.textContent).toContain("admin_audit_logs");
+    expect(container.textContent).not.toMatch(/no server-side session revocation/i);
+    expect(container.textContent).toMatch(/active.session/i);
+    expect(container.textContent).toMatch(/not wired/i);
+    expect(container.textContent).toMatch(/backup/i);
     expect(container.querySelector('input, button')).toBeNull();
     expect(prompt).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();

@@ -949,6 +949,11 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
       : [];
     const queueState = outletQueue.length > 0 ? "waiting" : "idle";
     const retryCount = outletQueue.length;
+    // One lookup, reused by both exits: a failed status probe must not erase
+    // the last successful push timestamp ("Never") — that is a different fact
+    // from "the probe did not answer".
+    const lastSyncTime =
+      this.lastSyncAt.get(branchId) ?? this.lastSyncAt.get(storeId) ?? 'Never';
     try {
       // Server exposes GET /health on the API root; per-store Petpooja
       // terminal state is not queryable, so terminal fields stay standby.
@@ -964,7 +969,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         storeId,
         menuVersion: 'Unknown',
         lastSuccessfulVersion: 'Unknown',
-        lastSyncTime: this.lastSyncAt.get(branchId) ?? this.lastSyncAt.get(storeId) ?? 'Never',
+        lastSyncTime,
         webhookStatus: "standby",
         circuitBreaker,
         queueState,
@@ -978,7 +983,8 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         storeId,
         menuVersion: "Unknown",
         lastSuccessfulVersion: "Unknown",
-        lastSyncTime: "Never",
+        // Keep the last known successful sync; only webhookStatus degrades.
+        lastSyncTime,
         webhookStatus: "degraded",
         circuitBreaker,
         queueState,

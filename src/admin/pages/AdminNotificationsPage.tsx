@@ -20,6 +20,8 @@ import { StatCard, AdminCard } from "../components/Cards";
 import { AdminButton } from "../components/Buttons";
 import { Timeline, ActivityItem, ConfirmDialog } from "../components/Utilities";
 import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
+import { useAuthStore } from "@/stores/authStore";
+import { isBrandRole } from "@/core/auth/routePolicy";
 import { marketingStorage, type PushLog } from "./marketingData";
 
 const INITIAL_PUSH_LOGS: PushLog[] = [
@@ -44,6 +46,15 @@ const INITIAL_PUSH_LOGS: PushLog[] = [
 ];
 
 export const AdminNotificationsPage: React.FC = () => {
+  const { user } = useAuthStore();
+  // W9-R3-F6: POST /notifications/broadcast is gated server-side by
+  // requireRole(["brand_owner", "developer"]). Offering an enabled broadcast to
+  // every other role produced a guaranteed 403 after the operator confirmed an
+  // irreversible mass push. The button is disabled with the reason, and the
+  // server gate stays the authority.
+  const canBroadcast = isBrandRole(user?.role);
+  const broadcastDeniedCopy =
+    "Broadcast is unavailable for your role — the server accepts POST /notifications/broadcast from brand owner and developer only.";
   const [logs, setLogs] = useState<PushLog[]>(() => [
     // Fixture rows are a development aid; a production admin must only see
     // broadcasts that were actually recorded.
@@ -93,6 +104,7 @@ export const AdminNotificationsPage: React.FC = () => {
   // Records the server-measured counts — never estimates — and reports
   // failures loudly with no history row written.
   const handleBroadcast = async () => {
+    if (!canBroadcast) return; // server gate is the authority; never even ask
     if (!title.trim() || !body.trim() || isSending) return;
     setConfirmBroadcast(false);
     setIsSending(true);
@@ -237,13 +249,17 @@ export const AdminNotificationsPage: React.FC = () => {
               <Send size={14} />
               <span>Save Campaign Draft</span>
             </AdminButton>
-            {/* Readiness-9: the REAL send — confirm-gated, server-measured. */}
+            {/* Readiness-9: the REAL send — confirm-gated, server-measured.
+                W9-R3-F6: disabled for roles the server denies. */}
             <AdminButton
               type="button"
               variant="primary"
               isLoading={isSending}
+              disabled={!canBroadcast}
+              title={canBroadcast ? undefined : broadcastDeniedCopy}
               className="w-full"
               onClick={() => {
+                if (!canBroadcast) return;
                 if (!title.trim() || !body.trim()) {
                   toast.error("Write a title and body first.");
                   return;
@@ -254,6 +270,14 @@ export const AdminNotificationsPage: React.FC = () => {
               <Megaphone size={14} />
               <span>Broadcast to Devices</span>
             </AdminButton>
+            {!canBroadcast && (
+              <p
+                role="note"
+                className="text-[11px] font-semibold text-amber-700 dark:text-amber-400 leading-snug"
+              >
+                {broadcastDeniedCopy} Saving a local draft still works.
+              </p>
+            )}
             <ConfirmDialog
               isOpen={confirmBroadcast}
               onClose={() => setConfirmBroadcast(false)}

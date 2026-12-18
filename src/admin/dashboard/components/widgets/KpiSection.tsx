@@ -419,7 +419,15 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
     statusCount(summaryData?.statusBreakdown, CANCELLED_STATUSES) ?? 0;
 
   const liveOrders = liveCounts?.ordersActive ?? 0;
+  // W9-R3-F1: the directory read is its own state. A failed read is not a
+  // measured "0 Active" — the card says "—" with the reason, and a capped
+  // directory is a lower bound ("≥ N") because more stores exist.
+  const storesAvailable = liveCounts?.storesAvailable !== false;
+  const storesCapped = liveCounts?.storesCapped === true;
   const activeStores = liveCounts?.storesActive ?? 0;
+  const activeStoresValue = storesAvailable
+    ? `${storesCapped ? "≥ " : ""}${activeStores} Active`
+    : "—";
 
   // P0-4: real deltas — (today - prev) / prev * 100, one decimal.
   // Either side unavailable (prev query still loading / errored /
@@ -566,13 +574,14 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
       {/* Active Stores */}
       <KpiCard
         title="Active Stores"
-        value={`${activeStores} Active`}
+        value={activeStoresValue}
         icon={Store}
-        lastUpdated={liveFreshness}
+        caption={storesAvailable ? undefined : "Active stores unavailable"}
+        lastUpdated={storesAvailable ? liveFreshness : undefined}
         isLoading={isLiveLoading}
         isError={isLiveError}
         refetch={refetchLive}
-        navigateTo="/admin/stores"
+        navigateTo={storesAvailable ? "/admin/stores" : undefined}
       />
     </div>
   );

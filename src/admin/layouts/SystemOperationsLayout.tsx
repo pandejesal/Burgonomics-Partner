@@ -26,7 +26,11 @@ export const SystemOperationsLayout: React.FC<SystemOperationsLayoutProps> = ({ 
 
   const allSystemTabs = [
     { label: "Dashboard", to: "/admin/system", icon: LayoutDashboard },
-    { label: "Live Health", to: "/admin/system/health", icon: Activity },
+    // W9-R3-F3: "Live Health" was a second nav entry for the same
+    // SystemDashboardTab as Dashboard. It is dropped until a distinct,
+    // measured health surface exists; /admin/system/health redirects to the
+    // measured Metrics & API Health tab so old bookmarks still land somewhere
+    // real.
     { label: "Metrics & Charts", to: "/admin/system/metrics", icon: BarChart3 },
     { label: "Queue Manager", to: "/admin/system/queues", icon: Boxes, requiresOps: true },
     // W8-R3-F8: the slug is `cache` (the route keeps a `redis` redirect for old

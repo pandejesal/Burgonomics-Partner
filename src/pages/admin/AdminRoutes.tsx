@@ -480,7 +480,7 @@ export function AdminRoutes() {
           <Route path="audit" element={<AdminSystemPage activeView="audit" />} />
           <Route path="database" element={<AdminSystemPage activeView="database" />} />
           <Route path="feature-flags" element={<AdminSystemPage activeView="feature-flags" />} />
-          <Route path="health" element={<AdminSystemPage activeView="health" />} />
+          <Route path="health" element={<Navigate to="/admin/system/metrics" replace />} />
           <Route path="jobs" element={<AdminSystemPage activeView="jobs" />} />
           <Route path="logs" element={<AdminSystemPage activeView="logs" />} />
           <Route path="metrics" element={<AdminSystemPage activeView="metrics" />} />

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+﻿import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { AdminCard } from "@/admin/components/Cards";
 import { AdminButton } from "@/admin/components/Buttons";
@@ -46,7 +46,6 @@ export function PetpoojaWebhooksPage() {
   const [selectedWh, setSelectedWh] = useState<WebhookRecord | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [jsonSearchQuery, setJsonSearchQuery] = useState("");
-  const [showDiff, setShowDiff] = useState(false);
   const [subscribeError, setSubscribeError] = useState<string | null>(null);
   // The subscription must not be torn down when the operator clicks a row.
   // The old effect listed `selectedWh` in its deps, so every selection
@@ -62,7 +61,7 @@ export function PetpoojaWebhooksPage() {
     setSubscribeError(null);
 
     // P0-2: subscribeWebhookLogs() throws synchronously when the gateway flag
-    // is off — defer it into the promise chain, cancel-safe: cleanup may run
+    // is off â€” defer it into the promise chain, cancel-safe: cleanup may run
     // before the deferred subscribe resolves, so the subscription is handed
     // straight back (unsubscribed) in that case instead of leaking.
     let cancelled = false;
@@ -211,8 +210,8 @@ export function PetpoojaWebhooksPage() {
                 {!isPlaying
                   ? "STREAM PAUSED"
                   : subscribeError
-                    ? "STREAM FAILED • Webhook subscription error"
-                    : "LISTENER ACTIVE • Awaiting incoming live payloads"}
+                    ? "STREAM FAILED â€¢ Webhook subscription error"
+                    : "LISTENER ACTIVE â€¢ Awaiting incoming live payloads"}
               </span>
             </div>
           </div>
@@ -273,7 +272,6 @@ export function PetpoojaWebhooksPage() {
                   <th scope="col" className="py-3.5 px-4">Event Topic</th>
                   <th scope="col" className="py-3.5 px-4">Status</th>
                   <th scope="col" className="py-3.5 px-4">Latency</th>
-                  <th scope="col" className="py-3.5 px-4 text-right">Payload</th>
                 </tr>
               </thead>
               <tbody className="text-xs divide-y divide-gray-100 dark:divide-gray-800/40 font-semibold text-gray-700 dark:text-gray-300">
@@ -281,7 +279,7 @@ export function PetpoojaWebhooksPage() {
                   subscribeError ? (
                     <tr>
                       <td
-                        colSpan={6}
+                        colSpan={5}
                         role="alert"
                         className="py-8 text-center text-red-600 dark:text-red-400 font-semibold"
                       >
@@ -291,7 +289,7 @@ export function PetpoojaWebhooksPage() {
                     </tr>
                   ) : (
                     <tr>
-                      <td colSpan={6} className="py-8 text-center text-gray-400 font-semibold">
+                      <td colSpan={5} className="py-8 text-center text-gray-400 font-semibold">
                         No webhook deliveries recorded yet. Waiting for the first callback.
                       </td>
                     </tr>
@@ -338,12 +336,6 @@ export function PetpoojaWebhooksPage() {
                       </td>
                       <td className="py-4 px-4 font-mono text-[10px] text-gray-500">
                         {wh.executionTimeMs == null ? "not recorded" : `${wh.executionTimeMs}ms`}
-                      </td>
-                      <td className="py-4 px-4 text-right">
-                        {/* I4 (session 20261129): the former Eye button had no
-                            accessible name and no handler - a control that did
-                            nothing. Removed rather than labelled: a webhook
-                            detail view does not exist yet. */}
                       </td>
                     </tr>
                   ))

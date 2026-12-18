@@ -111,7 +111,6 @@ class TestDashboard extends DashboardService {
       refundsPendingCount: 0,
       petpoojaWebhooksPending: 0,
       paymentWebhooksPending: 0,
-      realtimeSessionsActive: 0,
       storesActive: 0,
     };
   }

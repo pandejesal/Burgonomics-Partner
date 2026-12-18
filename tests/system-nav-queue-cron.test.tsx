@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
 import { MemoryRouter } from "react-router-dom";
@@ -25,6 +26,26 @@ describe("system nav queue/cron/cache destinations", () => {
   it("links the cache tab at /admin/system/cache, never the old redis slug", () => {
     expect(layoutHtml).toContain('href="/admin/system/cache"');
     expect(layoutHtml).not.toContain('href="/admin/system/redis"');
+  });
+
+  /**
+   * W9-R3-F3 — "Live Health" pointed at `/admin/system/health`, which rendered
+   * the SAME SystemDashboardTab as Dashboard. The nav entry is dropped and the
+   * deep link redirects to the measured Metrics/API Health tab.
+   */
+  it("drops the duplicate Live Health nav entry and keeps Metrics as the measured surface", () => {
+    expect(layoutHtml).not.toContain('href="/admin/system/health"');
+    expect(layoutHtml).not.toContain("Live Health");
+    expect(layoutHtml).toContain('href="/admin/system/metrics"');
+  });
+
+  it("redirects the /admin/system/health deep link to the measured metrics tab", () => {
+    const routes = readFileSync("src/pages/admin/AdminRoutes.tsx", "utf8");
+    expect(routes).toContain(
+      '<Route path="health" element={<Navigate to="/admin/system/metrics" replace />} />',
+    );
+    // No route may mount the dashboard twice under a second view name.
+    expect(routes).not.toContain('activeView="health"');
   });
 
   it("Queue Manager names the absent server queue AND the measured client outbox", () => {

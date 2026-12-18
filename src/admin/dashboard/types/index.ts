@@ -24,19 +24,22 @@ export interface DashboardCounts {
   refundsPendingCount: number;
   petpoojaWebhooksPending: number;
   paymentWebhooksPending: number;
-  realtimeSessionsActive: number;
   storesActive: number;
   /** false = the source read failed (or this role cannot read it): the value is not a measured zero. */
   paymentsAvailable: boolean;
   refundsAvailable: boolean;
   paymentBacklogAvailable: boolean;
   petpoojaBacklogAvailable: boolean;
+  /** false = the store directory read failed: `storesActive` is not a measured zero. */
+  storesAvailable: boolean;
   /** true = the source page hit its cap: the value is a lower bound. */
   paymentsCapped: boolean;
   refundsCapped: boolean;
   paymentBacklogCapped: boolean;
   petpoojaBacklogCapped: boolean;
   ordersCapped: boolean;
+  /** true = the store directory page hit its cap: `storesActive` is a lower bound. */
+  storesCapped: boolean;
 }
 
 export interface RevenueSummary {
@@ -118,19 +121,6 @@ export interface PetpoojaSyncHealth {
   lastSyncAt?: string | null;
 }
 
-export interface AuditLogEntry {
-  id: string;
-  actorId?: string;
-  actorEmail?: string;
-  actorName?: string;
-  action: string;
-  resourceType: string;
-  resourceId?: string;
-  metadata?: any;
-  ipAddress?: string;
-  createdAt: string;
-}
-
 export interface StoreResponse {
   id: string;
   name: string;
@@ -142,11 +132,20 @@ export interface StoreResponse {
   phone?: string | null;
   latitude?: number | null;
   longitude?: number | null;
-  status: "OPEN" | "CLOSED" | "PAUSED";
+  /**
+   * Operating state derived from the real customer gate (`isOpen`) and the
+   * staff-close markers. `UNKNOWN` means no store document has ever carried a
+   * readable state — it is never rounded up to OPEN.
+   */
+  status: StoreStatus;
   turnOnAt?: string | null;
+  /** null = the document never carried a prep estimate (never a fabricated 15). */
   minPrepMinutes?: number | null;
-  distanceKm?: number;
+  /** null = the document never carried a distance (never a fabricated 0). */
+  distanceKm?: number | null;
 }
+
+export type StoreStatus = "OPEN" | "CLOSED" | "PAUSED" | "UNKNOWN";
 
 export interface PaymentStats {
   id: string;

@@ -38,7 +38,60 @@ import {
   PaymentStats,
   RefundStats,
   DuplicatePayment,
+  StoreStatus,
 } from "../types";
+
+/**
+ * The operating state a store document actually proves (W9-R3-F1).
+ *
+ * The dashboard used to read `d.status || "OPEN"`: no partner writer stores a
+ * `status` field, so every outlet — including a kitchen staff closed and a
+ * brand-new store created with `isOpen: false` — rendered as a green "Open"
+ * and inflated the Active Stores KPI.
+ *
+ * Precedence, all from real fields:
+ *  1. a staff close marker wins over a stale open flag (`storeStatusOverride`
+ *     unless the POS owns the state — `storeStatusSource === "petpooja"`,
+ *     mirroring `operatingGate.ts` and the server resolver);
+ *  2. the customer gate `isOpen` (boolean) — the field every operating-status
+ *     writer maintains;
+ *  3. a legacy `status` string, only when it is one of the known states;
+ *  4. otherwise UNKNOWN — no readable state has ever been stored.
+ */
+export function deriveStoreStatus(raw: Record<string, unknown>): StoreStatus {
+  const source = typeof raw.storeStatusSource === "string" ? raw.storeStatusSource : null;
+  if (raw.storeStatusOverride === true && source !== "petpooja") return "CLOSED";
+  if (typeof raw.isOpen === "boolean") return raw.isOpen ? "OPEN" : "CLOSED";
+  const legacy = typeof raw.status === "string" ? raw.status.trim().toUpperCase() : "";
+  if (legacy === "OPEN" || legacy === "CLOSED" || legacy === "PAUSED") return legacy;
+  return "UNKNOWN";
+}
+
+/** Map one `admin_stores` document onto the dashboard directory row. */
+export function mapStoreDoc(id: string, raw: Record<string, unknown>): StoreResponse {
+  const text = (value: unknown, fallback = ""): string =>
+    typeof value === "string" ? value : fallback;
+  const numberOrNull = (value: unknown): number | null =>
+    typeof value === "number" && Number.isFinite(value) ? value : null;
+  return {
+    id,
+    name: text(raw.name) || "Store",
+    address: text(raw.address),
+    city: text(raw.city),
+    state: text(raw.state),
+    pincode: text(raw.pincode),
+    country: text(raw.country, "India"),
+    phone: text(raw.phone) || null,
+    latitude: numberOrNull(raw.latitude),
+    longitude: numberOrNull(raw.longitude),
+    status: deriveStoreStatus(raw),
+    turnOnAt: text(raw.turnOnAt) || null,
+    // No fabricated defaults: an absent prep estimate / distance stays null so
+    // render sites omit it instead of printing "15 min" / "0 km" as measured.
+    minPrepMinutes: numberOrNull(raw.minPrepMinutes),
+    distanceKm: numberOrNull(raw.distanceKm),
+  };
+}
 
 /**
  * Normalizes any timestamp representation (Firestore Timestamp, ISO string, or number)
@@ -630,21 +683,15 @@ export class DashboardService {
   }
 
   async getLiveCounts(storeId?: string): Promise<DashboardCounts> {
-    const [ordersRead, paymentsRead, refundsRead, stores, paymentBacklog, petpoojaBacklog] =
+    const [ordersRead, paymentsRead, refundsRead, storesRead, paymentBacklog, petpoojaBacklog] =
       await Promise.all([
         this.fetchOrdersRead(storeId),
         this.fetchPayments(),
         this.fetchRefunds(),
-        // Loop 21/120: stores directory fetch is now wrapped — if Firestore
-        // is down, live counts degrade to 0 (same as every sibling). The
-        // real error surfaces in useStores() via StoreOverview's error card.
-        this.getStores().catch((err) => {
-          console.warn(
-            "dashboardService.getLiveCounts: stores directory unavailable, live counts degraded:",
-            err,
-          );
-          return [];
-        }),
+        // W9-R3-F1: a failed directory read is reported as unavailable
+        // (`storesAvailable: false`), never as "0 active stores" — the KPI
+        // renders "—" instead of a measured-looking zero.
+        this.fetchStoresRead(),
         this.fetchUnmatchedWebhookCount(),
         this.fetchUnmatchedPetpoojaCount(),
       ]);
@@ -676,7 +723,9 @@ export class DashboardService {
     }
 
     const refundsPendingCount = refundsRead.rows.filter((r) => r.status === "PENDING").length;
-    const storesActive = stores.filter((s) => s.status === "OPEN").length;
+    // Only an explicitly OPEN outlet counts; UNKNOWN is not evidence of a
+    // running kitchen.
+    const storesActive = storesRead.rows.filter((s) => s.status === "OPEN").length;
 
     return {
       ordersLast24h,
@@ -685,17 +734,18 @@ export class DashboardService {
       refundsPendingCount,
       petpoojaWebhooksPending: petpoojaBacklog.count,
       paymentWebhooksPending: paymentBacklog.count,
-      realtimeSessionsActive: storesActive,
       storesActive,
       paymentsAvailable: paymentsRead.available,
       refundsAvailable: refundsRead.available,
       paymentBacklogAvailable: paymentBacklog.available,
       petpoojaBacklogAvailable: petpoojaBacklog.available,
+      storesAvailable: storesRead.available,
       paymentsCapped: paymentsRead.capped,
       refundsCapped: refundsRead.capped,
       paymentBacklogCapped: paymentBacklog.capped,
       petpoojaBacklogCapped: petpoojaBacklog.capped,
       ordersCapped: ordersRead.capped,
+      storesCapped: storesRead.capped,
     };
   }
 
@@ -1203,33 +1253,49 @@ export class DashboardService {
    * was removed. A failed Firestore read now rethrows so callers surface a
    * real error state; an empty backend returns [] so callers surface an
    * honest empty state. No mock directory is ever served to production.
+   *
+   * W9-R3-F1: state is derived from the fields writers actually store
+   * (`isOpen` + the staff-close markers) — never a `status || "OPEN"` default
+   * — and the prep/distance defaults are gone: an absent value stays null.
    */
   async getStores(params: { city?: string; query?: string } = {}): Promise<StoreResponse[]> {
+    return (await this.readStoreDirectory(params)).rows;
+  }
+
+  /**
+   * The same bounded read, reported as a `BoundedRead` so a FAILED directory
+   * read is a state of its own (available: false) instead of an empty list
+   * that reads like "no stores". `getStores` still throws for the widget's
+   * error card; live counts consume this shape.
+   */
+  async fetchStoresRead(
+    params: { city?: string; query?: string } = {},
+  ): Promise<BoundedRead<StoreResponse>> {
+    try {
+      return await this.readStoreDirectory(params);
+    } catch (err) {
+      logger.warn("dashboardService.stores_directory_unavailable", {
+        message: err instanceof Error ? err.message : String(err),
+      });
+      return { rows: [], available: false, capped: false };
+    }
+  }
+
+  private async readStoreDirectory(
+    params: { city?: string; query?: string } = {},
+  ): Promise<BoundedRead<StoreResponse>> {
     let stores: StoreResponse[] = [];
+    let capped = false;
 
     try {
       // Bounded: directory holds tens of stores; never pull unbounded.
       const snap = await getDocs(query(collection(db, "admin_stores"), limit(100)));
+      // A page that hit the cap is a lower bound, never a complete directory.
+      capped = typeof snap.size === "number" && snap.size >= 100;
 
       if (!snap.empty) {
         snap.forEach((doc) => {
-          const d = doc.data();
-          stores.push({
-            id: doc.id,
-            name: d.name || "Store",
-            address: d.address || "",
-            city: d.city || "",
-            state: d.state || "",
-            pincode: d.pincode || "",
-            country: d.country || "India",
-            phone: d.phone || null,
-            latitude: d.latitude || null,
-            longitude: d.longitude || null,
-            status: d.status || "OPEN",
-            turnOnAt: d.turnOnAt || null,
-            minPrepMinutes: d.minPrepMinutes || 15,
-            distanceKm: d.distanceKm || 0,
-          });
+          stores.push(mapStoreDoc(doc.id, doc.data() as Record<string, unknown>));
         });
       }
     } catch (err) {
@@ -1253,7 +1319,7 @@ export class DashboardService {
       );
     }
 
-    return stores;
+    return { rows: stores, available: true, capped };
   }
 
   /**

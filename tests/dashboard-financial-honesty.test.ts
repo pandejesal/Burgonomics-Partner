@@ -22,7 +22,7 @@ class TestDashboard extends DashboardService {
     if (state.scopeDenied) throw new Error('scope unavailable');
     return state.allowed;
   }
-  async getLiveCounts() { return { ordersLast24h: 0, ordersActive: 0, paymentsCapturedLast24h: 0, refundsPendingCount: 0, petpoojaWebhooksPending: 0, paymentWebhooksPending: 0, realtimeSessionsActive: 0, storesActive: 0 }; }
+  async getLiveCounts() { return { ordersLast24h: 0, ordersActive: 0, paymentsCapturedLast24h: 0, refundsPendingCount: 0, petpoojaWebhooksPending: 0, paymentWebhooksPending: 0, storesActive: 0 }; }
 }
 const service = new TestDashboard();
 beforeEach(() => { state.rows = []; state.denied = false; state.scopeDenied = false; state.allowed = null; });

@@ -310,22 +310,31 @@ export const SystemLogsTab: React.FC = () => {
           </div>
         </div>
 
-        {/* Audit Trail Panel */}
+        {/* Audit Trail Panel — W9-R3-F2. The ledger EXISTS: the server writes
+            `admin_audit_logs` (and archives it nightly), and this console reads
+            it live on Audits & Events. Point at that surface instead of
+            claiming no audit endpoint is wired. */}
         <div className="p-6 rounded-[24px] bg-[#0c130e] border border-gray-800 shadow-xl flex flex-col h-[480px]">
           <div className="border-b border-gray-800 pb-3 flex items-center gap-2">
             <UserCheck size={16} className="text-emerald-400" />
             <span className="font-mono text-xs font-black text-white uppercase tracking-widest">
-              Administrative Audit Trail
+              Administrative Audit Ledger
             </span>
           </div>
 
           <div className="flex-1 flex flex-col items-center justify-center gap-3 text-center px-4">
             <UserCheck size={24} className="text-gray-700" />
             <p className="text-xs text-gray-500 font-mono leading-relaxed">
-              Audit records are not available — no audit endpoint is wired to
-              this console, so no records are read from or written to a server
-              here.
+              Server audit rows live in <code className="text-gray-400">admin_audit_logs</code> and
+              are read on the Audits &amp; Events tab. This panel is the local
+              console buffer only — it is not the audit ledger.
             </p>
+            <a
+              href="/admin/system/audit"
+              className="text-[10px] font-black uppercase tracking-widest text-emerald-400 underline underline-offset-2 font-mono"
+            >
+              Open Audits &amp; Events
+            </a>
           </div>
         </div>
       </div>
