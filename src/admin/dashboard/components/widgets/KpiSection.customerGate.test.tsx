@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * link into the denied route.
  */
 
-const session = vi.hoisted(() => ({ role: "regional_manager" as string }));
+const session = vi.hoisted(() => ({ role: "regional_manager" as string, capped: false }));
 
 vi.mock("@/stores/authStore", () => ({
   useAuthStore: () => ({ user: { id: "viewer", role: session.role } }),
@@ -31,6 +31,7 @@ vi.mock("../../hooks/useDashboardData", () => {
     revenue: { totalRevenuePaise: 125000, netRevenuePaise: 120000, refundsPaise: 5000, orderCount: 25, aov: 5000 },
     customers: { newCustomers: 7, returningCustomers: 3, totalActive: 10 },
     customersAvailable: session.role === "brand_owner" || session.role === "developer",
+    customersCapped: session.capped,
     statusBreakdown: [
       { status: "COMPLETED", count: 20 },
       { status: "CANCELLED", count: 2 },
@@ -44,7 +45,7 @@ vi.mock("../../hooks/useDashboardData", () => {
   };
 });
 
-import { KpiSection } from "./KpiSection";
+import { KpiSection, NEW_CUSTOMERS_CAPTION } from "./KpiSection";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let host: HTMLDivElement;
@@ -61,11 +62,14 @@ afterEach(async () => {
   host.remove();
 });
 
-async function renderSection() {
+async function renderSection(storeId?: string) {
   await act(async () =>
     root.render(
       <MemoryRouter>
-        <KpiSection dateRange={{ from: "2026-11-01T00:00:00.000Z", to: "2026-11-08T00:00:00.000Z" }} />
+        <KpiSection
+          dateRange={{ from: "2026-11-01T00:00:00.000Z", to: "2026-11-08T00:00:00.000Z" }}
+          storeId={storeId}
+        />
       </MemoryRouter>,
     ),
   );
@@ -109,5 +113,32 @@ describe("KpiSection customer KPI availability", () => {
     const link = host.querySelector<HTMLAnchorElement>('a[href="/admin/customers"]');
     expect(link).not.toBeNull();
     expect(link!.textContent).toContain("7");
+  });
+
+  it("always captions New Customers as rolling 7-day brand-wide, with no store selected", async () => {
+    session.role = "brand_owner";
+    session.capped = false;
+    await renderSection();
+
+    expect(customerCard()!.textContent).toContain(NEW_CUSTOMERS_CAPTION);
+  });
+
+  it("keeps the same caption when a store is selected (the metric ignores the outlet)", async () => {
+    session.role = "brand_owner";
+    session.capped = false;
+    await renderSection("str_001");
+
+    expect(customerCard()!.textContent).toContain(NEW_CUSTOMERS_CAPTION);
+  });
+
+  it("marks a capped customer directory as a lower bound", async () => {
+    session.role = "brand_owner";
+    session.capped = true;
+    await renderSection();
+
+    const text = customerCard()!.textContent ?? "";
+    expect(text).toContain("≥ 7");
+    expect(text).toContain("capped at 500 accounts");
+    session.capped = false;
   });
 });

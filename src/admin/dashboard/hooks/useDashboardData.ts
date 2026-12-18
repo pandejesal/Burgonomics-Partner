@@ -244,11 +244,25 @@ export function useSyncMutations() {
   };
 }
 
+/**
+ * Store directory.
+ *
+ * W12-R3-F11: the query keeps the bounded read's envelope (`available`,
+ * `capped`) instead of dropping it in the service. `data` stays the row array
+ * every existing caller expects; a widget that renders the directory can
+ * disclose a capped page as a lower bound.
+ */
 export function useStores(params: { city?: string; query?: string } = {}, enabled = true) {
-  return useQuery({
+  const query = useQuery({
     queryKey: ["stores", params],
-    queryFn: () => dashboardService.getStores(params),
+    queryFn: () => dashboardService.getStoresRead(params),
     enabled,
     retry: 2,
   });
+  return {
+    ...query,
+    data: query.data?.rows,
+    available: query.data?.available ?? true,
+    capped: query.data?.capped === true,
+  };
 }

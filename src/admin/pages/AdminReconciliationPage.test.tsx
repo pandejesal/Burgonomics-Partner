@@ -9,6 +9,12 @@ const listener = vi.hoisted(() => ({
   onError: null as null | ((err: Error) => void),
 }));
 
+const session = vi.hoisted(() => ({ role: "brand_owner" as string }));
+
+const partnerApiMock = vi.hoisted(() => ({ resolveDiscrepancy: vi.fn() }));
+
+const demoStore = vi.hoisted(() => ({ duplicates: [] as any[] }));
+
 const toastMock = vi.hoisted(() => ({
   success: vi.fn(),
   error: vi.fn(),
@@ -19,7 +25,7 @@ const toastMock = vi.hoisted(() => ({
 }));
 
 vi.mock("@/admin/hooks/useAdmin", () => ({
-  useAdmin: () => ({ role: "brand_owner" }),
+  useAdmin: () => ({ role: session.role }),
 }));
 vi.mock("sonner", () => ({ toast: toastMock }));
 vi.mock("@/admin/services/adminPaymentsService", () => ({
@@ -33,11 +39,11 @@ vi.mock("@/admin/services/adminPaymentsService", () => ({
   },
 }));
 vi.mock("@/services/partnerFunctionsApi", () => ({
-  partnerFunctionsApi: { resolveDiscrepancy: vi.fn() },
+  partnerFunctionsApi: partnerApiMock,
 }));
 vi.mock("./paymentsData", () => ({
   paymentStorage: {
-    getDuplicates: () => [],
+    getDuplicates: () => demoStore.duplicates,
     subscribe: () => () => undefined,
     resolveDuplicate: vi.fn(),
   },
@@ -68,6 +74,8 @@ const text = () => (container.textContent ?? "").replace(/\s+/g, " ");
 beforeEach(() => {
   listener.onUpdate = null;
   listener.onError = null;
+  session.role = "brand_owner";
+  demoStore.duplicates = [];
   vi.clearAllMocks();
 });
 
@@ -164,5 +172,94 @@ describe("AdminReconciliationPage KPI honesty", () => {
     expect(text()).toContain("Mark resolved");
     expect(text()).not.toContain("Force Settle");
     expect(text()).toContain("no money moves from this board");
+  });
+});
+
+function buttonByText(label: string): HTMLButtonElement {
+  const button = [...container.querySelectorAll("button")].find((candidate) =>
+    (candidate.textContent ?? "").includes(label),
+  ) as HTMLButtonElement | undefined;
+  if (!button) throw new Error(`button "${label}" not found`);
+  return button;
+}
+
+describe("AdminReconciliationPage labels and blocked-action reasons", () => {
+  it("gives the search box and type filter accessible names", async () => {
+    await renderPage();
+
+    expect(container.querySelector('input[aria-label="Search discrepancies"]')).not.toBeNull();
+    expect(
+      container.querySelector('select[aria-label="Filter by deviation type"]'),
+    ).not.toBeNull();
+  });
+
+  it("keeps unauthorized actions focusable, aria-disabled and described", async () => {
+    session.role = "branch_owner";
+    await renderPage();
+    await act(async () => {
+      listener.onUpdate?.([
+        { id: "disc_1", orderId: "ord_1", reason: "AMOUNT_MISMATCH", status: "needs_review" },
+      ]);
+    });
+
+    for (const label of ["Sync Recheck", "Mark resolved"]) {
+      const button = buttonByText(label);
+      // aria-disabled, not native disabled: the control stays in the tab order.
+      expect(button.hasAttribute("disabled")).toBe(false);
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      expect(button.tabIndex).not.toBe(-1);
+      const describedBy = button.getAttribute("aria-describedby");
+      expect(describedBy).toBe("reconciliation-role-reason");
+      const reason = document.getElementById(describedBy!);
+      expect(reason?.textContent).toMatch(/brand owner or developer/i);
+    }
+
+    // Fail closed: the handler still refuses and records nothing.
+    await act(async () => {
+      buttonByText("Mark resolved").click();
+    });
+    expect(toastMock.error).toHaveBeenCalledWith(expect.stringMatching(/Access Denied/i));
+    expect(partnerApiMock.resolveDiscrepancy).not.toHaveBeenCalled();
+  });
+
+  it("does not mark actions blocked for a role the gate admits", async () => {
+    session.role = "brand_owner";
+    await renderPage();
+    await act(async () => {
+      listener.onUpdate?.([
+        { id: "disc_1", orderId: "ord_1", reason: "AMOUNT_MISMATCH", status: "needs_review" },
+      ]);
+    });
+
+    expect(buttonByText("Mark resolved").hasAttribute("aria-disabled")).toBe(false);
+    expect(document.getElementById("reconciliation-role-reason")).toBeNull();
+  });
+
+  it("names the real authorized roles when a duplicate action is denied", async () => {
+    session.role = "branch_owner";
+    demoStore.duplicates = [
+      {
+        id: "dup_1",
+        orderId: "ord_1",
+        customer: { name: "Aarav", phone: "9000000000" },
+        gateway: "Razorpay",
+        timeDiff: "1m",
+        amountPaise: 1000,
+        probability: "High",
+        status: "UNRESOLVED",
+      },
+    ];
+    await renderPage();
+
+    await act(async () => {
+      buttonByText("Ignore").click();
+    });
+
+    expect(toastMock.error).toHaveBeenCalledWith(
+      expect.stringContaining("brand owner/developer"),
+    );
+    expect(toastMock.error).not.toHaveBeenCalledWith(
+      expect.stringContaining("Finance/Developer"),
+    );
   });
 });

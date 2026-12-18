@@ -79,6 +79,9 @@ class ExposedDashboardService extends DashboardService {
   readDuplicates(windowMinutes = 60) {
     return this.getDuplicatePayments(windowMinutes);
   }
+  readUsers() {
+    return this.fetchUsers();
+  }
 }
 
 function snapshotFor(docs: FakeDoc[]) {
@@ -542,5 +545,107 @@ describe('customer recency cohorts', () => {
     expect(summary.newCustomers).toBe(0);
     expect(summary.returningCustomers).toBe(0);
     expect(summary.totalActive).toBe(1);
+  });
+});
+
+/**
+ * W12-R3-F1/F2: the `users` collection mixes customers and staff, and the read
+ * is bounded. Counts must cover customer accounts only, and a failed or capped
+ * read must never look like an exact customer total.
+ */
+describe('customer directory: customer-only, bounded, never a fake zero', () => {
+  const NOW = Date.parse('2026-12-18T12:00:00.000Z');
+  const RANGE = { from: '2026-12-01T00:00:00.000Z', to: '2026-12-18T00:00:00.000Z' };
+
+  it('excludes staff roles from the read, the totals and the cohorts', async () => {
+    serve({
+      users: [
+        { id: 'cust_1', data: { role: 'customer', createdAt: '2026-12-17T00:00:00.000Z' } },
+        // Legacy customer doc: no role field at all.
+        { id: 'cust_2', data: { createdAt: '2026-01-01T00:00:00.000Z' } },
+        { id: 'staff_1', data: { role: 'brand_owner', createdAt: '2026-12-17T00:00:00.000Z' } },
+        { id: 'staff_2', data: { role: 'branch_staff', createdAt: '2026-12-17T00:00:00.000Z' } },
+        { id: 'staff_3', data: { role: 'support', createdAt: '2026-12-17T00:00:00.000Z' } },
+      ],
+    });
+
+    const read = await service.readUsers();
+
+    expect(read.available).toBe(true);
+    expect(read.rows.map((row) => row.id)).toEqual(['cust_1', 'cust_2']);
+    const cohorts = summarizeCustomerRecency(read.rows, NOW);
+    expect(cohorts.totalActive).toBe(2);
+    expect(cohorts.newCustomers).toBe(1);
+    expect(cohorts.returningCustomers).toBe(1);
+
+    const summary = await service.getAnalyticsSummary(RANGE);
+    expect(summary.customers).toEqual({ newCustomers: 1, returningCustomers: 1, totalActive: 2 });
+  });
+
+  it('ignores staff docs even when the raw collection is summarized directly', () => {
+    const cohorts = summarizeCustomerRecency(
+      [
+        { role: 'customer', createdAt: new Date(NOW).toISOString() },
+        { role: 'developer', createdAt: new Date(NOW).toISOString() },
+        { role: 'regional_manager', createdAt: new Date(NOW).toISOString() },
+      ],
+      NOW,
+    );
+    expect(cohorts.totalActive).toBe(1);
+    expect(cohorts.newCustomers).toBe(1);
+  });
+
+  it('a rejected users read is unavailable, never zero customers', async () => {
+    serve({ users: new Error('permission-denied') });
+
+    const read = await service.readUsers();
+    expect(read).toEqual({ rows: [], available: false, capped: false });
+
+    const summary = await service.getAnalyticsSummary(RANGE);
+    expect(summary.customersAvailable).toBe(false);
+    expect(summary.customers).toEqual({ newCustomers: 0, returningCustomers: 0, totalActive: 0 });
+  });
+
+  it('a full 500-row page is capped, so customer counts are a lower bound', async () => {
+    serve({
+      users: Array.from({ length: 500 }, (_, index) => ({
+        id: `cust_${index}`,
+        data: { role: 'customer', createdAt: '2026-01-01T00:00:00.000Z' },
+      })),
+    });
+
+    const read = await service.readUsers();
+    expect(read.rows).toHaveLength(500);
+    expect(read.capped).toBe(true);
+
+    const summary = await service.getAnalyticsSummary(RANGE);
+    expect(summary.customersAvailable).toBe(true);
+    expect(summary.customersCapped).toBe(true);
+    expect(summary.customers.totalActive).toBe(500);
+  });
+});
+
+/** W12-R3-F5: AOV must equal the revenue card's basis, not post-fee earnings. */
+describe('average order value basis', () => {
+  it('divides the invoiced value before courier fee by counted orders', async () => {
+    const orders = [
+      {
+        id: 'ord_aov',
+        createdAt: '2026-01-10T10:00:00.000Z',
+        paymentChannel: 'razorpay',
+        status: 'delivered',
+        total: 1000,
+        deliveryFee: 100,
+      },
+    ];
+    const snapshot = await new SnapshotSeriesService(orders).getDashboardSnapshot({
+      from: '2026-01-01T00:00:00.000Z',
+      to: '2026-01-31T00:00:00.000Z',
+    });
+
+    expect(snapshot.revenue.totalRevenuePaise).toBe(100000);
+    expect(snapshot.revenue.orderCount).toBe(1);
+    // ₹1000 invoiced; the post-courier-earnings figure would be ₹900.
+    expect(snapshot.revenue.aov).toBe(100000);
   });
 });

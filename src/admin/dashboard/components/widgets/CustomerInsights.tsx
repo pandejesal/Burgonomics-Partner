@@ -84,12 +84,20 @@ export const CustomerInsights: React.FC<{
     returningCustomers: 0,
     totalActive: 0,
   };
-  const total = customers.totalActive || customers.newCustomers + customers.returningCustomers || 1;
-  const newPct = Math.round((customers.newCustomers / total) * 100);
+  // W12-R3-F2: a saturated directory read is a lower bound.
+  const customersCapped =
+    (analytics as { customersCapped?: boolean } | undefined)?.customersCapped === true;
+  // W12-R3-F4: the denominator may fall back to 1 (never divide by zero) and
+  // to the cohort sum for inconsistent legacy data, but the DISPLAYED total is
+  // the real value: an empty directory is 0 accounts, not "1".
+  const totalAccounts = customers.totalActive;
+  const denominator =
+    totalAccounts || customers.newCustomers + customers.returningCustomers || 1;
+  const newPct = Math.round((customers.newCustomers / denominator) * 100);
   // W11-R3-F9: this share is account age, not repeat purchasing. The older
   // cohort is accounts recorded as created more than 7 days ago; no order
   // history is consulted.
-  const olderPct = Math.round((customers.returningCustomers / total) * 100);
+  const olderPct = Math.round((customers.returningCustomers / denominator) * 100);
 
   // Calculate circular SVG progress values
   const radius = 35;
@@ -140,10 +148,10 @@ export const CustomerInsights: React.FC<{
             </svg>
             <div className="absolute flex flex-col items-center justify-center text-center">
               <span className="text-lg font-black font-mono text-gray-900 dark:text-white leading-none">
-                {total}
+                {totalAccounts}
               </span>
               <span className="text-[8px] text-gray-400 font-bold uppercase tracking-wider mt-0.5">
-                Total Active
+                Total accounts
               </span>
             </div>
           </div>
@@ -175,6 +183,14 @@ export const CustomerInsights: React.FC<{
             {storeId ? (
               <p className="text-[9px] font-bold text-gray-400 uppercase tracking-wider">
                 Brand-wide — no outlet filter applies to customer cohorts
+              </p>
+            ) : null}
+            {customersCapped ? (
+              <p
+                role="status"
+                className="text-[9px] font-bold text-amber-700 uppercase tracking-wider dark:text-amber-400"
+              >
+                User directory capped at 500 accounts — counts are a lower bound.
               </p>
             ) : null}
           </div>

@@ -117,4 +117,40 @@ describe("AdminCouponsPage defects", () => {
     expect(apiMocks.createCoupon).not.toHaveBeenCalled();
     expect(toastMocks.error).toHaveBeenCalledWith(expect.stringMatching(/past/i));
   });
+
+  it("discloses a truncated coupon list as a lower bound instead of a complete set", async () => {
+    apiMocks.listCoupons.mockResolvedValue({
+      coupons: [
+        {
+          code: "SAVE100",
+          title: "Flat ₹100 off",
+          discountType: "flat",
+          value: 100,
+          minOrder: 0,
+          maxDiscount: null,
+          totalCap: null,
+          totalUsed: 2,
+          committed: 2,
+          reserved: 0,
+          active: true,
+          validToMs: null,
+        },
+      ],
+      truncated: true,
+    });
+    await renderPage();
+
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("Capped list");
+    expect(text).toContain("lower bounds");
+    // The counts are marked as lower bounds too.
+    expect(text).toContain("1+");
+  });
+
+  it("stays quiet when the server returns the complete list", async () => {
+    apiMocks.listCoupons.mockResolvedValue({ coupons: [], truncated: false });
+    await renderPage();
+
+    expect(document.body.textContent).not.toContain("Capped list");
+  });
 });

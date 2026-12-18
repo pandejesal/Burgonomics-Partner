@@ -58,6 +58,7 @@ import {
   storeDirectoryReadMode,
 } from "../services/adminStoresService";
 import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
+import { downloadCsv } from "@/utils/exportCsv";
 import {
   applyStaffStoreStatus,
   storeBranchIdFor,
@@ -1303,15 +1304,10 @@ const AdminStoresContent: React.FC<{
         .join(",");
     });
     const csv = [headers.join(","), ...rows].join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "burgonomics-stores-export.csv";
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    // W12-R3-F7: the shared helper revokes the blob URL on a LATER task. The
+    // hand-rolled version revoked in the same tick, which can abort the
+    // download before the browser has read the blob.
+    downloadCsv("burgonomics-stores-export.csv", csv);
     toast.success(`Exported ${filteredStores.length} stores to CSV.`);
   };
 

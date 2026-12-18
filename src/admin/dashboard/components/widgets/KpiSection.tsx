@@ -31,6 +31,15 @@ import { isBrandRole } from "@/core/auth/routePolicy";
  * formatFreshness(query dataUpdatedAt).
  * ------------------------------------------------------------------ */
 
+/**
+ * W12-R3-F3: the New Customers value is always the rolling 7-day brand-wide
+ * count from the customer directory. It ignores the dashboard's selected date
+ * window AND outlet, so the caption is always shown, not only when a store is
+ * selected.
+ */
+export const NEW_CUSTOMERS_CAPTION =
+  "Rolling 7 days, brand-wide (ignores selected window)";
+
 /** Round to one decimal, halves away from zero (1.25 → 1.3, -1.25 → -1.3). */
 export function roundOneDecimal(n: number): number {
   return ((n < 0 ? -1 : 1) * Math.round(Math.abs(n) * 10)) / 10;
@@ -408,8 +417,13 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
   const customersAvailable =
     isBrandRole(user?.role) &&
     (summaryData as { customersAvailable?: boolean } | undefined)?.customersAvailable !== false;
+  // W12-R3-F2: a saturated 500-row directory read makes every customer count a
+  // lower bound, so the value is marked and the caption discloses the cap.
+  const customersCapped =
+    customersAvailable &&
+    (summaryData as { customersCapped?: boolean } | undefined)?.customersCapped === true;
   const newCustomers: string | number = customersAvailable
-    ? (summaryData?.customers?.newCustomers ?? 0)
+    ? `${customersCapped ? "≥ " : ""}${summaryData?.customers?.newCustomers ?? 0}`
     : "—";
 
   // Extract completed/cancelled counts from statusBreakdown
@@ -570,9 +584,11 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
         icon={Users}
         caption={
           customersAvailable
-            ? storeId
-              ? "Brand-wide — the customer directory has no outlet link"
-              : undefined
+            ? `${NEW_CUSTOMERS_CAPTION}${
+                customersCapped
+                  ? " · user directory capped at 500 accounts, so this is a lower bound"
+                  : ""
+              }`
             : "Not available for your role"
         }
         lastUpdated={customersAvailable ? summaryFreshness : undefined}

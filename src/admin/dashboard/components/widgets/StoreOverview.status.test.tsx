@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * defaulted every missing status to "OPEN". An outlet with no readable state
  * must now render a grey "Status unknown" badge, never a green "Open".
  */
-const stores = vi.hoisted(() => ({ rows: [] as Array<Record<string, unknown>> }));
+const stores = vi.hoisted(() => ({ rows: [] as Array<Record<string, unknown>>, capped: false }));
 const navigateSpy = vi.hoisted(() => vi.fn());
 
 vi.mock("react-router-dom", async (importOriginal) => {
@@ -23,6 +23,7 @@ vi.mock("../../hooks/useDashboardData", () => ({
     isLoading: false,
     isError: false,
     refetch: vi.fn(),
+    capped: stores.capped,
   }),
 }));
 
@@ -34,6 +35,7 @@ let root: Root;
 
 beforeEach(() => {
   navigateSpy.mockClear();
+  stores.capped = false;
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -63,6 +65,27 @@ describe("StoreOverview operating-state badges", () => {
 
     expect(host.textContent).toContain("Status unknown");
     expect(host.textContent).not.toMatch(/\bOpen\b/);
+  });
+
+  it("discloses a capped directory read as a lower bound", async () => {
+    stores.rows = [
+      { id: "a", name: "Open Outlet", city: "Surat", state: "GJ", status: "OPEN" },
+    ];
+    stores.capped = true;
+    await render();
+
+    expect(host.textContent).toContain("directory read is capped");
+    expect(host.textContent).toContain("lower bound");
+  });
+
+  it("does not imply a complete directory on an uncapped read", async () => {
+    stores.rows = [
+      { id: "a", name: "Open Outlet", city: "Surat", state: "GJ", status: "OPEN" },
+    ];
+    stores.capped = false;
+    await render();
+
+    expect(host.textContent).not.toContain("directory read is capped");
   });
 
   it("keeps Open and Closed badges for measured states", async () => {

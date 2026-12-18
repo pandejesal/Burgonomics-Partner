@@ -70,6 +70,33 @@ export function deriveStoreStatus(raw: Record<string, unknown>): StoreStatus {
 /** Rolling window for the "new account" cohort: the last seven days. */
 export const NEW_CUSTOMER_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** Bounded page size for the `users` directory read. */
+export const USER_DIRECTORY_LIMIT = 500;
+
+/**
+ * True for a customer account. The `users` collection holds both customers and
+ * staff, and staff documents carry a console role; only an absent/empty role or
+ * an explicit "customer" is a customer. Every staff role (brand_owner,
+ * developer, support, regional_manager, branch_owner, branch_staff) and every
+ * unknown role is excluded, so KPIs, cohorts and CSV exports can never count an
+ * operator as a customer.
+ */
+export function isCustomerAccount(user: { role?: unknown }): boolean {
+  const role = user?.role;
+  if (role === undefined || role === null) return true;
+  // Normalized so a legacy "Customer" / padded value is still a customer,
+  // while every staff role (in any casing) stays excluded.
+  const normalized = String(role).trim().toLowerCase();
+  return normalized === "" || normalized === "customer";
+}
+
+/** Customer accounts only, preserving order. See `isCustomerAccount`. */
+export function filterCustomerAccounts<T extends { role?: unknown }>(
+  users: readonly T[],
+): T[] {
+  return users.filter((user) => isCustomerAccount(user));
+}
+
 /**
  * Account-age summary for the customer insights widget.
  *
@@ -79,15 +106,20 @@ export const NEW_CUSTOMER_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
  * time is neither (it cannot be placed), so it stays out of both cohorts while
  * still counting towards `totalActive`. The UI must label these cohorts by age,
  * never as "Repeat Rate" or "Returning customers".
+ *
+ * W12-R3-F1: staff documents share the `users` collection, so only customer
+ * accounts are counted here (see `isCustomerAccount`). `totalActive` is the
+ * number of customer accounts, not a measured "active" count.
  */
 export function summarizeCustomerRecency(
-  users: ReadonlyArray<{ createdAt?: unknown }>,
+  users: ReadonlyArray<{ createdAt?: unknown; role?: unknown }>,
   now: number = Date.now(),
 ): CustomerInsight {
   const cutoff = now - NEW_CUSTOMER_WINDOW_MS;
+  const accounts = filterCustomerAccounts(users);
   let newCustomers = 0;
   let olderCustomers = 0;
-  for (const user of users) {
+  for (const user of accounts) {
     const created = toMillis(user.createdAt);
     if (!created) continue;
     // The boundary is inclusive: exactly seven days old is still inside the
@@ -98,7 +130,7 @@ export function summarizeCustomerRecency(
   return {
     newCustomers,
     returningCustomers: olderCustomers,
-    totalActive: users.length,
+    totalActive: accounts.length,
   };
 }
 
@@ -189,9 +221,16 @@ function toRevenueShape(order: any): OrderRevenueShape {
     !!channel || !!method || order?.paymentStatus !== undefined || payment.status !== undefined;
   const refunded = Number(order?.refundedTotalPaise);
   const refundAmount = Number(order?.refundAmount);
+  // Courier fee the brand paid, from the same fields orderContract normalizes
+  // (`deliveryFee` or `totals.deliveryFee`). Carried so the post-fee earnings
+  // figure is real, never silently treated as zero.
+  const deliveryFeeRaw = Number(
+    order?.deliveryFee ?? order?.totals?.deliveryFee ?? order?.pricing?.deliveryFee,
+  );
   return {
     status: normalizeOrderStatus(order),
     total: orderPaise(order) / 100,
+    deliveryFee: Number.isFinite(deliveryFeeRaw) ? deliveryFeeRaw : undefined,
     // Legacy doc without payment evidence: completed counter sales of unknown
     // tender — the branch did collect, so it stays a counted sale.
     paymentChannel: hasPaymentEvidence ? channel : undefined,
@@ -681,25 +720,44 @@ export class DashboardService {
   }
 
   /**
-   * Helper: Retrieve users from Firestore (bounded — never an open scan).
+   * Helper: Retrieve customer accounts from Firestore (bounded — never an open
+   * scan).
    *
    * `users` reads are brand-only by rules design (`users/{uid}` is
    * owner-or-brand, so a collection query is denied for every other role).
-   * Non-brand callers get the honest empty shape with NO query — a denied
-   * read is not evidence of zero customers, and the Customer Insights widget
-   * renders its unavailable state instead of zeros (see CustomerInsights).
+   * Non-brand callers get `available: false` with NO query — a denied read is
+   * not evidence of zero customers, and the Customer Insights widget renders
+   * its unavailable state instead of zeros (see CustomerInsights).
+   *
+   * W12-R3-F1/F2: the collection also holds staff documents, so only customer
+   * accounts are returned (`isCustomerAccount`). The result carries the bounded
+   * read's availability and truncation: a failed read is unavailable (never an
+   * empty list that reads as zero), and a saturated 500-row page is `capped`,
+   * i.e. every derived count is a lower bound.
    */
-  protected async fetchUsers(): Promise<any[]> {
-    if (!this.canReadBrandOnly()) return [];
+  protected async fetchUsers(): Promise<BoundedRead<any>> {
+    if (!this.canReadBrandOnly()) return { rows: [], available: false, capped: false };
     try {
-      const usersSnap = await getDocs(query(collection(db, "users"), limit(500)));
+      const usersSnap = await getDocs(
+        query(collection(db, "users"), limit(USER_DIRECTORY_LIMIT)),
+      );
       const users: any[] = [];
       usersSnap.forEach((doc) => {
-        users.push({ id: doc.id, ...doc.data() });
+        const data = doc.data();
+        if (isCustomerAccount(data)) users.push({ id: doc.id, ...data });
       });
-      return users;
-    } catch (_e) {
-      return [];
+      return {
+        rows: users,
+        available: true,
+        // The READ hit its cap, regardless of how many rows survived the
+        // customer filter: more documents (and customers) may exist beyond it.
+        capped: usersSnap.size >= USER_DIRECTORY_LIMIT,
+      };
+    } catch (err) {
+      logger.warn("dashboardService.fetchUsers_failed", {
+        message: err instanceof Error ? err.message : String(err),
+      });
+      return { rows: [], available: false, capped: false };
     }
   }
 
@@ -935,7 +993,12 @@ export class DashboardService {
     // fully refunded order subtract its full amount from other orders).
     // `refundsPaise` stays as the separate refund-outflow figure.
     const netRevenuePaise = Math.max(0, totalRevenuePaise);
-    const aov = countedSales.averageOrderValue * 100;
+    // W12-R3-F5: AOV must share the KPI card's basis. The card is captioned
+    // "Invoiced value before courier fee, net of refunds ÷ counted orders", and
+    // `totalRevenuePaise` is exactly that invoiced value, so divide IT by the
+    // counted orders. `summarizeCountedSales().averageOrderValue` is computed
+    // from post-courier earnings and contradicted the caption.
+    const aov = orderCount > 0 ? Math.round((countedSales.grossRevenue / orderCount) * 100) : 0;
 
     const revenue: RevenueSummary = {
       totalRevenuePaise,
@@ -980,21 +1043,30 @@ export class DashboardService {
     statusBreakdown: OrderStatusBreakdown[];
     topProducts: TopProduct[];
     customers: CustomerInsight;
-    /** False when the caller cannot read `users` — the widget must render its
-     * unavailable state instead of the (honest-empty) zero KPIs. */
+    /** False when the caller cannot read `users` (or the read failed) — the
+     * widget must render its unavailable state instead of zero KPIs. */
     customersAvailable: boolean;
+    /** True when the 500-row user directory read hit its cap: every customer
+     * count is a lower bound. */
+    customersCapped: boolean;
+    /** Orders with no usable timestamp: excluded from every time window. */
+    undatedOrderCount: number;
+    /** Payments with no recorded time: excluded from the 24h count. */
+    paymentsUndatedCount: number;
+    /** Refunds with no recorded time: excluded from time-window totals. */
+    refundsUndatedCount: number;
     offerRedemptions: number;
   }> {
     const snapshot = await this.getDashboardSnapshot(params);
 
-    // Fetch user counts for CustomerInsight. Non-brand roles cannot read
-    // `users` (fetchUsers returns [] without a query), so the counts stay an
-    // honest empty and the availability flag tells the widget to say so.
-    const customersAvailable = this.canReadBrandOnly();
-    const users = await this.fetchUsers();
+    // Fetch customer accounts for CustomerInsight. Non-brand roles cannot read
+    // `users` (fetchUsers returns available:false without a query) and a failed
+    // read is unavailable too, so the counts stay an honest empty and the
+    // availability flag tells the widget to say so instead of showing zeroes.
+    const usersRead = await this.fetchUsers();
     // Account-age cohorts only (W11-R3-F9): the labels in the widget must say
     // "older than 7 days", never "repeat"/"returning purchase".
-    const customers: CustomerInsight = summarizeCustomerRecency(users);
+    const customers: CustomerInsight = summarizeCustomerRecency(usersRead.rows);
 
     // Offer redemptions come from the snapshot's own orders read (already
     // date- and store-scoped there) — re-fetching orders here repeated the
@@ -1005,7 +1077,11 @@ export class DashboardService {
       statusBreakdown: snapshot.statusBreakdown,
       topProducts: snapshot.topProducts,
       customers,
-      customersAvailable,
+      customersAvailable: usersRead.available,
+      customersCapped: usersRead.capped,
+      undatedOrderCount: snapshot.undatedOrderCount,
+      paymentsUndatedCount: snapshot.counts.paymentsUndatedCount ?? 0,
+      refundsUndatedCount: snapshot.counts.refundsUndatedCount ?? 0,
       offerRedemptions: snapshot.offerRedemptions,
     };
   }
@@ -1334,6 +1410,18 @@ export class DashboardService {
    */
   async getStores(params: { city?: string; query?: string } = {}): Promise<StoreResponse[]> {
     return (await this.readStoreDirectory(params)).rows;
+  }
+
+  /**
+   * W12-R3-F11: the same directory read with its bounded-read envelope kept, so
+   * a caller that renders the list can disclose that a saturated page (100
+   * rows) is a lower bound instead of implying a complete directory.
+   * Throws on a failed read, exactly like `getStores` (the widget's error card).
+   */
+  async getStoresRead(
+    params: { city?: string; query?: string } = {},
+  ): Promise<BoundedRead<StoreResponse>> {
+    return this.readStoreDirectory(params);
   }
 
   /**

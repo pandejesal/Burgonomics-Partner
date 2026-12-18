@@ -90,6 +90,9 @@ export const AdminCouponsPage: React.FC = () => {
   const [creating, setCreating] = useState(false);
   const [usage, setUsage] = useState<PartnerCouponUsage | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
+  // W12-R6-F3: the server list is capped and reports `truncated`; the page
+  // must never present that page as the complete coupon set.
+  const [truncated, setTruncated] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -97,9 +100,11 @@ export const AdminCouponsPage: React.FC = () => {
     try {
       const result = await partnerFunctionsApi.listCoupons();
       setCoupons(Array.isArray(result?.coupons) ? result.coupons : []);
+      setTruncated(result?.truncated === true);
     } catch (err: any) {
       // Honest empty state: an unreadable list is an error, never "no coupons".
       setLoadError(err?.message || "Could not load coupons. Please try again.");
+      setTruncated(false);
     } finally {
       setLoading(false);
     }
@@ -438,10 +443,32 @@ export const AdminCouponsPage: React.FC = () => {
       )}
 
       <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
-        <StatCard title="Total promo codes" value={coupons.length} icon={Gift} />
-        <StatCard title="Active" value={`${activeCount} / ${coupons.length}`} icon={Percent} />
-        <StatCard title="Redemptions" value={redeemedCount} icon={BarChart3} />
+        <StatCard
+          title="Total promo codes"
+          value={truncated ? `${coupons.length}+` : coupons.length}
+          icon={Gift}
+        />
+        <StatCard
+          title="Active"
+          value={`${activeCount} / ${coupons.length}${truncated ? "+" : ""}`}
+          icon={Percent}
+        />
+        <StatCard
+          title="Redemptions"
+          value={truncated ? `${redeemedCount}+` : redeemedCount}
+          icon={BarChart3}
+        />
       </div>
+
+      {!loading && !loadError && truncated && (
+        <div
+          role="status"
+          className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-800 dark:border-amber-900/40 dark:bg-amber-950/20 dark:text-amber-300"
+        >
+          Capped list: the server returned only part of the coupon set, so more coupons exist
+          than are shown. The table and the counts above are lower bounds.
+        </div>
+      )}
 
       {loading ? (
         <div className="flex items-center gap-2 rounded-xl border border-gray-100 p-6 text-xs text-gray-500 dark:border-gray-800">

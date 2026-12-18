@@ -21,7 +21,7 @@ vi.mock("@/stores/authStore", () => ({
   }),
 }));
 
-import { buildDashboardCsv, type DashboardCsvInput } from "./AdminDashboardPlaceholder";
+import { buildDashboardCsv, undatedDisclosureLines, type DashboardCsvInput } from "./AdminDashboardPlaceholder";
 
 const baseInput: DashboardCsvInput = {
   windowFrom: "2026-12-18T00:00:00.000Z",
@@ -63,6 +63,17 @@ describe("buildDashboardCsv", () => {
     expect(metricsRow.endsWith('"0"')).toBe(false);
   });
 
+  it("marks a capped customer directory as a lower bound, not an exact count", () => {
+    const csv = buildDashboardCsv({
+      ...baseInput,
+      customersCapped: true,
+    });
+    const metricsRow = csv.split("\r\n")[1];
+    expect(metricsRow).toContain(
+      '"≥ 3 (lower bound: user directory capped at 500 accounts)"',
+    );
+  });
+
   it("neutralises spreadsheet formula triggers in exported cells", () => {
     const csv = buildDashboardCsv({
       ...baseInput,
@@ -82,5 +93,39 @@ describe("buildDashboardCsv", () => {
     expect(rows[2]).toContain('"orders_completed"');
     expect(rows[2]).toContain('"5"');
     expect(rows[3]).toContain('"orders_cancelled"');
+  });
+});
+
+describe("undatedDisclosureLines", () => {
+  it("says nothing when every row is dated", () => {
+    expect(undatedDisclosureLines({})).toEqual([]);
+    expect(
+      undatedDisclosureLines({
+        undatedOrderCount: 0,
+        paymentsUndatedCount: 0,
+        refundsUndatedCount: 0,
+      }),
+    ).toEqual([]);
+  });
+
+  it("discloses each affected total and keeps the counts out of the window", () => {
+    const lines = undatedDisclosureLines({
+      undatedOrderCount: 2,
+      paymentsUndatedCount: 1,
+      refundsUndatedCount: 3,
+    });
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toContain("2 orders have no recorded timestamp");
+    expect(lines[0]).toContain("excluded from the order totals");
+    expect(lines[1]).toContain("1 captured payment has no recorded time");
+    expect(lines[1]).toContain("excluded from the 24-hour captured count");
+    expect(lines[2]).toContain("3 refunds have no recorded time");
+    expect(lines[2]).toContain("excluded from time-window refund totals");
+  });
+
+  it("uses singular copy for one row", () => {
+    const [line] = undatedDisclosureLines({ undatedOrderCount: 1 });
+    expect(line).toContain("1 order has no recorded timestamp");
+    expect(line).toContain("is excluded");
   });
 });

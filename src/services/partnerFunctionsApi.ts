@@ -1170,8 +1170,13 @@ export const partnerFunctionsApi = {
    * never computes a discount and never writes a coupon document directly —
    * Firestore rules deny client writes to `coupons` and `coupon_redemptions`.
    */
-  async listCoupons(): Promise<{ coupons: PartnerCoupon[] }> {
-    return apiGet<{ coupons: PartnerCoupon[] }>('/coupons/list');
+  /**
+   * The server caps this list; `truncated: true` means more coupons exist than
+   * were returned, so the page must disclose a lower bound instead of showing
+   * the list as complete (W12-R6-F3).
+   */
+  async listCoupons(): Promise<{ coupons: PartnerCoupon[]; truncated?: boolean }> {
+    return apiGet<{ coupons: PartnerCoupon[]; truncated?: boolean }>('/coupons/list');
   },
   async couponUsage(code: string): Promise<PartnerCouponUsage> {
     return apiGet<PartnerCouponUsage>(`/coupons/usage?code=${encodeURIComponent(code)}`);

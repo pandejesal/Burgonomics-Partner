@@ -10,12 +10,18 @@ export const StoreOverview: React.FC<{
   storeId?: string;
 }> = ({ city, storeId }) => {
   const navigate = useNavigate();
-  const { data: stores, isLoading, isError, refetch } = useStores(
+  const { data: stores, isLoading, isError, refetch, capped } = useStores(
     city && city !== "all" ? { city } : {},
   );
 
   const cityFiltered = !!city && city !== "all";
   const visibleStores = storeId ? (stores ?? []).filter((s) => s.id === storeId) : stores;
+  // W12-R3-F11: the directory read is capped at 100 rows by the service. A
+  // saturated page is a lower bound, so the widget says so instead of implying
+  // it listed the whole directory.
+  const capNotice = capped
+    ? `Showing at most 100 outlets${cityFiltered ? ` matching ${city}` : ""} — the directory read is capped, so this list is a lower bound and more outlets may exist.`
+    : null;
 
   if (isLoading) {
     return (
@@ -69,6 +75,11 @@ export const StoreOverview: React.FC<{
         <p className="text-xs font-semibold text-gray-400">
           No store configurations found in the database yet.
         </p>
+        {capNotice ? (
+          <p role="status" className="text-[10px] font-bold text-amber-700 dark:text-amber-400">
+            {capNotice}
+          </p>
+        ) : null}
         <p className="text-[10px] font-bold text-gray-400/70 uppercase tracking-wider">
           Add your first outlet from the Stores page to see live status here.
         </p>
@@ -105,6 +116,14 @@ export const StoreOverview: React.FC<{
       </div>
 
       <div className="flex-1 overflow-y-auto space-y-3 pr-1 max-h-[480px] no-scrollbar">
+        {capNotice ? (
+          <p
+            role="status"
+            className="rounded-xl border border-amber-200/70 bg-amber-50/70 p-2.5 text-[10px] font-bold text-amber-800 dark:border-amber-900/40 dark:bg-amber-950/10 dark:text-amber-300"
+          >
+            {capNotice}
+          </p>
+        ) : null}
         {visibleStores.map((store) => {
           // W9-R3-F1: an outlet whose document carries no readable operating
           // state is UNKNOWN — grey and labelled, never a green "Open".

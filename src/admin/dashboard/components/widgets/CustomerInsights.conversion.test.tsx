@@ -13,6 +13,11 @@ vi.mock("@/stores/authStore", () => ({
   useAuthStore: () => ({ user: { id: "owner", role: "brand_owner" } }),
 }));
 
+const insight = vi.hoisted(() => ({
+  value: { newCustomers: 7, returningCustomers: 3, totalActive: 10 },
+  capped: false,
+}));
+
 vi.mock("../../hooks/useDashboardData", () => {
   const query = (data: unknown) => ({
     data,
@@ -26,8 +31,9 @@ vi.mock("../../hooks/useDashboardData", () => {
     useAnalyticsSummary: vi.fn(() =>
       query({
         revenue: { totalRevenuePaise: 0, netRevenuePaise: 0, refundsPaise: 0, orderCount: 0, aov: 0 },
-        customers: { newCustomers: 7, returningCustomers: 3, totalActive: 10 },
+        customers: insight.value,
         customersAvailable: true,
+        customersCapped: insight.capped,
       }),
     ),
   };
@@ -40,6 +46,8 @@ let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  insight.value = { newCustomers: 7, returningCustomers: 3, totalActive: 10 };
+  insight.capped = false;
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -82,5 +90,33 @@ describe("CustomerInsights conversion rate", () => {
     expect(text).toContain("Accounts > 7 days");
     expect(text).not.toContain("Repeat Rate");
     expect(text).not.toContain("Returning");
+  });
+
+  it("renders a real 0 total for an empty directory instead of a 1 fallback", async () => {
+    insight.value = { newCustomers: 0, returningCustomers: 0, totalActive: 0 };
+    await act(async () =>
+      root.render(
+        <CustomerInsights dateRange={{ from: "2026-11-01T00:00:00.000Z", to: "2026-11-08T00:00:00.000Z" }} />,
+      ),
+    );
+
+    const total = host.querySelector(".text-lg.font-black.font-mono");
+    expect(total?.textContent).toBe("0");
+    expect(host.textContent).toContain("Total accounts");
+    expect(host.textContent).not.toContain("Total Active");
+    // Percentages still use the never-zero denominator.
+    expect(host.textContent).toContain("0 (0%)");
+  });
+
+  it("discloses a capped customer directory as a lower bound", async () => {
+    insight.capped = true;
+    await act(async () =>
+      root.render(
+        <CustomerInsights dateRange={{ from: "2026-11-01T00:00:00.000Z", to: "2026-11-08T00:00:00.000Z" }} />,
+      ),
+    );
+
+    expect(host.textContent).toContain("User directory capped at 500 accounts");
+    expect(host.textContent).toContain("lower bound");
   });
 });

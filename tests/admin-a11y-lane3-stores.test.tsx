@@ -350,3 +350,33 @@ describe("finding 4 — the directory loading state is announced", () => {
     expect(getByRole(container, "textbox", { name: SEARCH_NAME })).toBeTruthy();
   });
 });
+
+describe("finding 5 — the directory export defers blob URL revocation", () => {
+  it("revokes on a later task, never in the same tick as the download click", async () => {
+    await renderPage();
+    const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:stores-export");
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    const anchorClick = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+    vi.useFakeTimers();
+    try {
+      await click(getByRole(container, "button", { name: "Export CSV" }));
+
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(anchorClick).toHaveBeenCalledTimes(1);
+      // Revoking in the same tick can abort the download in some browsers.
+      expect(revoke).not.toHaveBeenCalled();
+
+      await act(async () => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(revoke).toHaveBeenCalledWith("blob:stores-export");
+    } finally {
+      vi.useRealTimers();
+      create.mockRestore();
+      revoke.mockRestore();
+      anchorClick.mockRestore();
+    }
+  });
+});

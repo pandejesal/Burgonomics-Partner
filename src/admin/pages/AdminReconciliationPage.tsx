@@ -367,7 +367,7 @@ export const AdminReconciliationPage: React.FC = () => {
   const handleDuplicateAction = (orderId: string, action: "merge" | "ignore" | "investigate") => {
     if (!canPerformReconciliation) {
       toast.error(
-        `Access Denied: Store Managers & Operations cannot resolve duplicate payments. Role authorized: Finance/Developer.`,
+        `Access Denied: Store Managers & Operations cannot resolve duplicate payments. Role authorized: brand owner/developer.`,
       );
       return;
     }
@@ -507,6 +507,7 @@ export const AdminReconciliationPage: React.FC = () => {
               <div className="relative w-full sm:flex-1">
                 <input
                   type="text"
+                  aria-label="Search discrepancies"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search discrepancy registry by ID, order reference..."
@@ -520,6 +521,7 @@ export const AdminReconciliationPage: React.FC = () => {
 
               {/* Filter Type */}
               <select
+                aria-label="Filter by deviation type"
                 value={selectedType}
                 onChange={(e) => setSelectedType(e.target.value)}
                 className="w-full sm:w-48 bg-gray-50 dark:bg-gray-900 border border-gray-50 dark:border-gray-800/80 rounded-xl px-3 py-2 text-xs font-bold focus:outline-none dark:text-white"
@@ -538,6 +540,15 @@ export const AdminReconciliationPage: React.FC = () => {
             title="Gateway vs Database Discrepancy Ledger"
             subtitle={`${filteredDiscrepancies.length}${countQualifier} discrepancy warning${filteredDiscrepancies.length === 1 && !pageCapped ? '' : 's'} across system threads.${pageCapped ? ` The loaded page is full (${coverageLimit} rows), so older rows may exist beyond it.` : ''} Resolutions are recorded server-side; re-checks run automatically on every payment event. "Mark resolved" records the review decision only — no money moves from this board.`}
           >
+            {!canPerformReconciliation && (
+              <p
+                id="reconciliation-role-reason"
+                className="mb-4 rounded-xl border border-gray-100 bg-gray-50/60 p-3 text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:border-gray-800 dark:bg-gray-900/40 dark:text-gray-400"
+              >
+                Review-only role: Sync Recheck and Mark resolved are limited to brand owner or
+                developer. Actions stay blocked, and the server records no resolution.
+              </p>
+            )}
             {listView !== "list" ? (
               <div className="py-8 text-center text-gray-400 font-mono">
                 {DISCREPANCY_LIST_MESSAGES[listView]}
@@ -676,22 +687,41 @@ export const AdminReconciliationPage: React.FC = () => {
                         {!isResolved && (
                           <div className="flex items-center gap-2">
                             <button
+                              type="button"
                               onClick={() => handleRecheckDiscrepancy(d.id)}
-                              disabled={!canPerformReconciliation}
-                              title={!canPerformReconciliation ? "Requires brand owner or developer role" : undefined}
-                              className="px-3 py-1.5 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 text-[10px] font-extrabold uppercase transition-all cursor-pointer font-sans"
+                              // A11Y lane: aria-disabled keeps the control
+                              // focusable and described; the handler still
+                              // fails closed with an access-denied toast.
+                              aria-disabled={!canPerformReconciliation || undefined}
+                              aria-describedby={
+                                !canPerformReconciliation
+                                  ? "reconciliation-role-reason"
+                                  : undefined
+                              }
+                              title={
+                                !canPerformReconciliation
+                                  ? "Requires brand owner or developer role"
+                                  : undefined
+                              }
+                              className="px-3 py-1.5 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 text-[10px] font-extrabold uppercase transition-all cursor-pointer font-sans aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
                             >
                               Sync Recheck
                             </button>
                             <button
+                              type="button"
                               onClick={() => handleResolveDiscrepancy(d.id)}
-                              disabled={!canPerformReconciliation}
+                              aria-disabled={!canPerformReconciliation || undefined}
+                              aria-describedby={
+                                !canPerformReconciliation
+                                  ? "reconciliation-role-reason"
+                                  : undefined
+                              }
                               title={
                                 !canPerformReconciliation
                                   ? "Requires brand owner or developer role"
                                   : "Records the resolution decision only — no money moves from this action"
                               }
-                              className="px-3 py-1.5 rounded-lg bg-primary text-white hover:bg-[#0B3A1D] text-[10px] font-extrabold uppercase transition-all cursor-pointer shadow-sm font-sans"
+                              className="px-3 py-1.5 rounded-lg bg-primary text-white hover:bg-[#0B3A1D] text-[10px] font-extrabold uppercase transition-all cursor-pointer shadow-sm font-sans aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
                             >
                               Mark resolved
                             </button>

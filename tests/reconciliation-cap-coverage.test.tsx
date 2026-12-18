@@ -34,6 +34,16 @@ const toastMock = vi.hoisted(() => ({
   dismiss: vi.fn(),
 }));
 
+// The page imports the demo store as "./paymentsData"; from tests/ that
+// specifier does not resolve, so the mock must use the same alias the page's
+// module graph resolves ("@/admin/pages/paymentsData"). Asserted below via
+// `subscribe`, so a silently unapplied mock cannot pass.
+const paymentsMock = vi.hoisted(() => ({
+  getDuplicates: vi.fn(() => []),
+  subscribe: vi.fn(() => () => undefined),
+  resolveDuplicate: vi.fn(),
+}));
+
 vi.mock("@/admin/hooks/useAdmin", () => ({
   useAdmin: () => ({ role: "brand_owner" }),
 }));
@@ -58,13 +68,7 @@ vi.mock("@/admin/services/adminPaymentsService", () => ({
 vi.mock("@/services/partnerFunctionsApi", () => ({
   partnerFunctionsApi: { resolveDiscrepancy: vi.fn() },
 }));
-vi.mock("./paymentsData", () => ({
-  paymentStorage: {
-    getDuplicates: () => [],
-    subscribe: () => () => undefined,
-    resolveDuplicate: vi.fn(),
-  },
-}));
+vi.mock("@/admin/pages/paymentsData", () => ({ paymentStorage: paymentsMock }));
 
 import { AdminReconciliationPage } from "../src/admin/pages/AdminReconciliationPage";
 
@@ -113,10 +117,6 @@ async function clickScan() {
     expect(button).toBeTruthy();
     button!.click();
   });
-  // The recompute resolves on an 800ms timer.
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 950));
-  });
 }
 
 beforeEach(() => {
@@ -137,6 +137,9 @@ describe("W7-R3-F5 — capped discrepancy page is a lower bound, never a clean l
     await renderPage();
     expect(listener.limit).toBe(100);
     expect(listener.onCoverage).toBeTypeOf("function");
+    // The paymentsData mock resolved from tests/ (aliased path) actually
+    // applies: the page's demo-store subscription went through it.
+    expect(paymentsMock.subscribe).toHaveBeenCalledTimes(1);
   });
 
   it("a full page of resolved rows shows N+ counts, no coherence figure and no clean scan", async () => {

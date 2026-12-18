@@ -23,9 +23,13 @@ import { AdminReconciliationPage } from '../src/admin/pages/AdminReconciliationP
 import { AdminRefundsPage } from '../src/admin/pages/AdminRefundsPage';
 import { PaymentOverview } from '../src/admin/dashboard/components/widgets/PaymentOverview';
 
-function findButton(node: ReactNode, label: string): ReactElement<{ onClick: () => Promise<void>; disabled?: boolean }> | undefined {
+function findButton(
+  node: ReactNode,
+  label: string,
+): ReactElement<{ onClick: () => Promise<void>; 'aria-disabled'?: boolean; title?: string }> | undefined {
   if (!React.isValidElement<{ children?: ReactNode }>(node)) return;
-  if (node.type === 'button' && node.props.children === label) return node as ReactElement<{ onClick: () => Promise<void>; disabled?: boolean }>;
+  if (node.type === 'button' && node.props.children === label)
+    return node as ReactElement<{ onClick: () => Promise<void>; 'aria-disabled'?: boolean; title?: string }>;
   for (const child of React.Children.toArray(node.props.children)) {
     const found = findButton(child, label);
     if (found) return found;
@@ -41,7 +45,11 @@ describe('H3 canonical reconciliation action gate', () => {
     const authorized = role === 'brand_owner' || role === 'developer';
     await button!.props.onClick();
     expect(state.resolve).toHaveBeenCalledTimes(authorized ? 1 : 0);
-    expect(button!.props.disabled).toBe(!authorized);
+    // W12-R3-F8: the action stays focusable and described; fail-closed is
+    // enforced by the handler and announced with aria-disabled, not a native
+    // disabled attribute that would remove it from the tab order.
+    expect(button!.props['aria-disabled']).toBe(authorized ? undefined : true);
+    expect(button!.props.title).toContain(authorized ? 'no money moves' : 'brand owner or developer');
   });
 });
 describe('H4 failure diagnostics use evidence', () => {

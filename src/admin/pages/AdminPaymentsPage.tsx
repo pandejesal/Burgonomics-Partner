@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import {
   CreditCard,
@@ -336,10 +336,24 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
   const [streamError, setStreamError] = useState<string | null>(
     initialStreamError,
   );
+  // W12-R3-F10: the "pause" control used to be decorative — the listener kept
+  // applying updates. Pausing now really holds updates: the listener callback
+  // parks the latest snapshot in a ref, and resuming applies it. The ref (not
+  // state) is read by the long-lived subscription so it never goes stale.
+  const [isLiveActive, setIsLiveActive] = useState(true);
+  const liveActiveRef = useRef(true);
+  const pendingLiveRef = useRef<{
+    txns: TransactionDetails[];
+    coverage: PaymentLedgerCoverage;
+  } | null>(null);
   useEffect(() => {
     if (initialTxns) return;
     const unsubscribe = adminPaymentsService.listenLiveTransactions(
       (data, coverage) => {
+        if (!liveActiveRef.current) {
+          pendingLiveRef.current = { txns: data, coverage };
+          return;
+        }
         setTxns(data);
         setLiveCoverage(coverage);
         setStreamError(null);
@@ -357,6 +371,23 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
     );
     return () => unsubscribe();
   }, [initialTxns]);
+
+  const toggleLiveUpdates = () => {
+    if (isLiveActive) {
+      liveActiveRef.current = false;
+      setIsLiveActive(false);
+      return;
+    }
+    liveActiveRef.current = true;
+    setIsLiveActive(true);
+    const pending = pendingLiveRef.current;
+    pendingLiveRef.current = null;
+    if (pending) {
+      setTxns(pending.txns);
+      setLiveCoverage(pending.coverage);
+      setStreamError(null);
+    }
+  };
 
   const { data: storeDirectory = [] } = useStores();
   const storeOptions = useMemo(
@@ -379,8 +410,7 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
   const todayStr = istDayKey(now);
   const yesterdayStr = istDayKey(new Date(now.getTime() - 86400000));
 
-  // Live Auto Refresh state (UI only, data is real-time now)
-  const [isLiveActive, setIsLiveActive] = useState(true);
+  // Live update indicator pulse (decorative).
   const [pulseLive] = useState(false);
 
   // Branch scope comes from the signed-in session (assignedStoreIds, sourced
@@ -683,13 +713,17 @@ export const AdminPaymentsPage: React.FC<AdminPaymentsPageProps> = ({
               <span
                 className={`font-mono transition-all ${pulseLive ? "text-accent dark:text-accent-light scale-110 font-black" : "text-gray-900 dark:text-white"}`}
               >
-                Live
+                {isLiveActive ? "Live" : "Paused"}
               </span>
               <button
-                onClick={() => setIsLiveActive(!isLiveActive)}
+                type="button"
+                onClick={toggleLiveUpdates}
                 className="ml-2 text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors"
+                aria-label={isLiveActive ? "Pause live updates" : "Resume live updates"}
                 title={
-                  isLiveActive ? "Pause auto refresh" : "Resume auto refresh"
+                  isLiveActive
+                    ? "Pause applying live updates (the stream keeps running)"
+                    : "Resume live updates and apply the latest snapshot"
                 }
               >
                 {isLiveActive ? <Pause size={12} /> : <Play size={12} />}

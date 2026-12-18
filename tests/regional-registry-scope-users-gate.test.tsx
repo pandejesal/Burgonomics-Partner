@@ -158,25 +158,25 @@ describe('/users route gate matches the Firestore read gate', () => {
 });
 
 describe('dashboardService.fetchUsers role gate', () => {
-  it('issues zero queries for support and returns an honest empty', async () => {
+  it('issues zero queries for support and returns an honest unavailable read', async () => {
     session.role = 'support';
     const service = new ExposedDashboardService();
 
     const users = await service.readUsers();
 
-    expect(users).toEqual([]);
+    expect(users).toEqual({ rows: [], available: false, capped: false });
     expect(fake.getDocs).toHaveBeenCalledTimes(0);
     expect(collectionNames()).not.toContain('users');
   });
 
-  it('issues zero queries for regional_manager and returns an honest empty', async () => {
+  it('issues zero queries for regional_manager and returns an honest unavailable read', async () => {
     session.role = 'regional_manager';
     session.branchIds = ['b1'];
     const service = new ExposedDashboardService();
 
     const users = await service.readUsers();
 
-    expect(users).toEqual([]);
+    expect(users).toEqual({ rows: [], available: false, capped: false });
     expect(fake.getDocs).toHaveBeenCalledTimes(0);
     expect(collectionNames()).not.toContain('users');
   });
@@ -194,7 +194,8 @@ describe('dashboardService.fetchUsers role gate', () => {
 
     const users = await service.readUsers();
 
-    expect(users).toHaveLength(1);
+    expect(users.rows).toHaveLength(1);
+    expect(users.available).toBe(true);
     expect(collectionNames()).toContain('users');
   });
 

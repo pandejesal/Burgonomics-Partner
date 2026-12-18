@@ -128,6 +128,8 @@ export interface DashboardCsvInput {
   aovPaise: number;
   newCustomers: number;
   customersAvailable: boolean;
+  /** W12-R3-F2: the user directory read hit its 500-row cap (lower bound). */
+  customersCapped?: boolean;
   statusBreakdown: ReadonlyArray<{ status: string; count: number }>;
 }
 
@@ -157,8 +159,13 @@ export function buildDashboardCsv(input: DashboardCsvInput): string {
     input.orderCount,
     input.aovPaise,
     // No readable customer directory: say so instead of exporting a 0 that
-    // reads as a measured count.
-    input.customersAvailable ? input.newCustomers : "unavailable",
+    // reads as a measured count. A capped directory is a lower bound, so the
+    // cell is marked rather than presented as an exact total.
+    input.customersAvailable
+      ? input.customersCapped
+        ? `≥ ${input.newCustomers} (lower bound: user directory capped at 500 accounts)`
+        : input.newCustomers
+      : "unavailable",
   ];
   const statusRows = input.statusBreakdown.map((entry) => [
     `orders_${entry.status.toLowerCase()}`,
@@ -167,6 +174,41 @@ export function buildDashboardCsv(input: DashboardCsvInput): string {
   return [header, metricsRow, ...statusRows]
     .map((row) => row.map((value) => escapeCsvValue(value)).join(","))
     .join("\r\n");
+}
+
+/**
+ * W12-R3-F6: rows with no recorded timestamp are excluded from every time
+ * window, so the excluded counts must be visible next to the totals instead of
+ * only living in the service result. One line per affected total; an absent or
+ * zero count produces no line.
+ */
+export interface UndatedDisclosureInput {
+  undatedOrderCount?: number;
+  paymentsUndatedCount?: number;
+  refundsUndatedCount?: number;
+}
+
+export function undatedDisclosureLines(input: UndatedDisclosureInput): string[] {
+  const lines: string[] = [];
+  const orders = input.undatedOrderCount ?? 0;
+  if (orders > 0) {
+    lines.push(
+      `${orders} ${orders === 1 ? "order has" : "orders have"} no recorded timestamp and ${orders === 1 ? "is" : "are"} excluded from the order totals, charts and status breakdown.`,
+    );
+  }
+  const payments = input.paymentsUndatedCount ?? 0;
+  if (payments > 0) {
+    lines.push(
+      `${payments} captured ${payments === 1 ? "payment has" : "payments have"} no recorded time and ${payments === 1 ? "is" : "are"} excluded from the 24-hour captured count.`,
+    );
+  }
+  const refunds = input.refundsUndatedCount ?? 0;
+  if (refunds > 0) {
+    lines.push(
+      `${refunds} ${refunds === 1 ? "refund has" : "refunds have"} no recorded time and ${refunds === 1 ? "is" : "are"} excluded from time-window refund totals.`,
+    );
+  }
+  return lines;
 }
 
 export const AdminDashboardPlaceholder: React.FC = () => {
@@ -309,6 +351,7 @@ export const AdminDashboardPlaceholder: React.FC = () => {
       aovPaise: summaryData.revenue.aov,
       newCustomers: summaryData.customers.newCustomers,
       customersAvailable: summaryData.customersAvailable,
+      customersCapped: summaryData.customersCapped,
       statusBreakdown: summaryData.statusBreakdown,
     });
 
@@ -319,6 +362,15 @@ export const AdminDashboardPlaceholder: React.FC = () => {
   };
 
   const adminFetching = useIsFetching({ queryKey: ["admin"] }) > 0;
+
+  // W12-R3-F6: undated rows cannot be placed in any window; the service
+  // excludes them and reports the counts, and this note makes the exclusion
+  // visible beside the totals instead of silently shrinking them.
+  const undatedLines = undatedDisclosureLines({
+    undatedOrderCount: summaryData?.undatedOrderCount,
+    paymentsUndatedCount: summaryData?.paymentsUndatedCount,
+    refundsUndatedCount: summaryData?.refundsUndatedCount,
+  });
 
   return (
     <div className="space-y-6 font-sans">
@@ -489,6 +541,27 @@ export const AdminDashboardPlaceholder: React.FC = () => {
 
       {/* Top KPI Metric Cards Grid */}
       <KpiSection dateRange={dateRange} storeId={scopeStoreId} />
+
+      {/* W12-R3-F6: undated rows excluded from the time-window totals. */}
+      {undatedLines.length > 0 && (
+        <div
+          role="status"
+          className="rounded-[20px] border border-amber-200/70 bg-amber-50/70 p-4 text-[11px] font-bold text-amber-800 dark:border-amber-900/40 dark:bg-amber-950/10 dark:text-amber-300"
+        >
+          <p className="font-black uppercase tracking-wider">
+            Some rows have no recorded timestamp
+          </p>
+          <ul className="mt-1.5 list-disc space-y-1 pl-4 font-semibold">
+            {undatedLines.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+          <p className="mt-1.5 font-semibold">
+            They are left out of the figures above rather than being counted in the selected
+            period, and no read time is stamped on them.
+          </p>
+        </div>
+      )}
 
       {/* Main split: Analytics & Live pipeline grids */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
