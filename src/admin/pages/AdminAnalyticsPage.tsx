@@ -263,7 +263,7 @@ export const AdminAnalyticsPage: React.FC = () => {
               title="Average Order Value"
               value={!hasSnapshot ? "—" : formatINR(aovPaise)}
               icon={Eye}
-              subtext="Revenue ÷ counted orders (paid + completed)"
+              subtext="Net revenue ÷ counted orders (paid + completed)"
             />
           </div>
 

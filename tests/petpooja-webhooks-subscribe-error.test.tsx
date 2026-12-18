@@ -5,8 +5,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 /**
  * subscribeWebhookLogs() throws when the gateway flag is off (P0-2). The page
  * previously swallowed that (`.catch(() => undefined)`), so a failed
- * subscription rendered "No webhook deliveries recorded yet" — indistinguishable
- * from a genuinely empty feed.
+ * subscription rendered the generic empty-feed copy — indistinguishable from a
+ * genuinely empty feed. The copy now also states the collection has no writer.
  */
 const { subscribeWebhookLogs } = vi.hoisted(() => ({
   subscribeWebhookLogs: vi.fn(),

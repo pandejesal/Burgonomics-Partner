@@ -42,8 +42,9 @@ export function useTicket(ticketId: string) {
           // not hide the whole ticket: the markers still render with their
           // badge, and the failure is logged rather than shown as empty text.
           //
-          // W10-R5-F1: the rules admit a branch_owner only through
-          // `ownsBranch(resource.data.branchId)` and a regional_manager only
+          // W10-R5-F1: the rules admit a branch_owner only through the
+          // owner-only `ownsBranchAsOwner(resource.data.branchId)` helper (not
+          // the staff-inclusive `ownsBranch`) and a regional_manager only
           // through `regionalOrderRead(...)`. Rules are not filters, so the list
           // query MUST carry the same `branchId` predicate or it is denied
           // outright. Brand roles keep the unfiltered estate read; a role with

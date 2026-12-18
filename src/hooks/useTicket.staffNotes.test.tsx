@@ -1,8 +1,9 @@
 /**
  * W10-R5-F1 — staff_notes list reads must carry the branch predicate.
  *
- * firestore.rules admits a branch_owner only through
- * `ownsBranch(resource.data.branchId)` and a regional_manager only through
+ * firestore.rules admits a branch_owner only through the owner-only
+ * `ownsBranchAsOwner(resource.data.branchId)` helper (not staff-inclusive
+ * `ownsBranch`) and a regional_manager only through
  * `regionalOrderRead(resource.data.branchId)`. Rules are not filters, so the
  * unfiltered `getDocs(collection(...))` this hook used to issue was DENIED for
  * both roles: the thread lost its internal notes.

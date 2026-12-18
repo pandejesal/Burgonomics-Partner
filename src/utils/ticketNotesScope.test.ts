@@ -3,9 +3,10 @@ import { planStaffNotesRead } from "./ticketNotesScope";
 
 /**
  * W10-R5-F1 — `support_tickets/{id}/staff_notes` rules are document-scoped:
- * branch_owner reads need `ownsBranch(resource.data.branchId)` and
- * regional_manager reads need `regionalOrderRead(resource.data.branchId)`.
- * Rules are not filters, so the list query must carry the branch predicate.
+ * branch_owner reads need the owner-only `ownsBranchAsOwner(resource.data.branchId)`
+ * (not staff-inclusive `ownsBranch`) and regional_manager reads need
+ * `regionalOrderRead(resource.data.branchId)`. Rules are not filters, so the
+ * list query must carry the branch predicate.
  */
 describe("planStaffNotesRead", () => {
   it("keeps brand roles unfiltered (the rules grant them the whole estate)", () => {

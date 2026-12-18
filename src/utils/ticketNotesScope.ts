@@ -4,7 +4,8 @@ import type { UserRole } from "@/types";
  * How a `support_tickets/{id}/staff_notes` list read must be constrained.
  *
  * W10-R5-F1: the subcollection rules are document-scoped — a `branch_owner`
- * arm is `ownsBranch(resource.data.branchId)` and a `regional_manager` arm is
+ * arm is the owner-only `ownsBranchAsOwner(resource.data.branchId)` (never the
+ * staff-inclusive `ownsBranch`) and a `regional_manager` arm is
  * `regionalOrderRead(resource.data.branchId)`. Rules are not filters, so an
  * unfiltered `getDocs(collection(...))` is DENIED for those roles; the note
  * query must carry the same `branchId` predicate the rules evaluate.
