@@ -29,6 +29,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { requirePythonInterpreter } = require('./python-runner.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const WORKFLOW = path.join(ROOT, '.github', 'workflows', 'ci.yml');
@@ -305,7 +306,7 @@ function extractPython(step) {
   return lines.map((line) => line.slice(indent)).join('\n');
 }
 
-test('ci.yml: the approval preflight refuses loose values and accepts the exact gate', (t) => {
+test('ci.yml: the approval preflight refuses loose values and accepts the exact gate', () => {
   const step = steps(job(loadYaml(WORKFLOW), RELEASE_JOB)).find((s) =>
     /approval, ref and enablement/i.test(String(s.name || '')),
   );
@@ -314,13 +315,13 @@ test('ci.yml: the approval preflight refuses loose values and accepts the exact 
   // No interpolation in the script body: everything arrives through env.
   assert.ok(!/\$\{\{/.test(code), 'preflight body must not interpolate ${{ }} directly');
 
-  const probe = spawnSync('python', ['--version'], { encoding: 'utf8' });
-  if (probe.error) {
-    t.skip(`python not available on this host (${probe.error.code}) — preflight not executed`);
-    return;
-  }
+  // The workflows run `python3`; this host may only answer to `python`. Resolve
+  // that order, and fail the guard outright when neither exists — a skipped
+  // preflight test proves nothing about the block that gates a signed release
+  // (W9-R4-F5).
+  const python = requirePythonInterpreter();
   const runPython = (env) =>
-    spawnSync('python', ['-'], {
+    spawnSync(python, ['-'], {
       input: code,
       encoding: 'utf8',
       env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT, ...env },

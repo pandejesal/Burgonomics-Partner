@@ -16,15 +16,13 @@ test('partner staging-demo lane is explicit and excludes compile fixture', () =>
   const fixture = step('Prepare simulator-only compile fixture');
   const staging = step('Prepare staging-demo (push-disabled) configuration');
   assert.match(codeOnly(fixture), /inputs\.staging_demo != true/);
-  // W7-R4-F2: ios-build.yml is dispatch-only (see `on:`), so the old
-  // `github.event_name != 'workflow_dispatch' || ...` disjunct was always true
-  // and could never be falsified. The compile-fixture step now keys on the
-  // input alone, like ios-unsigned-ipa.yml. The staging step keeps its explicit
-  // event_name conjunction on purpose (this test pins it): it is the mirror of
-  // that same gate and is the one that reads staging secrets.
-  //
-  // Asserted on code only: the step's explanatory comment names the old
-  // condition, and prose must not be mistaken for a live gate.
+  // W9-R4-F3: this workflow is dispatch-only (see `on:`), so every
+  // `github.event_name == 'workflow_dispatch'` conjunct was always true. The
+  // compile-fixture step (W7-R4-F2) and, later, the staging step and the smoke
+  // steps all lost it. Both remaining gates now read only the input, matching
+  // ios-unsigned-ipa.yml. W7-R4-F2's comment below names the old condition as
+  // history; the assertions read code only, so prose is never mistaken for a
+  // live gate.
   assert.doesNotMatch(
     codeOnly(fixture),
     /github\.event_name/,
@@ -33,7 +31,12 @@ test('partner staging-demo lane is explicit and excludes compile fixture', () =>
   // Non-vacuity: codeOnly keeps real conditions, including a reintroduced one.
   assert.match(codeOnly('        # github.event_name in a comment\n        if: github.event_name != 0'), /github\.event_name/);
   assert.doesNotMatch(codeOnly('        # github.event_name in a comment'), /github\.event_name/);
-  assert.match(staging, /github.event_name == 'workflow_dispatch' && inputs.staging_demo == true/);
+  assert.doesNotMatch(
+    codeOnly(staging),
+    /github\.event_name/,
+    'the staging-demo step must gate on the input alone — it is the one that reads secrets',
+  );
+  assert.match(codeOnly(staging), /if: \$\{\{ inputs\.staging_demo == true \}\}/);
   assert.match(staging, /MOBILE_STAGING_ENV:.*secrets.MOBILE_STAGING_ENV/);
   assert.match(staging, /STAGING_GOOGLE_SERVICE_INFO_PLIST_BASE64:.*secrets.STAGING_GOOGLE_SERVICE_INFO_PLIST_BASE64/);
   assert.match(staging, /run: node scripts\/prepare-demo-simulator.mjs/);
@@ -41,8 +44,11 @@ test('partner staging-demo lane is explicit and excludes compile fixture', () =>
   assert.ok(source.indexOf('prepare-demo-simulator.mjs') < source.indexOf('build:mobile'));
 });
 test('partner smoke cannot pass on compilation alone', () => {
-  const launch = step('Launch simulator app (manual runs only)');
-  assert.match(launch, /if:.*workflow_dispatch/);
+  // The step is unconditional (W9-R4-F3): the lane itself is dispatch-only, so
+  // its launch is the run. Asserted by name and by absence of an `if:` gate.
+  const launch = step('Launch simulator app');
+  assert.ok(launch, 'the launch step must keep its name stable for this pin');
+  assert.doesNotMatch(launch, /^\s*if:/m, 'the launch step must not be gated on the event that dispatches the lane');
   assert.match(launch, /simctl install/);
   assert.match(launch, /simctl launch.*com\.burgonomics\.partner/);
   assert.match(launch, /after-45s\.png/);

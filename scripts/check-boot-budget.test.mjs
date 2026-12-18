@@ -876,3 +876,61 @@ test('ci.yml runs the boot guard immediately after the web build, without contin
   assert.equal(guardIndex, buildIndex + 1, 'the guard must run immediately after the build it measures');
   assert.equal(steps[guardIndex]['continue-on-error'], undefined, 'the guard must fail the job, not warn');
 });
+
+// ---------------------------------------------------------------------------
+// W9-R4-F1 (2026-12-18): ci.yml's boot-guard comment quoted "~449 kB gzip",
+// roughly 12 kB above the baseline it describes (the committed ceilings sum to
+// 436,819 B). Nothing read that number, so it silently became a claim about a
+// build nobody measured. The comment now points at the baseline instead. This
+// guard keeps it honest either way: any "<n> kB gzip" figure that reappears in
+// ci.yml must match the baseline sum, so the alternative to "no figure" is a
+// figure the test can falsify.
+// ---------------------------------------------------------------------------
+
+const BOOT_WEIGHT_LITERAL = /(\d[\d,]*(?:\.\d+)?)\s*(?:kB|KB)\s*gzip/g;
+
+/** Every "<n> kB gzip" figure in a text, as bytes (SI kB: 1000 B). */
+function bootWeightFigures(text) {
+  return [...text.matchAll(BOOT_WEIGHT_LITERAL)].map((match) => ({
+    literal: match[0],
+    bytes: Number(match[1].replace(/,/g, '')) * 1000,
+  }));
+}
+
+/** Fails when a quoted figure disagrees with the baseline sum by more than 0.1 kB. */
+function assertBootWeightFigures(text, sumBytes) {
+  for (const figure of bootWeightFigures(text)) {
+    assert.ok(
+      Math.abs(figure.bytes - sumBytes) <= 100,
+      `quoted "${figure.literal}" disagrees with the committed ceilings (${sumBytes} B); ` +
+        'drop the restated figure or refresh it together with scripts/boot-budget-baseline.json'
+    );
+  }
+}
+
+test('boot-weight figures: the detector reads real literals, not prose', () => {
+  assert.deepEqual(
+    bootWeightFigures('Real boot weight is ~449 kB gzip, not 130 kB gzip.').map((figure) => figure.bytes),
+    [449_000, 130_000]
+  );
+  assert.deepEqual(bootWeightFigures('436.8 kB gzip').map((figure) => figure.bytes), [436_800]);
+  assert.deepEqual(bootWeightFigures('no figure here'), []);
+});
+
+test('boot-weight figures: a stale or mismatched number fails, the baseline sum passes', () => {
+  assert.throws(() => assertBootWeightFigures('~449 kB gzip', 436_819), /449 kB gzip/);
+  assert.doesNotThrow(() => assertBootWeightFigures('436.8 kB gzip', 436_819));
+  assert.doesNotThrow(() => assertBootWeightFigures('no absolute figure', 436_819));
+});
+
+test('ci.yml quotes no boot-weight figure the committed baseline contradicts', (t) => {
+  const workflowPath = join(REPO_ROOT, '.github', 'workflows', 'ci.yml');
+  if (!existsSync(workflowPath)) {
+    t.skip('ci.yml not present in this checkout');
+    return;
+  }
+  const baseline = loadBaseline(join(REPO_ROOT, 'scripts', 'boot-budget-baseline.json'));
+  const sum = Object.values(baseline.chunks).reduce((total, bytes) => total + bytes, 0);
+  assert.ok(sum > 0, 'the baseline must declare at least one chunk ceiling');
+  assertBootWeightFigures(readFileSync(workflowPath, 'utf8'), sum);
+});

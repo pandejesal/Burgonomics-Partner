@@ -72,8 +72,12 @@ jobs:
       # so the closure comes from dist/.vite/manifest.json — the entry's static
       # imports plus its awaited dynamic imports and everything beneath them,
       # lazy route chunks excluded. Fails above the budget in
-      # scripts/check-boot-budget.mjs. Real boot weight is ~449 kB gzip, not the
-      # ~130 kB a static-only walk reports.
+      # scripts/check-boot-budget.mjs. The committed per-chunk ceilings in
+      # scripts/boot-budget-baseline.json ARE the boot weight (their sum); no
+      # single figure is repeated here because it drifts on every baseline
+      # refresh — scripts/check-boot-budget.test.mjs fails if one reappears and
+      # disagrees. A static-only walk that ignores the awaited imports reports
+      # a fraction of it.
       - run: npm run check:budget
       - run: npm run typecheck
       # W5-R4-F5: `typecheck` alone only compiled src. The Vite/Vitest/Capacitor

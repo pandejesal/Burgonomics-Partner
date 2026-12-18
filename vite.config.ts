@@ -112,10 +112,14 @@ export default defineConfig({
     },
     rollupOptions: {
       output: {
-        // NOTE: vendor splitting lives in rolldownOptions.advancedChunks below
-        // (the Rolldown-native API — manualChunks string returns were silently
-        // ignored for node_modules, duplicating recharts across chunks).
-        // This function only owns admin page grouping.
+        // NOTE: vendor splitting lives in rolldownOptions.advancedChunks, the
+        // block declared earlier in this file (the Rolldown-native API). This
+        // manualChunks function is consulted only for ids that are NOT under
+        // node_modules: every node_modules id returns undefined on the first
+        // branch, so a vendor module can never be duplicated by both APIs. The
+        // old manualChunks string returns for node_modules were silently
+        // ignored, which duplicated recharts across chunks. This function only
+        // owns admin page grouping.
         manualChunks(id) {
           const normalizedId = id.replace(/\\/g, '/')
           if (normalizedId.includes('node_modules')) {

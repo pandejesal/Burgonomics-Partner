@@ -9,6 +9,31 @@ Set these GitHub Actions secrets separately in each repository (never commit val
 
 Preparation fails with the missing key name, never its value. Ignored generated files are .env.production, android/app/google-services.json and ios/App/App/GoogleService-Info.plist. Apple registrations/APNs keys must be configured by the account owner.
 
+## Staging-demo lanes (manual, non-production)
+
+The two manual `staging_demo` lanes (`ios-build.yml` simulator smoke and
+`ios-unsigned-ipa.yml` unsigned device IPA) run `scripts/prepare-demo-simulator.mjs`,
+which throws on the missing name before anything is generated. Both secrets are
+hard-required by these lanes and are not production credentials:
+
+- MOBILE_STAGING_ENV: JSON object of public VITE_* string values for the
+  staging-shaped demo. `scripts/prepare-demo-simulator.mjs` refuses anything
+  whose VITE_APP_ENV is not exactly `staging` or whose
+  VITE_FIREBASE_PROJECT_ID is not `burgonomics-7faa8` (the designated staging
+  project), and it also requires the six Firebase web values and
+  VITE_API_BASE_URL. The payment key must be a test key (`rzp_test_...`); a
+  `rzp_live_` value, an enabled MOCK flag or any key/value outside the VITE_*
+  string form fails the lane before the build.
+- STAGING_GOOGLE_SERVICE_INFO_PLIST_BASE64: base64 of the matching iOS
+  GoogleService-Info.plist for the same staging project, partner bundle id and
+  GCM sender id. A production plist substituted here mismatches and fails.
+
+Outcome: a demo build for a simulator or sideload artifact, never a staging
+deployment. Push/FCM are forced off (`VITE_PUSH_ENABLED=false`,
+`VITE_FCM_ENABLED=false`) because APNs delivery needs a physical device; the
+simulator smoke evidence records `push=not-tested`, and neither lane archives,
+signs or submits anything.
+
 ## Apple distribution secrets
 
 ASC_API_KEY_BASE64 (base64 .p8), ASC_KEY_ID, ASC_ISSUER_ID, APPLE_TEAM_ID, IOS_CERTIFICATE_BASE64 (base64 distribution .p12), IOS_CERTIFICATE_PASSWORD, IOS_PROFILE_BASE64 (base64 App Store profile with exact bundle and production push). None set means unsigned archive; partial configuration fails with missing names. All present enables signed archive and IPA export only, never automatic upload. Temporary keychain/private files/profile are cleaned in finally.

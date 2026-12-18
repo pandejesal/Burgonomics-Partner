@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { requirePythonInterpreter, resolvePythonInterpreter } = require('./python-runner.cjs');
 
 let yaml;
 try {
@@ -703,6 +704,86 @@ test('NATIVE-RELEASE.md lists every hard-required secret, including RELEASE_CERT
 });
 
 // ---------------------------------------------------------------------------
+// W9-R4-F2 (2026-12-18): the inventory above was a hand-kept list, so the two
+// staging-demo secrets went unmentioned — even though ios-build.yml feeds both
+// to scripts/prepare-demo-simulator.mjs, which throws without them. The doc is
+// the only operator-facing inventory: collect the secrets every partner
+// workflow actually reads and require each one to be named, plus the demo
+// lane's real prerequisites (project, test key, push-disabled outcome), not
+// just the names.
+// ---------------------------------------------------------------------------
+
+const WORKFLOW_DIR = path.join(ROOT, '.github', 'workflows');
+const SECRET_REFERENCE = /secrets\.([A-Za-z_][A-Za-z0-9_]*)/g;
+
+/** Secret names read by any partner workflow. GITHUB_TOKEN is built in. */
+function workflowSecretNames() {
+  const names = new Set();
+  for (const file of fs.readdirSync(WORKFLOW_DIR).filter((name) => /\.ya?ml$/.test(name))) {
+    const text = fs.readFileSync(path.join(WORKFLOW_DIR, file), 'utf8');
+    for (const match of text.matchAll(SECRET_REFERENCE)) names.add(match[1]);
+  }
+  names.delete('GITHUB_TOKEN');
+  return [...names].sort();
+}
+
+test('every secret a partner workflow reads is inventoried in NATIVE-RELEASE.md', () => {
+  const names = workflowSecretNames();
+  assert.ok(names.length >= 10, `expected the native/release inventory, collected ${names.length} secrets`);
+  // The pair this guard exists for: both are read by the staging-demo lanes.
+  for (const secret of ['MOBILE_STAGING_ENV', 'STAGING_GOOGLE_SERVICE_INFO_PLIST_BASE64']) {
+    assert.ok(names.includes(secret), `${secret} must still be read by a staging-demo lane`);
+  }
+  const doc = read('NATIVE-RELEASE.md');
+  for (const secret of names) {
+    assert.ok(
+      new RegExp(`\\b${secret}\\b`).test(doc),
+      `${secret} is read by a partner workflow but is missing from NATIVE-RELEASE.md`,
+    );
+  }
+});
+
+test('NATIVE-RELEASE.md documents the staging-demo lane prerequisites, not just the names', () => {
+  const doc = read('NATIVE-RELEASE.md');
+  const start = doc.indexOf('## Staging-demo lanes');
+  assert.notStrictEqual(start, -1, 'the staging-demo section is missing');
+  const block = doc.slice(start).split(/\r?\n## /)[0];
+  for (const secret of ['MOBILE_STAGING_ENV', 'STAGING_GOOGLE_SERVICE_INFO_PLIST_BASE64']) {
+    assert.match(block, new RegExp(`^- .*\\b${secret}\\b`, 'm'), `${secret} needs its own bullet`);
+  }
+  assert.match(block, /VITE_APP_ENV/, 'the demo env must name VITE_APP_ENV');
+  assert.match(block, /staging/, 'the demo env must say VITE_APP_ENV is staging');
+  assert.match(block, /VITE_FIREBASE_PROJECT_ID/, 'the demo env must name VITE_FIREBASE_PROJECT_ID');
+  assert.match(block, /burgonomics-7faa8/, 'the designated staging project id must be stated');
+  assert.match(block, /rzp_test_/, 'the test-key requirement must be stated');
+  assert.match(block, /rzp_live_|no live key/i, 'the live-key prohibition must be stated');
+  assert.match(block, /push[^\n]*forced off|forced off/i, 'push-disabled must be stated as the outcome');
+  assert.match(block, /prepare-demo-simulator\.mjs/, 'the consumer that throws must be named');
+  assert.match(block, /hard-required/i, 'the secrets must be described as required, not optional');
+  assert.match(block, /never (?:archives|archive|signs|sign)\b|not (?:a )?(?:staging deployment|production)/i,
+    'the doc must say the lane never archives/signs or is not a deployment');
+
+  // Prove the prose against the script rather than trusting the wording.
+  const script = read('scripts/prepare-demo-simulator.mjs');
+  assert.match(script, /const PROJECT = 'burgonomics-7faa8'/, 'the documented project id must stay the script constant');
+  assert.match(script, /VITE_APP_ENV !== 'staging'/, 'the staging-mode refusal must stay in the script');
+  assert.match(script, /VITE_FIREBASE_PROJECT_ID !== PROJECT/, 'the project pin must stay in the script');
+  assert.match(script, /\^rzp_test_/, 'the test-key requirement must stay in the script');
+  assert.match(script, /rzp_live_/, 'the live-key refusal must stay in the script');
+  assert.match(script, /VITE_PUSH_ENABLED: 'false'/, 'push must stay forced off in the script');
+  assert.match(script, /Missing MOBILE_STAGING_ENV/);
+  assert.match(script, /Missing STAGING_GOOGLE_SERVICE_INFO_PLIST_BASE64/);
+
+  // And both dispatch lanes must keep feeding them to that fixture.
+  for (const relative of ['.github/workflows/ios-build.yml', '.github/workflows/ios-unsigned-ipa.yml']) {
+    const workflow = read(relative);
+    for (const secret of ['MOBILE_STAGING_ENV', 'STAGING_GOOGLE_SERVICE_INFO_PLIST_BASE64']) {
+      assert.match(workflow, new RegExp(`secrets\\.${secret}`), `${relative} must feed ${secret} to the demo fixture`);
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------
 // R4-F7 (2026-12-17): the gitleaks pin was not resolvable upstream — it only
 // worked from the runner's action cache. ff98106e is the v2.3.9 tag commit
 // (verified with `gh api repos/gitleaks/gitleaks-action/git/refs/tags/v2.3.9`).
@@ -826,7 +907,7 @@ function tomlTables(text) {
   return tables;
 }
 
-test('the gitleaks config extends the default ruleset instead of replacing it', (t) => {
+test('the gitleaks config extends the default ruleset instead of replacing it', () => {
   const config = read('.gitleaks.toml');
   const tables = tomlTables(config);
 
@@ -851,13 +932,10 @@ test('the gitleaks config extends the default ruleset instead of replacing it', 
     '[allowlist] and [[allowlists]] cannot be used side by side',
   );
 
-  // Strict parse when python is on the host: proves the file is valid TOML and
-  // that the decoded truth is what the assertions above claim.
-  const probe = spawnSync('python', ['--version'], { encoding: 'utf8' });
-  if (probe.error || probe.status !== 0) {
-    t.diagnostic('python not available — gitleaks config verified structurally only');
-    return;
-  }
+  // Strict parse, always: python3 is what the workflows run and every CI image
+  // has it, so a missing interpreter is a broken host, not a reason to degrade
+  // this check to a structural read (W9-R4-F5).
+  const python = requirePythonInterpreter();
   const script = [
     'import json, sys, tomllib',
     'with open(sys.argv[1], "rb") as fh:',
@@ -867,7 +945,7 @@ test('the gitleaks config extends the default ruleset instead of replacing it', 
     '    "allowlist": cfg.get("allowlist") or cfg.get("allowlists") or [],',
     '}))',
   ].join('\n');
-  const parsed = spawnSync('python', ['-c', script, path.join(ROOT, '.gitleaks.toml')], { encoding: 'utf8' });
+  const parsed = spawnSync(python, ['-c', script, path.join(ROOT, '.gitleaks.toml')], { encoding: 'utf8' });
   assert.strictEqual(parsed.status, 0, `.gitleaks.toml is not valid TOML:\n${parsed.stderr}`);
   const decoded = JSON.parse(parsed.stdout);
   assert.strictEqual(decoded.use_default, true, 'decoded config does not extend the default ruleset');
@@ -1080,6 +1158,42 @@ test('the vite chunk hints name only admin pages that still exist', () => {
   assert.ok(
     !/AdminLoyalty/.test(config),
     'the deleted AdminLoyaltyConfigPage must not survive as a chunk hint',
+  );
+});
+
+// ---------------------------------------------------------------------------
+// W9-R4-F4 (2026-12-18): the manualChunks comment claimed vendor splitting was
+// "advancedChunks below" while it is declared above at the top of build.output,
+// and it did not say why both APIs coexist. The order is the contract: the
+// Rolldown-native group wins, and manualChunks is only consulted for ids that
+// are not under node_modules (its first branch returns undefined for them). An
+// inverted comment sends the next editor to the wrong block.
+// ---------------------------------------------------------------------------
+
+test('the vendor chunk config is advancedChunks before manualChunks, and the comment says so', () => {
+  const config = read('vite.config.ts');
+  const advancedAt = config.indexOf('advancedChunks:');
+  const manualAt = config.indexOf('manualChunks(');
+  assert.notStrictEqual(advancedAt, -1, 'advancedChunks vendor groups are missing');
+  assert.notStrictEqual(manualAt, -1, 'manualChunks admin grouping is missing');
+  assert.ok(
+    advancedAt < manualAt,
+    'advancedChunks must stay declared before manualChunks — the comment and this pin describe that order',
+  );
+
+  // The comment immediately above manualChunks owns both names and the scope.
+  const comment = config.slice(config.lastIndexOf('rollupOptions:', manualAt), manualAt);
+  assert.match(comment, /advancedChunks/, 'the comment must name advancedChunks');
+  assert.match(comment, /manualChunks/, 'the comment must name manualChunks');
+  assert.match(comment, /\bearlier\b|\babove\b/i, 'the comment must place vendor splitting above, not below');
+  assert.doesNotMatch(comment, /\bbelow\b/i, 'the comment must not claim vendor splitting lives below');
+  assert.match(comment, /node_modules/, 'the comment must say manualChunks is scoped to non-node_modules ids');
+  // And the code must keep that scope, whatever the prose says.
+  const manualBody = config.slice(manualAt, manualAt + 1200);
+  assert.match(
+    manualBody,
+    /includes\('node_modules'\)[\s\S]{0,80}return undefined/,
+    'manualChunks must keep returning undefined for node_modules ids',
   );
 });
 
@@ -1640,5 +1754,49 @@ test('bump-release-version.mjs has no silent VERSION_NAME default and names the 
     offenders.some((entry) => entry.includes('missing VERSION_NAME')),
     'the pre-fix expression must be flagged for never naming the missing key',
   );
+});
+
+// ---------------------------------------------------------------------------
+// W9-R4-F5 (2026-12-18): three guard suites spawned bare `python`, which the
+// workflows never call — they call `python3`. On a host without the alias the
+// preflight/TOML tests skipped (android) or degraded (gitleaks), so a broken
+// approval block could pass CI in silence. They now resolve python3 first,
+// python second, and fail when neither exists. This pins the pattern across the
+// suites so the next host-dependent probe cannot reintroduce a silent skip.
+// ---------------------------------------------------------------------------
+
+test('Python-invoking guards resolve python3 before python and fail instead of skipping', () => {
+  const suites = [
+    'scripts/validate-release-pipeline.test.cjs',
+    'scripts/validate-android-compile-workflow.test.cjs',
+    'scripts/validate-ios-workflow.test.cjs',
+  ];
+  for (const relative of suites) {
+    const text = read(relative);
+    assert.doesNotMatch(
+      text,
+      /spawnSync\(\s*'python'/,
+      `${relative}: spawn the resolved interpreter, not bare 'python' — the workflows run python3`,
+    );
+    assert.match(text, /require\('\.\/python-runner\.cjs'\)/, `${relative}: must resolve python3 then python`);
+    assert.doesNotMatch(
+      text,
+      /t\.(?:skip|diagnostic)\([^\n]*python/i,
+      `${relative}: a missing interpreter must fail the test, not skip it`,
+    );
+  }
+
+  const runner = read('scripts/python-runner.cjs');
+  assert.match(runner, /\[['"]python3['"],\s*['"]python['"]\]/, 'the candidate order must stay python3 then python');
+  const resolved = resolvePythonInterpreter();
+  assert.ok(resolved, 'no Python interpreter on this host — the guard suites cannot run');
+  if (spawnSync('python3', ['--version'], { encoding: 'utf8' }).status === 0) {
+    assert.strictEqual(resolved, 'python3', 'the resolver must prefer python3 whenever the host has it');
+  }
+
+  // The order exists because CI invokes python3; prove that is still true.
+  for (const relative of ['.github/workflows/ci.yml', '.github/workflows/ios-build.yml']) {
+    assert.match(read(relative), /python3[ -]/, `${relative}: this lane runs python3, so the guards must exercise it first`);
+  }
 });
 

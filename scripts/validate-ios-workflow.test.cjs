@@ -28,6 +28,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { requirePythonInterpreter } = require('./python-runner.cjs');
 
 const PARTNER_ROOT = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(PARTNER_ROOT, '..');
@@ -774,7 +775,11 @@ function extractStepPython(file, stepName) {
 }
 
 function runPython(body, env) {
-  const result = spawnSync('python', ['-'], {
+  // python3 first (what the workflows run), then python for hosts that only
+  // ship that alias. Missing both throws: this executes the real approval block
+  // that gates distribution, so a skip would hide a broken gate (W9-R4-F5).
+  const interpreter = requirePythonInterpreter();
+  const result = spawnSync(interpreter, ['-'], {
     input: body,
     encoding: 'utf8',
     env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT, ...env },
@@ -982,4 +987,57 @@ test('signed release lanes serialize with cancel-in-progress false (F8)', () => 
   // Concurrency is job-scoped: a workflow-level group would serialize every CI
   // run (including ordinary PR checks) behind one lane.
   assert.strictEqual(ci.concurrency, undefined, 'ci.yml must not serialize the whole workflow');
+});
+
+// ---------------------------------------------------------------------------
+// W9-R4-F3 (2026-12-18): ios-build.yml is dispatch-only, so every
+// `github.event_name == 'workflow_dispatch'` conditional in it was always true.
+// W7-R4-F2 fixed only the compile-fixture step; three survived — the staging
+// demo step, the simulator launch, and the two always() evidence steps. The
+// event can only ever be a dispatch here, so a guard is the input or nothing.
+// Comments may name the old condition as history; executable code may not use
+// it, which is why the pin below strips comment lines first.
+// ---------------------------------------------------------------------------
+
+test('ios-build.yml carries no dead github.event_name conditional (F3)', () => {
+  const raw = fs.readFileSync(IOS_BUILD_WORKFLOW, 'utf8');
+  assert.doesNotMatch(
+    stripYamlComments(raw),
+    /github\.event_name/,
+    'every guard in this dispatch-only lane must key on inputs.* or always(); github.event_name can only ever be workflow_dispatch'
+  );
+  // Non-vacuity: the comment stripper keeps a real condition and drops prose.
+  assert.match(stripYamlComments('        if: github.event_name == 0'), /github\.event_name/);
+  assert.doesNotMatch(stripYamlComments('  # github.event_name in a comment'), /github\.event_name/);
+
+  const doc = loadYaml(IOS_BUILD_WORKFLOW);
+  const job = Object.values(doc.jobs || {})[0];
+  assert.ok(job && Array.isArray(job.steps), 'ios-build.yml job steps missing');
+  const byName = (pattern) => job.steps.find((step) => pattern.test(String(step.name || '')));
+
+  const staging = byName(/staging-demo/i);
+  assert.ok(staging, 'the staging-demo step is missing');
+  assert.match(
+    String(staging.if),
+    /inputs\.staging_demo == true/,
+    'the staging-demo step must gate on the input alone (no event_name conjunct)'
+  );
+
+  const launch = byName(/launch simulator app/i);
+  assert.ok(launch, 'the simulator launch step is missing');
+  assert.strictEqual(
+    launch.if,
+    undefined,
+    'the launch step must be unconditional in a dispatch-only lane, not gated on the event that dispatches it'
+  );
+
+  for (const pattern of [/collect native launch logs/i, /upload launch evidence/i]) {
+    const step = byName(pattern);
+    assert.ok(step, `${pattern} step missing`);
+    assert.match(
+      String(step.if),
+      /^always\(\)$/,
+      `${pattern} must keep always() alone so evidence survives a failed launch`
+    );
+  }
 });
