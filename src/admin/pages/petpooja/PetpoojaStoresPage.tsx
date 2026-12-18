@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { motion } from "motion/react";
 import { AdminCard } from "@/admin/components/Cards";
-import { AdminButton, DangerButton } from "@/admin/components/Buttons";
+import { AdminButton } from "@/admin/components/Buttons";
 import { ConfirmDialog } from "@/admin/components/Utilities";
 import {
   petpoojaGateway,
@@ -20,7 +20,6 @@ import {
   ShieldCheck,
   Zap,
   Activity,
-  Trash2,
   Search,
   ArrowRight,
   Wifi,
@@ -130,7 +129,6 @@ export function reportedBreakerState(
       (!!restId && breaker.storeId === restId),
   );
   if (mine.some((breaker) => breaker.state === "open")) return "open";
-  if (mine.some((breaker) => breaker.state === "half-open")) return "half-open";
   return "closed";
 }
 
@@ -414,7 +412,10 @@ export function PetpoojaStoresPage() {
                   </motion.div>
                 );
               }
-              const state = storeStates[store.id] || selectedState;
+              // W8-R3-F14: a store with no measured state must render the
+              // honest standby card, not the CURRENTLY SELECTED outlet's state
+              // (the old `|| selectedState` leaked the wrong outlet's live data).
+              const state = storeStates[store.id] || STANDBY_STATE;
               const isSelected = selectedStoreId === store.id;
 
               return (
@@ -478,9 +479,7 @@ export function PetpoojaStoresPage() {
                         className={`px-2 py-0.5 rounded-md ${
                           state.circuitBreaker === "closed"
                             ? "bg-primary/5 text-primary dark:bg-emerald-500/10 dark:text-emerald-400"
-                            : state.circuitBreaker === "half-open"
-                              ? "bg-amber-50 text-amber-600"
-                              : "bg-red-50 text-red-600"
+                            : "bg-red-50 text-red-600"
                         }`}
                       >
                         CB: {state.circuitBreaker}
@@ -798,9 +797,9 @@ export function PetpoojaStoresPage() {
                     isLoading={isOpRunning}
                     onClick={() =>
                       handleTriggerOperation(
-                        "refresh cache",
-                        "Invalidate Menu Cache",
-                        "Flush local Petpooja cache for this store.",
+                        "flush gateway cache",
+                        "Flush Gateway Cache",
+                        "Clears ALL cached gateway GET responses (store directory, health and status reads) for every outlet in this console. It is not scoped to this store, and it does not touch stored tokens or metrics — the gateway stores neither.",
                         async () => {
                           await petpoojaGateway.flushCache();
                         },
@@ -808,7 +807,7 @@ export function PetpoojaStoresPage() {
                     }
                   >
                     <Activity size={12} />
-                    <span>Refresh Cache</span>
+                    <span>Flush Gateway Cache</span>
                   </AdminButton>
 
                   <AdminButton
@@ -862,25 +861,6 @@ export function PetpoojaStoresPage() {
                     <Zap size={12} />
                     <span>Replay Store Queue</span>
                   </AdminButton>
-
-                  <DangerButton
-                    size="sm"
-                    className="justify-start gap-2 border-red-200 hover:bg-red-50"
-                    isLoading={isOpRunning}
-                    onClick={() =>
-                      handleTriggerOperation(
-                        "clear cache",
-                        "Purge Gateway Cache State",
-                        "Forcefully delete cached metadata, token mappings and metrics from local cache.",
-                        async () => {
-                          await petpoojaGateway.flushCache();
-                        },
-                      )
-                    }
-                  >
-                    <Trash2 size={12} />
-                    <span>Purge Cache</span>
-                  </DangerButton>
 
                   <AdminButton
                     variant="ghost"

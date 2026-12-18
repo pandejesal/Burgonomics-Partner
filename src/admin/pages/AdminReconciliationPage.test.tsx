@@ -115,4 +115,46 @@ describe("AdminReconciliationPage KPI honesty", () => {
     expect(text()).toMatch(/UNRESOLVED DISCREPANCIES\s*1\s*Pending manual clearing/);
     expect(text()).toMatch(/RESOLVED ALERTS\s*0\s*Resolved rows/);
   });
+
+  /**
+   * W8-R3-F12 — Scan Ledger slept 800ms before reporting, then used counts
+   * captured at click time. It reports synchronously from the queue as it
+   * stands now, and "Force Settle" (which moves no money) is "Mark resolved".
+   */
+  it("recomputes immediately from the current queue, with no artificial delay", async () => {
+    await renderPage();
+    await act(async () => {
+      listener.onUpdate?.([
+        { id: "disc_1", orderId: "ord_1", reason: "AMOUNT_MISMATCH", status: "needs_review" },
+        { id: "disc_2", orderId: "ord_2", reason: "AMOUNT_MISMATCH", status: "needs_review" },
+      ]);
+    });
+
+    const scan = [...container.querySelectorAll("button")].find((button) =>
+      (button.textContent ?? "").includes("Scan Ledger Discrepancies"),
+    ) as HTMLButtonElement;
+    expect(scan).toBeTruthy();
+
+    await act(async () => {
+      scan.click();
+    });
+
+    // No timer advances: a 800ms timer would leave this empty.
+    expect(toastMock.warning).toHaveBeenCalledWith(
+      expect.stringContaining("2 unresolved discrepancies"),
+      expect.anything(),
+    );
+  });
+
+  it("labels the action 'Mark resolved' and states that no money moves", async () => {
+    await renderPage();
+    await act(async () => {
+      listener.onUpdate?.([
+        { id: "disc_1", orderId: "ord_1", reason: "AMOUNT_MISMATCH", status: "needs_review" },
+      ]);
+    });
+    expect(text()).toContain("Mark resolved");
+    expect(text()).not.toContain("Force Settle");
+    expect(text()).toContain("no money moves from this board");
+  });
 });

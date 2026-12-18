@@ -254,4 +254,135 @@ describe("breaker identity — operator matrix", () => {
     expect(reloaded).toContain("Order push — REST rest_1");
     expect(reloaded).not.toContain("push:");
   });
+
+  /**
+   * W8-R3-F3 — the trip handler used to write `failureCount: maxFailures` into
+   * the row, so an operator trip of a breaker with zero observed failures
+   * rendered "5 / 5 timeouts". The handler now re-reads getHealth and renders
+   * the measured count.
+   */
+  it("re-reads the gateway after a manual trip and never invents failures", async () => {
+    const log: CallLog = { calls: [] };
+    const gw = makeGateway(log, "ok", "test.outbox.breaker-readback");
+    // One successful menu sync creates a CLOSED menu breaker with 0 failures.
+    await gw.pushMenu("branch_1");
+    expect(
+      (await gw.getHealth()).circuitBreakers.find((b) => b.key === "menu:branch_1")!.failureCount,
+    ).toBe(0);
+    holder.gateway = gw;
+
+    await renderPage();
+    expect(container.textContent).toContain("0 / 5 timeouts");
+
+    const trip = buttonByText("Emergency Trip");
+    expect(trip, "Emergency Trip button").toBeTruthy();
+    await act(async () => {
+      trip!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await act(async () => {
+      buttonByText("Execute State Transition")!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+    });
+    await act(async () => undefined);
+
+    // The gateway state is OPEN but its failure registry is still 0 — a manual
+    // trip observes no failures, and the toast reports what was measured.
+    const readback = (await gw.getHealth()).circuitBreakers.find(
+      (b) => b.key === "menu:branch_1",
+    )!;
+    expect(readback.state).toBe("open");
+    expect(readback.failureCount).toBe(0);
+    expect(container.textContent).toContain("TRIPPED (Open)");
+    expect(container.textContent).toContain("0 / 5 timeouts");
+    expect(container.textContent).not.toContain("5 / 5 timeouts");
+    expect(toastMock.success).toHaveBeenCalledWith(
+      expect.stringContaining("measured 0 of 5 timeouts"),
+    );
+  });
+});
+
+/**
+ * W8-R3-F2 — `getStoreStatus` read only the menu breaker (minting it on read),
+ * hardcoded `retryCount: 0` and reported the GLOBAL outbox depth as that
+ * store's queue state. It now derives both real identities and scopes counts.
+ */
+describe("store status measures both breakers and scoped outbox depth", () => {
+  const STORE_ROWS = [
+    {
+      id: "store_1",
+      partnerBranchId: "branch_1",
+      name: "Burgonomics Indiranagar",
+      addressLine1: "100ft Road",
+      city: "Bengaluru",
+      lat: 12.97,
+      lng: 77.64,
+      petpoojaRestId: "rest_1",
+    },
+  ];
+
+  function statusFetch(log: CallLog): typeof fetch {
+    return (async (url: any, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      log.calls.push({ url: String(url), method });
+      if (method === "POST" && String(url).includes("/petpooja/pushOrder")) {
+        throw new Error("proxy down");
+      }
+      if (String(url).includes("/admin/stores")) {
+        return new Response(JSON.stringify({ stores: STORE_ROWS }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ status: "healthy" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+  }
+
+  it("reports an open push:<restId> breaker and the outlet's queued KOT count", async () => {
+    const log: CallLog = { calls: [] };
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: "https://proxy.test/api",
+      fetchImpl: statusFetch(log),
+      outboxKey: "test.outbox.store-status",
+      breakerThreshold: 5,
+    });
+
+    // Learn the storefront -> branch/restId mapping the way the page does.
+    await gw.getStores();
+    // A failed push creates push:rest_1 and queues one KOT.
+    await gw.pushOrder("ord_status_1", ORDER as any, STORE as any);
+    // Five consecutive failures (the threshold) open it naturally.
+    for (let i = 2; i <= 5; i += 1) {
+      await gw.pushOrder(`ord_status_${i}`, { ...ORDER, id: `ord_status_${i}` } as any, STORE as any);
+    }
+    // A second outlet's queued order must NOT be counted for store_1.
+    await gw.pushOrder(
+      "ord_status_other",
+      { ...ORDER, id: "ord_status_other" } as any,
+      { ...STORE, petpoojaRestId: "rest_9" } as any,
+    );
+
+    const status = await gw.getStoreStatus("store_1");
+    expect(status.circuitBreaker).toBe("open");
+    expect(status.retryCount).toBe(5);
+    expect(status.queueState).toBe("waiting");
+
+    // The read itself must not mint a breaker for a store that has none.
+    const fresh = new HttpPetpoojaGateway({
+      functionsBaseUrl: "https://proxy.test/api",
+      fetchImpl: statusFetch({ calls: [] }),
+      outboxKey: "test.outbox.store-status-fresh",
+      breakerThreshold: 5,
+    });
+    await fresh.getStores();
+    const cold = await fresh.getStoreStatus("store_1");
+    expect(cold.circuitBreaker).toBe("closed");
+    expect(cold.retryCount).toBe(0);
+    expect(cold.queueState).toBe("idle");
+    const minted = (await fresh.getHealth()).circuitBreakers.filter((b) => b.kind === "menu");
+    expect(minted).toEqual([]);
+  });
 });

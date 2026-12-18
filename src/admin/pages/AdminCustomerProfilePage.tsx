@@ -581,7 +581,8 @@ export const AdminCustomerProfilePage: React.FC = () => {
                       />
                     </div>
                     <span className="block text-[9px] text-gray-400">
-                      More points raise your cashback tier and kitchen priority.
+                      Tier and points here are local profile metadata — no server loyalty
+                      ledger awards cashback or kitchen priority.
                     </span>
                   </div>
                 )}

@@ -76,4 +76,13 @@ describe("TableSystem a11y", () => {
     expect(document.getElementById(menuId)).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
+
+  it("gives every column header a scope=col", async () => {
+    await act(async () => root.render(React.createElement(Table, { data: rows, columns })));
+    const headers = [...container.querySelectorAll("thead th")];
+    expect(headers.length).toBeGreaterThan(0);
+    for (const header of headers) {
+      expect(header.getAttribute("scope")).toBe("col");
+    }
+  });
 });

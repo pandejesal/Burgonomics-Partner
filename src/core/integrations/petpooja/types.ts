@@ -38,7 +38,8 @@ export interface StoreOperationalState {
   lastSuccessfulVersion: string;
   lastSyncTime: string;
   webhookStatus: "standby" | "active" | "degraded" | "failing";
-  circuitBreaker: "closed" | "half-open" | "open";
+  /** The gateway implements only closed/open — no half-open probe path. */
+  circuitBreaker: "closed" | "open";
   queueState: "idle" | "active" | "failed" | "waiting";
   retryCount: number;
   /**
@@ -187,7 +188,8 @@ export interface CircuitBreakerOverride {
   storeId: string;
   storeName: string;
   restId: string;
-  state: "closed" | "open" | "half-open";
+  /** The gateway implements only closed/open — no half-open probe path. */
+  state: "closed" | "open";
   failureCount: number;
   maxFailures: number;
 }
@@ -209,12 +211,18 @@ export interface GatewayHealth {
 
 export interface WebhookRecord {
   id: string;
-  timestamp: Date;
+  /**
+   * Null when the stored row carried no usable `createdAt`. The console renders
+   * "not recorded" — it must never substitute the client clock for a server
+   * timestamp (W8-R3-F4).
+   */
+  timestamp: Date | null;
   storeName: string;
   storeId: string;
   type: string;
   status: string;
-  executionTimeMs: number;
+  /** Null when the writer recorded no duration — never coerced to 0ms. */
+  executionTimeMs: number | null;
   payload: Record<string, any>;
 }
 

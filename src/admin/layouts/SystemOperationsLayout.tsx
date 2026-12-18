@@ -29,9 +29,9 @@ export const SystemOperationsLayout: React.FC<SystemOperationsLayoutProps> = ({ 
     { label: "Live Health", to: "/admin/system/health", icon: Activity },
     { label: "Metrics & Charts", to: "/admin/system/metrics", icon: BarChart3 },
     { label: "Queue Manager", to: "/admin/system/queues", icon: Boxes, requiresOps: true },
-    // W7-R3-F7: this used to read "Redis Explorer", naming a cache console for a
-    // backend that runs no cache service. The tab states that plainly.
-    { label: "Cache Telemetry", to: "/admin/system/redis", icon: Database, requiresOps: true },
+    // W8-R3-F8: the slug is `cache` (the route keeps a `redis` redirect for old
+    // bookmarks). The panel names no Redis console because none is deployed.
+    { label: "Cache Telemetry", to: "/admin/system/cache", icon: Database, requiresOps: true },
     { label: "Database Core", to: "/admin/system/database", icon: Server, requiresOps: true },
     { label: "API Explorer", to: "/admin/system/apis", icon: Network, requiresOps: true },
     { label: "Realtime Logs", to: "/admin/system/logs", icon: Terminal, requiresOps: true },

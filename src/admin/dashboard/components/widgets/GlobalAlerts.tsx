@@ -21,10 +21,19 @@ export const GlobalAlerts: React.FC = () => {
     const activeAlerts: Alert[] = [];
 
     // Analyze System Health
+    //
+    // W8-R3-F1: `useSystemHealth` reports the measured API probe under `info`
+    // (details is only populated by backends that send a Nest-style details
+    // block). Reading `details` alone meant the API-down alert never rendered.
+    // Both maps are iterated; `info` wins for a duplicated key because it is
+    // the measured probe in this stack.
     if (healthData && healthData.status !== "ok") {
-      const details = healthData.details || {};
-      Object.entries(details).forEach(([key, value]) => {
-        if (value.status === "down") {
+      const reported = {
+        ...(healthData.details ?? {}),
+        ...(healthData.info ?? {}),
+      };
+      Object.entries(reported).forEach(([key, value]) => {
+        if (value?.status === "down") {
           activeAlerts.push({
             id: `health-${key}`,
             title: `Downstream System Offline: ${key.toUpperCase()}`,

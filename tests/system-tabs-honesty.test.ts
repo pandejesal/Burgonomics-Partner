@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createElement, type ComponentType } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { readFileSync, readdirSync } from 'node:fs';
 
 import { SystemQueueTab } from '../src/admin/pages/system/SystemQueueTab';
@@ -63,7 +64,10 @@ describe('SystemLogsTab — fabrication is DEV-only (rendered)', () => {
 
 describe('system diagnostic tabs — honesty copy is rendered, not merely commented', () => {
   it('SystemQueueTab renders the no-endpoint standby', () => {
-    const html = renderTab(SystemQueueTab);
+    // The tab links to the measured Petpooja outbox, so it needs a Router.
+    const html = renderToStaticMarkup(
+      createElement(MemoryRouter, null, createElement(SystemQueueTab)),
+    );
     expect(html).toContain('No Queue Telemetry');
     expect(html).toMatch(/no server-side queue executor/i);
     // W6-R3-F9: no product name in the heading, and no product claim at all.

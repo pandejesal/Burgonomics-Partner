@@ -80,6 +80,13 @@ describe('PetpoojaWebhooksPage real routes and live listener state', () => {
     expect(text).not.toContain('once live merchant credentials');
     expect(text).not.toContain('STANDBY');
     expect(text).toContain('Listener: LISTENING');
+
+    // W8-R3-F9: every header cell names its column scope.
+    const headers = [...container.querySelectorAll('thead th')];
+    expect(headers.length).toBeGreaterThan(0);
+    for (const header of headers) {
+      expect(header.getAttribute('scope')).toBe('col');
+    }
   });
 
   it('derives an absolute callback URL once a Functions base is configured', () => {
@@ -108,5 +115,35 @@ describe('PetpoojaWebhooksPage real routes and live listener state', () => {
       (row.textContent ?? '').includes('Indiranagar'),
     );
     expect(selectedRow?.className).toContain('border-l-2');
+  });
+
+  /**
+   * W8-R3-F4 — the old mapper filled a missing server timestamp with `new
+   * Date()` and a missing duration with 0, and the detail panel stamped
+   * "Verified: SSL Ingress" though this console checks neither TLS nor the
+   * signature. Unrecorded fields must read "not recorded".
+   */
+  it('renders "not recorded" for absent timestamp/duration and makes no SSL claim', async () => {
+    await mount();
+    await act(async () => {
+      emit?.([
+        {
+          id: 'wh_null',
+          timestamp: null,
+          storeName: 'Burgonomics Indiranagar',
+          storeId: 'branch_9',
+          type: 'order.update',
+          status: 'success',
+          executionTimeMs: null,
+          payload: { id: 'wh_null' },
+        },
+      ]);
+    });
+
+    const text = (container.textContent ?? '').replace(/\s+/g, ' ');
+    expect(text).toContain('not recorded');
+    expect(text).not.toContain('Verified: SSL Ingress');
+    expect(text).toContain('not verified by this console');
+    expect(text).not.toContain('0ms');
   });
 });

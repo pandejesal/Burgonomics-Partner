@@ -413,7 +413,7 @@ describe("partner authenticity copy — third pass", () => {
       "announcementBanner: 'Weekend special: 20% off burgers',",
     );
     expect(read("src/admin/pages/AdminCustomerProfilePage.tsx")).toContain(
-      "More points raise your cashback tier and kitchen priority.",
+      "no server loyalty",
     );
     expect(read("src/admin/pages/AdminCreateCampaignPage.tsx")).toContain(
       "hungry? Order your burger",
@@ -461,7 +461,7 @@ describe("partner authenticity copy — third pass", () => {
       "Petpooja store controls",
     );
     expect(read("src/admin/pages/system/SystemApiTab.tsx")).toContain(
-      "List REST controllers, inspect schemas, and monitor rate limits",
+      "Static manifest of the Functions routes this app calls",
     );
   });
 

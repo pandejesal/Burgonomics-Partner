@@ -61,6 +61,7 @@ import {
   countUnresolvedDiscrepancies,
   SCHEDULED_PAYMENT_RECOVERY_JOBS,
 } from "../src/admin/pages/AdminPaymentHealthPage";
+import { readFileSync } from "node:fs";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -203,5 +204,26 @@ describe("W5-R3-F1: the page names the platform that actually exists", () => {
     );
     // A re-check never zeroes the measured count.
     expect((container.textContent ?? "").replace(/\s+/g, " ")).toContain("2 items");
+  });
+});
+
+/**
+ * W8-R3-F15 — the latency series was keyed `razorpay` while it holds the
+ * Functions API ping, and the error card promised telemetry "once the
+ * monitoring pipeline reports" — no such source exists.
+ */
+describe("payment health latency series and error card", () => {
+  it("keys the series by apiPingMs and names it an API ping", () => {
+    const source = readFileSync("src/admin/pages/AdminPaymentHealthPage.tsx", "utf8");
+    expect(source).toContain("apiPingMs: latency");
+    expect(source).toContain('dataKey="apiPingMs"');
+    expect(source).not.toContain("razorpay: latency");
+    expect(source).not.toContain('dataKey="razorpay"');
+  });
+
+  it("states that no error-rate source exists instead of promising a pipeline", async () => {
+    const text = await renderPage();
+    expect(text).toContain("no error-rate source exists in this stack");
+    expect(text).not.toContain("monitoring pipeline reports");
   });
 });

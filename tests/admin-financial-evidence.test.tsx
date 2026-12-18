@@ -33,10 +33,10 @@ function findButton(node: ReactNode, label: string): ReactElement<{ onClick: () 
 }
 beforeEach(() => { state.hook = 0; state.rows = []; state.resolve.mockClear(); });
 describe('H3 canonical reconciliation action gate', () => {
-  it.each(['brand_owner', 'developer', 'regional_manager', undefined, 'unknown'])('gates Force Settle for %s', async (role) => {
+  it.each(['brand_owner', 'developer', 'regional_manager', undefined, 'unknown'])('gates Mark resolved for %s', async (role) => {
     state.role = role;
     state.rows = [{ id: 'dis1', orderId: 'order1', paymentId: 'pay1', type: 'AMOUNT_MISMATCH', status: 'UNRESOLVED', reason: 'Mismatch', internalAmountPaise: 100, gatewayAmountPaise: 200 }];
-    const button = findButton(AdminReconciliationPage({}), 'Force Settle');
+    const button = findButton(AdminReconciliationPage({}), 'Mark resolved');
     expect(button).toBeDefined();
     const authorized = role === 'brand_owner' || role === 'developer';
     await button!.props.onClick();

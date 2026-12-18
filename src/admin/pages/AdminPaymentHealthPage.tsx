@@ -81,26 +81,13 @@ export const NO_CACHE_LAYER_COPY =
 
 /**
  * The payment-recovery schedulers that DO exist in this backend
- * (`functions/src/index.ts`, all on Asia/Kolkata). There is no hourly
- * Razorpay-vs-ledger comparison job, which is what the old card claimed.
+ * (`functions/src/index.ts`, all on Asia/Kolkata). The shared module also feeds
+ * the system cron-jobs tab. There is no hourly Razorpay-vs-ledger comparison
+ * job, which is what the old card claimed.
  */
-export const SCHEDULED_PAYMENT_RECOVERY_JOBS = [
-  {
-    job: "recoverStuckCaptureFulfilmentsJob",
-    cadence: "Every 5 minutes",
-    purpose: "Finishes or refunds a capture decision stuck past its gate lease",
-  },
-  {
-    job: "sweepAwaitingCaptureOrdersJob",
-    cadence: "Every 15 minutes",
-    purpose: "Re-reads authorised-but-uncaptured payments at the gateway",
-  },
-  {
-    job: "sweepStuckSettlementCapturesJob",
-    cadence: "Every 30 minutes",
-    purpose: "Recovers settlement captures that stalled mid-sweep",
-  },
-] as const;
+import { SCHEDULED_PAYMENT_RECOVERY_JOBS } from "./scheduledJobs";
+
+export { SCHEDULED_PAYMENT_RECOVERY_JOBS };
 
 export const AdminPaymentHealthPage: React.FC = () => {
   const { role } = useAdmin();
@@ -124,7 +111,7 @@ export const AdminPaymentHealthPage: React.FC = () => {
   const [apiPing, setApiPing] = useState<number | null>(null);
   const [discrepancies, setDiscrepancies] = useState<any[]>([]);
   // Real probe history — appended on each successful Run Probe Check.
-  const [latencyHistory, setLatencyHistory] = useState<{ time: string; razorpay: number }[]>([]);
+  const [latencyHistory, setLatencyHistory] = useState<{ time: string; apiPingMs: number }[]>([]);
 
   // RBAC checks
   const canModifyInfrastructure = role === "brand_owner" || role === "developer";
@@ -164,7 +151,7 @@ export const AdminPaymentHealthPage: React.FC = () => {
         ...prev.slice(-23),
         {
           time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
-          razorpay: latency,
+          apiPingMs: latency,
         },
       ]);
       toast.dismiss();
@@ -368,7 +355,7 @@ export const AdminPaymentHealthPage: React.FC = () => {
                   />
                   <Area
                     type="monotone"
-                    dataKey="razorpay"
+                    dataKey="apiPingMs"
                     stroke="#0E4825"
                     strokeWidth={2}
                     fillOpacity={1}
@@ -422,7 +409,7 @@ export const AdminPaymentHealthPage: React.FC = () => {
 
             <AdminCard title="Error Rates Diagnostic" icon={Activity}>
               <div className="h-40 flex items-center justify-center text-gray-400 font-sans text-xs">
-                No error-rate telemetry yet — will appear once the monitoring pipeline reports.
+                Error rate is not measured — no error-rate source exists in this stack.
               </div>
             </AdminCard>
           </div>

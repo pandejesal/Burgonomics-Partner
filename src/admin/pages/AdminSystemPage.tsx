@@ -19,6 +19,11 @@ const SystemQueueTab = lazy(() =>
     default: m.SystemQueueTab,
   }))
 );
+const SystemCronJobsTab = lazy(() =>
+  import("./system/SystemCronJobsTab").then((m) => ({
+    default: m.SystemCronJobsTab,
+  }))
+);
 const SystemCacheTab = lazy(() =>
   import("./system/SystemCacheTab").then((m) => ({
     default: m.SystemCacheTab,
@@ -137,7 +142,7 @@ interface AdminSystemPageProps {
     | "health"
     | "metrics"
     | "queues"
-    | "redis"
+    | "cache"
     | "database"
     | "apis"
     | "logs"
@@ -169,9 +174,10 @@ export const AdminSystemPage: React.FC<AdminSystemPageProps> = ({ activeView }) 
           </Suspense>
         );
       case "queues":
-      case "jobs":
         return <SystemQueueTab />;
-      case "redis":
+      case "jobs":
+        return <SystemCronJobsTab />;
+      case "cache":
         return <SystemCacheTab />;
       case "database":
         return <SystemDatabaseTab />;

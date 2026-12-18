@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ShieldCheck, Cpu, Mail, Lock, Save } from "lucide-react";
+import { Cpu, Mail, Lock, Save } from "lucide-react";
 import { toast } from "sonner";
 
 export const SystemSettingsTab: React.FC = () => {
@@ -32,64 +32,30 @@ export const SystemSettingsTab: React.FC = () => {
       </div>
 
       <form onSubmit={handleSaveSettings} className="space-y-6">
-        {/* Environment Variable Secrets Placeholder Indicators */}
-        <div className="p-6 rounded-[24px] bg-[#0c130e] border border-gray-800 space-y-4 shadow-xl">
+        {/* W8-R3-F5: this panel used to list three invented key names with
+            masked dots and a green shield, i.e. it claimed the client could see
+            and validate production secrets. It cannot. Secrets are read only by
+            Cloud Functions from their own environment configuration; the partner
+            client holds none and has no API to list, mask or verify them. */}
+        <div
+          role="note"
+          className="p-6 rounded-[24px] bg-[#0c130e] border border-gray-800 space-y-3 shadow-xl"
+        >
           <div className="flex items-center gap-2 text-white font-bold text-sm border-b border-gray-900 pb-2">
-            <Lock size={16} className="text-amber-500" />
-            <span className="uppercase text-xs font-black tracking-wider text-amber-500">
-              Sensitive Environmental Variables (Secrets)
+            <Lock size={16} className="text-gray-500" />
+            <span className="uppercase text-xs font-black tracking-wider text-gray-300">
+              Server-side secrets — not visible here
             </span>
           </div>
-
-          <p className="text-[10px] text-gray-500 leading-relaxed italic">
-            * To secure live production credentials, API token variables are loaded strictly as
-            server-side env values. To edit, modify your container's direct environment settings or
-            update .env.example files.
+          <p className="text-[10px] text-gray-400 leading-relaxed">
+            Payment, POS, push and AI credentials live only in the Cloud Functions
+            environment configuration. This partner client reads none of them, so it
+            cannot list, mask, or confirm that any key is set.
           </p>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="p-3.5 bg-black border border-gray-950 rounded-xl flex items-center justify-between">
-              <div>
-                <span className="block text-[9px] text-gray-500 font-bold uppercase leading-none">
-                  GEMINI_API_KEY
-                </span>
-                <span className="block text-gray-300 mt-1">••••••••••••••••••••••••••••</span>
-              </div>
-              <ShieldCheck size={14} className="text-emerald-500" />
-            </div>
-
-            <div className="p-3.5 bg-black border border-gray-950 rounded-xl flex items-center justify-between">
-              <div>
-                <span className="block text-[9px] text-gray-500 font-bold uppercase leading-none">
-                  RAZORPAY_SECRET_KEY
-                </span>
-                <span className="block text-gray-300 mt-1">••••••••••••••••••••••••••••</span>
-              </div>
-              <ShieldCheck size={14} className="text-emerald-500" />
-            </div>
-
-            <div className="p-3.5 bg-black border border-gray-950 rounded-xl flex items-center justify-between">
-              <div>
-                <span className="block text-[9px] text-gray-500 font-bold uppercase leading-none">
-                  PETPOOJA_API_TOKEN
-                </span>
-                <span className="block text-gray-300 mt-1">••••••••••••••••••••••••••••</span>
-              </div>
-              <ShieldCheck size={14} className="text-emerald-500" />
-            </div>
-
-            <div className="p-3.5 bg-black border border-gray-950 rounded-xl flex items-center justify-between">
-              <div>
-                <span className="block text-[9px] text-gray-500 font-bold uppercase leading-none">
-                  CACHE SERVICE CREDENTIAL
-                </span>
-                <span className="block text-gray-500 mt-1 normal-case font-sans text-[10px]">
-                  No cache service is deployed — there is no cache credential to configure.
-                </span>
-              </div>
-              <Lock size={14} className="text-gray-600" />
-            </div>
-          </div>
+          <p className="text-[10px] text-gray-500 leading-relaxed">
+            To change a secret, update the Functions environment (or the deployment
+            secret store) and redeploy. Nothing on this screen reports secret state.
+          </p>
         </div>
 
         {/* Mutable Configs */}

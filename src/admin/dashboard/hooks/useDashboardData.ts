@@ -1,7 +1,7 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { dashboardService } from "../services/dashboardService";
 import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
-import type { AuditLogEntry, QueueStats, SystemHealthResponse } from "../types";
+import type { SystemHealthResponse } from "../types";
 
 export function useLiveCounts(enabled = true) {
   return useQuery({
@@ -156,16 +156,6 @@ export function useOrderSeries(
   });
 }
 
-export function useQueueStats(enabled = true) {
-  return useQuery({
-    queryKey: ["admin", "ops", "queues"],
-    queryFn: async (): Promise<QueueStats[]> => [],
-    // stub never changes; constant polling implies a live probe (P0-5 precedent).
-    enabled,
-    retry: 1,
-  });
-}
-
 export function useDuplicatePayments(windowMinutes = 60, enabled = true) {
   return useQuery({
     queryKey: ["admin", "ops", "payments", "duplicates", windowMinutes],
@@ -245,22 +235,6 @@ export function useSyncMutations() {
     replayWebhook: replayWebhookMutation.mutateAsync,
     isReplayingWebhook: replayWebhookMutation.isPending,
   };
-}
-
-export function useAuditLogs(
-  _params: { page?: number; pageSize?: number; q?: string },
-  enabled = true,
-) {
-  return useQuery({
-    queryKey: ["admin", "audit"],
-    queryFn: async (): Promise<{ results: AuditLogEntry[]; total: number }> => ({
-      results: [],
-      total: 0,
-    }),
-    refetchInterval: 30000,
-    enabled,
-    retry: 2,
-  });
 }
 
 export function useStores(params: { city?: string; query?: string } = {}, enabled = true) {

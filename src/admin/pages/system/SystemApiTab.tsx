@@ -188,13 +188,20 @@ const DISCOVERED_APIS: ApiEndpoint[] = [
   },
 ];
 
+export type ApiGroup = ApiEndpoint["group"];
+
+/** Group chips are DERIVED from the manifest, never a hardcoded subset. */
+export function discoverApiGroups(endpoints: ApiEndpoint[] = DISCOVERED_APIS): ApiGroup[] {
+  return [...new Set(endpoints.map((endpoint) => endpoint.group))];
+}
+
 export const SystemApiTab: React.FC = () => {
   const [endpoints] = useState<ApiEndpoint[]>(DISCOVERED_APIS);
-  const [selectedApi, setSelectedApi] = useState<ApiEndpoint | null>(null);
-  const [activeGroup, setActiveGroup] = useState<"all" | "Auth" | "Orders" | "Petpooja" | "Health">(
-    "all",
-  );
+  const [selectedApi, setSelectedApi] = useState<ApiEndpoint | null>(DISCOVERED_APIS[0] ?? null);
+  const [activeGroup, setActiveGroup] = useState<"all" | ApiGroup>("all");
   const [searchQuery, setSearchQuery] = useState("");
+
+  const apiGroups = discoverApiGroups(endpoints);
 
   const handleSelectApi = (api: ApiEndpoint) => {
     setSelectedApi(api);
@@ -227,20 +234,20 @@ export const SystemApiTab: React.FC = () => {
       <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-gray-800 pb-4 shrink-0 gap-4">
         <div>
           <h3 className="text-sm font-black tracking-wider text-white font-mono uppercase">
-            AUTOMATIC API SCHEMA EXPLORER
+            API ROUTE REFERENCE
           </h3>
           <p className="text-[10px] text-gray-400 font-mono mt-0.5">
-            List REST controllers, inspect schemas, and monitor rate limits
+            Static manifest of the Functions routes this app calls, with their request and
+            response shapes. It is a reference list, not a live route scan.
           </p>
         </div>
 
         <div className="flex items-center gap-3 text-xs font-mono">
           <div className="flex items-center gap-2 bg-[#0c130e] border border-gray-800 rounded-xl px-3.5 py-1.5">
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+            <span className="h-2 w-2 rounded-full bg-gray-500" aria-hidden="true" />
+            <span className="text-gray-300 font-bold">
+              {DISCOVERED_APIS.length} documented routes
             </span>
-            <span className="text-gray-300 font-bold">{DISCOVERED_APIS.length} Endpoints Registered</span>
           </div>
         </div>
       </div>
@@ -250,7 +257,7 @@ export const SystemApiTab: React.FC = () => {
         <div className="lg:col-span-2 p-6 rounded-[24px] bg-[#0c130e] border border-gray-800 space-y-4 shadow-xl">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-gray-800 pb-4 gap-4">
             <span className="block text-xs font-black text-emerald-400 font-mono uppercase tracking-widest">
-              Live REST Mapping Suite
+              Route Manifest
             </span>
 
             <div className="flex items-center gap-2">
@@ -268,10 +275,11 @@ export const SystemApiTab: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-1.5 border-b border-gray-900 pb-2 overflow-x-auto no-scrollbar">
-            {(["all", "Auth", "Orders", "Petpooja", "Health"] as const).map((g) => (
+            {(["all", ...apiGroups] as const).map((g) => (
               <button
                 key={g}
                 onClick={() => setActiveGroup(g)}
+                aria-pressed={activeGroup === g}
                 className={`px-3 py-1 rounded text-[10px] font-black uppercase tracking-wider font-mono ${
                   activeGroup === g
                     ? "bg-primary text-white"
@@ -353,22 +361,51 @@ export const SystemApiTab: React.FC = () => {
                     </span>
                   </div>
 
-                  {selectedApi.requestSchema && (
+                  {selectedApi.requestSchema ? (
                     <div>
                       <span className="block text-[9px] text-gray-500 uppercase font-bold mb-1">
-                        Body Params (JSON)
+                        Request body (JSON)
                       </span>
                       <pre className="w-full bg-black text-gray-300 border border-gray-900 rounded-lg p-2 font-mono text-[9px] select-all leading-normal whitespace-pre-wrap break-all">
                         {selectedApi.requestSchema}
                       </pre>
                     </div>
+                  ) : (
+                    <div>
+                      <span className="block text-[9px] text-gray-500 uppercase font-bold mb-1">
+                        Request body
+                      </span>
+                      <p className="text-[10px] text-gray-500 font-mono">
+                        No request body — {selectedApi.method} takes none.
+                      </p>
+                    </div>
+                  )}
+
+                  {selectedApi.responseSchema ? (
+                    <div>
+                      <span className="block text-[9px] text-gray-500 uppercase font-bold mb-1">
+                        Response body (JSON)
+                      </span>
+                      <pre className="w-full bg-black text-gray-300 border border-gray-900 rounded-lg p-2 font-mono text-[9px] select-all leading-normal whitespace-pre-wrap break-all">
+                        {selectedApi.responseSchema}
+                      </pre>
+                    </div>
+                  ) : (
+                    <div>
+                      <span className="block text-[9px] text-gray-500 uppercase font-bold mb-1">
+                        Response body
+                      </span>
+                      <p className="text-[10px] text-gray-500 font-mono">
+                        No response shape is documented for this route in the manifest.
+                      </p>
+                    </div>
                   )}
                 </div>
               ) : (
                 <div className="py-20 text-center space-y-2">
-                  <Network size={24} className="text-gray-700 mx-auto animate-pulse" />
+                  <Network size={24} className="text-gray-700 mx-auto" />
                   <p className="text-xs text-gray-500 font-mono">
-                    Select a registered endpoint row to inspect its request schema
+                    Select a route row to inspect its request and response schemas
                   </p>
                 </div>
               )}

@@ -268,12 +268,12 @@ export function PetpoojaWebhooksPage() {
             <table className="w-full text-left border-collapse font-sans">
               <thead>
                 <tr className="border-b border-gray-100 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-900/40 text-[10px] font-black uppercase tracking-wider text-gray-400 font-mono">
-                  <th className="py-3.5 px-4">Timestamp</th>
-                  <th className="py-3.5 px-4">Merchant Node</th>
-                  <th className="py-3.5 px-4">Event Topic</th>
-                  <th className="py-3.5 px-4">Status</th>
-                  <th className="py-3.5 px-4">Latency</th>
-                  <th className="py-3.5 px-4 text-right">Payload</th>
+                  <th scope="col" className="py-3.5 px-4">Timestamp</th>
+                  <th scope="col" className="py-3.5 px-4">Merchant Node</th>
+                  <th scope="col" className="py-3.5 px-4">Event Topic</th>
+                  <th scope="col" className="py-3.5 px-4">Status</th>
+                  <th scope="col" className="py-3.5 px-4">Latency</th>
+                  <th scope="col" className="py-3.5 px-4 text-right">Payload</th>
                 </tr>
               </thead>
               <tbody className="text-xs divide-y divide-gray-100 dark:divide-gray-800/40 font-semibold text-gray-700 dark:text-gray-300">
@@ -308,7 +308,7 @@ export function PetpoojaWebhooksPage() {
                       }`}
                     >
                       <td className="py-4 px-4 font-mono text-[10px] text-gray-400">
-                        {wh.timestamp ? new Date(wh.timestamp).toLocaleTimeString() : "N/A"}
+                        {wh.timestamp ? new Date(wh.timestamp).toLocaleTimeString() : "not recorded"}
                       </td>
                       <td className="py-4 px-4 font-black text-gray-900 dark:text-white">
                         {wh.storeName.replace("Burgonomics ", "")}
@@ -337,7 +337,7 @@ export function PetpoojaWebhooksPage() {
                         )}
                       </td>
                       <td className="py-4 px-4 font-mono text-[10px] text-gray-500">
-                        {wh.executionTimeMs}ms
+                        {wh.executionTimeMs == null ? "not recorded" : `${wh.executionTimeMs}ms`}
                       </td>
                       <td className="py-4 px-4 text-right">
                         {/* I4 (session 20261129): the former Eye button had no
@@ -373,7 +373,7 @@ export function PetpoojaWebhooksPage() {
 
                 <AdminCard
                   title={`Packet ID: ${selectedWh.id}`}
-                  subtitle={`Dispatched at ${selectedWh.timestamp ? new Date(selectedWh.timestamp).toLocaleString() : "N/A"}`}
+                  subtitle={`Dispatched at ${selectedWh.timestamp ? new Date(selectedWh.timestamp).toLocaleString() : "not recorded"}`}
                   extra={
                     <div className="flex gap-1">
                       <AdminButton
@@ -410,7 +410,9 @@ export function PetpoojaWebhooksPage() {
 
                     <div className="flex justify-between items-center text-[9px] font-bold text-gray-400 uppercase tracking-wider font-mono">
                       <span>Datagram Size: ~{JSON.stringify(selectedWh.payload).length} B</span>
-                      <span>Verified: SSL Ingress</span>
+                      {/* W8-R3-F4: this console cannot inspect the TLS ingress
+                          or verify a signature, so it must not stamp "Verified". */}
+                      <span>Transport verification: not verified by this console</span>
                     </div>
                   </div>
                 </AdminCard>

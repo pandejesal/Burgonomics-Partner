@@ -370,6 +370,33 @@ export function toSyncLogRecord(id: string, data: Record<string, any>): SyncLogR
   };
 }
 
+/**
+ * W8-R3-F4: map a stored webhook row WITHOUT inventing the two fields the
+ * writer may not have recorded. `createdAt?.toDate?.() || new Date()` stamped
+ * the operator's clock on a row with no server timestamp, and
+ * `executionTimeMs ?? 0` claimed a 0ms execution that was never measured.
+ * Both are null now and the console renders "not recorded".
+ */
+export function toWebhookRecord(id: string, data: Record<string, any>): WebhookRecord {
+  const rawTimestamp = data?.createdAt?.toDate?.();
+  const timestamp =
+    rawTimestamp instanceof Date && !Number.isNaN(rawTimestamp.getTime()) ? rawTimestamp : null;
+  const executionTimeMs =
+    typeof data?.executionTimeMs === "number" && Number.isFinite(data.executionTimeMs)
+      ? data.executionTimeMs
+      : null;
+  return {
+    id,
+    timestamp,
+    storeName: data?.storeName || "Unknown Store",
+    storeId: data?.storeId || "",
+    type: data?.type || "event",
+    status: data?.status || "success",
+    executionTimeMs,
+    payload: data?.payload || {},
+  };
+}
+
 export class HttpPetpoojaGateway implements PetpoojaGateway {
   readonly implementation = "live" as const;
 
@@ -378,7 +405,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
   private readonly outboxKey: string;
   private readonly breakerThreshold: number;
 
-  private breakers = new Map<string, { state: "closed" | "open" | "half-open"; failures: number }>();
+  private breakers = new Map<string, { state: "closed" | "open"; failures: number }>();
   private readonly store = createKeyValueStore();
   private cache = new Map<string, { at: number; data: any }>();
   private calls = 0;
@@ -388,6 +415,8 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
   private readonly lastSyncAt = new Map<string, string>();
   /** Storefront id -> server partnerBranchId, learned from getStores(). */
   private readonly branchByStoreId = new Map<string, string>();
+  /** Storefront id -> Petpooja terminal restID, learned from getStores(). */
+  private readonly restByStoreId = new Map<string, string>();
 
   constructor(opts: HttpGatewayOptions = {}) {
     this.base = (opts.functionsBaseUrl || defaultFunctionsBase()).replace(/\/$/, "");
@@ -474,7 +503,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
     if (b.failures >= this.breakerThreshold) b.state = "open";
   }
 
-  private async get<T>(route: string, breakerKey = "global"): Promise<T> {
+  private async get<T>(route: string, breakerKey: string | null = "global"): Promise<T> {
     // W7-R3-F4: the GET path used to consult no breaker at all, so a tripped
     // (or manually opened) breaker only ever failed POSTs while every read —
     // directory, health, status — kept dialling the proxy. Mirror post()'s
@@ -482,7 +511,11 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
     // the same explicit reset as POST's (the gateway health matrix hands the
     // real key back), and a breaker that was never created is the closed
     // default, so a read must not mint one.
-    if (this.breakers.get(breakerKey)?.state === "open") {
+    //
+    // `breakerKey: null` reads the shared bridge WITHOUT breaker bookkeeping:
+    // a per-store status read is not a menu/push call and must not create a
+    // breaker that then shows up in the override matrix (W8-R3-F2).
+    if (breakerKey !== null && this.breakers.get(breakerKey)?.state === "open") {
       throw new Error(`Circuit breaker OPEN for ${breakerKey} — failing fast`);
     }
     const started = Date.now();
@@ -493,15 +526,17 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         headers: await this.authHeaders(),
       });
     } catch (err) {
-      this.recordFailure(breakerKey, err instanceof Error ? err.message : "Network error");
+      if (breakerKey !== null) {
+        this.recordFailure(breakerKey, err instanceof Error ? err.message : "Network error");
+      }
       throw err;
     }
     if (!res.ok) {
       const detail = `Server error ${res.status}`;
-      this.recordFailure(breakerKey, detail);
+      if (breakerKey !== null) this.recordFailure(breakerKey, detail);
       throw new Error(detail);
     }
-    this.recordSuccess(breakerKey, Date.now() - started);
+    if (breakerKey !== null) this.recordSuccess(breakerKey, Date.now() - started);
     return (await res.json()) as T;
   }
 
@@ -874,6 +909,10 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         // made with the storefront id still reach the server's branch key.
         const branchId = gatewayStoreBranchId(store);
         if (branchId && branchId !== store.id) this.branchByStoreId.set(store.id, branchId);
+        // Learn the terminal identity too: getStoreStatus keys the order-push
+        // breaker by `push:<restId>` and scopes outbox counts by the payload's
+        // restID, neither of which is derivable from the storefront id.
+        if (store.petpoojaRestId) this.restByStoreId.set(store.id, store.petpoojaRestId);
       }
       const next =
         typeof page?.nextCursor === "string" && page.nextCursor.trim()
@@ -888,11 +927,36 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
 
   async getStoreStatus(storeId: string): Promise<StoreOperationalState> {
     const branchId = this.resolveBranchId(storeId);
-    const breaker = this.breakerFor(`menu:${branchId}`);
+    const restId = this.restByStoreId.get(storeId) ?? "";
+    // W8-R3-F2: report BOTH call paths this outlet owns, from the same
+    // identities `storeBreakerKeys` uses (`menu:<branchId>` +
+    // `push:<restId>`). Reading only the menu breaker hid a stuck order-push
+    // path; a read must not create either breaker, so this inspects the map
+    // directly instead of calling `breakerFor`.
+    const breakerKeys = restId
+      ? [`menu:${branchId}`, `push:${restId}`]
+      : [`menu:${branchId}`];
+    const circuitBreaker =
+      breakerKeys.some((key) => this.breakers.get(key)?.state === "open") ? "open" : "closed";
+    // Consult an EXISTING menu breaker (so an open one still fails fast, per
+    // W7-R3-F4) but never create one: a status read must not mint a breaker.
+    const menuKey = `menu:${branchId}`;
+    const readBreakerKey = this.breakers.has(menuKey) ? menuKey : null;
+    // Scope the queue figures to THIS outlet's terminal: the outbox is shared,
+    // so counting every queued order made a quiet store look stalled.
+    const outletQueue = restId
+      ? this.readOutbox().filter((entry) => entry.payload?.restID === restId)
+      : [];
+    const queueState = outletQueue.length > 0 ? "waiting" : "idle";
+    const retryCount = outletQueue.length;
     try {
       // Server exposes GET /health on the API root; per-store Petpooja
       // terminal state is not queryable, so terminal fields stay standby.
-      const res = await this.cached(`status:${branchId}`, () => this.get<any>("/health", `menu:${branchId}`));
+      // No breaker is minted here: only an already-existing menu breaker is
+      // consulted so its OPEN state fails fast.
+      const res = await this.cached(`status:${branchId}`, () =>
+        this.get<any>("/health", readBreakerKey)
+      );
       const online = res?.status === "healthy";
       // /health proves the bridge answers, not that credentials are linked or
       // that a catalog sync ran.
@@ -902,9 +966,9 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         lastSuccessfulVersion: 'Unknown',
         lastSyncTime: this.lastSyncAt.get(branchId) ?? this.lastSyncAt.get(storeId) ?? 'Never',
         webhookStatus: "standby",
-        circuitBreaker: breaker.state,
-        queueState: this.readOutbox().length > 0 ? "waiting" : "idle",
-        retryCount: 0,
+        circuitBreaker,
+        queueState,
+        retryCount,
         apiCredentialsLinked: 'unknown',
         webhookSecretLinked: false,
         posTerminalOnline: online,
@@ -916,9 +980,9 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         lastSuccessfulVersion: "Unknown",
         lastSyncTime: "Never",
         webhookStatus: "degraded",
-        circuitBreaker: breaker.state,
-        queueState: this.readOutbox().length > 0 ? "waiting" : "idle",
-        retryCount: 0,
+        circuitBreaker,
+        queueState,
+        retryCount,
         apiCredentialsLinked: 'unknown',
         webhookSecretLinked: false,
         posTerminalOnline: false,
@@ -1017,19 +1081,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
       const snap = await getDocs(
         query(collection(db, "petpooja_webhook_logs"), orderBy("createdAt", "desc"), limit(50))
       );
-      return snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: d.id,
-          timestamp: data.createdAt?.toDate?.() || new Date(),
-          storeName: data.storeName || "Unknown Store",
-          storeId: data.storeId || "",
-          type: data.type || "event",
-          status: data.status || "success",
-          executionTimeMs: data.executionTimeMs ?? 0,
-          payload: data.payload || {},
-        };
-      });
+      return snap.docs.map((d) => toWebhookRecord(d.id, d.data()));
     } catch (err) {
       // Same honesty rule as getSyncLogs (E10): a denied/offline read must not
       // render as "no webhooks received". Returning [] here made an outage look
@@ -1048,21 +1100,7 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
       return onSnapshot(
         query(collection(db, "petpooja_webhook_logs"), orderBy("createdAt", "desc"), limit(50)),
         (snap) => {
-          onLogs(
-            snap.docs.map((d) => {
-              const data = d.data();
-              return {
-                id: d.id,
-                timestamp: data.createdAt?.toDate?.() || new Date(),
-                storeName: data.storeName || "Unknown Store",
-                storeId: data.storeId || "",
-                type: data.type || "event",
-                status: data.status || "success",
-                executionTimeMs: data.executionTimeMs ?? 0,
-                payload: data.payload || {},
-              };
-            })
-          );
+          onLogs(snap.docs.map((d) => toWebhookRecord(d.id, d.data())));
         },
         (err) => onError?.(err as Error)
       );

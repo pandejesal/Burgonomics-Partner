@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
 import {
   RefreshCw,
@@ -295,6 +295,37 @@ export const AdminReconciliationPage: React.FC = () => {
     return measuredCopy;
   };
 
+  /**
+   * W8-R3-F12: the Scan-Ledger handler is synchronous, so it must read the
+   * CURRENT queue rather than a closure captured when the button was clicked.
+   * The old `setTimeout(..., 800)` both faked work and let a listener update
+   * land while the stale closure still reported the pre-update counts.
+   */
+  const liveQueueRef = useRef({
+    isLoading: isLoadingDiscrepancies,
+    hasError: discrepancyLoadError,
+    rows: discrepancies,
+    capped: pageCapped,
+    limit: coverageLimit,
+  });
+  // Keep the ref current after each commit; the click handler reads it, so it
+  // can never act on a render that has already been superseded.
+  useEffect(() => {
+    liveQueueRef.current = {
+      isLoading: isLoadingDiscrepancies,
+      hasError: discrepancyLoadError,
+      rows: discrepancies,
+      capped: pageCapped,
+      limit: coverageLimit,
+    };
+  }, [
+    isLoadingDiscrepancies,
+    discrepancyLoadError,
+    discrepancies,
+    pageCapped,
+    coverageLimit,
+  ]);
+
   // Actions — Loop 25/120: resolutions record server-side via POST
   // /discrepancies/resolve. The old local-only clears faked ops review while
   // server-parked rows sat unread. Failures stay loud with no state change
@@ -347,41 +378,42 @@ export const AdminReconciliationPage: React.FC = () => {
   const handleRunReconciliationRun = () => {
     // Loop 25/120 honesty: the queue is live-subscribed, so a "scan" is a
     // recompute over current rows — never a pipeline, never zero-by-timer.
+    // W8-R3-F12: no artificial 800ms delay, and the outcome is recomputed from
+    // the queue as it stands NOW (ref), not from the render that created the
+    // handler.
     setIsSyncingLedger(true);
-    toast.loading("Recomputing from the live discrepancy queue...");
-    setTimeout(() => {
-      setIsSyncingLedger(false);
-      toast.dismiss();
-      const outcome = resolveScanLedgerOutcome({
-        isLoading: isLoadingDiscrepancies,
-        hasError: discrepancyLoadError,
-        openCount: unresolvedCount,
-        capped: pageCapped,
-        limit: coverageLimit,
+    const current = liveQueueRef.current;
+    const openCount = current.rows.filter((row) => row.status === "UNRESOLVED").length;
+    const outcome = resolveScanLedgerOutcome({
+      isLoading: current.isLoading,
+      hasError: current.hasError,
+      openCount,
+      capped: current.capped,
+      limit: current.limit,
+    });
+    setIsSyncingLedger(false);
+    if (outcome.kind === "not-measured") {
+      toast.error("Not measured: ledger coherence cannot be asserted.", {
+        description:
+          outcome.reason === "error"
+            ? "The live discrepancy listener failed, so the queue was never measured — this is not a clean result."
+            : "The live discrepancy queue has not delivered yet, so the queue was never measured — this is not a clean result.",
       });
-      if (outcome.kind === "not-measured") {
-        toast.error("Not measured: ledger coherence cannot be asserted.", {
-          description:
-            outcome.reason === "error"
-              ? "The live discrepancy listener failed, so the queue was never measured — this is not a clean result."
-              : "The live discrepancy queue has not delivered yet, so the queue was never measured — this is not a clean result.",
-        });
-      } else if (outcome.kind === "capped") {
-        // A full page proves only that the page is full: never "no unresolved".
-        toast.warning(
-          `Recomputed ${outcome.openCount} unresolved in the loaded page — not a clean ledger result.`,
-          {
-            description: `The loaded page is capped at ${outcome.limit} rows, so unresolved rows older than this page may exist. This is a lower bound, not a total.`,
-          },
-        );
-      } else if (outcome.kind === "clean") {
-        toast.success("Recomputed: no unresolved discrepancies in the live queue.");
-      } else {
-        toast.warning(`Recomputed: ${outcome.openCount} unresolved discrepanc${outcome.openCount === 1 ? "y" : "ies"} in the live queue.`, {
-          description: "Resolve each above or refund via Refunds.",
-        });
-      }
-    }, 800);
+    } else if (outcome.kind === "capped") {
+      // A full page proves only that the page is full: never "no unresolved".
+      toast.warning(
+        `Recomputed ${outcome.openCount} unresolved in the loaded page — not a clean ledger result.`,
+        {
+          description: `The loaded page is capped at ${outcome.limit} rows, so unresolved rows older than this page may exist. This is a lower bound, not a total.`,
+        },
+      );
+    } else if (outcome.kind === "clean") {
+      toast.success("Recomputed: no unresolved discrepancies in the live queue.");
+    } else {
+      toast.warning(`Recomputed: ${outcome.openCount} unresolved discrepanc${outcome.openCount === 1 ? "y" : "ies"} in the live queue.`, {
+        description: "Resolve each above or refund via Refunds.",
+      });
+    }
   };
 
   return (
@@ -504,7 +536,7 @@ export const AdminReconciliationPage: React.FC = () => {
           {/* Discrepancies stream */}
           <AdminCard
             title="Gateway vs Database Discrepancy Ledger"
-            subtitle={`${filteredDiscrepancies.length}${countQualifier} discrepancy warning${filteredDiscrepancies.length === 1 && !pageCapped ? '' : 's'} across system threads.${pageCapped ? ` The loaded page is full (${coverageLimit} rows), so older rows may exist beyond it.` : ''} Resolutions are recorded server-side; re-checks run automatically on every payment event.`}
+            subtitle={`${filteredDiscrepancies.length}${countQualifier} discrepancy warning${filteredDiscrepancies.length === 1 && !pageCapped ? '' : 's'} across system threads.${pageCapped ? ` The loaded page is full (${coverageLimit} rows), so older rows may exist beyond it.` : ''} Resolutions are recorded server-side; re-checks run automatically on every payment event. "Mark resolved" records the review decision only — no money moves from this board.`}
           >
             {listView !== "list" ? (
               <div className="py-8 text-center text-gray-400 font-mono">
@@ -654,10 +686,14 @@ export const AdminReconciliationPage: React.FC = () => {
                             <button
                               onClick={() => handleResolveDiscrepancy(d.id)}
                               disabled={!canPerformReconciliation}
-                              title={!canPerformReconciliation ? "Requires brand owner or developer role" : undefined}
+                              title={
+                                !canPerformReconciliation
+                                  ? "Requires brand owner or developer role"
+                                  : "Records the resolution decision only — no money moves from this action"
+                              }
                               className="px-3 py-1.5 rounded-lg bg-primary text-white hover:bg-[#0B3A1D] text-[10px] font-extrabold uppercase transition-all cursor-pointer shadow-sm font-sans"
                             >
-                              Force Settle
+                              Mark resolved
                             </button>
                           </div>
                         )}

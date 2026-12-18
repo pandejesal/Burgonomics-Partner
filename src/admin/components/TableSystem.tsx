@@ -403,7 +403,7 @@ export function ResponsiveTable<T extends { id: string | number; [key: string]: 
             <thead className="bg-gray-50/70 dark:bg-gray-900/40 border-b border-gray-100 dark:border-gray-800 sticky top-0 backdrop-blur-[2px] z-10">
               <tr>
                 {bulkActions.length > 0 && (
-                  <th className="p-4 pl-6 w-10">
+                  <th scope="col" className="p-4 pl-6 w-10">
                     <input
                       type="checkbox"
                       checked={isAllSelected}
@@ -427,6 +427,7 @@ export function ResponsiveTable<T extends { id: string | number; [key: string]: 
                   return (
                     <th
                       key={col.accessorKey}
+                      scope="col"
                       aria-sort={ariaSort}
                       className="p-4 text-xs font-bold text-gray-400 uppercase tracking-wider select-none"
                     >

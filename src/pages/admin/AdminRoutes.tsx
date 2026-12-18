@@ -473,7 +473,7 @@ export function AdminRoutes() {
         />
 
 
-        {/* System Diagnostics (10 tabs Firestore-emulated) */}
+        {/* System Diagnostics — one registered route per tab. */}
         <Route path="system" element={<SystemOperationsLayout />}>
           <Route index element={<AdminSystemPage activeView="overview" />} />
           <Route path="apis" element={<AdminSystemPage activeView="apis" />} />
@@ -485,7 +485,8 @@ export function AdminRoutes() {
           <Route path="logs" element={<AdminSystemPage activeView="logs" />} />
           <Route path="metrics" element={<AdminSystemPage activeView="metrics" />} />
           <Route path="queues" element={<AdminSystemPage activeView="queues" />} />
-          <Route path="redis" element={<AdminSystemPage activeView="redis" />} />
+          <Route path="cache" element={<AdminSystemPage activeView="cache" />} />
+          <Route path="redis" element={<Navigate to="/admin/system/cache" replace />} />
           <Route path="security" element={<AdminSystemPage activeView="security" />} />
           <Route path="settings" element={<AdminSystemPage activeView="settings" />} />
         </Route>

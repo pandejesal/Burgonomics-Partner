@@ -1,4 +1,5 @@
 import React from "react";
+import { Link } from "react-router-dom";
 import { Boxes, AlertTriangle } from "lucide-react";
 
 /**
@@ -47,6 +48,36 @@ export const SystemQueueTab: React.FC = () => {
             No queues to inspect — no server-side queue executor is connected to
             this console.
           </p>
+        </div>
+      </div>
+
+      {/* W8-R3-F8: the genuine queue this client CAN measure is the Petpooja KOT
+          push outbox, rendered on its own Petpooja and metrics surfaces. Linking
+          to it keeps this tab distinct from Cron Jobs instead of both rendering
+          the same no-queue panel. */}
+      <div className="p-6 rounded-[24px] bg-[#0c130e] border border-gray-800 shadow-xl space-y-3">
+        <h3 className="text-xs font-black tracking-wider text-emerald-400 font-mono uppercase">
+          Measured elsewhere: Petpooja KOT push outbox
+        </h3>
+        <p className="text-[11px] text-gray-400 font-mono leading-relaxed">
+          The only queue this browser can observe is the gateway&apos;s own outbox of
+          unacknowledged KOT pushes. Its depth, failures and per-store replay controls
+          live on the Petpooja queues page; total depth is also measured on the
+          Integration Queue panel in Metrics. It is not a server job queue.
+        </p>
+        <div className="flex flex-wrap gap-3 text-[10px] font-mono uppercase tracking-widest">
+          <Link
+            to="/admin/petpooja/queues"
+            className="rounded-lg border border-gray-800 bg-black px-3 py-1.5 text-gray-300 hover:text-white"
+          >
+            Open Petpooja outbox
+          </Link>
+          <Link
+            to="/admin/system/metrics"
+            className="rounded-lg border border-gray-800 bg-black px-3 py-1.5 text-gray-300 hover:text-white"
+          >
+            Open metrics queue panel
+          </Link>
         </div>
       </div>
     </div>

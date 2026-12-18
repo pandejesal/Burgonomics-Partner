@@ -31,6 +31,13 @@ export function revenueTooltipDayLabel(value: string): string {
 }
 
 export function RevenueChart({ data }: RevenueChartProps) {
+  // W8-R3-F10: the SVG had no accessible name and no data mirror, unlike
+  // DashboardCharts. Both are built from the same `data` the chart draws.
+  const totalRevenue = data.reduce((sum, row) => sum + Number(row.revenue || 0), 0);
+  const summary =
+    data.length === 0
+      ? "Revenue and sales trend chart: no revenue recorded for this timeframe."
+      : `Revenue and sales trend chart. ${data.length} day${data.length === 1 ? "" : "s"} from ${revenueTooltipDayLabel(data[0].date)} to ${revenueTooltipDayLabel(data[data.length - 1].date)}, gross sales ₹${totalRevenue.toLocaleString("en-IN")}.`;
   return (
     <div className="bg-surface rounded-2xl border border-border p-6 shadow-xl space-y-4">
       <div className="flex items-center justify-between">
@@ -50,7 +57,7 @@ export function RevenueChart({ data }: RevenueChartProps) {
         </div>
       </div>
 
-      <div className="h-72">
+      <div className="h-72" role="img" aria-label={summary}>
         {data.length === 0 ? (
           <div className="h-full flex items-center justify-center text-zinc-500 text-xs">
             No revenue recorded for this timeframe
@@ -100,6 +107,30 @@ export function RevenueChart({ data }: RevenueChartProps) {
           </ResponsiveContainer>
         )}
       </div>
+
+      {/* Text alternative mirroring the drawn values, for screen readers. */}
+      <p className="sr-only">{summary}</p>
+      {data.length > 0 && (
+        <table className="sr-only">
+          <caption>Revenue and sales by IST day</caption>
+          <thead>
+            <tr>
+              <th scope="col">Day</th>
+              <th scope="col">Gross sales (INR)</th>
+              <th scope="col">Orders</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.map((row) => (
+              <tr key={row.date}>
+                <th scope="row">{revenueTooltipDayLabel(row.date)}</th>
+                <td>₹{Number(row.revenue || 0).toLocaleString("en-IN")}</td>
+                <td>{row.orders}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 }

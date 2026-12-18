@@ -20,6 +20,7 @@ import { CustomerAvatar } from "../components/CustomerAvatar";
 import { customerStorage, SavedSegment, CustomerProfile } from "./customersData";
 import { marketingStorage, MarketingCampaign } from "./marketingData";
 import { useAdmin } from "../hooks/useAdmin";
+import { useStores } from "../dashboard/hooks/useDashboardData";
 import { actorLabelFor } from "./AdminCustomersPage";
 
 export const AdminCreateCampaignPage: React.FC = () => {
@@ -40,9 +41,21 @@ export const AdminCreateCampaignPage: React.FC = () => {
 
   const [audienceType, setAudienceType] = useState<MarketingCampaign["audienceType"]>("Entire Base");
   const [selectedSegmentId, setSelectedSegmentId] = useState("");
-  const [selectedCity, setSelectedCity] = useState("Ahmedabad");
-  const [selectedStore, setSelectedStore] = useState("Burgonomics Navrangpura");
+  // W8-R3-F11: no city/outlet is pre-selected. The old hardcoded defaults
+  // (Ahmedabad / Burgonomics Navrangpura) put a real-looking outlet in the
+  // filter even though no store directory had been read. Options now come from
+  // the live `admin_stores` directory and an empty choice blocks activation.
+  const [selectedCity, setSelectedCity] = useState("");
+  const [selectedStore, setSelectedStore] = useState("");
   const [selectedCustomerIds, setSelectedCustomerIds] = useState<string[]>([]);
+
+  const { data: storeDirectory = [] } = useStores();
+  const cityOptions = [...new Set(
+    storeDirectory.map((store) => store.city?.trim()).filter((city): city is string => !!city),
+  )].sort((a, b) => a.localeCompare(b));
+  const storeOptions = [...new Set(
+    storeDirectory.map((store) => store.name?.trim()).filter((name): name is string => !!name),
+  )].sort((a, b) => a.localeCompare(b));
 
   const [msgTitle, setMsgTitle] = useState("");
   const [msgBody, setMsgBody] = useState("");
@@ -79,6 +92,10 @@ export const AdminCreateCampaignPage: React.FC = () => {
     if (step === 2) {
       if (audienceType === "Custom Segment") return selectedSegmentId.length > 0;
       if (audienceType === "Manual Selection") return selectedCustomerIds.length > 0;
+      // A segmented audience with an empty filter would reach nobody, so the
+      // wizard cannot advance until a real city/outlet is chosen.
+      if (audienceType === "City Specific") return selectedCity.trim().length > 0;
+      if (audienceType === "Store Specific") return selectedStore.trim().length > 0;
       return true;
     }
     if (step === 3) {
@@ -344,11 +361,6 @@ export const AdminCreateCampaignPage: React.FC = () => {
                         desc: "Filter by customer preferred store",
                       },
                       {
-                        id: "VIP",
-                        label: "Loyalty VIP Tier",
-                        desc: "Target top premium members (VIP, Platinum)",
-                      },
-                      {
                         id: "Manual Selection",
                         label: "Manual Direct List",
                         desc: "Select specific individual customers",
@@ -407,10 +419,19 @@ export const AdminCreateCampaignPage: React.FC = () => {
                       onChange={(e) => setSelectedCity(e.target.value)}
                       className="w-full rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-black px-4 py-3 text-sm focus:outline-none dark:text-white"
                     >
-                      <option value="Ahmedabad">Ahmedabad</option>
-                      <option value="Delhi">Delhi</option>
-                      <option value="Noida">Noida</option>
+                      <option value="">-- Choose a city from the store directory --</option>
+                      {cityOptions.map((city) => (
+                        <option key={city} value={city}>
+                          {city}
+                        </option>
+                      ))}
                     </select>
+                    {cityOptions.length === 0 && (
+                      <p className="text-[10px] font-semibold text-gray-400">
+                        No city is available yet — the store directory returned none, so
+                        this filter cannot target anyone.
+                      </p>
+                    )}
                   </div>
                 )}
 
@@ -424,11 +445,19 @@ export const AdminCreateCampaignPage: React.FC = () => {
                       onChange={(e) => setSelectedStore(e.target.value)}
                       className="w-full rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-black px-4 py-3 text-sm focus:outline-none dark:text-white"
                     >
-                      <option value="Burgonomics Navrangpura">Burgonomics Navrangpura</option>
-                      <option value="Burgonomics Science City">Burgonomics Science City</option>
-                      <option value="Connaught Place, Delhi">Connaught Place, Delhi</option>
-                      <option value="Sector 62, Noida">Sector 62, Noida</option>
+                      <option value="">-- Choose an outlet from the store directory --</option>
+                      {storeOptions.map((store) => (
+                        <option key={store} value={store}>
+                          {store}
+                        </option>
+                      ))}
                     </select>
+                    {storeOptions.length === 0 && (
+                      <p className="text-[10px] font-semibold text-gray-400">
+                        No outlet is available yet — the store directory returned none, so
+                        this filter cannot target anyone.
+                      </p>
+                    )}
                   </div>
                 )}
 

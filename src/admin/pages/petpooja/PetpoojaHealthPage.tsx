@@ -14,7 +14,6 @@ import {
   Server,
   Network,
   CheckCircle,
-  AlertTriangle,
   Flame,
   ShieldAlert,
   Clock,
@@ -109,20 +108,32 @@ export function PetpoojaHealthPage() {
       await petpoojaGateway.resetBreaker(key);
     }
 
-    setCircuitBreakers((prev) =>
-      prev.map((cb) =>
-        cb.key === key
-          ? {
-              ...cb,
-              state: targetState,
-              failureCount: targetState === "closed" ? 0 : cb.maxFailures,
-            }
-          : cb,
-      ),
-    );
+    // W8-R3-F3: re-read the gateway instead of writing an optimistic row.
+    // The old handler set `failureCount: maxFailures` on a trip, so an operator
+    // action with zero observed failures rendered "5 / 5 timeouts". A manual
+    // trip changes the STATE only; the measured failure count is whatever the
+    // gateway reports after the action.
+    const health = await petpoojaGateway.getHealth();
+    setCircuitBreakers(health.circuitBreakers);
+    setServices(health.services);
+    setCacheMetrics({
+      keys: health.cacheMetrics.keyCount,
+      status: health.cacheMetrics.status,
+    });
+    setHealthState("ready");
 
+    const readback = health.circuitBreakers.find((cb) => cb.key === key);
+    if (!readback) {
+      // The row vanished between the action and the read: say so rather than
+      // announcing a state transition nobody measured.
+      toast.error(
+        `Breaker state unverified — ${scopeLabel} was targeted, but the gateway no longer reports that breaker.`,
+      );
+      return;
+    }
     toast.success(
-      `Circuit breaker manually updated. ${scopeLabel} is now ${targetState.toUpperCase()}`,
+      `Circuit breaker updated. ${scopeLabel} is now ${readback.state.toUpperCase()} — ` +
+        `measured ${readback.failureCount} of ${readback.maxFailures} timeouts.`,
     );
     // The dialog closes itself only after this resolves (see ConfirmDialog);
     // on failure it stays open and shows the error instead of a false success.
@@ -303,14 +314,25 @@ export function PetpoojaHealthPage() {
           <table className="w-full text-left border-collapse font-sans text-xs">
             <thead>
               <tr className="border-b border-gray-100 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-900/40 text-[10px] font-black uppercase tracking-wider text-gray-400 font-mono">
-                <th className="py-3 px-4">Breaker Scope</th>
-                <th className="py-3 px-4">Outlet / Terminal Identity</th>
-                <th className="py-3 px-4">State</th>
-                <th className="py-3 px-4 text-center">Failure Registry</th>
-                <th className="py-3 px-4 text-right">Emergency Overrides</th>
+                <th scope="col" className="py-3 px-4">Breaker Scope</th>
+                <th scope="col" className="py-3 px-4">Outlet / Terminal Identity</th>
+                <th scope="col" className="py-3 px-4">State</th>
+                <th scope="col" className="py-3 px-4 text-center">Failure Registry</th>
+                <th scope="col" className="py-3 px-4 text-right">Emergency Overrides</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 dark:divide-gray-800/40 font-medium">
+              {circuitBreakers.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={5}
+                    className="py-8 px-4 text-center text-[10px] font-bold uppercase tracking-wider text-gray-400"
+                  >
+                    No circuit breakers have been created yet — none are open, and no
+                    menu-sync or order-push call has failed in this session.
+                  </td>
+                </tr>
+              )}
               {circuitBreakers.map((cb) => (
                 <tr key={cb.key} className="hover:bg-gray-50/20 transition-colors">
                   <td className="py-4 px-4 font-black text-gray-900 dark:text-white">
@@ -324,12 +346,6 @@ export function PetpoojaHealthPage() {
                       <span className="px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-50 text-emerald-700 font-mono flex items-center gap-1 w-max">
                         <CheckCircle size={10} />
                         <span>CLOSED (Healthy)</span>
-                      </span>
-                    )}
-                    {cb.state === "half-open" && (
-                      <span className="px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-wider bg-amber-50 text-amber-700 font-mono flex items-center gap-1 w-max">
-                        <AlertTriangle size={10} />
-                        <span>HALF-OPEN (Verifying)</span>
                       </span>
                     )}
                     {cb.state === "open" && (

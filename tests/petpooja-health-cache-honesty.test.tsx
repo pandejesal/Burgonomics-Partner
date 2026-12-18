@@ -117,4 +117,19 @@ describe("Petpooja health source guard", () => {
     expect(source).not.toContain('width: "100%"');
     expect(source).not.toContain("Memory Size");
   });
+
+  /**
+   * W8-R3-F9 — an empty breaker tbody left a bare table with no explanation,
+   * and the header cells had no scope, so a screen reader could not associate
+   * them with their cells.
+   */
+  it("explains an empty breaker table and scopes every header", async () => {
+    const text = await renderPage();
+    expect(text).toContain("No circuit breakers have been created yet");
+    const headers = [...container.querySelectorAll("thead th")];
+    expect(headers.length).toBeGreaterThan(0);
+    for (const header of headers) {
+      expect(header.getAttribute("scope")).toBe("col");
+    }
+  });
 });
