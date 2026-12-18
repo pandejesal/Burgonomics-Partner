@@ -133,13 +133,32 @@ every suite:
 # Run unit & component test suite
 npm test
 
-# Static type check (application, config scripts and test harnesses)
-npm run typecheck && npm run typecheck:config
-npm run typecheck:test-harness && npm run typecheck:new-tests
+# Static type checks: app, configs/scripts, harness, named new tests
+npm run typecheck
+npm run typecheck:config
+npm run typecheck:test-harness
+npm run typecheck:new-tests
 
-# Compile production web & mobile bundle
+# Compile the production web bundle (needs real release configuration)
 npm run build
+```
 
+One command per line: this repository is developed on Windows PowerShell 5.1,
+which cannot chain commands with `&&`. The full gate — the native/release node
+tests, the Python archive/privacy guards, the staging compile check and
+`npm run check:budget` — is listed in [AGENTS.md](AGENTS.md); `check:budget`
+must run after a build because it measures the boot closure of `dist/`.
+
+**Typecheck scope (W10-R4-F6).** `npm run typecheck` compiles `src/**`
+(colocated `*.test.ts(x)` included, `src/test` fixtures excluded). Among the
+suites under `tests/`, only the explicit file lists in
+`tsconfig.test-harness.json` and `tsconfig.new-tests.json` are compiled; every
+other `tests/*.test.ts(x)` is executed by Vitest without `tsc` compiling it.
+That gap is deliberate, documented here and in `tsconfig.json`, and pinned by
+`scripts/partner-repo-guards.test.mjs`, which fails when the tests inventory
+changes so the scope stays visible instead of silently growing.
+
+```bash
 # Manual live probe against the STAGING Firebase project (network + public web
 # config; not part of CI). Reads .env.staging, and always releases its
 # onSnapshot listener and deletes its temporary order. Node 22.18+ runs the
@@ -153,6 +172,6 @@ npm run probe:firestore
 
 See [`RELEASE_AND_INTEGRATION_GUIDE.md`](../RELEASE_AND_INTEGRATION_GUIDE.md) and [`STORE_SUBMISSION_GUIDE.md`](../STORE_SUBMISSION_GUIDE.md) for full publication instructions:
 - **Package / Bundle ID**: `com.burgonomics.partner`
-- **Android Release AAB**: `npm run build:mobile && npx cap sync android && cd android && ./gradlew bundleRelease`
+- **Android Release AAB**: run `npm run build:mobile`, then `npx cap sync android`, then `cd android` and `./gradlew bundleRelease` (one command per line; PowerShell 5.1 cannot chain them with `&&`).
 - **iOS Xcode Archive**: Run `./mac-build.sh` on macOS and distribute via TestFlight / App Store Connect.
 

@@ -13,21 +13,46 @@ This application follows the **Interpretable Context Methodology (ICM)** (arXiv:
 ## 🚦 Mandatory Verification Gate
 
 The `web` job of [.github/workflows/ci.yml](.github/workflows/ci.yml) is the
-authority. A change is verified only when the same commands pass locally:
+authority. A change is verified only when the same lanes pass locally. Run one
+command per line — this repository is developed on Windows PowerShell 5.1,
+which cannot chain commands with `&&` — and stop on the first non-zero exit:
 
 ```bash
-npm run typecheck && \
-npm run typecheck:config && \
-npm run typecheck:test-harness && \
-npm run typecheck:new-tests && \
-npm run lint && \
-npm run test && \
-npm run build
+# Native/release guards: workflow validators, AASA, native config, dependency guards, rules mirror
+node --test "scripts/*.test.cjs" "scripts/*.test.mjs" "tests/rules-mirror.workflow.test.mjs"
+
+# Python archive/privacy guards (hermetic stdlib unittest, no Xcode needed)
+python3 -m unittest discover -s scripts -p "test_*.py"
+
+# Staging compile check, then the boot-weight guard over the dist/ it just wrote
+npm run build -- --mode staging
+npm run check:budget
+
+# TypeScript programs: app, configs/scripts, harness, named new tests
+npm run typecheck
+npm run typecheck:config
+npm run typecheck:test-harness
+npm run typecheck:new-tests
+
+# Lint and the unit/component suite
+npm run lint
+npm run test
 ```
 
-`npm run typecheck && npm run build` alone is **not** the gate: it skips the
-config, test-harness and new-tests programs, lint and the unit suite — the exact
-programs the `web` job runs. Release-tooling changes also need
-`node --test "scripts/*.test.cjs" "scripts/*.test.mjs" "tests/rules-mirror.workflow.test.mjs"`,
-and CI's compile check is `npm run build -- --mode staging` (a production build
-enforces the release guard and needs real configuration).
+`npm run typecheck` plus a build alone is **not** the gate: it skips the config,
+test-harness and new-tests programs, lint, the unit suite, the native/release
+node tests, the Python guards and the boot-weight guard — every lane the `web`
+job runs. On a Windows dev box where `python3` is not on `PATH`, run the same
+module with `python`; CI's ubuntu runner uses `python3`. CI's compile check is
+`npm run build -- --mode staging` (a production build enforces the release
+guard and needs real configuration), and `npm run check:budget` must run against
+the `dist/` that build just wrote — it fails on boot-closure growth even when
+typecheck and tests pass.
+
+Typecheck scope (W10-R4-F6): `typecheck` compiles `src/**` (colocated
+`*.test.ts(x)` included, `src/test` fixtures excluded). `typecheck:config`,
+`typecheck:test-harness` and `typecheck:new-tests` cover only their explicit
+file lists; every other file under `tests/` runs under Vitest **without** being
+compiled by `tsc`. That gap is deliberate and documented in README §6, and
+pinned by `scripts/partner-repo-guards.test.mjs`, which fails when the tests
+inventory changes so the scope stays visible instead of silently growing.

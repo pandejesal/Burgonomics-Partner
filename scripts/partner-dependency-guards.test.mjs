@@ -290,7 +290,8 @@ describe('local tooling contracts', () => {
   });
 });
 
-describe('package manager policy', () => {  test('npm is declared and pinned to the reviewed canonical version', () => {
+describe('package manager policy', () => {
+  test('npm is declared and pinned to the reviewed canonical version', () => {
     assert.equal(pkg.packageManager, 'npm@11.17.0');
   });
 

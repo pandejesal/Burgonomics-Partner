@@ -934,3 +934,66 @@ test('ci.yml quotes no boot-weight figure the committed baseline contradicts', (
   assert.ok(sum > 0, 'the baseline must declare at least one chunk ceiling');
   assertBootWeightFigures(readFileSync(workflowPath, 'utf8'), sum);
 });
+
+// ---------------------------------------------------------------------------
+// W10-R4-F2 (2026-12-18): the header narrative said "494,000 B ... about 10%
+// headroom" and "+10.0% (roughly 49,400 B of the 494,000 B budget)". All three
+// figures described the budget against ITSELF, not against the measured total:
+// 49,400 is 10% of 494,000, while the committed ceilings sum to 436,819 B, so
+// the real headroom is 57,181 B = +13.1% and the budget is 88.4% used. Nothing
+// read that prose, so it drifted. This block recomputes the four numbers from
+// the baseline file and the guard constant and fails if the comment disagrees.
+// ---------------------------------------------------------------------------
+
+/** The four documented figures, derived from the data the guard actually enforces. */
+function budgetNarrative() {
+  const baseline = loadBaseline(join(REPO_ROOT, 'scripts', 'boot-budget-baseline.json'));
+  const measuredBytes = Object.values(baseline.chunks).reduce((total, bytes) => total + bytes, 0);
+  const headroomBytes = BOOT_GZIP_BUDGET_BYTES - measuredBytes;
+  return {
+    measuredBytes,
+    measuredText: measuredBytes.toLocaleString('en-US'),
+    headroomBytes,
+    headroomText: headroomBytes.toLocaleString('en-US'),
+    headroomPercent: ((headroomBytes / measuredBytes) * 100).toFixed(1),
+    usedPercent: ((measuredBytes / BOOT_GZIP_BUDGET_BYTES) * 100).toFixed(1),
+  };
+}
+
+test('the budget narrative arithmetic matches the committed baseline', () => {
+  const narrative = budgetNarrative();
+  assert.ok(narrative.measuredBytes > 0, 'the baseline must declare at least one chunk ceiling');
+  assert.ok(narrative.headroomBytes > 0, 'the budget must exceed the measured baseline sum');
+
+  const source = readFileSync(SCRIPT, 'utf8');
+  // Non-vacuity: the numbers are genuinely present in the prose, not implied.
+  assert.match(
+    source,
+    new RegExp(`${narrative.measuredText} B gzip`),
+    `the header must state the measured total as ${narrative.measuredText} B gzip`,
+  );
+  assert.match(
+    source,
+    new RegExp(`${narrative.headroomText} B`),
+    `the header must state the real headroom as ${narrative.headroomText} B`,
+  );
+  assert.match(
+    source,
+    new RegExp(`\\+${narrative.headroomPercent}%`),
+    `the header must state the real headroom as +${narrative.headroomPercent}%`,
+  );
+  assert.ok(
+    source.includes(`${narrative.usedPercent}% of the budget used`) ||
+      source.includes(`${narrative.usedPercent}% used`),
+    `the header must state budget usage as ${narrative.usedPercent}%`,
+  );
+});
+
+test('the stale budget arithmetic does not reappear', () => {
+  const source = readFileSync(SCRIPT, 'utf8');
+  // The exact strings that contradicted the baseline in W10-R4-F2.
+  assert.doesNotMatch(source, /about 10% headroom/, 'the header must not claim ~10% headroom');
+  assert.doesNotMatch(source, /49,400/, '49,400 B is 10% of the budget, not the headroom over the baseline');
+  assert.doesNotMatch(source, /\+10\.0%/, 'the headroom over the baseline is +13.1%, not +10.0%');
+  assert.doesNotMatch(source, /leaves ~10% headroom/, 'the per-chunk section must not claim ~10% headroom');
+});

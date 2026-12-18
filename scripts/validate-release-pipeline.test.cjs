@@ -1356,6 +1356,61 @@ test('partner AGENTS.md states the full web-job gate, not just typecheck + build
     'the two-command pair alone is not the gate: it skips lint, the unit suite and three tsconfig programs',
   );
   assert.match(section, /not\b[^\n]*\bgate/i, 'the section must say the two-command pair is not the gate');
+
+  // W10-R4-F1 (2026-12-18): even the "full" gate omitted the native/release
+  // node tests, the Python archive/privacy guards and the boot-weight guard —
+  // all three are web-job lanes, so an agent could call a change verified while
+  // CI was red. The documented gate must be runnable one command per line
+  // (PowerShell 5.1 cannot chain with &&) and every line must be a real lane.
+  const documented = codeBlock
+    .split(/\r?\n/)
+    .map((line) => line.replace(/#.*$/, '').trim())
+    .filter(Boolean);
+
+  assert.ok(
+    documented.some(
+      (line) =>
+        /^node --test\b/.test(line) &&
+        /scripts\/\*\.test\.cjs/.test(line) &&
+        /scripts\/\*\.test\.mjs/.test(line) &&
+        /tests\/rules-mirror\.workflow\.test\.mjs/.test(line),
+    ),
+    'the gate must run the native/release node tests (scripts/*.test.cjs, scripts/*.test.mjs, tests/rules-mirror.workflow.test.mjs)',
+  );
+  assert.ok(
+    documented.some((line) => /^python3? -m unittest discover -s scripts -p "test_\*\.py"$/.test(line)),
+    'the gate must run the Python archive/privacy guards',
+  );
+  assert.ok(documented.includes('npm run check:budget'), 'the gate must run the boot-weight guard');
+  // The gate's own build is CI's staging compile check, not a production build.
+  assert.ok(
+    documented.includes('npm run build -- --mode staging'),
+    'the gate build must match CI: npm run build -- --mode staging',
+  );
+
+  // PowerShell 5.1 has no &&. The prose may NAME the operator when explaining
+  // why it is banned; the runnable block must never use it.
+  assert.ok(!/&&/.test(codeBlock), 'the gate block must not chain commands with && (PowerShell 5.1 cannot run it)');
+
+  for (const line of documented) {
+    const match = /^npm run ([\w:-]+)/.exec(line);
+    if (!match) continue;
+    assert.ok(pkg.scripts[match[1]], `AGENTS.md runs "npm run ${match[1]}", which package.json does not define`);
+  }
+
+  const ci = yaml.load(read('.github/workflows/ci.yml'));
+  const webRunLines = (ci.jobs?.web?.steps || []).flatMap((step) =>
+    String(step.run || '')
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean),
+  );
+  for (const line of documented) {
+    assert.ok(
+      webRunLines.includes(line),
+      `the CI web job does not run this documented gate lane: ${line}`,
+    );
+  }
 });
 
 // ---------------------------------------------------------------------------

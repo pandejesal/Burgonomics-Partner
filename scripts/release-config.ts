@@ -21,9 +21,18 @@ const PLACEHOLDER_SUBSTRINGS = ["example", "placeholder", "undefined", "localhos
 export const PRODUCTION_PROJECT_ID = "burgonomics-prod";
 export const NON_PRODUCTION_PROJECT_IDS = ["burgonomics-7faa8"] as const;
 
-/** `https://<region>-burgonomics-prod.cloudfunctions.net/...` */
+/**
+ * The production Cloud Functions region. The owner constraint is India-only, so
+ * the production host must be exactly `asia-south1` — a valid-looking host in
+ * any other region used to pass (`[a-z0-9-]+-burgonomics-prod...`), which would
+ * ship a bundle that calls a non-India deployment. Region is not a "shape"
+ * property: it is pinned, fail-closed, and never inferred from the project id.
+ */
+export const PRODUCTION_FUNCTIONS_REGION = "asia-south1";
+
+/** `https://asia-south1-burgonomics-prod.cloudfunctions.net/...` */
 const PRODUCTION_FUNCTIONS_HOST = new RegExp(
-  `^[a-z0-9-]+-${PRODUCTION_PROJECT_ID}\\.cloudfunctions\\.net$`,
+  `^${PRODUCTION_FUNCTIONS_REGION}-${PRODUCTION_PROJECT_ID}\\.cloudfunctions\\.net$`,
 );
 
 function isKnownNonProductionProjectId(value: string): boolean {
@@ -93,7 +102,8 @@ export function assertReleaseConfig(mode: string, env: Record<string, string | u
     if (!isProductionFunctionsUrl(functionsOverride)) {
       throw new Error(
         "Production requires VITE_FUNCTIONS_API_URL with the production Cloud Functions base " +
-          `(https://<region>-${PRODUCTION_PROJECT_ID}.cloudfunctions.net/...), not a staging host.`,
+          `(https://${PRODUCTION_FUNCTIONS_REGION}-${PRODUCTION_PROJECT_ID}.cloudfunctions.net/...; ` +
+          `region must be ${PRODUCTION_FUNCTIONS_REGION}), not a staging or other-region host.`,
       );
     }
     // R4-F2: a valid functions override used to switch the project-id check

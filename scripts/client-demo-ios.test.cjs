@@ -2,8 +2,11 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-// No YAML dependency in this app: check executable step blocks, not comments.
-// YAML syntax itself is also checked by Actions and the local Python validation.
+// No YAML dependency in this guard: it checks executable step blocks as text,
+// so a `#` comment can never be mistaken for a live gate. It deliberately does
+// NOT parse YAML — structural parsing lives in
+// scripts/validate-ios-workflow.test.cjs (js-yaml, a pinned devDependency). The
+// Python suites under scripts/ do not parse workflow YAML at all.
 const source = fs.readFileSync(path.join(__dirname, '../.github/workflows/ios-build.yml'), 'utf8');
 const step = (name, text = source) => text.replace(/\r\n/g, '\n').split(`      - name: ${name}\n`)[1]?.split('\n      - ')[0] || '';
 /** A step block with its `#` comment lines removed: gates are asserted on code, not prose. */
@@ -70,4 +73,16 @@ for (const [label, newline] of [['LF', '\n'], ['CRLF', '\r\n']]) {
 test('missing workflow steps stay empty so the real guard assertions fail', () => {
   assert.equal(step('Absent fixture', '      - name: Other fixture\r\n        run: other-command'), '');
   assert.throws(() => assert.match(step('Absent fixture', ''), /workflow_dispatch/));
+});
+
+// W10-R4-F5: the fixture printed "Real staging demo configuration validated"
+// while the workflow input and step had been renamed precisely because this
+// lane is staging-SHAPED (push/FCM forced off, test payment key). The copy and
+// the behaviour are pinned together so the claim cannot come back alone.
+test('the demo fixture does not claim to be a real staging build', () => {
+  const script = fs.readFileSync(path.join(__dirname, 'prepare-demo-simulator.mjs'), 'utf8');
+  assert.doesNotMatch(script, /Real staging/i, 'the demo lane is staging-shaped, not real staging');
+  assert.match(script, /Staging-shaped demo configuration validated/);
+  assert.match(script, /VITE_PUSH_ENABLED: 'false'/);
+  assert.match(script, /VITE_FCM_ENABLED: 'false'/);
 });

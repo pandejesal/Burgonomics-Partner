@@ -16,10 +16,10 @@
     "noUnusedParameters": false,
     "noFallthroughCasesInSwitch": true,
     "paths": {
-      "@/*": ["./src/*"],
-      "@burgonomics/shared/*": ["../../shared/src/*"]
+      "@/*": ["./src/*"]
     }
   },
   "include": ["src"],
-  "exclude": ["src/test"]
+  "exclude": ["src/test"],
+  "//": "Scope: `include: [\"src\"]` compiles the application plus its colocated *.test.ts(x) files; src/test fixtures are excluded so the bundle never pulls them in. Most test files under tests/ are NOT in this program — only the explicit pins in tsconfig.test-harness.json and tsconfig.new-tests.json are typechecked; every other tests/*.test.ts(x) runs under Vitest without tsc compiling it. That limitation is deliberate and documented (README §6, AGENTS.md) and pinned by scripts/partner-repo-guards.test.mjs so drift is visible instead of silent. Path aliases must resolve inside this app root: the dead `@burgonomics/shared/*` -> `../../shared/src/*` alias (removed in W10-R4-F4) escaped to a non-existent sibling directory, had no Vite alias, and no source imported it."
 }

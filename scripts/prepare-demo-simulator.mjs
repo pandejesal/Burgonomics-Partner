@@ -1,4 +1,7 @@
-// Manual client-demo lane only. No production keys, signing or store submission.
+// Manual-dispatch client-demo lane only (GitHub Actions macOS simulator).
+// No production keys, signing or store submission, and no local invocation:
+// the CLI entry refuses unless GITHUB_ACTIONS/RUNNER_OS/CI_SIMULATOR_ONLY match
+// the workflow. prepareDemoConfig() itself is pure and import-safe.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -44,6 +47,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     writeFileSync('.env.staging', result.dotenv, { mode: 0o600 });
     writeFileSync('.env', result.dotenv, { mode: 0o600 });
     writeFileSync('ios/App/App/GoogleService-Info.plist', result.native, { mode: 0o600 });
-    console.log('Real staging demo configuration validated; push unverified, no values logged.');
+    console.log('Staging-shaped demo configuration validated (push forced off); no values logged.');
   } catch (error) { console.error(`::error::${error.message}`); process.exitCode = 1; }
 }

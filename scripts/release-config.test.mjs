@@ -13,10 +13,13 @@
  * project id", so a production bundle could pass the guard while pointed at
  * staging. Production must now name the allowlisted `burgonomics-prod` project
  * (or an explicit Cloud Functions URL on the production host).
+ *
+ * W10-R4-F8: the production functions host accepted any region. It is now
+ * pinned to asia-south1 (India-only) and every other region fails closed.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assertReleaseConfig, PRODUCTION_PROJECT_ID } from './release-config.ts';
+import { assertReleaseConfig, PRODUCTION_FUNCTIONS_REGION, PRODUCTION_PROJECT_ID } from './release-config.ts';
 
 const REAL = {
   VITE_FUNCTIONS_API_URL: 'https://asia-south1-burgonomics-prod.cloudfunctions.net/api',
@@ -131,6 +134,41 @@ test('production rejects the staging functions host even without a project id', 
       bad,
     );
   }
+});
+
+test('production pins the functions region to asia-south1 (India-only)', () => {
+  // W10-R4-F8: the host pattern used to accept ANY region prefix, so a
+  // validly-shaped `us-central1-…` or `asia-south2-…` deployment passed a
+  // production build. Region is part of the production identity: tsc and CI
+  // must fail closed on anything but asia-south1.
+  assert.equal(PRODUCTION_FUNCTIONS_REGION, 'asia-south1');
+  for (const bad of [
+    'https://us-central1-burgonomics-prod.cloudfunctions.net/api',
+    'https://europe-west1-burgonomics-prod.cloudfunctions.net/api',
+    'https://asia-east1-burgonomics-prod.cloudfunctions.net/api',
+    'https://asia-south2-burgonomics-prod.cloudfunctions.net/api',
+    'https://asia-south1-burgonomics-prod.cloudfunctions.net.evil.example/api',
+  ]) {
+    assert.throws(
+      () => assertReleaseConfig('production', { VITE_FUNCTIONS_API_URL: bad }),
+      /VITE_FUNCTIONS_API_URL/,
+      bad,
+    );
+  }
+  // The pinned region, and only it, is accepted — with and without a project id.
+  const pinned = `https://${PRODUCTION_FUNCTIONS_REGION}-${PRODUCTION_PROJECT_ID}.cloudfunctions.net/api`;
+  assert.doesNotThrow(() => assertReleaseConfig('production', { VITE_FUNCTIONS_API_URL: pinned }));
+  assert.doesNotThrow(() =>
+    assertReleaseConfig('production', { VITE_FUNCTIONS_API_URL: pinned, VITE_FIREBASE_PROJECT_ID: PRODUCTION_PROJECT_ID }),
+  );
+  // Staging stays explicitly out of scope: staging-mode builds may target the
+  // staging project (any region) and are not rewritten by the production pin.
+  assert.doesNotThrow(() =>
+    assertReleaseConfig('staging', {
+      VITE_FIREBASE_PROJECT_ID: STAGING_PROJECT,
+      VITE_FUNCTIONS_API_URL: 'https://us-central1-burgonomics-7faa8.cloudfunctions.net/api',
+    }),
+  );
 });
 
 test('production rejects a missing backend', () => {

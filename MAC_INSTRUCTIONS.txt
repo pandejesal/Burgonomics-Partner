@@ -45,7 +45,8 @@
           VITE_FIREBASE_PROJECT_ID to be the allowlisted production project
           burgonomics-prod (a functions override does not waive the allowlist),
           or an empty project id plus a
-          https://<region>-burgonomics-prod.cloudfunctions.net/... override.
+          https://asia-south1-burgonomics-prod.cloudfunctions.net/... override
+          (asia-south1 is the only accepted production region).
       `cp .env.example .env` is therefore NOT a working shortcut: that file
       still carries the staging project burgonomics-7faa8 and the production
       build refuses it. Fill `.env` with the same production VITE_* set the
@@ -121,10 +122,11 @@
      membership + an invite). TestFlight first is recommended; the store reviews
      after the listing/privacy forms are filled in ASC.
    - The privacy manifest (ios/App/App/PrivacyInfo.xcprivacy) is reviewed by
-     scripts/test_ios_privacy.py: `python -m unittest test_ios_privacy` from
-     scripts/. It asserts no tracking, UserDefaults CA92.1 only, and that the
-     collected-data block matches its pinned digest. It deliberately does NOT
-     claim PreciseLocation: the app has no location API.
+     scripts/test_ios_privacy.py: run `python3 -m unittest test_ios_privacy`
+     from scripts/ (macOS has no bare `python`). It asserts no tracking,
+     UserDefaults CA92.1 only, and that the collected-data block matches its
+     pinned digest. It deliberately does NOT claim PreciseLocation: the app has
+     no location API.
 
 4. IF XCODE RESOLUTION ERRORS APPEAR
    - Use npx cap open ios to open the native project appropriate to its

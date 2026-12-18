@@ -11,5 +11,6 @@
     "tests/order-detail-cancel-gate.test.tsx",
     "tests/partner-admin-ux-fixes.test.tsx",
     "tests/safe-area-inset-single-apply.test.ts"
-  ]
+  ],
+  "//": "Named pin, not the full new-test set: every other tests/*.test.ts(x) is executed by Vitest without being compiled by tsc. See tsconfig.json \"//\", README §6 and scripts/partner-repo-guards.test.mjs (the inventory pin)."
 }
