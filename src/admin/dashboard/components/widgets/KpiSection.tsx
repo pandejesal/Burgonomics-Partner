@@ -501,7 +501,13 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
     summaryData?.revenue?.orderCount,
     prevSummary?.revenue?.orderCount,
   );
-  const aovTrend = computeTrend(summaryData?.revenue?.aov, prevSummary?.revenue?.aov);
+  // F2: at zero orders the service's AOV is a 0 placeholder, not a measured
+  // average, so a -100% chip would invent a collapse beside the "—" value.
+  // No trend then; a real count keeps the real period-over-period delta.
+  const aovTrend =
+    todayOrders === 0
+      ? undefined
+      : computeTrend(summaryData?.revenue?.aov, prevSummary?.revenue?.aov);
   const completedTrend = computeTrend(
     completedCount,
     statusCount(prevSummary?.statusBreakdown, COMPLETED_STATUSES),
@@ -608,14 +614,20 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
         navigateTo="/admin/orders"
       />
 
-      {/* Average Order Value */}
+      {/* Average Order Value: a ratio, so a capped orders read gives it NO
+          bound direction (numerator and denominator can move either way) —
+          never prefix it with ≥. */}
       <KpiCard
         title="Avg Order Value"
-        value={`${aov === "—" ? "" : cappedPrefix}${aov}`}
+        value={aov}
         icon={Calculator}
         trend={aovTrend}
         lastUpdated={summaryFreshness}
-        caption="Invoiced value before courier fee, net of refunds ÷ counted orders"
+        caption={
+          ordersCapped
+            ? "Invoiced value before courier fee, net of refunds ÷ counted orders · not exact: orders read is capped"
+            : "Invoiced value before courier fee, net of refunds ÷ counted orders"
+        }
         isLoading={isSummaryLoading}
         isError={isSummaryError}
         refetch={refetchSummary}

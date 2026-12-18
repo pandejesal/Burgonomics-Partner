@@ -131,8 +131,9 @@ export interface DashboardCsvInput {
   /** W12-R3-F2: the user directory read hit its 500-row cap (lower bound). */
   customersCapped?: boolean;
   /**
-   * F11: the orders page hit its cap, so revenue / order count / AOV are lower
-   * bounds. Exported cells are marked instead of looking exact.
+   * F11: the orders page hit its cap, so revenue / order count are lower
+   * bounds. AOV is a ratio and has no bound direction, so it is exported as
+   * "not exact" instead of "≥".
    */
   ordersCapped?: boolean;
   statusBreakdown: ReadonlyArray<{ status: string; count: number }>;
@@ -160,11 +161,14 @@ export function buildDashboardCsv(input: DashboardCsvInput): string {
     input.metricsScope,
     input.cityFilterApplied,
     input.operatorRole,
-    // F11: a capped orders read makes these lower bounds. Prefix the three
-    // derived cells so the CSV cannot be read as exact; uncapped stays numeric.
+    // F11: a capped orders read undercounts revenue and orders, so those cells
+    // are lower bounds; uncapped stays numeric. AOV is the ratio of the two,
+    // so no bound direction follows from the cap: mark it not-exact, never ≥.
     input.ordersCapped ? `≥ ${input.revenueTotalPaise}` : input.revenueTotalPaise,
     input.ordersCapped ? `≥ ${input.orderCount}` : input.orderCount,
-    input.ordersCapped ? `≥ ${input.aovPaise}` : input.aovPaise,
+    input.ordersCapped
+      ? `${input.aovPaise} (not exact: orders read capped)`
+      : input.aovPaise,
     // No readable customer directory: say so instead of exporting a 0 that
     // reads as a measured count. A capped directory is a lower bound, so the
     // cell is marked rather than presented as an exact total.

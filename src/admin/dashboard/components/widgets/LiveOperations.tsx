@@ -239,12 +239,14 @@ export const LiveOperations: React.FC<{
           colorClass="bg-teal-50 text-teal-600 dark:bg-teal-950/20 dark:text-teal-400"
           bounded={liveData?.petpoojaBacklogCapped === true}
         />
+        {/* F4: a failed refunds read renders "—" (no value at all), so a cap
+            inherited from the capped orders read must not label it bounded. */}
         <OperationMetric
           label="Refund Pending"
           value={refundPending}
           icon={RefreshCcw}
           colorClass="bg-purple-50 text-[#7C3AED] dark:bg-purple-950/20 dark:text-purple-400"
-          bounded={liveData?.refundsCapped === true}
+          bounded={!refundsUnavailable && liveData?.refundsCapped === true}
         />
       </div>
     </div>

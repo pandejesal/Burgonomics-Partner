@@ -84,6 +84,25 @@ function fieldByLabel(text: string): HTMLInputElement {
   return input as HTMLInputElement;
 }
 
+/** A coupon row as the server list returns it, with per-test overrides. */
+function coupon(overrides: Record<string, unknown> = {}) {
+  return {
+    code: "SAVE100",
+    title: "Flat ₹100 off",
+    discountType: "flat",
+    value: 100,
+    minOrder: 0,
+    maxDiscount: null,
+    totalCap: null,
+    totalUsed: 2,
+    committed: 2,
+    reserved: 0,
+    active: true,
+    validToMs: null,
+    ...overrides,
+  };
+}
+
 describe("AdminCouponsPage defects", () => {
   it("exposes create-form toggle state to assistive tech", async () => {
     await renderPage();
@@ -144,7 +163,7 @@ describe("AdminCouponsPage defects", () => {
     expect(text).toContain("Capped list");
     expect(text).toContain("lower bounds");
     // The counts are marked as lower bounds too.
-    expect(text).toContain("1+");
+    expect(text).toContain("1+ / 1+");
   });
 
   it("stays quiet when the server returns the complete list", async () => {
@@ -198,5 +217,51 @@ describe("AdminCouponsPage defects", () => {
     await flush();
 
     expect(document.body.textContent).toContain("31 Jan 2030, 23:59");
+  });
+
+  it("keeps the active/total counts exact when the server list is complete", async () => {
+    apiMocks.listCoupons.mockResolvedValue({
+      coupons: [
+        coupon({ code: "SAVE100", active: true }),
+        coupon({ code: "FLAT50", active: false }),
+      ],
+      truncated: false,
+    });
+    await renderPage();
+
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("1 / 2");
+    expect(text).not.toContain("1+ / 2+");
+    expect(text).not.toContain("Capped list");
+  });
+
+  it("treats the server's 0 timestamp sentinel as no time, not 1 Jan 1970", async () => {
+    apiMocks.listCoupons.mockResolvedValue({ coupons: [coupon()], truncated: false });
+    apiMocks.couponUsage.mockResolvedValue({
+      code: "SAVE100",
+      committed: 1,
+      reserved: 0,
+      rows: [
+        {
+          orderId: "ord_2",
+          customerId: "cust_2",
+          branchId: null,
+          discount: 100,
+          status: "committed",
+          // 0 is the server's "no timestamp" sentinel.
+          reservedAtMs: 0,
+        },
+      ],
+    });
+    await renderPage();
+
+    const usageButton = document.querySelector('button[aria-label="View usage for SAVE100"]');
+    expect(usageButton).not.toBeNull();
+    await click(usageButton!);
+    await flush();
+
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("No time recorded");
+    expect(text).not.toContain("1970");
   });
 });

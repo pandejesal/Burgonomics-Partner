@@ -35,6 +35,11 @@ function paymentPendingValue(html: string): string {
   return afterLabel.match(/<span[^>]*>([^<]*)<\/span>/)?.[1] ?? "";
 }
 
+/** The markup after the Refund Pending label (it is the last gauge rendered). */
+function refundPendingSegment(html: string): string {
+  return html.split("Refund Pending")[1] ?? "";
+}
+
 beforeEach(() => {
   state.live = {};
   state.analytics = { statusBreakdown: [], revenue: {} };
@@ -149,5 +154,45 @@ describe("LiveOperations source availability", () => {
     const html = render();
 
     expect(html).toContain("≥12");
+  });
+
+  it("does not label Refund Pending as bounded when the refunds source failed", () => {
+    state.live = {
+      paymentsAvailable: true,
+      refundsAvailable: false,
+      paymentBacklogAvailable: true,
+      petpoojaBacklogAvailable: true,
+      paymentWebhooksPending: 0,
+      petpoojaWebhooksPending: 0,
+      // The cap can be inherited from the capped orders read even though the
+      // refunds read itself failed and its gauge has no value.
+      refundsCapped: true,
+      refundsPendingCount: 5,
+    };
+
+    const html = render();
+    const segment = refundPendingSegment(html);
+
+    expect(segment).toContain(">—<");
+    expect(segment).not.toContain("Bounded read");
+  });
+
+  it("keeps the bounded mark on Refund Pending when the refunds source answered", () => {
+    state.live = {
+      paymentsAvailable: true,
+      refundsAvailable: true,
+      paymentBacklogAvailable: true,
+      petpoojaBacklogAvailable: true,
+      paymentWebhooksPending: 0,
+      petpoojaWebhooksPending: 0,
+      refundsCapped: true,
+      refundsPendingCount: 5,
+    };
+
+    const html = render();
+    const segment = refundPendingSegment(html);
+
+    expect(segment).toContain("≥5");
+    expect(segment).toContain("Bounded read: at least this value");
   });
 });

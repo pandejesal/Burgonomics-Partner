@@ -95,11 +95,13 @@ describe("buildDashboardCsv", () => {
     expect(rows[3]).toContain('"orders_cancelled"');
   });
 
-  it("marks revenue, order and AOV cells as lower bounds when the orders read is capped", () => {
+  it("bounds revenue and orders but marks AOV not exact when the orders read is capped", () => {
     const metricsRow = buildDashboardCsv({ ...baseInput, ordersCapped: true }).split("\r\n")[1];
     expect(metricsRow).toContain('"≥ 123450"');
     expect(metricsRow).toContain('"≥ 7"');
-    expect(metricsRow).toContain('"≥ 17635"');
+    // AOV is a ratio of the two: the cap gives it no bound direction.
+    expect(metricsRow).toContain('"17635 (not exact: orders read capped)"');
+    expect(metricsRow).not.toContain('"≥ 17635"');
   });
 
   it("keeps the money cells exact when the orders read is not capped", () => {

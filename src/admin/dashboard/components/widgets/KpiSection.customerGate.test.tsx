@@ -17,6 +17,9 @@ const session = vi.hoisted(() => ({
   unavailable: false,
   orderCount: 25,
   aov: 5000,
+  ordersCapped: false,
+  prevOrderCount: 25,
+  prevAov: 5000,
 }));
 
 vi.mock("@/stores/authStore", () => ({
@@ -33,8 +36,18 @@ vi.mock("../../hooks/useDashboardData", () => {
     dataUpdatedAt: now,
     refetch: vi.fn(),
   });
+  // The widget runs the selected window first and the shifted comparison
+  // window second; only the former is the range renderSection passes.
+  const CURRENT_FROM = "2026-11-01T00:00:00.000Z";
   const summary = () => ({
-    revenue: { totalRevenuePaise: 125000, netRevenuePaise: 120000, refundsPaise: 5000, orderCount: session.orderCount, aov: session.aov },
+    revenue: {
+      totalRevenuePaise: 125000,
+      netRevenuePaise: 120000,
+      refundsPaise: 5000,
+      orderCount: session.orderCount,
+      aov: session.aov,
+      ordersCapped: session.ordersCapped,
+    },
     customers: { newCustomers: 7, returningCustomers: 3, totalActive: 10 },
     customersAvailable:
       !session.unavailable &&
@@ -45,8 +58,24 @@ vi.mock("../../hooks/useDashboardData", () => {
       { status: "CANCELLED", count: 2 },
     ],
   });
+  const prevSummary = () => ({
+    revenue: {
+      totalRevenuePaise: 125000,
+      orderCount: session.prevOrderCount,
+      aov: session.prevAov,
+    },
+    customers: { newCustomers: 7, returningCustomers: 3, totalActive: 10 },
+    customersAvailable: true,
+    customersCapped: false,
+    statusBreakdown: [
+      { status: "COMPLETED", count: 20 },
+      { status: "CANCELLED", count: 2 },
+    ],
+  });
   return {
-    useAnalyticsSummary: vi.fn(() => query(summary())),
+    useAnalyticsSummary: vi.fn((range?: { from?: string }) =>
+      query(range?.from === CURRENT_FROM ? summary() : prevSummary()),
+    ),
     useLiveCounts: vi.fn(() => query({ ordersActive: 4, storesActive: 2 })),
     useRevenueSeries: vi.fn(() => query([])),
     useOrderSeries: vi.fn(() => query([])),
@@ -65,6 +94,9 @@ beforeEach(() => {
   session.unavailable = false;
   session.orderCount = 25;
   session.aov = 5000;
+  session.ordersCapped = false;
+  session.prevOrderCount = 25;
+  session.prevAov = 5000;
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -166,10 +198,12 @@ describe("KpiSection customer KPI availability", () => {
     expect(card!.textContent).not.toContain("Not available for your role");
   });
 
-  it("renders an em dash for AOV when no order was counted", async () => {
+  it("renders an em dash for AOV when no order was counted, with no % trend chip", async () => {
     session.role = "brand_owner";
     session.orderCount = 0;
     session.aov = 0;
+    // A real previous AOV: without zero-order gating this would show -100%.
+    session.prevAov = 5000;
     await renderSection();
 
     const aovCard = host.querySelector('a[href="/admin/analytics-hub"]');
@@ -177,6 +211,38 @@ describe("KpiSection customer KPI availability", () => {
     expect(aovCard!.textContent).toContain("Avg Order Value");
     expect(aovCard!.textContent).toContain("—");
     expect(aovCard!.textContent).not.toContain("₹0.00");
+    expect(aovCard!.textContent).not.toContain("%");
+  });
+
+  it("keeps the real AOV trend when at least one order was counted", async () => {
+    session.role = "brand_owner";
+    session.orderCount = 25;
+    session.aov = 5000;
+    session.prevAov = 4000;
+    await renderSection();
+
+    const aovCard = host.querySelector('a[href="/admin/analytics-hub"]');
+    expect(aovCard!.textContent).toContain("25%");
+  });
+
+  it("does not bound AOV when the orders read is capped, while revenue and orders stay bounded", async () => {
+    session.role = "brand_owner";
+    session.ordersCapped = true;
+    session.orderCount = 25;
+    session.aov = 5000;
+    await renderSection();
+
+    const aovCard = host.querySelector('a[href="/admin/analytics-hub"]');
+    expect(aovCard).not.toBeNull();
+    expect(aovCard!.textContent).toContain("₹50.00");
+    // AOV is a ratio: a capped read gives it no monotone lower bound.
+    expect(aovCard!.textContent).not.toContain("≥");
+    expect(aovCard!.textContent).toContain("not exact");
+
+    const revenueCard = host.querySelector('a[href="/admin/payments"]');
+    expect(revenueCard!.textContent).toContain("≥");
+    const ordersCard = host.querySelector('a[href="/admin/orders"]');
+    expect(ordersCard!.textContent).toContain("≥");
   });
 
   it("does not title a past window Today's", async () => {

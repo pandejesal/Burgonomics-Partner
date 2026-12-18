@@ -450,7 +450,7 @@ export const AdminCouponsPage: React.FC = () => {
         />
         <StatCard
           title="Active"
-          value={`${activeCount} / ${coupons.length}${truncated ? "+" : ""}`}
+          value={`${activeCount}${truncated ? "+" : ""} / ${coupons.length}${truncated ? "+" : ""}`}
           icon={Percent}
         />
         <StatCard
@@ -545,7 +545,11 @@ export const AdminCouponsPage: React.FC = () => {
                       <td className="py-2 px-2 font-mono">₹{row.discount}</td>
                       <td className="py-2 px-2">{row.status}</td>
                       <td className="py-2 px-2 text-gray-500">
-                        {istDateTimeLabel(row.reservedAtMs) ?? "No time recorded"}
+                        {/* W14-R3-F3: the server uses 0 as "no timestamp" — it is
+                            not 01 Jan 1970 05:30 IST, so treat it as missing. */}
+                        {row.reservedAtMs
+                          ? (istDateTimeLabel(row.reservedAtMs) ?? "No time recorded")
+                          : "No time recorded"}
                       </td>
                     </tr>
                   ))}
