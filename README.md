@@ -24,7 +24,7 @@ The **Burgonomics Partner App** is the central operational command centre for Bu
 burgonomics-partner/
 ├── android/                    # Capacitor Android native project
 │   └── app/src/main/java/com/burgonomics/partner/
-├── ios/                        # Capacitor iOS native project (Xcode workspace)
+├── ios/                        # Capacitor iOS native project (SPM, App.xcodeproj)
 ├── src/
 │   ├── admin/                  # 44 Admin Portal views & dashboards
 │   │   ├── branches/           # Dynamic branch provisioning & lead pipeline

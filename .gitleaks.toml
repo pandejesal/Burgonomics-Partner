@@ -7,13 +7,15 @@
 # default set keeps the ~150 upstream rules, and the allowlist below only
 # narrows them.
 #
-# `.env.staging` contains only the Firebase *web* configuration. Those values
-# are shipped in every browser bundle by design (apiKey, authDomain, projectId,
-# appId) and are not credentials. The file is tracked deliberately as the
-# `--mode staging` input (Vite never loads it in production mode; it overrides
-# ambient .env values for the staging build). Production-mode protection is
-# scripts/release-config.ts, which rejects the staging project id and any
-# non-production API destination, not this file's presence.
+# `.env.staging` holds public client configuration: the Firebase *web*
+# configuration plus legacy public VITE_* flags (VITE_FCM_*, VITE_PETPOOJA_ENABLED,
+# VITE_WORKSPACE_ID, VITE_PORTAL_MODE). Those values are shipped in every
+# browser bundle by design (apiKey, authDomain, projectId, appId) and are not
+# credentials. The file is tracked deliberately as the `--mode staging` input
+# (Vite never loads it in production mode; it overrides ambient .env values for
+# the staging build). Production-mode protection is scripts/release-config.ts,
+# which rejects the staging project id and any non-production API destination,
+# not this file's presence.
 [extend]
 useDefault = true
 
@@ -41,7 +43,16 @@ useDefault = true
 #                 compares against the imported constant)
 # Both gitleaks rules that fire here are `gcp-api-key` (entropy 4) and
 # `generic-api-key`; every other `AIza...` in the repo stays subject to them.
-[allowlist]
+#
+# W14-R4-05 (2026-12-19): the exemptions are scoped with |targetRules| to those
+# two rules instead of silencing EVERY rule for these paths. A private key,
+# Razorpay live key, token or any other credential committed under an exempted
+# path is still reported. |targetRules| requires gitleaks >= v8.25.0; the
+# gitleaks action installs the current release (no version pin in the
+# workflows). scripts/validate-release-pipeline.test.cjs proves the scoping and
+# keeps .env.staging to the public values documented in .env.example.
+[[allowlists]]
+  targetRules = ["gcp-api-key", "generic-api-key"]
   description = "Public Firebase web config (env files, test fixture) and the history-only copies of those same public values"
   paths = [
     '''(^|/)\.env$''',

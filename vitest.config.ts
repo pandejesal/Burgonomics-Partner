@@ -21,7 +21,7 @@ export default defineConfig({
     //
     // isolate stays on, so every test FILE gets a fresh forked worker and pays
     // a cold transform+import of its module graph (React + .tsx screens cost
-    // ~600ms idle for one import). A full run forks this 300-file suite across
+    // ~600ms idle for one import). A full run forks this suite across
     // 2 physical cores, so import cost is contended and spiky: a test whose
     // body takes 5ms can report "Test timed out in 5000ms" purely from module
     // loading, then pass alone. That is a false red.

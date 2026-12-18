@@ -268,9 +268,18 @@ const EXPECTED_CSP = Object.freeze({
 
 const sortedTokens = (tokens) => [...tokens].sort();
 
-/** HTML comments are not markup: a meta tag inside one is not a policy. */
+/**
+ * HTML comments are not markup: a meta tag inside one is not a policy.
+ *
+ * An unterminated `<!--` runs to end of file in a browser, so it is stripped to
+ * EOF as well (W14-R4-04). The old `[\s\S]*?-->` form left an unterminated
+ * comment visible to the parser, so markup a browser never renders could
+ * still validate as the shipped policy.
+ */
 function stripHtmlComments(html) {
-  return html.replace(/<!--[\s\S]*?-->/g, '');
+  const stripped = html.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+  assert.ok(!stripped.includes('<!--'), 'an HTML comment survived stripping');
+  return stripped;
 }
 
 /**
@@ -385,6 +394,24 @@ test('a CSP that exists only inside an HTML comment is not a policy', () => {
     '</head></html>',
   ].join('\n');
   assert.throws(() => parsePartnerCsp(html), 'a commented-out meta tag must not satisfy the guard');
+});
+
+test('an unterminated HTML comment hides everything after it, exactly like a browser', () => {
+  // No `-->` anywhere: a browser treats the rest of the document as comment.
+  // The old stripping regex left the meta visible and validated it.
+  const html = [
+    '<!doctype html><html><head>',
+    '  <!-- this comment never closes',
+    '  <meta http-equiv="Content-Security-Policy" content="default-src *">',
+    '</head></html>',
+  ].join('\n');
+  assert.throws(
+    () => parsePartnerCsp(html),
+    'an unterminated comment must not expose the meta tag it swallows',
+  );
+  // Positive control: a trailing unterminated comment after the real policy
+  // does not disturb the shipped CSP.
+  assertPartnerCsp(parsePartnerCsp(`${read('index.html')}\n<!-- trailing comment`));
 });
 
 test('a repeated CSP directive is rejected instead of last-wins', () => {

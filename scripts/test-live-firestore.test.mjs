@@ -13,6 +13,8 @@ import {
   readFirebaseConfig,
   cleanupSmokeOrder,
   sourceHasWebFcmExport,
+  summarizeProbeSteps,
+  withTimeout,
 } from "./test-live-firestore.ts";
 
 const SCRIPT = readFileSync(fileURLToPath(new URL("./test-live-firestore.ts", import.meta.url)), "utf8");
@@ -80,6 +82,41 @@ test("the probe cleans up from a finally block, not only the happy path", () => 
   );
   assert.match(SCRIPT, /orderCreated = true/, "cleanup must delete the doc whenever setDoc succeeded");
   assert.match(SCRIPT, /import\.meta\.url === pathToFileURL\(process\.argv\[1\]\)\.href/, "an entrypoint guard is required");
+});
+
+test("summarizeProbeSteps reports PASS only when no step failed", () => {
+  const withSkip = summarizeProbeSteps([
+    { name: "anonymous authentication", outcome: "pass" },
+    { name: "onSnapshot order lifecycle", outcome: "skip", detail: "no order document" },
+  ]);
+  assert.equal(withSkip.ok, true, "a skip is expected non-applicability, not a failure");
+  assert.equal(withSkip.passed, 1);
+  assert.deepEqual(withSkip.skipped, ["onSnapshot order lifecycle"]);
+  assert.deepEqual(withSkip.failed, []);
+
+  const withFailure = summarizeProbeSteps([
+    { name: "anonymous authentication", outcome: "pass" },
+    { name: "orders create is denied to a client", outcome: "fail", detail: "the client created an order" },
+  ]);
+  assert.equal(withFailure.ok, false, "a failed step must never aggregate to PASS");
+  assert.deepEqual(withFailure.failed, ["orders create is denied to a client: the client created an order"]);
+});
+
+test("withTimeout bounds a hung probe step instead of waiting forever", async () => {
+  assert.equal(await withTimeout(Promise.resolve("done"), 1000, "quick step"), "done");
+  await assert.rejects(
+    withTimeout(new Promise(() => {}), 20, "hung step"),
+    /hung step did not settle within 20ms/,
+  );
+});
+
+test("the order probe expects the canonical denial and bounds every wait", () => {
+  assert.match(SCRIPT, /allow create: if false|server-created/i, "the probe must state why a client create is denied");
+  assert.match(SCRIPT, /err\?\.code === "permission-denied" \? "pass" : "fail"/, "a create must PASS only on permission-denied");
+  assert.match(SCRIPT, /withTimeout\(/, "every stale-rules wait must be bounded");
+  assert.match(SCRIPT, /LIFECYCLE_TIMEOUT_MS/);
+  assert.match(SCRIPT, /if \(!summary\.ok\)/, "the final verdict must gate on the aggregated steps");
+  assert.match(SCRIPT, /if \(summary\.skipped\.length > 0\)[\s\S]{0,300}INCOMPLETE/, "PASS must not print when a check was skipped");
 });
 
 test("the web-FCM guard ignores the comment explaining the removal", () => {

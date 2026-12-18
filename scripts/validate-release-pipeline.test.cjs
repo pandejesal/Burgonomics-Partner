@@ -884,13 +884,19 @@ test('prose no longer claims the push/PR secret scan walks the whole history', (
 // commented-out line could satisfy.
 // ---------------------------------------------------------------------------
 
-/** Top-level TOML tables: table name -> its raw body (comments and blanks dropped). */
+/**
+ * Top-level TOML tables: table name -> its raw body (comments and blanks
+ * dropped). Repeated `[[array-of-tables]]` entries are concatenated, so no
+ * entry can hide behind the last one.
+ */
 function tomlTables(text) {
   const tables = new Map();
   let current = null;
   let body = [];
   const flush = () => {
-    if (current) tables.set(current, body.join('\n'));
+    if (!current) return;
+    const chunk = body.join('\n');
+    tables.set(current, tables.has(current) ? `${tables.get(current)}\n${chunk}` : chunk);
   };
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
@@ -959,6 +965,21 @@ test('the gitleaks config extends the default ruleset instead of replacing it', 
     allowlists.some((entry) => (entry.paths || []).some((p) => /tests\/testEnv/.test(p))),
     'decoded allowlist lost the tests/testEnv.ts synthetic-key exemption',
   );
+  // W14-R4-05: a path exemption without targetRules silences EVERY rule for
+  // that path, so any future credential committed there is invisible.
+  assert.ok(allowlists.length > 0, 'the documented false-positive exemptions disappeared');
+  for (const entry of allowlists) {
+    assert.ok(
+      Array.isArray(entry.targetRules) && entry.targetRules.length > 0,
+      'every allowlist must be scoped with targetRules; a global one silences all rules for its paths',
+    );
+  }
+  for (const entry of allowlists.filter((item) => (item.paths || []).some((p) => /env.*(?:staging|example)/.test(p)))) {
+    assert.ok(
+      entry.targetRules.includes('gcp-api-key'),
+      'the env-file exemption must stay scoped to the gcp-api-key rule (plus its generic-api-key fallback)',
+    );
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -986,9 +1007,10 @@ const AIZA_LITERAL = /\bAIza[0-9A-Za-z_-]{35}\b/g;
 const TEXT_FILE =
   /\.(?:[cm]?[jt]sx?|json|json5|ya?ml|toml|txt|md|html?|xml|plist|gradle|properties|sh|py|ps1|swift|kt|java|env)$/i;
 
-/** The [allowlist] path regexes of .gitleaks.toml, as JS RegExps. */
+/** The allowlist path regexes of .gitleaks.toml, as JS RegExps. */
 function gitleaksAllowlistPaths(configText) {
-  const body = tomlTables(configText).get('allowlist') ?? '';
+  const tables = tomlTables(configText);
+  const body = tables.get('allowlist') ?? tables.get('allowlists') ?? '';
   const block = /paths\s*=\s*\[([\s\S]*?)\]/.exec(body);
   assert.ok(block, '[allowlist] must declare a paths array');
   const patterns = [...block[1].matchAll(/'''([^']+)'''/g)].map((match) => new RegExp(match[1]));
@@ -1058,6 +1080,60 @@ test('no un-exempted AIza literal is committed anywhere in the tracked tree', ()
     });
     assert.notStrictEqual(tracked.status, 0, `${neverTracked} is history-only and must not be tracked again`);
   }
+});
+
+// ---------------------------------------------------------------------------
+// W14-R4-05 (2026-12-19): the .gitleaks.toml path exemption for .env.staging is
+// legitimate only while that file holds public client config and nothing else.
+// A path exemption cannot inspect values, so this guard does: the AIza literal
+// must be exactly the one .env.example documents, and a live payment key or a
+// private key fails here even though gitleaks never sees it in that file.
+// ---------------------------------------------------------------------------
+
+const PRIVATE_KEY_MARKER = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
+
+/** Every AIza-prefixed API key in `text`. */
+function apiKeyLiterals(text) {
+  return [...text.matchAll(AIZA_LITERAL)].map((match) => match[0]);
+}
+
+/** Violations of the public-only contract for .env.staging (empty means clean). */
+function publicStagingEnvViolations(stagingText, exampleText) {
+  const violations = [];
+  const expected = apiKeyLiterals(exampleText);
+  const actual = apiKeyLiterals(stagingText);
+  if (expected.length === 0) {
+    violations.push('.env.example no longer documents the public staging API key');
+  } else if (actual.length !== expected.length || actual.some((key, index) => key !== expected[index])) {
+    violations.push('.env.staging must carry exactly the public API key documented in .env.example');
+  }
+  if (/rzp_live_/.test(stagingText)) violations.push('.env.staging must never carry a Razorpay live key');
+  if (PRIVATE_KEY_MARKER.test(stagingText)) violations.push('.env.staging must never carry a private key');
+  return violations;
+}
+
+test('.env.staging holds only the public staging web config, never a credential', () => {
+  const staging = read('.env.staging');
+  const example = read('.env.example');
+  assert.deepStrictEqual(publicStagingEnvViolations(staging, example), []);
+
+  // Non-vacuity: each rogue fixture must fail the very check the real files
+  // pass, so the gitleaks exemption can never hide one of them.
+  const realKey = apiKeyLiterals(example)[0];
+  const rogueKey = `AIza${'A'.repeat(35)}`;
+  assert.notStrictEqual(rogueKey, realKey, 'the rogue fixture must differ from the public key');
+  assert.ok(
+    publicStagingEnvViolations(`${staging}\nVITE_FIREBASE_API_KEY=${rogueKey}\n`, example).length > 0,
+    'a rogue AIza key in .env.staging must fail the guard',
+  );
+  assert.ok(
+    publicStagingEnvViolations(`${staging}\nRAZORPAY_KEY_ID=rzp_live_fixture\n`, example).length > 0,
+    'a Razorpay live key in .env.staging must fail the guard',
+  );
+  assert.ok(
+    publicStagingEnvViolations(`${staging}\nLEAKED=-----BEGIN PRIVATE KEY-----\n`, example).length > 0,
+    'a private key in .env.staging must fail the guard',
+  );
 });
 
 // ---------------------------------------------------------------------------

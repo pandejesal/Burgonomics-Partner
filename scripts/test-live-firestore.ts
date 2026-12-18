@@ -123,6 +123,59 @@ export function sourceHasWebFcmExport(source: string): boolean {
   );
 }
 
+export type ProbeOutcome = "pass" | "fail" | "skip";
+
+export interface ProbeStep {
+  name: string;
+  outcome: ProbeOutcome;
+  detail?: string;
+}
+
+export interface ProbeSummary {
+  ok: boolean;
+  passed: number;
+  skipped: string[];
+  failed: string[];
+}
+
+/**
+ * Aggregates probe steps into the final verdict. `ok` is true only when no
+ * step failed: the PASS banner used to print even after a denied write was
+ * logged as a note, so the banner is now derived from recorded outcomes
+ * (W14-R4-06). A skipped step is reported, never counted as a pass.
+ */
+export function summarizeProbeSteps(steps: ProbeStep[]): ProbeSummary {
+  const failed = steps
+    .filter((step) => step.outcome === "fail")
+    .map((step) => (step.detail ? `${step.name}: ${step.detail}` : step.name));
+  return {
+    ok: failed.length === 0,
+    passed: steps.filter((step) => step.outcome === "pass").length,
+    skipped: steps.filter((step) => step.outcome === "skip").map((step) => step.name),
+    failed,
+  };
+}
+
+/** Rejects when `promise` does not settle in time, so a probe step can never hang. */
+export function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} did not settle within ${timeoutMs}ms`)), timeoutMs);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+/** How long a stale-rules order lifecycle may take before the probe fails. */
+const LIFECYCLE_TIMEOUT_MS = 10_000;
+
+function recordStep(steps: ProbeStep[], step: ProbeStep): void {
+  steps.push(step);
+  const mark = step.outcome === "pass" ? "✓" : step.outcome === "skip" ? "•" : "✗";
+  console.log(`${mark} ${step.name}${step.detail ? `: ${step.detail}` : ""}`);
+}
+
 export async function runLiveSmokeTest(): Promise<void> {
   const firebaseConfig = readFirebaseConfig();
   const projectId = firebaseConfig.projectId;
@@ -130,39 +183,42 @@ export async function runLiveSmokeTest(): Promise<void> {
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
   const db = getFirestore(app);
+  const steps: ProbeStep[] = [];
 
   console.log("\n[1/5] Authenticating anonymously with Firebase Auth...");
   try {
     const userCredential = await signInAnonymously(auth);
-    console.log(`✓ Authenticated as user: ${userCredential.user.uid} (isAnonymous: ${userCredential.user.isAnonymous})`);
-  } catch (err: any) {
-    console.log(`ℹ Anonymous auth skipped or failed (${err.message}). Proceeding...`);
-  }
-
-  // 2. Read public collections (branches / stores / admin_stores)
-  console.log("\n[2/5] Querying branches / stores / admin_stores collection...");
-  try {
-    const storesSnap = await getDocs(query(collection(db, "stores"), limit(10)));
-    console.log(`✓ Fetched ${storesSnap.docs.length} stores from live Firestore.`);
-    storesSnap.docs.slice(0, 3).forEach((d) => {
-      console.log(`  - Store [${d.id}] => "${d.data().name || d.data().storeName || 'N/A'}" (City: ${d.data().city || 'N/A'})`);
+    recordStep(steps, {
+      name: "anonymous authentication",
+      outcome: "pass",
+      detail: `uid ${userCredential.user.uid} (isAnonymous: ${userCredential.user.isAnonymous})`,
     });
   } catch (err: any) {
-    console.log(`  Stores query note: ${err.message}`);
+    // Not a rules check: the denial probes below also hold for an
+    // unauthenticated caller, but the skip is reported instead of buried.
+    recordStep(steps, { name: "anonymous authentication", outcome: "skip", detail: err.message });
   }
 
-  try {
-    const adminStoresSnap = await getDocs(query(collection(db, "admin_stores"), limit(10)));
-    console.log(`✓ Fetched ${adminStoresSnap.docs.length} admin_stores from live Firestore.`);
-  } catch (err: any) {
-    console.log(`  Admin_stores query note: ${err.message}`);
-  }
-
-  try {
-    const branchesSnap = await getDocs(query(collection(db, "branches"), limit(10)));
-    console.log(`✓ Fetched ${branchesSnap.docs.length} branches from live Firestore.`);
-  } catch (err: any) {
-    console.log(`  Branches query note: ${err.message}`);
+  // 2. Read public collections (branches / stores / admin_stores). A
+  // permission-denied read is a skip (the rules may tighten a collection);
+  // anything else is a failure, not a note.
+  console.log("\n[2/5] Querying branches / stores / admin_stores collection...");
+  for (const name of ["stores", "admin_stores", "branches"]) {
+    try {
+      const snap = await getDocs(query(collection(db, name), limit(10)));
+      recordStep(steps, { name: `read ${name}`, outcome: "pass", detail: `${snap.docs.length} docs` });
+      if (name === "stores") {
+        snap.docs.slice(0, 3).forEach((d) => {
+          console.log(`  - Store [${d.id}] => "${d.data().name || d.data().storeName || 'N/A'}" (City: ${d.data().city || 'N/A'})`);
+        });
+      }
+    } catch (err: any) {
+      recordStep(steps, {
+        name: `read ${name}`,
+        outcome: err?.code === "permission-denied" ? "skip" : "fail",
+        detail: err.message,
+      });
+    }
   }
 
   // 3. app_settings is staff-only under the canonical rules: reading config now
@@ -172,44 +228,60 @@ export async function runLiveSmokeTest(): Promise<void> {
   console.log("\n[3/5] Probing app_settings denial (staff-only config)...");
   try {
     const settingsSnap = await getDocs(collection(db, "app_settings"));
-    console.log("UNEXPECTED: app_settings is still anonymously readable — deployed rules are stale");
-    console.log(`  Anonymous caller saw ${settingsSnap.docs.length} app_settings docs.`);
+    recordStep(steps, {
+      name: "app_settings is staff-only",
+      outcome: "fail",
+      detail: `UNEXPECTED: anonymous read returned ${settingsSnap.docs.length} docs; deployed rules are stale`,
+    });
   } catch (err: any) {
     if (err?.code === "permission-denied") {
-      console.log("expected: app_settings is staff-only after the canonical rules sync");
+      recordStep(steps, {
+        name: "app_settings is staff-only",
+        outcome: "pass",
+        detail: "permission-denied as the canonical rules require",
+      });
     } else {
-      console.log(`  App settings probe note: ${err.message}`);
+      recordStep(steps, { name: "app_settings is staff-only", outcome: "fail", detail: err.message });
     }
   }
 
-  // 4. Live onSnapshot Order Lifecycle (Customer creates order -> Partner updates to out_for_delivery via onSnapshot)
-  console.log("\n[4/5] Testing Real-Time onSnapshot Order Lifecycle (out_for_delivery)...");
+  // 4. Order writes under the canonical rules. `orders` is server-created
+  // (`allow create: if false`) and status moves only through the Cloud
+  // Function, so the correct anonymous-client outcome is a DENIAL. A stale
+  // deployment that accepts the write is a failure, and every wait on that
+  // path is bounded so the probe cannot hang.
+  console.log("\n[4/5] Probing order writes (canonical rules: create denied, status server-only)...");
   const uid = auth.currentUser?.uid || "smoke_test_uid";
   const testOrderId = `smoke_order_${Date.now()}`;
   const orderRef = doc(db, "orders", testOrderId);
 
-  let statusTransitions: string[] = [];
-  let resolvePromise: (value: void) => void = () => {};
+  const statusTransitions: string[] = [];
+  let resolveLifecycle: (value: void) => void = () => {};
   const lifecycleDone = new Promise<void>((resolve) => {
-    resolvePromise = resolve;
+    resolveLifecycle = resolve;
   });
+  let snapshotError: string | undefined;
 
   let unsubscribe: (() => void) | undefined;
   let orderCreated = false;
   try {
-    unsubscribe = onSnapshot(orderRef, (snap) => {
-      if (snap.exists()) {
+    unsubscribe = onSnapshot(
+      orderRef,
+      (snap) => {
+        if (!snap.exists()) return;
         const currentStatus = snap.data().status;
         console.log(`  [onSnapshot Event] Order ${testOrderId} status: "${currentStatus}"`);
         statusTransitions.push(currentStatus);
-        if (currentStatus === "out_for_delivery") {
-          resolvePromise();
-        }
-      }
-    });
+        if (currentStatus === "out_for_delivery") resolveLifecycle();
+      },
+      (err) => {
+        snapshotError = err.message;
+        console.log(`  [onSnapshot Error] ${err.message}`);
+      },
+    );
 
-    console.log(`  -> Customer app creating delivery order ${testOrderId} (status: pending)...`);
-    await setDoc(orderRef, {
+    console.log(`  -> Anonymous client tries to create delivery order ${testOrderId}...`);
+    const createAttempt = setDoc(orderRef, {
       id: testOrderId,
       customerId: uid,
       userId: uid,
@@ -232,33 +304,61 @@ export async function runLiveSmokeTest(): Promise<void> {
       createdAt: Timestamp.now(),
       updatedAt: Timestamp.now(),
     });
-    // The document exists from here on: cleanup must delete it even if one of
-    // the later updates or the lifecycle wait fails.
-    orderCreated = true;
+    try {
+      await createAttempt;
+      // The document exists from here on: cleanup must delete it even if the
+      // later update or the lifecycle wait fails.
+      orderCreated = true;
+      recordStep(steps, {
+        name: "orders create is denied to a client",
+        outcome: "fail",
+        detail: "the anonymous client created an order; deployed rules are stale (canonical rules allow create: false)",
+      });
+    } catch (err: any) {
+      recordStep(steps, {
+        name: "orders create is denied to a client",
+        outcome: err?.code === "permission-denied" ? "pass" : "fail",
+        detail:
+          err?.code === "permission-denied"
+            ? "permission-denied as the canonical rules require"
+            : err.message,
+      });
+    }
 
-    await new Promise((r) => setTimeout(r, 600));
-
-    console.log(`  -> Partner OrderDetailPage accepts order (status: preparing)...`);
-    await updateDoc(orderRef, {
-      status: "preparing",
-      updatedAt: Timestamp.now(),
-    });
-
-    await new Promise((r) => setTimeout(r, 600));
-
-    console.log(`  -> Partner OrderDetailPage dispatches rider (status: out_for_delivery via onSnapshot)...`);
-    await updateDoc(orderRef, {
-      status: "out_for_delivery",
-      riderName: "Ramesh Patel",
-      riderPhone: "+91 98250 11223",
-      deliveryStatus: "dispatched",
-      updatedAt: Timestamp.now(),
-    });
-
-    await lifecycleDone;
-    console.log(`✓ Real-time onSnapshot lifecycle completed: [${statusTransitions.join(" -> ")}]`);
-  } catch (err: any) {
-    console.log(`  Order lifecycle note: ${err.message}`);
+    if (orderCreated) {
+      // Stale rules: exercise the lifecycle anyway, but bounded end to end.
+      try {
+        await withTimeout(
+          (async () => {
+            console.log(`  -> Partner OrderDetailPage accepts order (status: preparing)...`);
+            await updateDoc(orderRef, { status: "preparing", updatedAt: Timestamp.now() });
+            await new Promise((r) => setTimeout(r, 600));
+            console.log(`  -> Partner OrderDetailPage dispatches rider (status: out_for_delivery)...`);
+            await updateDoc(orderRef, {
+              status: "out_for_delivery",
+              riderName: "Ramesh Patel",
+              riderPhone: "+91 98250 11223",
+              deliveryStatus: "dispatched",
+              updatedAt: Timestamp.now(),
+            });
+          })(),
+          LIFECYCLE_TIMEOUT_MS,
+          "order status updates",
+        );
+        await withTimeout(lifecycleDone, LIFECYCLE_TIMEOUT_MS, "onSnapshot lifecycle");
+        recordStep(steps, {
+          name: "onSnapshot order lifecycle",
+          outcome: "pass",
+          detail: statusTransitions.join(" -> "),
+        });
+      } catch (err: any) {
+        recordStep(steps, {
+          name: "onSnapshot order lifecycle",
+          outcome: "fail",
+          detail: snapshotError ? `${err.message} (listener: ${snapshotError})` : err.message,
+        });
+      }
+    }
   } finally {
     // Always release the listener and delete the staged document, on success
     // and on failure. A leaked onSnapshot keeps a writeable stream open; a
@@ -275,12 +375,34 @@ export async function runLiveSmokeTest(): Promise<void> {
   // static `firebase/messaging` import is back on the boot path of every route.
   // Read the source instead of importing it: this probe runs under plain Node,
   // where the app module's `import.meta.env`/Capacitor imports do not resolve.
-  const firebaseSource = readFileSync(new URL("../src/config/firebase.ts", import.meta.url), "utf8");
-  if (sourceHasWebFcmExport(firebaseSource)) {
-    throw new Error("FCM web messaging export returned to src/config/firebase.ts");
+  try {
+    const firebaseSource = readFileSync(new URL("../src/config/firebase.ts", import.meta.url), "utf8");
+    if (sourceHasWebFcmExport(firebaseSource)) {
+      throw new Error("FCM web messaging export returned to src/config/firebase.ts");
+    }
+    recordStep(steps, {
+      name: "no web FCM messaging export",
+      outcome: "pass",
+      detail: "native push via @capacitor/push-notifications",
+    });
+  } catch (err: any) {
+    recordStep(steps, { name: "no web FCM messaging export", outcome: "fail", detail: err.message });
   }
-  console.log("✓ No web FCM `messaging` export (native push via @capacitor/push-notifications)");
 
+  const summary = summarizeProbeSteps(steps);
+  console.log(
+    `\nProbe summary: ${summary.passed} passed, ${summary.skipped.length} skipped, ${summary.failed.length} failed`,
+  );
+  for (const name of summary.skipped) console.log(`  skipped: ${name}`);
+  if (!summary.ok) {
+    // A note is not a result: an unexpected outcome fails the run (exit 1).
+    throw new Error(`Live Firestore verification FAILED:\n  ${summary.failed.join("\n  ")}`);
+  }
+  if (summary.skipped.length > 0) {
+    // A skipped check did not run: do not print the PASS banner for it.
+    console.log(`\n=== LIVE FIRESTORE VERIFICATION INCOMPLETE (${summary.skipped.length} skipped) ===`);
+    return;
+  }
   console.log("\n=== LIVE FIRESTORE VERIFICATION PASS ===");
 }
 
