@@ -92,9 +92,11 @@ const DEMO_SEED_ROSTER: TeamUser[] = import.meta.env.DEV
       createdAt: Timestamp.fromMillis(Date.now() - 20 * 24 * 60 * 60 * 1000),
     },
     {
-      id: 'user_priya_support',
-      name: '[DEMO] Priya Sharma',
-      email: 'priya.support@burgonomics.in',
+      // W7-R4 owner constraint: the support seat is a ROLE mailbox on the
+      // owner's domain, not one person's address masquerading as the desk.
+      id: 'user_support_desk',
+      name: '[DEMO] Support Desk',
+      email: 'support@burgonomics.com',
       phone: '+91 98200 99887',
       role: 'support' as UserRole,
       active: true,

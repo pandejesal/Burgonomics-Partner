@@ -93,7 +93,7 @@ describe("Petpooja health cache metrics", () => {
     expect(container.innerHTML).not.toMatch(/width:\s*100%/);
   });
 
-  it("states that no cache layer is deployed, matching SystemRedisTab", async () => {
+  it("states that no cache layer is deployed, matching SystemCacheTab", async () => {
     const text = await renderPage();
     expect(text).toContain("No cache layer (Redis or otherwise) is deployed for this backend.");
   });

@@ -163,7 +163,7 @@ describe("W5-R3-F1: the page names the platform that actually exists", () => {
     expect(text).not.toMatch(/\*\s*\/\s*60/);
   });
 
-  it("states the no-cache truth SystemRedisTab already states", async () => {
+  it("states the no-cache truth SystemCacheTab already states", async () => {
     const text = await renderPage();
     expect(text).toContain("No cache layer (Redis or otherwise) is deployed");
   });

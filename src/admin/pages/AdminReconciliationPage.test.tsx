@@ -23,6 +23,7 @@ vi.mock("@/admin/hooks/useAdmin", () => ({
 }));
 vi.mock("sonner", () => ({ toast: toastMock }));
 vi.mock("@/admin/services/adminPaymentsService", () => ({
+  DISCREPANCY_PAGE_LIMIT: 100,
   adminPaymentsService: {
     listenLiveDiscrepancies: (onUpdate: (rows: any[]) => void, onError: (err: Error) => void) => {
       listener.onUpdate = onUpdate;

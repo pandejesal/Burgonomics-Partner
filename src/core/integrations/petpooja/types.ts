@@ -279,6 +279,47 @@ export interface PetpoojaOrderPushResult {
   payload: PetpoojaSaveOrderPayload;
 }
 
+/**
+ * Store identity the breaker controls of one outlet are derived from.
+ *
+ * W7-R3-F2: the stores page used to call `resetBreaker(store.id)` with the
+ * STOREFRONT id. Order-push breakers are keyed by the Petpooja terminal restID
+ * (`push:<restId>`) and menu breakers by the server branch id, so that call
+ * never reached the breaker the operator was looking at. `resetStoreBreakers`
+ * takes the whole identity instead of guessing from one id.
+ */
+export interface PetpoojaStoreBreakerTarget {
+  /** Storefront id (`stores/{id}`). */
+  id: string;
+  /** Server branch id — the `menu:<branchId>` identity. */
+  partnerBranchId?: string | null;
+  /** Petpooja terminal restID — the `push:<restId>` identity. */
+  petpoojaRestId?: string | null;
+}
+
+/**
+ * Narrow a replay to one outlet's queued pushes.
+ *
+ * Omitted = replay the whole outbox (the queues page's "retry everything"
+ * action). `restId` = replay only entries whose payload carries that Petpooja
+ * terminal id, leaving every other outlet's KOTs queued.
+ */
+export interface ReplayWebhookScope {
+  restId?: string | null;
+}
+
+export interface ReplayWebhookResult {
+  /**
+   * True only when every entry IN SCOPE was explicitly acknowledged — entries
+   * belonging to other outlets do not make a scoped replay unacknowledged.
+   */
+  acknowledged: boolean;
+  /** Entries the POS acknowledged during this replay. */
+  replayed?: number;
+  /** Entries still queued after this replay, in and out of scope. */
+  remaining?: number;
+}
+
 export interface PetpoojaGateway {
   readonly implementation: GatewayImplementation;
   getStores(): Promise<GatewayStore[]>;
@@ -292,13 +333,20 @@ export interface PetpoojaGateway {
     onLogs: (logs: WebhookRecord[]) => void,
     onError?: (err: Error) => void,
   ): () => void;
-  replayWebhook(id: string): Promise<{ acknowledged: boolean }>;
+  replayWebhook(id: string, scope?: ReplayWebhookScope): Promise<ReplayWebhookResult>;
   /**
    * Trip/reset a breaker by its real key (`push:<restId>`, `menu:<branchId>`,
    * `global`) or by a store id (legacy shorthand: both call paths).
    */
   tripBreaker(target: string): Promise<void>;
   resetBreaker(target: string): Promise<void>;
+  /**
+   * Close and zero every breaker that belongs to ONE outlet, using the
+   * outlet's real identities (`push:<petpoojaRestId>`, `menu:<branchId>`).
+   * Returns the keys it reset, so a caller can report what actually changed
+   * instead of asserting a state it never read.
+   */
+  resetStoreBreakers(store: PetpoojaStoreBreakerTarget): Promise<string[]>;
   flushCache(): Promise<{ flushed: boolean; message: string }>;
   getMetrics(): Promise<GatewayMetrics>;
   getAlerts(): Promise<GatewayAlert[]>;

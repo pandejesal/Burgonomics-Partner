@@ -26,6 +26,18 @@ describe('demoSeedRoster (dev-only roster, Runbook §8)', () => {
   it('keeps the demo login fixtures (hashed PINs exist for demo purposes only)', () => {
     expect(roster.every((u) => !!u.hashedPin)).toBe(true);
   });
+
+  // W7-R4 owner constraint: the support seat is a role desk on the owner's
+  // domain — never a named person's mailbox at a different domain.
+  it('uses a role support desk on the owner domain, not a personal support address', () => {
+    const support = roster.find((u) => u.role === 'support');
+    expect(support).toBeDefined();
+    expect(support!.email).toBe('support@burgonomics.com');
+    expect(support!.name).toBe('[DEMO] Support Desk');
+    for (const user of roster) {
+      expect(user.email.toLowerCase()).not.toContain('priya.support');
+    }
+  });
 });
 
 describe('isPermissionDenied', () => {

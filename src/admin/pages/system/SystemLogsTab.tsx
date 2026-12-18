@@ -38,7 +38,7 @@ const INITIAL_LOGS: SystemLog[] = [
     timestamp: "10:04:16",
     level: "INFO",
     subsystem: "STORE",
-    message: "Cleaned Redis page cached collections for menu grids",
+    message: "Cleaned cached menu-grid collections",
   },
   {
     timestamp: "10:04:16",
@@ -90,7 +90,7 @@ export const SystemLogsTab: React.FC = () => {
 
       const messagesMap = {
         AUTH: [
-          "Generated new OTP challenge hash on Redis memory",
+          "Generated new OTP challenge hash in the cache layer",
           "Token validated successfully for sessionusr_94",
           "OTP Rate limit bucket evaluated for IP 127.0.0.1",
         ],

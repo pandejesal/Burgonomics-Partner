@@ -18,7 +18,10 @@ import type {
   PetpoojaGateway,
   PetpoojaMenuSyncResult,
   PetpoojaOrderPushResult,
+  PetpoojaStoreBreakerTarget,
   QueueOverview,
+  ReplayWebhookResult,
+  ReplayWebhookScope,
   StoreOperationalState,
   SyncLogRecord,
   SyncReport,
@@ -472,6 +475,16 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
   }
 
   private async get<T>(route: string, breakerKey = "global"): Promise<T> {
+    // W7-R3-F4: the GET path used to consult no breaker at all, so a tripped
+    // (or manually opened) breaker only ever failed POSTs while every read —
+    // directory, health, status — kept dialling the proxy. Mirror post()'s
+    // guard: an OPEN breaker fails fast, before any network call. Recovery is
+    // the same explicit reset as POST's (the gateway health matrix hands the
+    // real key back), and a breaker that was never created is the closed
+    // default, so a read must not mint one.
+    if (this.breakers.get(breakerKey)?.state === "open") {
+      throw new Error(`Circuit breaker OPEN for ${breakerKey} — failing fast`);
+    }
     const started = Date.now();
     let res: Response;
     try {
@@ -1061,11 +1074,35 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
 
   // -- ops -------------------------------------------------------------------
 
-  async replayWebhook(_id: string): Promise<{ acknowledged: boolean }> {
+  /**
+   * Replay queued KOT pushes through POST /petpooja/pushOrder.
+   *
+   * W7-R3-F3: `id` used to be ignored, so the stores page's "Replay Webhook"
+   * button — which passes ONE outlet's id — replayed EVERY outlet's queued
+   * orders. An optional `scope.restId` narrows the replay to the entries whose
+   * payload carries that Petpooja terminal id; every other entry stays queued
+   * and is never posted. No scope keeps the original whole-outbox behaviour
+   * used by the queues page's "retry everything" action.
+   */
+  async replayWebhook(
+    _id: string,
+    scope?: ReplayWebhookScope,
+  ): Promise<ReplayWebhookResult> {
     const entries = this.readOutbox();
-    if (entries.length === 0) return { acknowledged: true };
-    const remaining: OutboxEntry[] = [];
-    for (const entry of entries) {
+    if (entries.length === 0) return { acknowledged: true, replayed: 0, remaining: 0 };
+    const scopedRestId = typeof scope?.restId === "string" ? scope.restId.trim() : "";
+    const inScope = (entry: OutboxEntry) =>
+      !scopedRestId || entry.payload?.restID === scopedRestId;
+    const targeted = entries.filter(inScope);
+    if (targeted.length === 0) {
+      // Nothing belongs to this outlet: report that, and leave the rest of the
+      // outbox untouched rather than replaying another store's KOTs.
+      return { acknowledged: true, replayed: 0, remaining: entries.length };
+    }
+    // Replacement entries for whichever targeted pushes were not acknowledged.
+    const replaced = new Map<string, OutboxEntry>();
+    let replayed = 0;
+    for (const entry of targeted) {
       // Bounded: the console prints "Attempt N of maxAttempts", so the counter
       // must never run past the cap ("Attempt 30 of 10").
       const attempts = Math.min(
@@ -1086,16 +1123,18 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         // success: true may clear an outbox entry. An HTTP 200 with an empty
         // or undefined body proves nothing and must STAY queued for replay.
         if ((res as { success?: boolean } | null | undefined)?.success !== true) {
-          remaining.push({
+          replaced.set(entry.id, {
             ...entry,
             attempts,
             lastError:
               "Replay was not acknowledged — the proxy returned no { success: true }",
             lastAttemptAt: attemptedAt,
           });
+        } else {
+          replayed += 1;
         }
       } catch (err) {
-        remaining.push({
+        replaced.set(entry.id, {
           ...entry,
           attempts,
           lastError:
@@ -1104,8 +1143,19 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         });
       }
     }
+    // Preserve the outbox's original order; out-of-scope entries are carried
+    // through untouched and cleared entries disappear.
+    const remaining = entries.flatMap((entry) => {
+      if (!inScope(entry)) return [entry];
+      const replacement = replaced.get(entry.id);
+      return replacement ? [replacement] : [];
+    });
     this.writeOutbox(remaining);
-    return { acknowledged: remaining.length === 0 };
+    return {
+      acknowledged: replaced.size === 0,
+      replayed,
+      remaining: remaining.length,
+    };
   }
 
   /**
@@ -1126,6 +1176,50 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
       breaker.state = "closed";
       breaker.failures = 0;
     }
+  }
+
+  /**
+   * Every breaker key that belongs to ONE outlet, from its real identities.
+   *
+   * W7-R3-F2: `breakerKeysFor(store.id)` resolves the STOREFRONT id against
+   * branch identities, so an outlet whose order-push breaker is keyed by the
+   * Petpooja terminal restID (`push:rest_1`) was never reached — the page
+   * closed nothing and toasted success. This resolves both call paths from the
+   * outlet's own ids and folds in any breaker already keyed by one of them.
+   */
+  private storeBreakerKeys(store: PetpoojaStoreBreakerTarget): string[] {
+    const storefrontId = typeof store.id === "string" ? store.id.trim() : "";
+    const branchId =
+      (typeof store.partnerBranchId === "string" && store.partnerBranchId.trim()) ||
+      this.resolveBranchId(storefrontId);
+    const restId = typeof store.petpoojaRestId === "string" ? store.petpoojaRestId.trim() : "";
+    const identities = new Set<string>();
+    if (storefrontId) identities.add(storefrontId);
+    if (branchId) identities.add(branchId);
+    if (restId) identities.add(restId);
+    const keys = new Set<string>();
+    if (branchId) keys.add(`menu:${branchId}`);
+    if (restId) keys.add(`push:${restId}`);
+    for (const key of this.breakers.keys()) {
+      if (breakerKindOfKey(key) === null) continue;
+      if (identities.has(breakerIdentityOfKey(key))) keys.add(key);
+    }
+    return [...keys];
+  }
+
+  /**
+   * Close every breaker this outlet can own (menu + order push) and return the
+   * keys that were reset, so the caller can report what changed and then read
+   * the state back instead of asserting it.
+   */
+  async resetStoreBreakers(store: PetpoojaStoreBreakerTarget): Promise<string[]> {
+    const keys = this.storeBreakerKeys(store);
+    for (const key of keys) {
+      const breaker = this.breakerFor(key);
+      breaker.state = "closed";
+      breaker.failures = 0;
+    }
+    return keys;
   }
 
   async flushCache(): Promise<{ flushed: boolean; message: string }> {

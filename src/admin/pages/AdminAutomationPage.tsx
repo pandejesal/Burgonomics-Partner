@@ -311,7 +311,8 @@ export const AdminAutomationPage: React.FC = () => {
                             </h5>
                             {isWait && (
                               <p className="text-[10px] text-gray-400">
-                                Pause subscriber state execution in background redis worker queue
+                                Delay step in a local draft flow — no automation runtime is
+                                deployed, so nothing is actually paused or resumed
                               </p>
                             )}
                           </div>

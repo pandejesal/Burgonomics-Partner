@@ -88,6 +88,11 @@ export const SystemHealth: React.FC = () => {
     health?.details?.razorpay?.status || health?.info?.razorpay?.status || "unknown";
   const firebaseApiStatus =
     health?.details?.firebase?.status || health?.info?.firebase?.status || "unknown";
+  // The ONE measured row: the API liveness probe (W7-R3-F8).
+  const apiProbeStatus =
+    health?.details?.api?.status || health?.info?.api?.status || "unknown";
+  const apiProbeLatency =
+    health?.details?.api?.latency ?? health?.info?.api?.latency ?? null;
 
   // Memory & Disk — no numeric fallbacks: a metric we were never given
   // renders as "—", never as an invented constant (P0-5 / ban-list B4).
@@ -160,7 +165,7 @@ export const SystemHealth: React.FC = () => {
               System Clusters & Health
             </h4>
             <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mt-0.5">
-              Server-side telemetry reported by the monitoring backend
+              API liveness is measured — per-service probes are not wired
             </p>
           </div>
           <span
@@ -225,7 +230,19 @@ export const SystemHealth: React.FC = () => {
             <span className="block text-[8px] font-black text-gray-400 uppercase tracking-wider">
               Gateway Integrations
             </span>
-            <div className="grid grid-cols-3 gap-2 text-[10px] font-bold font-mono">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-[10px] font-bold font-mono">
+              <div className="flex items-center justify-between p-1.5 rounded bg-white dark:bg-gray-900 border border-gray-50 dark:border-gray-950">
+                <span className="text-gray-400">API</span>
+                <span className={apiProbeStatus === "up" ? "text-emerald-500" : apiProbeStatus === "unknown" ? "text-gray-400" : "text-red-500"}>
+                  {apiProbeStatus === "up"
+                    ? apiProbeLatency == null
+                      ? "UP"
+                      : `UP ${apiProbeLatency}ms`
+                    : apiProbeStatus === "unknown"
+                      ? "UNKNOWN"
+                      : "FAIL"}
+                </span>
+              </div>
               <div className="flex items-center justify-between p-1.5 rounded bg-white dark:bg-gray-900 border border-gray-50 dark:border-gray-950">
                 <span className="text-gray-400">Petpooja</span>
                 <span className={petpoojaApiStatus === "up" ? "text-emerald-500" : petpoojaApiStatus === "unknown" ? "text-gray-400" : "text-red-500"}>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React from "react";
 import { Link, useLocation, Outlet } from "react-router-dom";
 import {
   LayoutDashboard,
@@ -24,27 +24,14 @@ interface SystemOperationsLayoutProps {
 export const SystemOperationsLayout: React.FC<SystemOperationsLayoutProps> = ({ children }) => {
   const location = useLocation();
 
-  // Auto-refresh control (10 seconds as requested)
-  const [refreshCountdown, setRefreshCountdown] = useState(10);
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setRefreshCountdown((prev) => {
-        if (prev <= 1) {
-          // Reset the auto-refresh countdown (display only — no telemetry ping is fired)
-          return 10;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
-
   const allSystemTabs = [
     { label: "Dashboard", to: "/admin/system", icon: LayoutDashboard },
     { label: "Live Health", to: "/admin/system/health", icon: Activity },
     { label: "Metrics & Charts", to: "/admin/system/metrics", icon: BarChart3 },
     { label: "Queue Manager", to: "/admin/system/queues", icon: Boxes, requiresOps: true },
-    { label: "Redis Explorer", to: "/admin/system/redis", icon: Database, requiresOps: true },
+    // W7-R3-F7: this used to read "Redis Explorer", naming a cache console for a
+    // backend that runs no cache service. The tab states that plainly.
+    { label: "Cache Telemetry", to: "/admin/system/redis", icon: Database, requiresOps: true },
     { label: "Database Core", to: "/admin/system/database", icon: Server, requiresOps: true },
     { label: "API Explorer", to: "/admin/system/apis", icon: Network, requiresOps: true },
     { label: "Realtime Logs", to: "/admin/system/logs", icon: Terminal, requiresOps: true },
@@ -87,17 +74,9 @@ export const SystemOperationsLayout: React.FC<SystemOperationsLayoutProps> = ({ 
           </div>
         </div>
 
-        {/* Global Auto-Refresh Indicator & Action Suite */}
-        <div className="flex items-center gap-4 text-xs font-mono">
-          <div className="flex items-center gap-2 bg-[#121c15] border border-emerald-950 rounded-xl px-3.5 py-2">
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-            </span>
-            <span className="text-gray-300 font-bold">SYNC IN {refreshCountdown}s</span>
-          </div>
-
-        </div>
+        {/* No auto-refresh indicator: nothing on this screen polls a shared
+            sync clock, so the old "SYNC IN 10s" countdown (a timer that fired
+            no request) is gone rather than dressed up as a live schedule. */}
       </div>
 
       {/* Main Core Dashboard Framework */}

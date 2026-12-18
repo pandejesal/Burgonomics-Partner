@@ -5,6 +5,7 @@ import { AdminButton, DangerButton } from "@/admin/components/Buttons";
 import { ConfirmDialog } from "@/admin/components/Utilities";
 import {
   petpoojaGateway,
+  type GatewayHealth,
   type GatewayStore,
   type StoreOperationalState,
   type SyncReport,
@@ -82,6 +83,56 @@ export async function loadStoreStatuses(
 }
 
 export type SyncReportOutcome = "ok" | "degraded" | "failed";
+
+/**
+ * An operation's own honest closing note (e.g. "replayed 1 KOT for REST
+ * rest_1; 1 other queued order left untouched"). Operations that return a
+ * SyncReport are judged by `syncReportOutcome`; anything else used to earn a
+ * blanket "Success: <title> completed successfully." toast even when it had
+ * replayed nothing.
+ */
+export interface OperationNote {
+  message: string;
+  tone?: "success" | "warning" | "info";
+}
+
+function isOperationNote(value: unknown): value is OperationNote {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    !("errors" in (value as Record<string, unknown>)) &&
+    typeof (value as { message?: unknown }).message === "string"
+  );
+}
+
+/**
+ * The breaker state the gateway ACTUALLY reports for one outlet.
+ *
+ * W7-R3-F2: after "Reconnect Store" the page optimistically wrote
+ * `circuitBreaker: "closed"` and toasted success. The row must instead show
+ * what the gateway's readback says, derived from the outlet's real identities
+ * (menu branch id and Petpooja REST id) — never from the storefront id alone.
+ * No breaker for the outlet is the gateway's closed default (each key starts
+ * closed), so "closed" is a real answer and not an assumption of success.
+ */
+export function reportedBreakerState(
+  health: Pick<GatewayHealth, "circuitBreakers">,
+  store: Pick<GatewayStore, "id" | "partnerBranchId" | "petpoojaRestId">,
+): StoreOperationalState["circuitBreaker"] {
+  const branchId = (store.partnerBranchId ?? "").trim() || store.id;
+  const restId = (store.petpoojaRestId ?? "").trim();
+  const mine = (health.circuitBreakers ?? []).filter(
+    (breaker) =>
+      breaker.key === `menu:${branchId}` ||
+      (!!restId && breaker.key === `push:${restId}`) ||
+      breaker.storeId === store.id ||
+      breaker.storeId === branchId ||
+      (!!restId && breaker.storeId === restId),
+  );
+  if (mine.some((breaker) => breaker.state === "open")) return "open";
+  if (mine.some((breaker) => breaker.state === "half-open")) return "half-open";
+  return "closed";
+}
 
 /** What the last report actually covered — a ping is not a synchronization. */
 export type SyncReportScope = "catalogue" | "stock" | "ping";
@@ -241,7 +292,7 @@ export function PetpoojaStoresPage() {
     opName: string,
     opTitle: string,
     opDescription: string,
-    actionFn: () => Promise<SyncReport | void>,
+    actionFn: () => Promise<SyncReport | OperationNote | void>,
   ) => {
     setConfirmOp({
       type: opName,
@@ -254,7 +305,12 @@ export function PetpoojaStoresPage() {
           const rep = await actionFn();
           // A sync report RESOLVES even when it failed/degraded — its verdict
           // decides the toast, never the mere absence of a throw.
-          if (rep && typeof rep === "object" && "errors" in rep) {
+          if (isOperationNote(rep)) {
+            // The operation reports its own measured result (nothing replayed,
+            // N left queued, readback state) — never a blanket "Success".
+            const tone = rep.tone ?? "success";
+            toast[tone](rep.message);
+          } else if (rep && typeof rep === "object" && "errors" in rep) {
             const outcome = syncReportOutcome(rep);
             const reasons = (rep.degradedReasons ?? []).filter(Boolean).join(", ");
             if (outcome === "ok") {
@@ -762,22 +818,49 @@ export function PetpoojaStoresPage() {
                     isLoading={isOpRunning}
                     onClick={() =>
                       handleTriggerOperation(
-                        "replay webhook",
-                        "Replay Last Webhook Payload",
-                        "Inject last recorded webhook packet back into the gateway ingestion pipeline.",
+                        "replay queued pushes",
+                        "Replay This Store's Queued Pushes",
+                        "Re-post queued KOT pushes for THIS store's Petpooja terminal (matched by its REST id). Queued orders for other outlets are left untouched.",
                         async () => {
-                          const res = await petpoojaGateway.replayWebhook(selectedStore.id);
-                          if (!res.acknowledged) {
-                            toast.info(
-                              "Standby gateway: no unacknowledged webhook payloads found.",
+                          const restId = (selectedStore.petpoojaRestId ?? "").trim();
+                          if (!restId) {
+                            throw new Error(
+                              "This store has no linked Petpooja REST id, so its queued pushes cannot be scoped — nothing was replayed.",
                             );
                           }
+                          const res = await petpoojaGateway.replayWebhook(selectedStore.id, {
+                            restId,
+                          });
+                          const replayed = res.replayed ?? 0;
+                          const remaining = res.remaining ?? 0;
+                          if (replayed === 0 && res.acknowledged) {
+                            return {
+                              tone: "info" as const,
+                              message:
+                                remaining > 0
+                                  ? `No queued KOT for REST ${restId} — nothing was replayed. ${remaining} queued order(s) for other outlets were left untouched.`
+                                  : `No queued KOT for REST ${restId} — the outbox is empty, so nothing was replayed.`,
+                            };
+                          }
+                          if (!res.acknowledged) {
+                            return {
+                              tone: "warning" as const,
+                              message: `Replay reached REST ${restId}: ${replayed} acknowledged, ${remaining} still queued (the POS did not confirm the rest).`,
+                            };
+                          }
+                          return {
+                            tone: "success" as const,
+                            message:
+                              remaining > 0
+                                ? `Replayed ${replayed} queued KOT(s) for REST ${restId}. ${remaining} queued order(s) for other outlets were left untouched.`
+                                : `Replayed ${replayed} queued KOT(s) for REST ${restId}. The outbox is now empty.`,
+                          };
                         },
                       )
                     }
                   >
                     <Zap size={12} />
-                    <span>Replay Webhook</span>
+                    <span>Replay Store Queue</span>
                   </AdminButton>
 
                   <DangerButton
@@ -808,16 +891,33 @@ export function PetpoojaStoresPage() {
                       handleTriggerOperation(
                         "reconnect store",
                         "Reset Breaker & Reconnect Store",
-                        "Reset circuit breaker and establish link state.",
+                        "Close this outlet's circuit breakers (menu sync and order push) by its real identities, then re-read the gateway's reported state. Nothing is claimed until the readback arrives.",
                         async () => {
-                          await petpoojaGateway.resetBreaker(selectedStore.id);
+                          const keys = await petpoojaGateway.resetStoreBreakers({
+                            id: selectedStore.id,
+                            partnerBranchId: selectedStore.partnerBranchId ?? null,
+                            petpoojaRestId: selectedStore.petpoojaRestId ?? null,
+                          });
+                          // Read the state back — the row shows what the gateway
+                          // reports, never an optimistic "closed".
+                          const health = await petpoojaGateway.getHealth();
+                          const circuitBreaker = reportedBreakerState(health, selectedStore);
                           setStoreStates((prev) => ({
                             ...prev,
                             [selectedStore.id]: {
-                              ...prev[selectedStore.id],
-                              circuitBreaker: "closed",
+                              ...(prev[selectedStore.id] ?? {
+                                ...STANDBY_STATE,
+                                storeId: selectedStore.id,
+                              }),
+                              circuitBreaker,
                             },
                           }));
+                          return {
+                            tone: circuitBreaker === "closed" ? ("success" as const) : ("warning" as const),
+                            message:
+                              `Closed ${keys.length} breaker(s) for this outlet (${keys.join(", ")}). ` +
+                              `Gateway readback: breaker ${circuitBreaker}.`,
+                          };
                         },
                       )
                     }

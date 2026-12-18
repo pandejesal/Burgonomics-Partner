@@ -1,4 +1,5 @@
 import { toast } from "sonner";
+import { createLocalRecordId } from "./localRecordId";
 
 export interface MarketingCampaign {
   id: string;
@@ -330,7 +331,7 @@ class MarketingDataStorage {
   createCampaign(
     campaign: Omit<MarketingCampaign, "id" | "createdAt" | "stats">,
   ) {
-    const id = `CAM-${Date.now().toString().slice(-4)}`;
+    const id = createLocalRecordId("CAM");
     const createdBy = campaign.createdBy?.trim() || "Unknown operator";
     const newCampaign: MarketingCampaign = {
       ...campaign,
@@ -376,7 +377,7 @@ class MarketingDataStorage {
     if (original) {
       const copy: MarketingCampaign = {
         ...original,
-        id: `CAM-${Date.now().toString().slice(-4)}`,
+        id: createLocalRecordId("CAM"),
         name: `${original.name} (Copy)`,
         status: "Draft",
         createdAt: new Date().toISOString().slice(0, 19).replace("T", " "),
@@ -408,7 +409,7 @@ class MarketingDataStorage {
       // so the row must never claim to be live. Force the non-active label and
       // say so in the toast; the caller's requested status is not honoured.
       status: "Inactive",
-      id: `OFF-${Date.now().toString().slice(-3)}`,
+      id: createLocalRecordId("OFF"),
     };
     this.offers.unshift(newOffer);
     toast.info(`Offer draft "${offer.name}" saved on this device — not active at checkout.`);
@@ -444,7 +445,7 @@ class MarketingDataStorage {
   createTemplate(template: Omit<MarketingTemplate, "id">) {
     const newTemplate: MarketingTemplate = {
       ...template,
-      id: `TMP-${Date.now().toString().slice(-3)}`,
+      id: createLocalRecordId("TMP"),
     };
     this.templates.unshift(newTemplate);
     toast.success(
@@ -465,7 +466,7 @@ class MarketingDataStorage {
   createAutomation(automation: Omit<MarketingAutomation, "id" | "stats">) {
     const newAutomation: MarketingAutomation = {
       ...automation,
-      id: `AUT-${Date.now().toString().slice(-3)}`,
+      id: createLocalRecordId("AUT"),
       stats: { triggered: 0, completed: 0, conversions: 0 },
     };
     this.automations.unshift(newAutomation);

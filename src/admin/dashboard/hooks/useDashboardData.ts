@@ -1,5 +1,6 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { dashboardService } from "../services/dashboardService";
+import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
 import type { AuditLogEntry, QueueStats, SystemHealthResponse } from "../types";
 
 export function useLiveCounts(enabled = true) {
@@ -30,20 +31,75 @@ export function useDashboardSnapshot(
   });
 }
 
+/**
+ * W7-R3-F8 — map the REAL API liveness probe onto the health registry shape.
+ *
+ * `useSystemHealth` used to resolve a constant `{ status: "standby" }`, so the
+ * registry was permanently standby even though SystemDashboardTab probes
+ * `checkApiHealth()`. Only the API row is measured: the probe says the
+ * Functions API answered (and how slowly), nothing about Firestore, the POS
+ * bridge or the payment gateway, so those keep no entry at all rather than an
+ * invented "up".
+ */
+export function mapApiProbeToSystemHealth(
+  result: { ok: boolean; latencyMs?: number; service?: string } | null | undefined,
+  error?: unknown,
+): SystemHealthResponse {
+  const latency =
+    typeof result?.latencyMs === "number" && Number.isFinite(result.latencyMs)
+      ? Math.round(result.latencyMs)
+      : undefined;
+  const at = new Date().toISOString();
+  if (result?.ok) {
+    return {
+      status: "ok",
+      info: {
+        api: {
+          status: "up",
+          latency,
+          message: `API liveness probe answered (${latency == null ? "no latency reading" : `${latency}ms`}) at ${at}. Per-service probes are not wired.`,
+        },
+      },
+    };
+  }
+  const reason = error
+    ? error instanceof Error
+      ? error.message
+      : String(error)
+    : `API answered at ${at} but did not report itself healthy.`;
+  return {
+    status: "error",
+    info: {
+      api: {
+        status: "down",
+        latency,
+        message: reason,
+      },
+    },
+  };
+}
+
 export function useSystemHealth(enabled = true) {
   return useQuery({
     queryKey: ["admin", "dashboard", "health"],
-    // Standby stub — return ONLY the status. Never add `info: {}` /
-    // `details: {}` empty-object placeholders: `!!{}` is truthy, so
-    // empty objects are what made the standby guard in SystemHealth.tsx
-    // (`!!(health?.details ?? health?.info)`) always pass and render
-    // fabricated telemetry. Presence must be tested by key count, and
-    // the stub must not fake any keys either.
-    // No refetchInterval: polling a constant implies a live probe. The
-    // stub never changes, so refetch on mount/reconnect only (enabled/retry).
-    queryFn: async (): Promise<SystemHealthResponse> => ({ status: "standby" }),
+    // W7-R3-F8: measured, not a constant. One liveness round-trip per refetch.
+    // Only the `api` row is reported — the widget renders every per-service
+    // row it was not given as unknown rather than fabricating "up". Presence
+    // is still tested by key count in SystemHealth.tsx (`hasLiveTelemetry`),
+    // so an empty `info: {}` placeholder can never pass as telemetry.
+    queryFn: async (): Promise<SystemHealthResponse> => {
+      try {
+        const res = await partnerFunctionsApi.checkApiHealth();
+        return mapApiProbeToSystemHealth(res);
+      } catch (err) {
+        return mapApiProbeToSystemHealth(null, err);
+      }
+    },
+    // The probe is cheap (one GET /health) but it is a network read, so it runs
+    // on mount/reconnect and on a 60s interval — not on every render.
+    refetchInterval: 60_000,
     enabled,
-    retry: 2,
+    retry: 1,
   });
 }
 

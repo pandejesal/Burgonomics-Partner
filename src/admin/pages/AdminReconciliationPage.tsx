@@ -13,7 +13,11 @@ import { AdminButton } from "../components/Buttons";
 import { DemoSurfaceUnavailable } from "../components/DemoSurfaceUnavailable";
 import { paymentStorage, DiscrepancyDetails, DuplicateAttempt } from "./paymentsData";
 import { demoFixturesAllowed } from "../demoSurface";
-import { adminPaymentsService } from "../services/adminPaymentsService";
+import {
+  adminPaymentsService,
+  DISCREPANCY_PAGE_LIMIT,
+  type DiscrepancyPageCoverage,
+} from "../services/adminPaymentsService";
 import { displayOperatorName } from "../services/operatorIdentity";
 import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
 import { useAdmin } from "../hooks/useAdmin";
@@ -104,20 +108,33 @@ export function resolveDiscrepancyListView(input: {
 export type ScanLedgerOutcome =
   | { kind: "not-measured"; reason: "loading" | "error" }
   | { kind: "clean" }
-  | { kind: "open"; openCount: number };
+  | { kind: "open"; openCount: number }
+  | { kind: "capped"; openCount: number; limit: number };
 
 /**
- * A Scan Ledger result is only "clean" from a delivered, error-free queue.
- * A listener that errored or has not delivered yet measured nothing, so the
- * scan reports not-measured instead of a clean (zero-open) result.
+ * A Scan Ledger result is only "clean" from a delivered, error-free queue that
+ * was NOT capped. A listener that errored or has not delivered yet measured
+ * nothing, so the scan reports not-measured instead of a clean (zero-open)
+ * result. W7-R3-F5: the listener reads a bounded page, and a FULL page proves
+ * only that the page is full — older unresolved rows may exist beyond it, so a
+ * capped page can never be reported as clean either.
  */
 export function resolveScanLedgerOutcome(input: {
   isLoading: boolean;
   hasError: boolean;
   openCount: number;
+  capped?: boolean;
+  limit?: number;
 }): ScanLedgerOutcome {
   if (input.hasError) return { kind: "not-measured", reason: "error" };
   if (input.isLoading) return { kind: "not-measured", reason: "loading" };
+  if (input.capped) {
+    return {
+      kind: "capped",
+      openCount: input.openCount,
+      limit: typeof input.limit === "number" ? input.limit : DISCREPANCY_PAGE_LIMIT,
+    };
+  }
   return input.openCount === 0
     ? { kind: "clean" }
     : { kind: "open", openCount: input.openCount };
@@ -161,6 +178,12 @@ export const AdminReconciliationPage: React.FC = () => {
   // listener failed, so neither state can masquerade as ledger coherence.
   const [isLoadingDiscrepancies, setIsLoadingDiscrepancies] = useState(true);
   const [discrepancyLoadError, setDiscrepancyLoadError] = useState(false);
+  // W7-R3-F5: the listener reads a bounded page. Without the coverage report a
+  // full 100-row page rendered as an exact total and a 100-resolved page read
+  // as a clean, coherent ledger — while older unresolved rows could exist.
+  const [discrepancyCoverage, setDiscrepancyCoverage] = useState<DiscrepancyPageCoverage | null>(
+    null,
+  );
 
   useEffect(() => {
     const unsubscribe = adminPaymentsService.listenLiveDiscrepancies(
@@ -180,9 +203,12 @@ export const AdminReconciliationPage: React.FC = () => {
         console.error("Live discrepancy listener error:", err);
         setDiscrepancyLoadError(true);
         setIsLoadingDiscrepancies(false);
+        // An errored listener measured nothing: its coverage is not evidence.
+        setDiscrepancyCoverage(null);
         toast.error("Failed to connect to the live discrepancy queue.");
       },
-      100
+      DISCREPANCY_PAGE_LIMIT,
+      (coverage) => setDiscrepancyCoverage(coverage)
     );
     // The demo store is only read when the demo surface is available: without
     // this gate the subscription re-seeded `duplicates` after mount, so any
@@ -234,12 +260,20 @@ export const AdminReconciliationPage: React.FC = () => {
   // live, non-empty read. Loading, a failed listener and an empty queue are
   // "not measured", never 100% (M8).
   const resolvedCount = discrepancies.filter((d) => d.status === "RESOLVED").length;
-  const coherencePct = computeCoherencePct({
-    isLoading: isLoadingDiscrepancies,
-    hasError: discrepancyLoadError,
-    total: discrepancies.length,
-    resolvedCount,
-  });
+  const unresolvedCount = discrepancies.filter((d) => d.status === "UNRESOLVED").length;
+  // W7-R3-F5: a FULL page is a lower bound, not a total, and its resolution
+  // ratio is a fact about the page only — never about ledger coherence.
+  const coverageLimit = discrepancyCoverage?.limit ?? DISCREPANCY_PAGE_LIMIT;
+  const pageCapped = discrepancyCoverage?.capped === true;
+  const countQualifier = pageCapped ? "+" : "";
+  const coherencePct = pageCapped
+    ? null
+    : computeCoherencePct({
+        isLoading: isLoadingDiscrepancies,
+        hasError: discrepancyLoadError,
+        total: discrepancies.length,
+        resolvedCount,
+      });
 
   const listView = resolveDiscrepancyListView({
     isLoading: isLoadingDiscrepancies,
@@ -250,6 +284,16 @@ export const AdminReconciliationPage: React.FC = () => {
 
   // A KPI is a fact only after a delivered, error-free snapshot.
   const queueMeasured = !isLoadingDiscrepancies && !discrepancyLoadError;
+
+  /** Honest subtext for a count KPI (loading / error / capped / measured). */
+  const countCaption = (measuredCopy: string): string => {
+    if (discrepancyLoadError) return "Unavailable — the live queue listener failed";
+    if (isLoadingDiscrepancies) return "Loading the live queue…";
+    if (pageCapped) {
+      return `Lower bound — the loaded page is capped at ${coverageLimit} rows; older rows may exist`;
+    }
+    return measuredCopy;
+  };
 
   // Actions — Loop 25/120: resolutions record server-side via POST
   // /discrepancies/resolve. The old local-only clears faked ops review while
@@ -311,7 +355,9 @@ export const AdminReconciliationPage: React.FC = () => {
       const outcome = resolveScanLedgerOutcome({
         isLoading: isLoadingDiscrepancies,
         hasError: discrepancyLoadError,
-        openCount: discrepancies.filter((d) => d.status === "UNRESOLVED").length,
+        openCount: unresolvedCount,
+        capped: pageCapped,
+        limit: coverageLimit,
       });
       if (outcome.kind === "not-measured") {
         toast.error("Not measured: ledger coherence cannot be asserted.", {
@@ -320,6 +366,14 @@ export const AdminReconciliationPage: React.FC = () => {
               ? "The live discrepancy listener failed, so the queue was never measured — this is not a clean result."
               : "The live discrepancy queue has not delivered yet, so the queue was never measured — this is not a clean result.",
         });
+      } else if (outcome.kind === "capped") {
+        // A full page proves only that the page is full: never "no unresolved".
+        toast.warning(
+          `Recomputed ${outcome.openCount} unresolved in the loaded page — not a clean ledger result.`,
+          {
+            description: `The loaded page is capped at ${outcome.limit} rows, so unresolved rows older than this page may exist. This is a lower bound, not a total.`,
+          },
+        );
       } else if (outcome.kind === "clean") {
         toast.success("Recomputed: no unresolved discrepancies in the live queue.");
       } else {
@@ -360,14 +414,10 @@ export const AdminReconciliationPage: React.FC = () => {
             UNRESOLVED DISCREPANCIES
           </span>
           <span className="block text-2xl font-black font-mono tracking-tight text-gray-900 mt-1 dark:text-white">
-            {queueMeasured ? discrepancies.filter((d) => d.status === "UNRESOLVED").length : "—"}
+            {queueMeasured ? `${unresolvedCount}${countQualifier}` : "—"}
           </span>
           <span className="block text-[10px] text-gray-400 font-mono mt-1">
-            {discrepancyLoadError
-              ? "Unavailable — the live queue listener failed"
-              : isLoadingDiscrepancies
-                ? "Loading the live queue…"
-                : "Pending manual clearing & audits"}
+            {countCaption("Pending manual clearing & audits")}
           </span>
         </AdminCard>
 
@@ -390,14 +440,10 @@ export const AdminReconciliationPage: React.FC = () => {
             RESOLVED ALERTS
           </span>
           <span className="block text-2xl font-black font-mono tracking-tight text-gray-900 mt-1 dark:text-white">
-            {queueMeasured ? resolvedCount : "—"}
+            {queueMeasured ? `${resolvedCount}${countQualifier}` : "—"}
           </span>
           <span className="block text-[10px] text-gray-400 font-mono mt-1">
-            {discrepancyLoadError
-              ? "Unavailable — the live queue listener failed"
-              : isLoadingDiscrepancies
-                ? "Loading the live queue…"
-                : "Resolved rows in the live discrepancy queue"}
+            {countCaption("Resolved rows in the live discrepancy queue")}
           </span>
         </AdminCard>
 
@@ -409,9 +455,11 @@ export const AdminReconciliationPage: React.FC = () => {
             {coherencePct === null ? "—" : `${coherencePct.toFixed(2)}%`}
           </span>
           <span className="block text-[10px] text-green-200 font-mono mt-1">
-            {coherencePct === null
-              ? "Not measured — live queue unavailable, loading or empty"
-              : "Computed from the live discrepancy registry"}
+            {coherencePct !== null
+              ? "Computed from the live discrepancy registry"
+              : pageCapped
+                ? `Not measured — the loaded page is capped at ${coverageLimit} rows, so ledger coherence cannot be asserted`
+                : "Not measured — live queue unavailable, loading or empty"}
           </span>
         </AdminCard>
       </div>
@@ -456,7 +504,7 @@ export const AdminReconciliationPage: React.FC = () => {
           {/* Discrepancies stream */}
           <AdminCard
             title="Gateway vs Database Discrepancy Ledger"
-            subtitle={`${filteredDiscrepancies.length} discrepancy warning${filteredDiscrepancies.length === 1 ? '' : 's'} across system threads. Resolutions are recorded server-side; re-checks run automatically on every payment event.`}
+            subtitle={`${filteredDiscrepancies.length}${countQualifier} discrepancy warning${filteredDiscrepancies.length === 1 && !pageCapped ? '' : 's'} across system threads.${pageCapped ? ` The loaded page is full (${coverageLimit} rows), so older rows may exist beyond it.` : ''} Resolutions are recorded server-side; re-checks run automatically on every payment event.`}
           >
             {listView !== "list" ? (
               <div className="py-8 text-center text-gray-400 font-mono">

@@ -53,6 +53,7 @@ vi.mock('@/admin/pages/paymentsData', () => ({
 }));
 
 vi.mock('@/admin/services/adminPaymentsService', () => ({
+  DISCREPANCY_PAGE_LIMIT: 100,
   adminPaymentsService: {
     listenLiveDiscrepancies: (onUpdate: (rows: any[]) => void, _onError: (e: Error) => void) =>
       h.listenLiveDiscrepancies(onUpdate),

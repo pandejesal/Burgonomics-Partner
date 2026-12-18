@@ -61,7 +61,7 @@ export const SystemDashboardTab: React.FC = () => {
   // stuck "healthy"). Unmonitored until real probes land; never claim knowledge.
   type ServiceStatus = "healthy" | "critical" | "warning" | "unmonitored";
   const [dbStatus] = useState<ServiceStatus>("unmonitored");
-  const [redisStatus] = useState<ServiceStatus>("unmonitored");
+  const [cacheStatus] = useState<ServiceStatus>("unmonitored");
   const [petpoojaStatus] = useState<ServiceStatus>("unmonitored");
   const [razorpayStatus] = useState<ServiceStatus>("unmonitored");
   // firebaseStatus folded into apiReachable (Firebase row derives from probe).
@@ -131,10 +131,10 @@ export const SystemDashboardTab: React.FC = () => {
       details: "No dedicated probe wired — Firestore reads succeed across the app.",
     },
     {
-      name: "Redis Memory Cache",
-      status: redisStatus,
-      value: "No cache layer deployed",
-      details: "No Redis in this stack — nothing to monitor.",
+      name: "Cache Layer",
+      status: cacheStatus,
+      value: "No cache service deployed",
+      details: "No cache service runs in this stack — nothing to monitor.",
     },
     {
       name: "Petpooja POS Bridge",

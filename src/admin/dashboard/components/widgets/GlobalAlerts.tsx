@@ -1,10 +1,9 @@
 import React, { useState, useEffect } from "react";
 import {
-  ShieldAlert,
   WifiOff,
   X,
 } from "lucide-react";
-import { useSystemHealth, useQueueStats } from "../../hooks/useDashboardData";
+import { useSystemHealth } from "../../hooks/useDashboardData";
 
 interface Alert {
   id: string;
@@ -16,7 +15,6 @@ interface Alert {
 
 export const GlobalAlerts: React.FC = () => {
   const { data: healthData } = useSystemHealth();
-  const { data: queueData } = useQueueStats();
   const [alerts, setAlerts] = useState<Alert[]>([]);
 
   useEffect(() => {
@@ -39,23 +37,13 @@ export const GlobalAlerts: React.FC = () => {
       });
     }
 
-    // Analyze Queue failures
-    if (queueData) {
-      queueData.forEach((q) => {
-        if (q.failed > 50) {
-          activeAlerts.push({
-            id: `queue-failed-${q.name}`,
-            title: `High Failures: BullMQ ${q.name.replace(/_/g, " ")}`,
-            description: `${q.failed} failed jobs currently in the pipeline. Dead-letter threshold breached.`,
-            severity: "warning",
-            icon: ShieldAlert,
-          });
-        }
-      });
-    }
+    // W7-R3-F7: the queue-failure branch is gone. It fired on
+    // `useQueueStats()`, a stub that returns `[]` every time, and named a
+    // job-queue product this backend does not run — a dead branch that could
+    // never alert and read like a live dead-letter monitor in the source.
 
     setAlerts(activeAlerts);
-  }, [healthData, queueData]);
+  }, [healthData]);
 
   const dismissAlert = (id: string) => {
     setAlerts((prev) => prev.filter((a) => a.id !== id));

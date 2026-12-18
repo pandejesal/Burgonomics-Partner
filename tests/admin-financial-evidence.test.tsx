@@ -10,7 +10,7 @@ vi.mock('react', async (original) => {
 });
 vi.mock('@/admin/hooks/useAdmin', () => ({ useAdmin: () => ({ role: state.role }) }));
 vi.mock('@/admin/pages/paymentsData', () => ({ paymentStorage: { getDuplicates: () => [] } }));
-vi.mock('@/admin/services/adminPaymentsService', () => ({ adminPaymentsService: {} }));
+vi.mock('@/admin/services/adminPaymentsService', () => ({ adminPaymentsService: {}, DISCREPANCY_PAGE_LIMIT: 100 }));
 vi.mock('@/services/partnerFunctionsApi', () => ({ partnerFunctionsApi: { resolveDiscrepancy: state.resolve } }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock('@/admin/components/Utilities', () => ({ ConfirmDialog: () => null }));

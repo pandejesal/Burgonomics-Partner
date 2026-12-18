@@ -6,8 +6,9 @@ const SystemDashboardTab = lazy(() =>
     default: m.SystemDashboardTab,
   }))
 );
-// Metrics tab pulls in recharts — code-split so diagnostics visits don't
-// tax every admin bundle load.
+// Metrics tab is the only heavy diagnostics view, so it stays code-split
+// instead of landing in every admin bundle load. (It no longer pulls charting
+// libraries: the panels measure API liveness and the KOT outbox.)
 const SystemMetricsTab = lazy(() =>
   import("./system/SystemMetricsTab").then((m) => ({
     default: m.SystemMetricsTab,
@@ -18,9 +19,9 @@ const SystemQueueTab = lazy(() =>
     default: m.SystemQueueTab,
   }))
 );
-const SystemRedisTab = lazy(() =>
-  import("./system/SystemRedisTab").then((m) => ({
-    default: m.SystemRedisTab,
+const SystemCacheTab = lazy(() =>
+  import("./system/SystemCacheTab").then((m) => ({
+    default: m.SystemCacheTab,
   }))
 );
 const SystemDatabaseTab = lazy(() =>
@@ -171,7 +172,7 @@ export const AdminSystemPage: React.FC<AdminSystemPageProps> = ({ activeView }) 
       case "jobs":
         return <SystemQueueTab />;
       case "redis":
-        return <SystemRedisTab />;
+        return <SystemCacheTab />;
       case "database":
         return <SystemDatabaseTab />;
       case "apis":

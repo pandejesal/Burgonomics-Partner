@@ -6,8 +6,9 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { SystemQueueTab } from '../src/admin/pages/system/SystemQueueTab';
 import { SystemFeatureFlagsTab } from '../src/admin/pages/system/SystemFeatureFlagsTab';
 import { SystemLogsTab } from '../src/admin/pages/system/SystemLogsTab';
-import { SystemRedisTab } from '../src/admin/pages/system/SystemRedisTab';
+import { SystemCacheTab } from '../src/admin/pages/system/SystemCacheTab';
 import { SystemDatabaseTab } from '../src/admin/pages/system/SystemDatabaseTab';
+import { SystemMetricsTab } from '../src/admin/pages/system/SystemMetricsTab';
 
 /**
  * #30 / O6 — SystemLogsTab must not present fabricated (DEV-simulated) rows as
@@ -94,8 +95,8 @@ describe('system diagnostic tabs — honesty copy is rendered, not merely commen
 });
 
 describe('cache / database tabs offer no controls over an unwired source (W1-R3-F8)', () => {
-  it('SystemRedisTab renders a standby, not a key search or value inspector', () => {
-    const html = renderTab(SystemRedisTab);
+  it('SystemCacheTab renders a standby, not a key search or value inspector', () => {
+    const html = renderTab(SystemCacheTab);
     expect(html).toContain('Cache telemetry — not wired');
     expect(html).toMatch(/no source to read/i);
     // No live-looking controls over an array nothing fills.
@@ -152,5 +153,63 @@ describe('W6-R3-F13: dashboard telemetry names the backend that exists', () => {
     expect(source).toContain('Cache Layer');
     expect(source).toContain('No cache service is deployed');
     expect(source).toContain('● Not deployed');
+  });
+});
+
+/**
+ * W7-R3-F1 — the metrics tab used to render six chart frames and three profiler
+ * panels captioned with a metrics collector, a SQL query-statistics view, a
+ * cache hit ratio, host CPU counters and a "monitoring pipeline". None of those
+ * sources exists. The screen must measure the two things it can (API liveness,
+ * the KOT outbox) and say plainly that everything else is unmeasured.
+ */
+describe('W7-R3-F1: system metrics measure or say they cannot', () => {
+  const stripComments = (source: string): string =>
+    source
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '');
+
+  it('renders a measured API panel, not empty "wire up scraping" chart frames', () => {
+    const html = renderTab(SystemMetricsTab);
+    expect(html).toContain('API Liveness');
+    expect(html).toContain('Not measured yet');
+    // The old fabricated frames and their promises are gone.
+    expect(html).not.toContain('No live telemetry yet');
+    expect(html).not.toMatch(/wire .*scraping/i);
+    expect(html).not.toContain('Slowest REST APIs');
+    expect(html).not.toContain('Largest Payload Sizes');
+    expect(html).not.toMatch(/monitoring pipeline/i);
+    // Nothing on the panel is presented as a measured number before a probe.
+    expect(html).not.toMatch(/\d+(\.\d+)?%/);
+  });
+
+  it('names no undeployed datastore, cache or collector anywhere in the system tabs', () => {
+    const offenders: string[] = [];
+    const banned = /postgres|redis|prometheus|pg_stat|node_cpu/i;
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = `${dir}/${entry.name}`;
+        if (entry.isDirectory()) {
+          walk(full);
+          continue;
+        }
+        if (!/\.(ts|tsx)$/.test(entry.name)) continue;
+        if (entry.name.includes('.test.')) continue;
+        const copy = stripComments(readFileSync(full, 'utf8'));
+        if (banned.test(copy)) offenders.push(full);
+      }
+    };
+    walk('src/admin/pages/system');
+    expect(offenders).toEqual([]);
+  });
+
+  it('states the infrastructure panel is unmeasured instead of drawing empty charts', () => {
+    const source = stripComments(
+      readFileSync('src/admin/pages/system/SystemMetricsTab.tsx', 'utf8'),
+    );
+    expect(source).toContain('Not measured — no source');
+    expect(source).toContain('Firestore is the only datastore');
+    expect(source).toContain('No cache service is deployed');
+    expect(source).toMatch(/No server-side queue\s+executor/);
   });
 });

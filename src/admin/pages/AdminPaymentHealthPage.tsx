@@ -75,7 +75,7 @@ export function resolveRetryQueueAction(input: {
  */
 export const DISCREPANCY_SOURCE = "payment_discrepancies";
 
-/** No cache/queue layer exists — the same truth SystemRedisTab states. */
+/** No cache/queue layer exists — the same truth SystemCacheTab states. */
 export const NO_CACHE_LAYER_COPY =
   "No cache layer (Redis or otherwise) is deployed for this backend.";
 

@@ -1,5 +1,6 @@
 import { toast } from "sonner";
 import { demoFixturesAllowed } from "../demoSurface";
+import { createLocalRecordId } from "./localRecordId";
 
 export interface AddressSnapshot {
   id: string;
@@ -199,7 +200,7 @@ class CustomerDataStorage {
 
     cust.notes = notes;
     cust.auditLogs.unshift({
-      id: `AUD-${Date.now().toString().slice(-4)}`,
+      id: createLocalRecordId("AUD"),
       date: new Date().toISOString().slice(0, 19).replace("T", " "),
       action: "Profile internal notes updated",
       operator,
@@ -228,7 +229,7 @@ class CustomerDataStorage {
 
     cust.status = cust.status === "Active" ? "Blocked" : "Active";
     cust.auditLogs.unshift({
-      id: `AUD-${Date.now().toString().slice(-4)}`,
+      id: createLocalRecordId("AUD"),
       date: new Date().toISOString().slice(0, 19).replace("T", " "),
       action: `Local demo-only tag set to ${cust.status.toUpperCase()} (not a server ban; no sessions revoked)`,
       operator,
@@ -292,7 +293,7 @@ class CustomerDataStorage {
     }
 
     cust.loyalty.history.unshift({
-      id: `L-${Date.now().toString().slice(-4)}`,
+      id: createLocalRecordId("L"),
       date: new Date().toISOString().slice(0, 10),
       action,
       points: change,
@@ -301,7 +302,7 @@ class CustomerDataStorage {
     });
 
     cust.auditLogs.unshift({
-      id: `AUD-${Date.now().toString().slice(-4)}`,
+      id: createLocalRecordId("AUD"),
       date: new Date().toISOString().slice(0, 19).replace("T", " "),
       action: `Adjusted Loyalty: ${action} ${change} points. Reason: ${description}`,
       operator,
@@ -363,7 +364,7 @@ class CustomerDataStorage {
     this.customers.forEach((cust) => {
       if (recipientIds.includes(cust.id)) {
         cust.notifications.unshift({
-          id: `N-${Date.now().toString().slice(-4)}`,
+          id: createLocalRecordId("N"),
           type,
           title,
           body,
@@ -371,7 +372,7 @@ class CustomerDataStorage {
           status: "Draft",
         });
         cust.auditLogs.unshift({
-          id: `AUD-${Date.now().toString().slice(-4)}`,
+          id: createLocalRecordId("AUD"),
           date: new Date().toISOString().slice(0, 19).replace("T", " "),
           action: `Drafted broadcast campaign (NOT sent — no ${type} channel): "${title}"`,
           operator,

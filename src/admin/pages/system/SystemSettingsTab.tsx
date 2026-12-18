@@ -81,11 +81,13 @@ export const SystemSettingsTab: React.FC = () => {
             <div className="p-3.5 bg-black border border-gray-950 rounded-xl flex items-center justify-between">
               <div>
                 <span className="block text-[9px] text-gray-500 font-bold uppercase leading-none">
-                  REDIS_PRIVATE_URL
+                  CACHE SERVICE CREDENTIAL
                 </span>
-                <span className="block text-gray-300 mt-1">••••••••••••••••••••••••••••</span>
+                <span className="block text-gray-500 mt-1 normal-case font-sans text-[10px]">
+                  No cache service is deployed — there is no cache credential to configure.
+                </span>
               </div>
-              <ShieldCheck size={14} className="text-emerald-500" />
+              <Lock size={14} className="text-gray-600" />
             </div>
           </div>
         </div>
