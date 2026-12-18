@@ -1,3 +1,11 @@
+/**
+ * RETIRED (W10-R3-F12) — this module is intentionally NOT routed.
+ *
+ * The /admin/segments and /admin/customers/segments routes redirect to
+ * /admin/orders. Segmentation worked on a browser-local copy of customers, never
+ * a live audience. Kept only because the repository's copy/retirement guards
+ * still read this file.
+ */
 import React, { useState, useEffect, useMemo } from "react";
 import { Link } from "react-router-dom";
 import {

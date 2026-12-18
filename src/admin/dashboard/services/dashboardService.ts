@@ -604,6 +604,7 @@ export class DashboardService {
         if (allowed && !allowed.has(data.orderId || "")) return;
         refunds.push({
           id: doc.id,
+          orderId: typeof data.orderId === "string" ? data.orderId : undefined,
           paymentId: data.paymentId || "",
           amountPaise: data.amountPaise || (data.amount ? Math.round(data.amount * 100) : 0),
           status: data.status || "PENDING",
@@ -697,6 +698,25 @@ export class DashboardService {
       ]);
 
     const orders = ordersRead.orders;
+
+    // W10-R3-F1: the outlet filter is a DATA filter, not a decorative select.
+    // The payments and refunds ledgers are collection reads that do not carry a
+    // store predicate, and the store directory is brand-wide, so each is
+    // narrowed here against the SAME outlet-scoped order ids this snapshot
+    // already read. The order read is bounded (1000), so the narrowed counts
+    // inherit `ordersCapped` as their lower-bound disclosure.
+    const storeScope = typeof storeId === "string" && storeId && storeId !== "all" ? storeId : null;
+    const scopedOrderIds = storeScope ? new Set(orders.map((order) => order.id)) : null;
+    const paymentsRows = scopedOrderIds
+      ? paymentsRead.rows.filter((payment) => scopedOrderIds.has(payment.orderId))
+      : paymentsRead.rows;
+    const refundsRows = scopedOrderIds
+      ? refundsRead.rows.filter((refund) => !!refund.orderId && scopedOrderIds.has(refund.orderId))
+      : refundsRead.rows;
+    const storesRows = storeScope
+      ? storesRead.rows.filter((store) => store.id === storeScope)
+      : storesRead.rows;
+
     const now = Date.now();
     const oneDayAgo = now - 24 * 60 * 60 * 1000;
 
@@ -715,17 +735,17 @@ export class DashboardService {
     }
 
     let paymentsCapturedLast24h = 0;
-    for (const payment of paymentsRead.rows) {
+    for (const payment of paymentsRows) {
       const createdMillis = toMillis(payment.capturedAt || payment.createdAt);
       if (createdMillis >= oneDayAgo && payment.status === "CAPTURED") {
         paymentsCapturedLast24h++;
       }
     }
 
-    const refundsPendingCount = refundsRead.rows.filter((r) => r.status === "PENDING").length;
+    const refundsPendingCount = refundsRows.filter((r) => r.status === "PENDING").length;
     // Only an explicitly OPEN outlet counts; UNKNOWN is not evidence of a
-    // running kitchen.
-    const storesActive = storesRead.rows.filter((s) => s.status === "OPEN").length;
+    // running kitchen. Scoped to the selected outlet when one is chosen.
+    const storesActive = storesRows.filter((s) => s.status === "OPEN").length;
 
     return {
       ordersLast24h,
@@ -741,7 +761,8 @@ export class DashboardService {
       petpoojaBacklogAvailable: petpoojaBacklog.available,
       storesAvailable: storesRead.available,
       paymentsCapped: paymentsRead.capped,
-      refundsCapped: refundsRead.capped,
+      // A narrowed ledger inherits the order read's cap: both are lower bounds.
+      refundsCapped: refundsRead.capped || (!!scopedOrderIds && ordersRead.capped),
       paymentBacklogCapped: paymentBacklog.capped,
       petpoojaBacklogCapped: petpoojaBacklog.capped,
       ordersCapped: ordersRead.capped,

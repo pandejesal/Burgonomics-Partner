@@ -1,3 +1,10 @@
+/**
+ * RETIRED (W10-R3-F12) — this module is intentionally NOT routed.
+ *
+ * The /admin/automation route redirects to /admin/orders. Automations live only
+ * in marketingStorage; no workflow engine exists in this stack. Kept only
+ * because the repository's copy guards still read this file.
+ */
 import React, { useEffect, useState } from "react";
 import {
   Layers,

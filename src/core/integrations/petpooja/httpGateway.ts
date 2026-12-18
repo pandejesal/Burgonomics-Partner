@@ -270,6 +270,15 @@ export function gatewayStoreBranchId(store: Pick<GatewayStore, "id" | "partnerBr
 }
 
 
+/**
+ * The admin-readable webhook trail collection (W10-R3-F5).
+ *
+ * It is NOT the server's inbound audit (`pos_webhook_audits`, client-denied)
+ * and no writer in this repository appends to it, so reads are expected to be
+ * empty. Exported so the console copy and its tests name the same collection.
+ */
+export const PETPOOJA_WEBHOOK_LOG_COLLECTION = "petpooja_webhook_logs";
+
 const SYNC_LOG_STATUSES = new Set([
   "COMPLETED",
   "FAILED",
@@ -371,29 +380,48 @@ export function toSyncLogRecord(id: string, data: Record<string, any>): SyncLogR
 }
 
 /**
- * W8-R3-F4: map a stored webhook row WITHOUT inventing the two fields the
- * writer may not have recorded. `createdAt?.toDate?.() || new Date()` stamped
- * the operator's clock on a row with no server timestamp, and
- * `executionTimeMs ?? 0` claimed a 0ms execution that was never measured.
- * Both are null now and the console renders "not recorded".
+ * W8-R3-F4: map a stored webhook row WITHOUT inventing the fields the writer may
+ * not have recorded. `createdAt?.toDate?.() || new Date()` stamped the
+ * operator's clock on a row with no server timestamp, and `executionTimeMs ?? 0`
+ * claimed a 0ms execution that was never measured. Both are null now and the
+ * console renders "not recorded".
+ *
+ * W10-R3-F6: a missing `status`/`type` used to default to `"success"`/`"event"`,
+ * so an unrecorded delivery rendered as a green success. Unknown is now modelled
+ * explicitly as `"unknown"` and the console renders it as "Not recorded".
+ *
+ * W10-R3-F5: the row shape is the union of the two write shapes this console can
+ * ever be pointed at — the legacy `petpooja_webhook_logs` document and the
+ * server-issued `pos_webhook_audits` row
+ * (functions/src/modules/petpooja/webhookAudit.ts: `endpoint`, `outcome`,
+ * `receivedAt`). Neither field is invented when absent.
  */
 export function toWebhookRecord(id: string, data: Record<string, any>): WebhookRecord {
   const rawTimestamp = data?.createdAt?.toDate?.();
   const timestamp =
     rawTimestamp instanceof Date && !Number.isNaN(rawTimestamp.getTime()) ? rawTimestamp : null;
+  const receivedCandidate = data?.receivedAt?.toDate?.();
+  const receivedAt =
+    receivedCandidate instanceof Date && !Number.isNaN(receivedCandidate.getTime())
+      ? receivedCandidate
+      : null;
   const executionTimeMs =
     typeof data?.executionTimeMs === "number" && Number.isFinite(data.executionTimeMs)
       ? data.executionTimeMs
       : null;
   return {
     id,
-    timestamp,
-    storeName: data?.storeName || "Unknown Store",
-    storeId: data?.storeId || "",
-    type: data?.type || "event",
-    status: data?.status || "success",
+    timestamp: timestamp ?? receivedAt,
+    storeName: stringOrNull(data?.storeName) ?? "Unknown Store",
+    storeId: stringOrNull(data?.storeId) ?? "",
+    // Audit rows key the event by `endpoint`; legacy rows by `type`. No
+    // fallback label is invented — absent stays "unknown".
+    type: stringOrNull(data?.type) ?? stringOrNull(data?.endpoint) ?? "unknown",
+    // Audit rows carry their verdict in `outcome`. An absent status is unknown,
+    // never a success.
+    status: stringOrNull(data?.status) ?? stringOrNull(data?.outcome) ?? "unknown",
     executionTimeMs,
-    payload: data?.payload || {},
+    payload: data?.payload ?? {},
   };
 }
 
@@ -1082,10 +1110,18 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
     }
   }
 
+  /**
+   * W10-R3-F5: `petpooja_webhook_logs` is the ONLY webhook trail a client may
+   * read (`firestore.rules`: admin read, no writes). The server's real inbound
+   * audit lives in `pos_webhook_audits`, which the same rules deny to every
+   * client, and nothing in this repository writes `petpooja_webhook_logs` — so
+   * this read is expected to be empty and the console says exactly that. A
+   * failed read still rejects (E10) so an outage never looks like a quiet day.
+   */
   async getWebhookLogs(): Promise<WebhookRecord[]> {
     try {
       const snap = await getDocs(
-        query(collection(db, "petpooja_webhook_logs"), orderBy("createdAt", "desc"), limit(50))
+        query(collection(db, PETPOOJA_WEBHOOK_LOG_COLLECTION), orderBy("createdAt", "desc"), limit(50))
       );
       return snap.docs.map((d) => toWebhookRecord(d.id, d.data()));
     } catch (err) {
@@ -1103,8 +1139,15 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
     onError?: (err: Error) => void
   ): () => void {
     try {
+      // Same honest source as getWebhookLogs: a live browser subscription to a
+      // collection no server writer feeds. The page labels it as a browser feed,
+      // never as a delivery monitor.
       return onSnapshot(
-        query(collection(db, "petpooja_webhook_logs"), orderBy("createdAt", "desc"), limit(50)),
+        query(
+          collection(db, PETPOOJA_WEBHOOK_LOG_COLLECTION),
+          orderBy("createdAt", "desc"),
+          limit(50),
+        ),
         (snap) => {
           onLogs(snap.docs.map((d) => toWebhookRecord(d.id, d.data())));
         },

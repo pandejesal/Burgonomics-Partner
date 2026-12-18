@@ -247,7 +247,7 @@ export function PetpoojaQueuesPage() {
                 </h4>
                 <p className="text-[10px] font-semibold text-gray-400">{q.description}</p>
                 <p className="text-[10px] font-mono font-bold text-gray-400 uppercase tracking-wider pt-1">
-                  Active: {q.active} • Failed: {q.failed}
+                  Waiting: {q.waiting} • Failed: {q.failed}
                 </p>
               </div>
             </motion.div>
@@ -268,7 +268,6 @@ export function PetpoojaQueuesPage() {
         {(
           [
             ["Waiting", queueOverview.waitingJobsCount],
-            ["Active", queueOverview.activeJobsCount],
             ["Failed", queueOverview.failedJobsCount],
             ["Delayed", queueOverview.delayedJobsCount],
             ["Completed", queueOverview.completedJobsCount],
@@ -283,6 +282,20 @@ export function PetpoojaQueuesPage() {
             </span>
           </div>
         ))}
+        {/* W10-R3-F11: no worker pool exists in this client or on the server, so
+            an "active / in flight" count is not a measurable number. Saying so
+            beats printing a constant 0 beside measured counters. */}
+        <div>
+          <span className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+            In flight
+          </span>
+          <span
+            className="text-sm font-black font-mono text-gray-400"
+            title="No executor runs queued jobs, so an in-flight count is not measurable"
+          >
+            Not measurable
+          </span>
+        </div>
       </div>
 
       {/* Control Actions toolbar */}

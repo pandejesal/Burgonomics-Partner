@@ -16,6 +16,7 @@ import {
   Shield,
 } from "lucide-react";
 import { appConfig } from "@/core/config/env";
+import { environmentBadge } from "./environmentBadge";
 
 interface SystemOperationsLayoutProps {
   children?: React.ReactNode;
@@ -55,6 +56,9 @@ export const SystemOperationsLayout: React.FC<SystemOperationsLayoutProps> = ({ 
     (tab) => !tab.requiresOps || appConfig.featureFlags.adminOps,
   );
 
+  // Derived, never hardcoded: this header used to stamp "PROD-A" on every build.
+  const envBadge = environmentBadge(appConfig.env, import.meta.env.PROD);
+
   return (
     <div className="flex flex-col h-full bg-[#0a0f0c] dark text-gray-200 font-sans selection:bg-accent/30 rounded-[20px] overflow-hidden border border-gray-800 shadow-2xl relative">
       {/* Upper Status HUD Bar */}
@@ -69,7 +73,7 @@ export const SystemOperationsLayout: React.FC<SystemOperationsLayoutProps> = ({ 
                 DEVELOPER MISSION CONTROL
               </h2>
               <span className="inline-block px-1.5 py-0.5 rounded text-[9px] font-bold font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                PROD-A
+                {envBadge}
               </span>
             </div>
             <p className="text-[10px] text-gray-400 uppercase tracking-widest mt-0.5 font-bold">

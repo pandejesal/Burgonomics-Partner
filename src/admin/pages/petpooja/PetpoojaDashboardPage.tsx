@@ -194,7 +194,8 @@ export function PetpoojaDashboardPage() {
         <motion.div variants={itemVariants}>
           <StatCard
             title="Queue Health"
-            value={metrics?.queueStatusLabel || "STANDBY"}
+            // W10-R3-F11: a missing metrics read is not a measured STANDBY.
+            value={metrics?.queueStatusLabel || "—"}
             icon={Zap}
             subtext={
               queues

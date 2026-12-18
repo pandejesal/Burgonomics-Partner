@@ -1,3 +1,10 @@
+/**
+ * RETIRED (W10-R3-F12) — this module is intentionally NOT routed.
+ *
+ * The /admin/templates route redirects to /admin/orders. Templates live only in
+ * marketingStorage and no sender reads them. Kept only because the repository's
+ * copy guards still read this file.
+ */
 import React, { useEffect, useState } from "react";
 import {
   FileText,

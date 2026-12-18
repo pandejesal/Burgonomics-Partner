@@ -1,4 +1,11 @@
 /**
+ * RETIRED (W10-R3-F12) — this page is intentionally NOT routed.
+ *
+ * The /admin/notifications-hub route redirects to /admin/orders. The broadcast
+ * action below is real (POST /notifications/broadcast), but this page is not
+ * mounted anywhere. Kept only because the repository's copy guards still read
+ * this file; do not import it into a route or nav.
+ *
  * Firebase Push Notification Core — real vs. local, stated plainly.
  *
  * Two different actions live on this page, and the copy must never blur them:

@@ -161,6 +161,8 @@ export interface PaymentStats {
 
 export interface RefundStats {
   id: string;
+  /** The order this refund settles — carried so store-scoped counts can filter. */
+  orderId?: string;
   paymentId: string;
   amountPaise: number;
   status: "PENDING" | "COMPLETED" | "FAILED";

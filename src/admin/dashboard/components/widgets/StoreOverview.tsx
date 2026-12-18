@@ -3,9 +3,19 @@ import { useNavigate } from "react-router-dom";
 import { useStores } from "../../hooks/useDashboardData";
 import { Store, AlertTriangle, ArrowRight } from "lucide-react";
 
-export const StoreOverview: React.FC = () => {
+export const StoreOverview: React.FC<{
+  /** W10-R3-F1: the city filter narrows this directory (it cannot narrow the
+   * order aggregates, which have no city predicate). */
+  city?: string;
+  storeId?: string;
+}> = ({ city, storeId }) => {
   const navigate = useNavigate();
-  const { data: stores, isLoading, isError, refetch } = useStores();
+  const { data: stores, isLoading, isError, refetch } = useStores(
+    city && city !== "all" ? { city } : {},
+  );
+
+  const cityFiltered = !!city && city !== "all";
+  const visibleStores = storeId ? (stores ?? []).filter((s) => s.id === storeId) : stores;
 
   if (isLoading) {
     return (
@@ -47,7 +57,7 @@ export const StoreOverview: React.FC = () => {
 
   // Loop 21/120: a successful-but-empty Firestore read renders an honest
   // empty state — no fixture outlets, no demo badges.
-  if (stores.length === 0) {
+  if (!visibleStores || visibleStores.length === 0) {
     return (
       <div className="rounded-[20px] border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] p-6 space-y-3">
         <div className="flex justify-between items-center">
@@ -80,7 +90,9 @@ export const StoreOverview: React.FC = () => {
             Store Outlets Overview
           </h4>
           <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mt-0.5">
-            Real-time status and operational metrics for active franchise locations
+            {cityFiltered
+              ? `Outlets in ${city} — filters the directory only, not the order aggregates`
+              : "Real-time status for the outlets in the store directory"}
           </p>
         </div>
         <button
@@ -93,7 +105,7 @@ export const StoreOverview: React.FC = () => {
       </div>
 
       <div className="flex-1 overflow-y-auto space-y-3 pr-1 max-h-[480px] no-scrollbar">
-        {stores.map((store) => {
+        {visibleStores.map((store) => {
           // W9-R3-F1: an outlet whose document carries no readable operating
           // state is UNKNOWN — grey and labelled, never a green "Open".
           const statusUnknown = store.status === "UNKNOWN";

@@ -349,7 +349,7 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
     isFetching: isLiveFetching,
     dataUpdatedAt: liveUpdatedAt,
     refetch: refetchLive,
-  } = useLiveCounts();
+  } = useLiveCounts(storeId);
 
   // P0-4: real bucketed series feed the sparklines. Cards without an
   // honest series for their own metric get no sparkline at all.
@@ -474,9 +474,12 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
         sparklineLabel={revenueSparkLabel}
         lastUpdated={summaryFreshness}
         caption={
+          // W10-R3-F2: the value IS net of refunds (`orderNetRevenue` subtracts
+          // each order's refunded total), so the caption must say net — the old
+          // "before refunds" label described a different number.
           ordersCapped
-            ? "Paid + completed cash, before refunds · bounded read, at least this total"
-            : "Paid + completed cash, before refunds"
+            ? "Paid + completed cash, net of refunds · bounded read, at least this total"
+            : "Paid + completed cash, net of refunds"
         }
         isLoading={isSummaryLoading}
         isError={isSummaryError}
@@ -549,7 +552,7 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
         icon={Calculator}
         trend={aovTrend}
         lastUpdated={summaryFreshness}
-        caption="Revenue ÷ counted orders"
+        caption="Net revenue ÷ counted orders"
         isLoading={isSummaryLoading}
         isError={isSummaryError}
         refetch={refetchSummary}
@@ -563,7 +566,13 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
         title="New Customers"
         value={newCustomers}
         icon={Users}
-        caption={customersAvailable ? undefined : "Not available for your role"}
+        caption={
+          customersAvailable
+            ? storeId
+              ? "Brand-wide — the customer directory has no outlet link"
+              : undefined
+            : "Not available for your role"
+        }
         lastUpdated={customersAvailable ? summaryFreshness : undefined}
         isLoading={isSummaryLoading}
         isError={isSummaryError}

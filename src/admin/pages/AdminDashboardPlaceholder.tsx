@@ -23,6 +23,7 @@ import { PetpoojaStatus } from "../dashboard/components/widgets/PetpoojaStatus";
 import { PaymentOverview } from "../dashboard/components/widgets/PaymentOverview";
 import { CustomerInsights } from "../dashboard/components/widgets/CustomerInsights";
 import { MenuInsights } from "../dashboard/components/widgets/MenuInsights";
+import { GlobalAlerts } from "../dashboard/components/widgets/GlobalAlerts";
 // Time-series charts are code-split (recharts stays out of the initial
 // dashboard bundle; KPI cards + live ops render first).
 const DashboardCharts = lazy(() =>
@@ -64,6 +65,39 @@ export function computeDashboardRange(
           : istMidnightMs - 29 * DAY_MS;
   const toMs = range === "yesterday" ? istMidnightMs - 1 : nowMs;
   return { from: new Date(fromMs).toISOString(), to: new Date(toMs).toISOString() };
+}
+
+/**
+ * W10-R3-F1 — resolve what the dashboard's numbers are actually scoped to.
+ *
+ * Orders carry no city field this board can query, so a city cannot narrow an
+ * order aggregate. Two honest outcomes exist:
+ *  - the city contains exactly one outlet → that outlet becomes the scope;
+ *  - the city contains several → the outlet LIST is narrowed, the aggregates
+ *    stay at the selected outlet / brand scope and the page says so.
+ * Every widget receives `scopeStoreId`, never the raw select value, and the CSV
+ * exports `metricsScopeLabel` — the scope the figures were READ at.
+ */
+export function dashboardScope(
+  selectedStore: string,
+  selectedCity: string,
+  cityStoreIds: readonly string[],
+): {
+  scopeStoreId: string | undefined;
+  cityFilterDoesNotScopeMetrics: boolean;
+  metricsScopeLabel: string;
+} {
+  const cityScopedStoreId =
+    selectedCity !== "all" && cityStoreIds.length === 1 ? cityStoreIds[0] : null;
+  const scopeStoreId =
+    selectedStore !== "all" ? selectedStore : (cityScopedStoreId ?? undefined);
+  return {
+    scopeStoreId,
+    cityFilterDoesNotScopeMetrics: selectedCity !== "all" && scopeStoreId === undefined,
+    metricsScopeLabel: scopeStoreId
+      ? `outlet:${scopeStoreId}`
+      : "all outlets in your read scope",
+  };
 }
 
 export const AdminDashboardPlaceholder: React.FC = () => {
@@ -125,6 +159,20 @@ export const AdminDashboardPlaceholder: React.FC = () => {
     }
   };
 
+  /**
+   * W10-R3-F1 — what the numbers on this page are actually scoped to. The pure
+   * helper above owns the decision; the page only supplies the city's outlets.
+   */
+  const {
+    scopeStoreId,
+    cityFilterDoesNotScopeMetrics,
+    metricsScopeLabel,
+  } = dashboardScope(
+    selectedStore,
+    selectedCity,
+    filteredStoresList.map((s) => s.id),
+  );
+
   // 10b: clock tick. Advances the window's `to` bound once a minute, which
   // changes the query key and therefore triggers a real refetch of the
   // shifted window (the old 15s poll reassigned state to itself and did
@@ -151,7 +199,7 @@ export const AdminDashboardPlaceholder: React.FC = () => {
     dataUpdatedAt: summaryUpdatedAt,
     isFetching: summaryFetching,
     isError: summaryFailed,
-  } = useAnalyticsSummary(dateRange);
+  } = useAnalyticsSummary({ ...dateRange, storeId: scopeStoreId });
 
   const queryClient = useQueryClient();
 
@@ -175,22 +223,34 @@ export const AdminDashboardPlaceholder: React.FC = () => {
       return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
 
+    // W10-R3-F1: the export describes the scope the numbers were READ at, not
+    // the filter widgets. The summary query is keyed by `scopeStoreId`, so the
+    // old `store_filter` column (raw select value) mislabelled brand-wide
+    // numbers as one outlet's whenever the city filter alone was active.
     const header = [
       "window_from",
       "window_to",
       "store_filter",
       "city_filter",
+      "metrics_scope",
+      "city_filter_applied_to_metrics",
       "operatorRole",
-      "revenue_total_paise",
+      "revenue_total_paise_net_of_refunds",
       "order_count",
-      "aov_paise",
-      "new_customers",
+      "aov_paise_net",
+      "new_customers_brand_wide",
     ];
     const metricsRow = [
       dateRange.from,
       dateRange.to,
       selectedStore,
       selectedCity,
+      metricsScopeLabel,
+      selectedCity === "all"
+        ? "no city filter"
+        : cityFilterDoesNotScopeMetrics
+          ? "no — city narrows the outlet list only"
+          : "yes — via the single outlet in this city",
       role,
       summaryData.revenue.totalRevenuePaise,
       summaryData.revenue.orderCount,
@@ -225,6 +285,11 @@ export const AdminDashboardPlaceholder: React.FC = () => {
         breadcrumbs={[]}
         badge={<RoleChip role={role} />}
       />
+
+      {/* W10-R3-F4: GlobalAlerts had no mount point. It renders nothing unless
+          the measured health probe reports a downstream failure, so this is a
+          no-op surface on a healthy day. */}
+      <GlobalAlerts />
 
       {/* Main Filter Toolbar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 rounded-[20px] border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] shadow-[0_4px_16px_rgba(0,0,0,0.01)] shrink-0">
@@ -365,11 +430,21 @@ export const AdminDashboardPlaceholder: React.FC = () => {
         </div>
       )}
 
+      {/* W10-R3-F1: state plainly what the city filter does and does not do,
+          instead of letting a decorative select imply scoped numbers. */}
+      {cityFilterDoesNotScopeMetrics && (
+        <div
+          role="status"
+          className="rounded-[20px] border border-amber-200/70 bg-amber-50/70 dark:border-amber-900/40 dark:bg-amber-950/10 p-3 text-[11px] font-bold text-amber-800 dark:text-amber-300"
+        >
+          City “{selectedCity}” has {filteredStoresList.length} outlets. Orders carry no city
+          field, so the figures below stay at the selected outlet / brand scope — pick an outlet
+          to scope them, or read the outlet list as filtered.
+        </div>
+      )}
+
       {/* Top KPI Metric Cards Grid */}
-      <KpiSection
-        dateRange={dateRange}
-        storeId={selectedStore !== "all" ? selectedStore : undefined}
-      />
+      <KpiSection dateRange={dateRange} storeId={scopeStoreId} />
 
       {/* Main split: Analytics & Live pipeline grids */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -390,7 +465,7 @@ export const AdminDashboardPlaceholder: React.FC = () => {
           >
             <DashboardCharts
               dateRange={dateRange}
-              storeId={selectedStore !== "all" ? selectedStore : undefined}
+              storeId={scopeStoreId}
             />
           </Suspense>
         </div>
@@ -402,12 +477,12 @@ export const AdminDashboardPlaceholder: React.FC = () => {
       </div>
 
       {/* Live active order pipeline metrics */}
-      <LiveOperations dateRange={dateRange} />
+      <LiveOperations dateRange={dateRange} storeId={scopeStoreId} />
 
       {/* Bottom core split: Stores list and Petpooja Integration architecture note */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2">
-          <StoreOverview />
+          <StoreOverview city={selectedCity} storeId={selectedStore !== "all" ? selectedStore : undefined} />
         </div>
 
         <div className="lg:col-span-1 flex flex-col gap-4">
@@ -456,14 +531,14 @@ export const AdminDashboardPlaceholder: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {canViewBrandMoney && (
           <div className="lg:col-span-1">
-            <PaymentOverview dateRange={dateRange} />
+            <PaymentOverview dateRange={dateRange} storeId={scopeStoreId} />
           </div>
         )}
         <div className="lg:col-span-1">
-          <CustomerInsights dateRange={dateRange} />
+          <CustomerInsights dateRange={dateRange} storeId={scopeStoreId} />
         </div>
         <div className="lg:col-span-1">
-          <MenuInsights dateRange={dateRange} />
+          <MenuInsights dateRange={dateRange} storeId={scopeStoreId} />
         </div>
       </div>
     </div>

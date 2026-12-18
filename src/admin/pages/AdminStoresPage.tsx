@@ -628,12 +628,17 @@ const AdminStoresContent: React.FC<{
 
   // New Store Form State
   const [newStoreName, setNewStoreName] = useState("");
-  const [newStoreCity, setNewStoreCity] = useState("Ahmedabad");
+  // W10-R3-F7: no locale-specific prefill. The old form defaulted to
+  // "Ahmedabad" with the Satellite outlet's coordinates (23.034362 /
+  // 72.5548094), so every operator who submitted without editing pinned a new
+  // outlet to an existing store's location. City and coordinates now start
+  // empty and are required, with range validation before anything persists.
+  const [newStoreCity, setNewStoreCity] = useState("");
   const [newStoreArea, setNewStoreArea] = useState("");
   const [newStoreAddress, setNewStoreAddress] = useState("");
   const [newStorePhone, setNewStorePhone] = useState("");
-  const [newStoreLat, setNewStoreLat] = useState("23.034362");
-  const [newStoreLng, setNewStoreLng] = useState("72.5548094");
+  const [newStoreLat, setNewStoreLat] = useState("");
+  const [newStoreLng, setNewStoreLng] = useState("");
   // Opening/closing times start blank and render blank — the inputs bind to
   // this state directly, with no display-side fallback default.
   const [newStoreOpeningTime, setNewStoreOpeningTime] = useState("");
@@ -1099,6 +1104,22 @@ const AdminStoresContent: React.FC<{
       toast.error("Please fill in all required fields.");
       return;
     }
+    if (!newStoreCity.trim()) {
+      toast.error("Select the outlet's city — no location is assumed.");
+      return;
+    }
+    // W10-R3-F7: coordinates must be entered explicitly and validated. A blank
+    // or out-of-range pin used to fall through as "not pinned" while the form
+    // looked complete; a customer directory drops unpinned outlets, so the two
+    // surfaces would disagree about whether the store exists.
+    const lat = parseCoord(newStoreLat, "lat");
+    const lng = parseCoord(newStoreLng, "lng");
+    if (lat === null || lng === null) {
+      toast.error(
+        "Enter valid Latitude and Longitude (decimal degrees, lat ±90, lng ±180) — no default location is applied.",
+      );
+      return;
+    }
     const validPhone = normalizeIndianMobile(newStorePhone);
     if (!validPhone) {
       toast.error(
@@ -1121,8 +1142,8 @@ const AdminStoresContent: React.FC<{
         phone: validPhone,
         openingTime: newStoreOpeningTime,
         closingTime: newStoreClosingTime,
-        lat: newStoreLat,
-        lng: newStoreLng,
+        lat,
+        lng,
       },
       stores,
     );
@@ -1141,6 +1162,12 @@ const AdminStoresContent: React.FC<{
     setNewStorePhone("");
     setNewStoreOpeningTime("");
     setNewStoreClosingTime("");
+    // Clear the location too: leaving one outlet's pin in the form would make
+    // the next new outlet inherit it (the same class of defect as the old
+    // hardcoded prefill).
+    setNewStoreCity("");
+    setNewStoreLat("");
+    setNewStoreLng("");
   };
 
   // Staff management
@@ -1428,25 +1455,31 @@ const AdminStoresContent: React.FC<{
                     value={
                       privateUnavailable
                         ? "Unavailable"
-                        : `${Math.floor((stats.healthySyncs / (stats.total || 1)) * 100)}%`
+                        : // W10-R3-F11: with zero outlets the old ratio printed a
+                          // measured-looking "0%". Nothing exists to measure.
+                          stats.total === 0
+                          ? "—"
+                          : `${Math.floor((stats.healthySyncs / stats.total) * 100)}%`
                     }
                     icon={Activity}
                     subtext={
                       privateUnavailable
                         ? "Webhook link state is not available for your role"
-                        : `${stats.healthySyncs} healthy webhook links`
+                        : stats.total === 0
+                          ? "No outlets to measure"
+                          : `${stats.healthySyncs} of ${stats.total} outlets report a healthy webhook link`
                     }
                   />
                   <StatCard
-                    title="Pending Order Queues"
+                    title="Orders Today (Directory)"
                     value={
                       privateUnavailable ? "Unavailable" : stats.ords.toString()
                     }
                     icon={Users}
                     subtext={
                       privateUnavailable
-                        ? "Queue counters are not available for your role"
-                        : "Total delivery & dine-in orders"
+                        ? "Order counters are not available for your role"
+                        : "Sum of each outlet record's order counter"
                     }
                   />
                 </div>
@@ -2272,10 +2305,14 @@ const AdminStoresContent: React.FC<{
                     Outlet City *
                   </label>
                   <select
+                    required
                     value={newStoreCity}
                     onChange={(e) => setNewStoreCity(e.target.value)}
                     className="w-full rounded-xl border border-gray-200 py-2.5 px-4 text-sm font-semibold outline-none focus:border-primary dark:border-gray-700 dark:bg-gray-800"
                   >
+                    <option value="" disabled>
+                      Select a city
+                    </option>
                     <option value="Ahmedabad">Ahmedabad</option>
                     <option value="Vadodara">Vadodara</option>
                     <option value="Surat">Surat</option>
@@ -2340,23 +2377,29 @@ const AdminStoresContent: React.FC<{
                 </div>
                 <div>
                   <label className="block text-xs font-black text-gray-400 uppercase mb-1.5">
-                    Latitude Coordinate
+                    Latitude Coordinate *
                   </label>
                   <input
                     type="text"
+                    inputMode="decimal"
+                    required
                     value={newStoreLat}
                     onChange={(e) => setNewStoreLat(e.target.value)}
+                    placeholder="e.g. 23.034362"
                     className="w-full rounded-xl border border-gray-200 py-2.5 px-4 text-sm font-semibold font-mono outline-none focus:border-primary dark:border-gray-700 dark:bg-gray-800"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-black text-gray-400 uppercase mb-1.5">
-                    Longitude Coordinate
+                    Longitude Coordinate *
                   </label>
                   <input
                     type="text"
+                    inputMode="decimal"
+                    required
                     value={newStoreLng}
                     onChange={(e) => setNewStoreLng(e.target.value)}
+                    placeholder="e.g. 72.5548094"
                     className="w-full rounded-xl border border-gray-200 py-2.5 px-4 text-sm font-semibold font-mono outline-none focus:border-primary dark:border-gray-700 dark:bg-gray-800"
                   />
                 </div>

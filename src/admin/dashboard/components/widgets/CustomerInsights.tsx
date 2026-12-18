@@ -9,10 +9,16 @@ import {
   UserPlus,
 } from "lucide-react";
 
-export const CustomerInsights: React.FC<{ dateRange: { from: string; to: string } }> = ({
-  dateRange,
-}) => {
-  const { data: analytics, isLoading, isError, refetch } = useAnalyticsSummary(dateRange);
+export const CustomerInsights: React.FC<{
+  dateRange: { from: string; to: string };
+  /** W10-R3-F1: cohort counts are brand-wide; the widget states that instead of
+   * implying the outlet filter applies. */
+  storeId?: string;
+}> = ({ dateRange, storeId }) => {
+  const { data: analytics, isLoading, isError, refetch } = useAnalyticsSummary({
+    ...dateRange,
+    storeId,
+  });
   // Customer PII (`users`) is brand-readable only: for every other role the
   // service returns an honest empty with `customersAvailable: false`, and the
   // widget says so instead of rendering fabricated zero KPIs.
@@ -163,6 +169,11 @@ export const CustomerInsights: React.FC<{ dateRange: { from: string; to: string 
                 <div className="h-full rounded-full bg-accent" style={{ width: `${retPct}%` }} />
               </div>
             </div>
+            {storeId ? (
+              <p className="text-[9px] font-bold text-gray-400 uppercase tracking-wider">
+                Brand-wide — no outlet filter applies to customer cohorts
+              </p>
+            ) : null}
           </div>
         </div>
 

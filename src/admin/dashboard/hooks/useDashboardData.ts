@@ -3,10 +3,17 @@ import { dashboardService } from "../services/dashboardService";
 import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
 import type { SystemHealthResponse } from "../types";
 
-export function useLiveCounts(enabled = true) {
+/**
+ * Live operational counts.
+ *
+ * W10-R3-F1: `storeId` is part of the query identity and is passed to the
+ * service, so the outlet filter actually narrows live counts instead of being a
+ * decorative select beside brand-wide numbers.
+ */
+export function useLiveCounts(storeId?: string, enabled = true) {
   return useQuery({
-    queryKey: ["admin", "dashboard", "live"],
-    queryFn: () => dashboardService.getLiveCounts(),
+    queryKey: ["admin", "dashboard", "live", storeId ?? "all"],
+    queryFn: () => dashboardService.getLiveCounts(storeId),
     refetchInterval: 10000, // 10 seconds for live ops
     enabled,
     retry: 2,

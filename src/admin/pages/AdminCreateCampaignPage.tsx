@@ -1,3 +1,10 @@
+/**
+ * RETIRED (W10-R3-F12) — this module is intentionally NOT routed.
+ *
+ * It is reachable only from the retired campaigns board; the
+ * /admin/campaigns/create route redirects to /admin/orders. Kept only because
+ * the repository's audience-honesty guards still read this file.
+ */
 import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { isSafeDeepLink, isSafeImageUrl } from "@/utils/urlSafety";

@@ -73,7 +73,7 @@ describe('petpooja webhooks page subscribe error honesty', () => {
     const text = container.textContent ?? '';
     expect(text).toContain('Webhook deliveries could not be loaded.');
     expect(text).toContain('Petpooja gateway is disabled.');
-    expect(text).not.toContain('No webhook deliveries recorded yet');
+    expect(text).not.toContain('No rows in petpooja_webhook_logs');
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       'Petpooja gateway is disabled.',
     );
@@ -88,7 +88,7 @@ describe('petpooja webhooks page subscribe error honesty', () => {
     await mount();
 
     const text = container.textContent ?? '';
-    expect(text).toContain('No webhook deliveries recorded yet');
+    expect(text).toContain('No rows in petpooja_webhook_logs');
     expect(text).not.toContain('Webhook deliveries could not be loaded.');
   });
 });

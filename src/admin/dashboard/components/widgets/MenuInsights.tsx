@@ -2,10 +2,15 @@ import React from "react";
 import { useAnalyticsSummary } from "../../hooks/useDashboardData";
 import { Layers, AlertTriangle, Trophy } from "lucide-react";
 
-export const MenuInsights: React.FC<{ dateRange: { from: string; to: string } }> = ({
-  dateRange,
-}) => {
-  const { data: analytics, isLoading, isError, refetch } = useAnalyticsSummary(dateRange);
+export const MenuInsights: React.FC<{
+  dateRange: { from: string; to: string };
+  /** W10-R3-F1: top products come from the same outlet-scoped snapshot. */
+  storeId?: string;
+}> = ({ dateRange, storeId }) => {
+  const { data: analytics, isLoading, isError, refetch } = useAnalyticsSummary({
+    ...dateRange,
+    storeId,
+  });
 
   if (isLoading) {
     return (

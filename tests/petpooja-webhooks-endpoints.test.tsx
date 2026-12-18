@@ -79,7 +79,10 @@ describe('PetpoojaWebhooksPage real routes and live listener state', () => {
     expect(text).not.toContain('/api/webhooks/petpooja');
     expect(text).not.toContain('once live merchant credentials');
     expect(text).not.toContain('STANDBY');
-    expect(text).toContain('Listener: LISTENING');
+    // The browser feed is labelled as a subscription, never as a live delivery
+    // monitor: no server writer feeds petpooja_webhook_logs.
+    expect(text).toContain('Listener: BROWSER FEED SUBSCRIBED');
+    expect(text).not.toContain('LISTENING');
 
     // W8-R3-F9: every header cell names its column scope.
     const headers = [...container.querySelectorAll('thead th')];

@@ -53,21 +53,23 @@ function boundedCount(value: number, capped: boolean): number | string {
   return capped ? `≥${value}` : value;
 }
 
-export const LiveOperations: React.FC<{ dateRange: { from: string; to: string } }> = ({
-  dateRange,
-}) => {
+export const LiveOperations: React.FC<{
+  dateRange: { from: string; to: string };
+  /** W10-R3-F1: the outlet filter must reach the live counts and status totals. */
+  storeId?: string;
+}> = ({ dateRange, storeId }) => {
   const {
     data: liveData,
     isLoading: isLiveLoading,
     isError: isLiveError,
     refetch: refetchLive,
-  } = useLiveCounts();
+  } = useLiveCounts(storeId);
   const {
     data: analyticsData,
     isLoading: isAnalyticsLoading,
     isError: isAnalyticsError,
     refetch: refetchAnalytics,
-  } = useAnalyticsSummary(dateRange);
+  } = useAnalyticsSummary({ ...dateRange, storeId });
 
   const handleManualRefresh = () => {
     refetchLive();

@@ -45,6 +45,7 @@ vi.mock("@/admin/dashboard/hooks/useDashboardData", () => ({
     isFetching: state.summaryFetching,
     isError: state.summaryFailed,
   }),
+  useSystemHealth: () => ({ data: undefined }),
 }));
 vi.mock("@/admin/dashboard/components/widgets/KpiSection", () => ({
   KpiSection: (props: { dateRange: { from: string; to: string } }) => {

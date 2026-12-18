@@ -1,8 +1,12 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { db } from '@/config/firebase';
-import { collection, doc, getDoc, getDocs, Timestamp } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, where, Timestamp } from 'firebase/firestore';
 import type { Ticket, TicketStatus } from '@/types';
 import { mergeStaffNotes, normalizeTicketDoc } from '@/utils/ticketContract';
+import { useAuthStore } from '@/stores/authStore';
+import { readOrderReadScope } from '@/utils/liveRegistryScope';
+import { chunkOrderBranchIds } from '@/utils/branchScope';
+import { planStaffNotesRead } from '@/utils/ticketNotesScope';
 
 export function useTicket(ticketId: string) {
   const queryClient = useQueryClient();
@@ -37,15 +41,38 @@ export function useTicket(ticketId: string) {
           // from the parent markers plus these notes. A notes read failure must
           // not hide the whole ticket: the markers still render with their
           // badge, and the failure is logged rather than shown as empty text.
+          //
+          // W10-R5-F1: the rules admit a branch_owner only through
+          // `ownsBranch(resource.data.branchId)` and a regional_manager only
+          // through `regionalOrderRead(...)`. Rules are not filters, so the list
+          // query MUST carry the same `branchId` predicate or it is denied
+          // outright. Brand roles keep the unfiltered estate read; a role with
+          // no readable arm issues no query at all.
           let staffNotes: Record<string, any>[] = [];
           try {
-            const notesSnap = await getDocs(
-              collection(db, 'support_tickets', ticketSnap.id, 'staff_notes'),
+            const scope = await readOrderReadScope(useAuthStore.getState().user);
+            const plan = planStaffNotesRead(
+              useAuthStore.getState().user?.role,
+              scope.branchIds,
             );
-            staffNotes = notesSnap.docs.map((d) => ({
-              id: d.id,
-              ...(d.data() as Record<string, any>),
-            }));
+            if (plan.mode !== 'none') {
+              const notesCollection = collection(db, 'support_tickets', ticketSnap.id, 'staff_notes');
+              const snapshots =
+                plan.mode === 'brand'
+                  ? [await getDocs(notesCollection)]
+                  : await Promise.all(
+                      chunkOrderBranchIds(plan.branchIds).map((chunk) =>
+                        getDocs(query(notesCollection, where('branchId', 'in', chunk))),
+                      ),
+                    );
+              const merged = new Map<string, Record<string, any>>();
+              for (const snap of snapshots) {
+                snap.docs.forEach((d) => {
+                  merged.set(d.id, { id: d.id, ...(d.data() as Record<string, any>) });
+                });
+              }
+              staffNotes = [...merged.values()];
+            }
           } catch (notesErr) {
             console.warn('[useTicket] staff notes could not be read:', notesErr);
           }

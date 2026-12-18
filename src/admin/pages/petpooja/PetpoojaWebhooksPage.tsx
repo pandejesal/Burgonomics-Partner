@@ -15,8 +15,18 @@ import {
   Code,
   Play,
   Pause,
+  Info,
 } from "lucide-react";
 import { toast } from "sonner";
+import {
+  WEBHOOK_FEED_EMPTY_NOTICE,
+  WEBHOOK_FEED_SCOPE_NOTICE,
+  WEBHOOK_STATUS_UNKNOWN_LABEL,
+  WEBHOOK_TYPE_UNKNOWN_LABEL,
+  webhookListenerLabel,
+  webhookStatusTone,
+  webhookSubscriptionState,
+} from "./webhookFeedTruth";
 
 /** Signed Petpooja callbacks, rendered from the shared route constants. */
 const INGRESS_ROUTES = [
@@ -61,7 +71,7 @@ export function PetpoojaWebhooksPage() {
     setSubscribeError(null);
 
     // P0-2: subscribeWebhookLogs() throws synchronously when the gateway flag
-    // is off â€” defer it into the promise chain, cancel-safe: cleanup may run
+    // is off — defer it into the promise chain, cancel-safe: cleanup may run
     // before the deferred subscribe resolves, so the subscription is handed
     // straight back (unsubscribed) in that case instead of leaking.
     let cancelled = false;
@@ -99,7 +109,7 @@ export function PetpoojaWebhooksPage() {
     // Deliberately only `isPlaying`: selection changes must not resubscribe.
   }, [isPlaying]);
 
-  const listenerState = !isPlaying ? "PAUSED" : subscribeError ? "FAILED" : "LISTENING";
+  const listenerState = webhookSubscriptionState(isPlaying, subscribeError);
 
   const handleCopy = async (text: string) => {
     try {
@@ -148,20 +158,23 @@ export function PetpoojaWebhooksPage() {
           </h3>
           <span
             className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider border font-mono ${
-              listenerState === "LISTENING"
+              listenerState === "subscribed"
                 ? "bg-emerald-50 text-emerald-700 border-emerald-500/20"
-                : listenerState === "FAILED"
+                : listenerState === "failed"
                   ? "bg-red-50 text-red-700 border-red-500/20"
                   : "bg-gray-100 text-gray-600 border-gray-300 dark:bg-gray-900 dark:text-gray-400 dark:border-gray-800"
             }`}
           >
-            Listener: {listenerState}
+            Listener: {webhookListenerLabel(listenerState)}
           </span>
         </div>
         <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 mb-3 max-w-2xl">
           These are the server routes in functions/src/index.ts. Petpooja calls them with its API
-          key; this page cannot activate or deactivate them. The feed below only reflects this
-          browser's Firestore subscription to the webhook log.
+          key; this page cannot activate or deactivate them.
+        </p>
+        <p className="flex items-start gap-2 rounded-xl border border-amber-200/60 bg-amber-50/60 p-3 text-[11px] font-semibold text-amber-800 dark:border-amber-900/40 dark:bg-amber-950/20 dark:text-amber-300">
+          <Info size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <span>{WEBHOOK_FEED_SCOPE_NOTICE}</span>
         </p>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs font-mono">
           {INGRESS_ROUTES.map((entry) => (
@@ -208,10 +221,10 @@ export function PetpoojaWebhooksPage() {
               />
               <span className="text-xs font-bold text-gray-800 dark:text-gray-200">
                 {!isPlaying
-                  ? "STREAM PAUSED"
+                  ? "BROWSER FEED PAUSED"
                   : subscribeError
-                    ? "STREAM FAILED â€¢ Webhook subscription error"
-                    : "LISTENER ACTIVE â€¢ Awaiting incoming live payloads"}
+                    ? "BROWSER FEED FAILED — subscription error"
+                    : "BROWSER FEED SUBSCRIBED — no delivery writer feeds this collection"}
               </span>
             </div>
           </div>
@@ -245,7 +258,7 @@ export function PetpoojaWebhooksPage() {
         <div className="lg:col-span-7 space-y-4">
           <div className="flex items-center justify-between font-sans">
             <span className="text-xs font-bold text-gray-400 uppercase tracking-wider">
-              Incoming Payload Records ({filteredWebhooks.length})
+              Webhook Log Rows ({filteredWebhooks.length})
             </span>
 
             <div className="relative w-64">
@@ -289,8 +302,8 @@ export function PetpoojaWebhooksPage() {
                     </tr>
                   ) : (
                     <tr>
-                      <td colSpan={5} className="py-8 text-center text-gray-400 font-semibold">
-                        No webhook deliveries recorded yet. Waiting for the first callback.
+                      <td colSpan={5} className="py-8 px-6 text-center text-gray-400 font-semibold">
+                        {WEBHOOK_FEED_EMPTY_NOTICE}
                       </td>
                     </tr>
                   )
@@ -313,19 +326,24 @@ export function PetpoojaWebhooksPage() {
                       </td>
                       <td className="py-4 px-4 font-mono text-[10px]">
                         <span className="px-1.5 py-0.5 bg-gray-100 dark:bg-gray-800 rounded font-black text-gray-600 dark:text-gray-300">
-                          {wh.type}
+                          {wh.type === "unknown" ? WEBHOOK_TYPE_UNKNOWN_LABEL : wh.type}
                         </span>
                       </td>
                       <td className="py-4 px-4">
-                        {wh.status === "SUCCESS" || wh.status === "success" ? (
+                        {webhookStatusTone(wh.status) === "success" ? (
                           <span className="text-emerald-600 font-black uppercase text-[10px] flex items-center gap-1">
                             <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
                             <span>Delivered</span>
                           </span>
-                        ) : wh.status === "IGNORED" ? (
+                        ) : webhookStatusTone(wh.status) === "ignored" ? (
                           <span className="text-gray-400 font-black uppercase text-[10px] flex items-center gap-1">
                             <span className="h-1.5 w-1.5 rounded-full bg-gray-400" />
                             <span>Ignored</span>
+                          </span>
+                        ) : webhookStatusTone(wh.status) === "unknown" ? (
+                          <span className="text-gray-400 font-black uppercase text-[10px] flex items-center gap-1">
+                            <span className="h-1.5 w-1.5 rounded-full bg-gray-300" />
+                            <span>{WEBHOOK_STATUS_UNKNOWN_LABEL}</span>
                           </span>
                         ) : (
                           <span className="text-red-500 font-black uppercase text-[10px] flex items-center gap-1">

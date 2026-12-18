@@ -1,3 +1,11 @@
+/**
+ * RETIRED (W10-R3-F12) — this module is intentionally NOT routed.
+ *
+ * The /admin/menu route redirects to the authoritative partner catalog (/menu).
+ * The hardcoded demo items below were never backed by Firestore or Petpooja, so
+ * nothing here is live. Kept only because the repository's copy guards still
+ * read this file; do not import it into a route or nav.
+ */
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { ToggleLeft, ToggleRight, Sparkles, Plus, Image } from "lucide-react";

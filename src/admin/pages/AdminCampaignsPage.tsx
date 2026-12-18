@@ -1,3 +1,10 @@
+/**
+ * RETIRED (W10-R3-F12) — this module is intentionally NOT routed.
+ *
+ * The /admin/campaigns route redirects to /admin/orders. Campaign rows live only
+ * in marketingStorage (this device) and no delivery pipeline reads them. Kept
+ * only because the repository's copy guards still read this file.
+ */
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {

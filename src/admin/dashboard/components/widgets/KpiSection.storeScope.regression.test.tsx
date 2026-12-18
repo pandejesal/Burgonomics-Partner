@@ -193,7 +193,7 @@ describe("KpiSection store scope + revenue caption", () => {
     expect(vi.mocked(useOrderSeries).mock.calls[0][0].storeId).toBe("str_42");
   });
 
-  it("shows gross revenue without claiming it is net of refunds", async () => {
+  it("labels the net revenue figure as net of refunds", async () => {
     await act(async () => {
       root.render(
         <MemoryRouter>
@@ -203,8 +203,8 @@ describe("KpiSection store scope + revenue caption", () => {
     });
 
     expect(host.textContent).toContain("₹1,250.00");
-    expect(host.textContent).toContain("before refunds");
-    expect(host.textContent).not.toContain("net of refunds");
+    expect(host.textContent).toContain("net of refunds");
+    expect(host.textContent).not.toContain("before refunds");
   });
 });
 

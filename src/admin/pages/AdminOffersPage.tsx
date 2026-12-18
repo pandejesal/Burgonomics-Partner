@@ -1,3 +1,11 @@
+/**
+ * RETIRED (W10-R3-F12) — this module is intentionally NOT routed.
+ *
+ * The /admin/offers route redirects to the server-backed coupon console
+ * (/admin/coupons). Rows here were written to this browser's localStorage and
+ * never reached the customer coupon authority. Kept only because the
+ * repository's copy guards still read this file; do not import it into a route.
+ */
 import React, { useEffect, useState } from "react";
 import {
   Gift,

@@ -273,8 +273,17 @@ export const SystemMetricsTab: React.FC = () => {
                   <span className="block text-[9px] font-black uppercase tracking-widest text-gray-500">
                     In flight
                   </span>
-                  <span className="block text-xl font-black font-mono text-gray-300">
-                    {queueRead.overview.activeJobsCount}
+                  {/* W10-R3-F11: the gateway has no executor, so nothing can ever
+                      be in flight; the old tile printed the gateway constant 0 as
+                      if it were a measurement. */}
+                  <span
+                    className="block text-xl font-black font-mono text-gray-400"
+                    title="No client-side executor runs queued jobs, so an in-flight count is not measurable"
+                  >
+                    —
+                  </span>
+                  <span className="block text-[8px] font-bold uppercase tracking-widest text-gray-600">
+                    Not measurable
                   </span>
                 </div>
                 <span className="col-span-3 block text-[10px] font-mono text-gray-500">

@@ -7,6 +7,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
+import { SystemHealth } from "@/admin/dashboard/components/widgets/SystemHealth";
 
 interface StatCardProps {
   title: string;
@@ -58,6 +59,21 @@ export function apiLatencyStatus(
   return respTime > 300 ? "warning" : "healthy";
 }
 
+/**
+ * W10-R3-F8 — a FAILED probe must not leave the previous latency on screen.
+ *
+ * The old effect assigned `respTime` only when `res.ok`, so a probe that started
+ * failing kept the last successful latency painted next to "critical": a stale
+ * number presented as the current measurement. A failed probe now clears it, and
+ * "no reading" renders as offline (see apiLatencyStatus).
+ */
+export function nextProbeLatency(result: { ok: boolean; latencyMs?: number } | null): number | null {
+  if (!result?.ok) return null;
+  const latency = result.latencyMs;
+  if (typeof latency !== "number" || !Number.isFinite(latency)) return null;
+  return Math.round(latency);
+}
+
 export const SystemDashboardTab: React.FC = () => {
   const [cpuVal] = useState<number | null>(null);
   const [memVal] = useState<number | null>(null);
@@ -83,9 +99,11 @@ export const SystemDashboardTab: React.FC = () => {
     try {
       const res = await partnerFunctionsApi.checkApiHealth();
       setApiReachable(res.ok);
-      if (res.ok) setRespTime(Math.round(res.latencyMs));
+      // Clear on failure: a stale latency is not a current measurement.
+      setRespTime(nextProbeLatency(res));
     } catch (err) {
       setApiReachable(false);
+      setRespTime(null);
       console.error("API liveness probe failed", err);
     } finally {
       setIsLoading(false);
@@ -265,6 +283,12 @@ export const SystemDashboardTab: React.FC = () => {
           ))}
         </div>
       </div>
+
+      {/* W10-R3-F4: the measured API-probe health registry had no mount point.
+          It reports only what the liveness probe proves and an explicit STANDBY
+          state otherwise, so it is safe to mount beside the (unmonitored)
+          per-service rows above. */}
+      <SystemHealth />
     </div>
   );
 };

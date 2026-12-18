@@ -24,6 +24,7 @@ vi.mock('@tanstack/react-query', () => ({
 vi.mock('@/admin/dashboard/hooks/useDashboardData', () => ({
   useStores: () => ({ data: [] }),
   useAnalyticsSummary: () => ({ data: undefined, dataUpdatedAt: 0, isFetching: false }),
+  useSystemHealth: () => ({ data: undefined }),
 }));
 vi.mock('@/admin/dashboard/components/widgets/KpiSection', () => ({
   KpiSection: () => null,

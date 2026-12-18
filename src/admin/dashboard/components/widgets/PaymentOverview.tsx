@@ -13,9 +13,11 @@ import {
   Clock,
 } from "lucide-react";
 
-export const PaymentOverview: React.FC<{ dateRange: { from: string; to: string } }> = ({
-  dateRange,
-}) => {
+export const PaymentOverview: React.FC<{
+  dateRange: { from: string; to: string };
+  /** W10-R3-F1: the money ledgers are branch-scoped reads, not outlet reads. */
+  storeId?: string;
+}> = ({ dateRange, storeId }) => {
   const {
     data: duplicates,
     isLoading: isDupLoading,
@@ -188,6 +190,11 @@ export const PaymentOverview: React.FC<{ dateRange: { from: string; to: string }
             amount.
           </p>
         )}
+        {storeId ? (
+          <p className="text-[9px] font-bold text-gray-400 uppercase tracking-wider mb-4">
+            Ledger scope: your assigned branches — the outlet filter does not narrow this panel
+          </p>
+        ) : null}
         {!moneyCapped && <div className="mb-4" />}
 
         {/* Ledger discrepancies logs */}
