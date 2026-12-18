@@ -10,11 +10,13 @@ on:
   workflow_dispatch:
     inputs:
       # Honest name (R4-F15): the "staging" option prepares the staging-shaped
-      # DEMO fixture (scripts/prepare-demo-simulator.mjs), which forces
-      # push/FCM off and requires a Razorpay test key. It is not a real
-      # push-enabled staging build, so `real_staging` overstated it.
+      # DEMO fixture (scripts/prepare-demo-simulator.mjs), which needs a
+      # Razorpay test key and writes the legacy VITE_PUSH_ENABLED /
+      # VITE_FCM_ENABLED flags false for compatibility only: no source reads
+      # them, so they gate nothing and push is not tested on this lane. It is
+      # not a real staging build, so `real_staging` overstated it.
       staging_demo:
-        description: Use the staging-shaped DEMO config (push disabled, test payment key; no live payments)
+        description: Use the staging-shaped DEMO config (legacy push flags false; push not tested; test payment key; no live payments)
         type: boolean
         default: false
 permissions:
@@ -60,7 +62,7 @@ jobs:
         run: node scripts/prepare-simulator-config.mjs
         env:
           CI_SIMULATOR_ONLY: 'true'
-      - name: Prepare staging-demo (push-disabled) configuration
+      - name: Prepare staging-demo configuration (push not tested)
         if: ${{ inputs.staging_demo == true }}
         run: node scripts/prepare-demo-simulator.mjs
         env:

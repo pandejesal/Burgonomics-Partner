@@ -70,9 +70,17 @@ Claimed hosts, identical on both platforms and pinned by
 - `burgonomics.com` and `burgonomics.netlify.app` are shared with the customer
   app: their `.well-known` files must list both packages, or Android binds the
   host to a single app.
-- Residual: nothing in the app consumes an incoming URL. A verified link opens
-  the console at its current route; routing still comes from the push payload
-  (`deepLinkRouter.ts`). Adding a handler is a feature, not a config change.
+- Incoming verified links are consumed and routed:
+  `src/shared/platform/appLinkRouter.tsx` handles both lifecycle cases, cold
+  launch via `App.getLaunchUrl()` and warm links via
+  `App.addListener('appUrlOpen')`, registered once by `initAppLinkRouting` from
+  `nativeBootstrap.ts`; `<DeepLinkRouter />` inside the router in `App.tsx`
+  performs the in-app navigation. It accepts only `https:` on an exact host
+  from the set above (`burgonomics.com`, `partner.burgonomics.com`,
+  `burgonomics.netlify.app`) with a single `/orders/<id>` or `/tickets/<id>`
+  path (id: letters, digits, `_`, `-`, at most 128 chars, deny-by-default);
+  anything else navigates nowhere. Push-payload routing is a separate path and
+  still lives in `deepLinkRouter.ts`.
 
 Simulator jobs use an explicit macOS-only non-live fixture and --mode staging to compile without account credentials. These jobs never archive/export a store artifact. Production Android and Apple archive jobs still require all production configuration secrets and fail clearly if absent. Do not submit simulator artifacts.
 

@@ -9,9 +9,11 @@
 #
 # `.env.staging` contains only the Firebase *web* configuration. Those values
 # are shipped in every browser bundle by design (apiKey, authDomain, projectId,
-# appId) and are not credentials. Tracking the file is deliberate: without it a
-# production `vite build` silently loads `.env.production.local` and the staging
-# host talks to the production Firebase project.
+# appId) and are not credentials. The file is tracked deliberately as the
+# `--mode staging` input (Vite never loads it in production mode; it overrides
+# ambient .env values for the staging build). Production-mode protection is
+# scripts/release-config.ts, which rejects the staging project id and any
+# non-production API destination, not this file's presence.
 [extend]
 useDefault = true
 

@@ -916,7 +916,8 @@ test('distribution: boot-budget gate precedes archive and reviewers are honestly
 //         the project pins 15.0, so that lane built against a floor nothing
 //         else used.
 //    F15: both discharge lanes exposed a `real_staging` input that actually ran
-//         the push-disabled demo fixture; the input now says so.
+//         the demo fixture (legacy push flags false; push not tested); the
+//         input now says so.
 //    F16: ios-build.yml also ran on `push: review/**`, duplicating ci.yml's
 //         compile-only ios job. ci.yml owns pushes/PRs; this lane is dispatch.
 // ---------------------------------------------------------------------------
@@ -954,8 +955,8 @@ test('staging-shaped demo inputs are named honestly and run the demo fixture (F1
       .find((name) => /staging-demo/i.test(name));
     assert.ok(demoStep, `${label}: a staging-demo step name is required`);
     assert.ok(!/real staging/i.test(demoStep), `${label}: step name still claims real staging`);
-    // The renamed step must still run the push-disabled demo fixture, not a
-    // production preparation path.
+    // The renamed step must still run the demo fixture (legacy push flags
+    // false; push not tested), not a production preparation path.
     const block = text.slice(text.indexOf(`- name: ${demoStep}`));
     const body = block.slice(0, block.indexOf('\n      - '));
     assert.match(body, /prepare-demo-simulator\.mjs/, `${label}: staging-demo step must run prepare-demo-simulator.mjs`);

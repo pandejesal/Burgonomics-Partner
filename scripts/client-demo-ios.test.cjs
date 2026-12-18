@@ -14,10 +14,11 @@ const codeOnly = (text) => text.replace(/\r\n/g, '\n').split('\n').filter((line)
 test('partner staging-demo lane is explicit and excludes compile fixture', () => {
   assert.match(source, /staging_demo:[\s\S]*?type: boolean\s+default: false/);
   // R4-F15: the input used to claim REAL staging while this lane runs
-  // prepare-demo-simulator.mjs (push/FCM forced off, Razorpay test key).
+  // prepare-demo-simulator.mjs (legacy push flags written false, push not
+  // tested, Razorpay test key).
   assert.doesNotMatch(source, /inputs\.real_staging/);
   const fixture = step('Prepare simulator-only compile fixture');
-  const staging = step('Prepare staging-demo (push-disabled) configuration');
+  const staging = step('Prepare staging-demo configuration (push not tested)');
   assert.match(codeOnly(fixture), /inputs\.staging_demo != true/);
   // W9-R4-F3: this workflow is dispatch-only (see `on:`), so every
   // `github.event_name == 'workflow_dispatch'` conjunct was always true. The
@@ -77,8 +78,9 @@ test('missing workflow steps stay empty so the real guard assertions fail', () =
 
 // W10-R4-F5: the fixture printed "Real staging demo configuration validated"
 // while the workflow input and step had been renamed precisely because this
-// lane is staging-SHAPED (push/FCM forced off, test payment key). The copy and
-// the behaviour are pinned together so the claim cannot come back alone.
+// lane is staging-SHAPED (legacy push flags false, push not tested, test
+// payment key). The copy and the behaviour are pinned together so the claim
+// cannot come back alone.
 test('the demo fixture does not claim to be a real staging build', () => {
   const script = fs.readFileSync(path.join(__dirname, 'prepare-demo-simulator.mjs'), 'utf8');
   assert.doesNotMatch(script, /Real staging/i, 'the demo lane is staging-shaped, not real staging');

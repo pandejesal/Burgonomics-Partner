@@ -709,7 +709,7 @@ test('NATIVE-RELEASE.md lists every hard-required secret, including RELEASE_CERT
 // to scripts/prepare-demo-simulator.mjs, which throws without them. The doc is
 // the only operator-facing inventory: collect the secrets every partner
 // workflow actually reads and require each one to be named, plus the demo
-// lane's real prerequisites (project, test key, push-disabled outcome), not
+// lane's real prerequisites (project, test key, push-not-tested outcome), not
 // just the names.
 // ---------------------------------------------------------------------------
 

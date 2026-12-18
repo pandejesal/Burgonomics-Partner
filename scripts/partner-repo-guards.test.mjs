@@ -105,7 +105,7 @@ const TYPED_TEST_LIST = [
   'tests/safe-area-inset-single-apply.test.ts',
 ];
 
-/** Top-level tests/*.test.ts(x) suites on disk when the pin was written. */
+/** tests/**\/*.test.ts(x) suites on disk (recursive, matching the Vitest include) when the pin was written. */
 const TESTS_DIR_SUITE_COUNT = 289;
 
 /** Suites under tests/ that Vitest runs without tsc compiling them. */
@@ -138,8 +138,11 @@ test('every typecheck-pinned test file exists and is exactly the one the program
 });
 
 test('the tests/ inventory is pinned so the untypechecked scope stays visible', () => {
-  const suites = readdirSync(path.join(APP_ROOT, 'tests'))
-    .filter((entry) => /\.test\.tsx?$/.test(entry))
+  // vitest.config.ts includes tests/**/*.test.{ts,tsx}: walk the tree, not the
+  // top level only, so a future nested suite cannot silently escape this pin
+  // (W13-R4-F4). Paths are app-relative with forward slashes.
+  const suites = walk(path.join(APP_ROOT, 'tests'), ['.test.ts', '.test.tsx'])
+    .map((file) => path.relative(APP_ROOT, file).split(path.sep).join('/'))
     .sort();
   const actual = suites.length;
   assert.equal(
@@ -155,7 +158,7 @@ test('the tests/ inventory is pinned so the untypechecked scope stays visible', 
   assert.ok(untyped > 0, 'the limitation is only meaningful while some suites really are outside every tsc program');
   // Non-vacuity: the pin names real files, not a stale list.
   for (const relative of TYPED_TEST_LIST) {
-    assert.ok(suites.includes(path.basename(relative)), `${relative} disappeared from tests/`);
+    assert.ok(suites.includes(relative), `${relative} disappeared from tests/`);
   }
 });
 
@@ -265,32 +268,73 @@ const EXPECTED_CSP = Object.freeze({
 
 const sortedTokens = (tokens) => [...tokens].sort();
 
-/** The CSP directives of `html` as a name -> sources map. */
+/** HTML comments are not markup: a meta tag inside one is not a policy. */
+function stripHtmlComments(html) {
+  return html.replace(/<!--[\s\S]*?-->/g, '');
+}
+
+/**
+ * The CSP directives of `html` as a name -> sources map.
+ *
+ * Parses visible markup only (a commented-out meta tag is not a policy), and
+ * rejects a repeated directive: a browser ignores every occurrence after the
+ * first, so a last-wins Map would validate a policy the browser never applies
+ * (W13-R4-F5).
+ */
 function parsePartnerCsp(html) {
-  const match = html.match(/http-equiv="Content-Security-Policy"[\s\S]*?content="([^"]+)"/);
+  const match = stripHtmlComments(html).match(/http-equiv="Content-Security-Policy"[\s\S]*?content="([^"]+)"/);
   assert.ok(match, 'index.html must ship a Content-Security-Policy meta tag');
   const directives = new Map();
   for (const part of match[1].split(';')) {
     const tokens = part.trim().split(/\s+/).filter(Boolean);
-    if (tokens.length > 0) directives.set(tokens[0], tokens.slice(1));
+    if (tokens.length === 0) continue;
+    assert.ok(
+      !directives.has(tokens[0]),
+      `the CSP repeats the ${tokens[0]} directive; a browser keeps only the first occurrence`,
+    );
+    directives.set(tokens[0], tokens.slice(1));
   }
   return directives;
 }
 
 /**
- * A host wildcard is reviewed only when it names a real subdomain of a real
- * domain (`https://*.googleapis.com`). `*`, `https://*` and `https://*.com`
- * sponsor an arbitrary host, which no review can approve.
+ * Wildcard host sources the CSP review has approved, by host part. Deliberately
+ * separate from EXPECTED_CSP: this scan is the independent check that a
+ * wildcard sponsors only a reviewed subdomain, so editing the allowlist must
+ * not silently widen it too.
+ */
+const REVIEWED_WILDCARD_HOSTS = new Set([
+  '*.firebaseapp.com',
+  '*.firebaseio.com',
+  '*.googleapis.com',
+  '*.razorpay.com',
+]);
+
+/**
+ * A host wildcard is acceptable only when it is one leading `*.` label over a
+ * dotted domain in REVIEWED_WILDCARD_HOSTS. `*`, `https://*`, `https://*.com`,
+ * `*:443` and `https://*:443` sponsor an arbitrary host, which no review can
+ * approve.
+ *
+ * The token is normalised first (optional scheme://, userinfo, :port, path), so
+ * a wildcard cannot hide behind those spellings (W13-R4-F6).
  */
 function isWildcardHostSource(source) {
-  if (source === '*') return true;
-  const match = /^[a-z][a-z0-9+.-]*:\/\/([^/]*)/i.exec(source);
-  if (!match) return false;
-  const host = match[1];
+  let rest = String(source).trim();
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.exec(rest);
+  if (scheme) rest = rest.slice(scheme[0].length);
+  // Bare scheme-source (`https:`, `data:`): there is no host to inspect.
+  if (/^[a-z][a-z0-9+.-]*:$/i.test(rest)) return false;
+  rest = rest.split('/')[0];
+  const userinfo = rest.lastIndexOf('@');
+  if (userinfo !== -1) rest = rest.slice(userinfo + 1);
+  const host = rest.replace(/:[0-9]+$/, '');
+  if (!host.includes('*')) return false;
   if (host === '*') return true;
-  if (!host.startsWith('*.')) return false;
+  if (!host.startsWith('*.')) return true;
   const domain = host.slice(2);
-  return !domain.includes('.') || domain.startsWith('.') || domain.endsWith('.');
+  if (!domain.includes('.') || domain.startsWith('.') || domain.endsWith('.')) return true;
+  return !REVIEWED_WILDCARD_HOSTS.has(host);
 }
 
 /** Validates one parsed policy against the reviewed allowlist. */
@@ -334,14 +378,41 @@ test('index.html ships exactly the reviewed CSP for the Capacitor WebView', () =
   assertPartnerCsp(parsePartnerCsp(read('index.html')));
 });
 
+test('a CSP that exists only inside an HTML comment is not a policy', () => {
+  const html = [
+    '<!doctype html><html><head>',
+    '  <!-- <meta http-equiv="Content-Security-Policy" content="default-src *"> -->',
+    '</head></html>',
+  ].join('\n');
+  assert.throws(() => parsePartnerCsp(html), 'a commented-out meta tag must not satisfy the guard');
+});
+
+test('a repeated CSP directive is rejected instead of last-wins', () => {
+  const shipped = read('index.html');
+  const injected = shipped.replace(
+    "script-src 'self'",
+    "script-src 'self' https://evil.example; script-src 'self'",
+  );
+  assert.notStrictEqual(injected, shipped, 'the fixture must actually inject a duplicate script-src');
+  // The weaker value comes FIRST: a last-wins parser would keep the strong one
+  // and pass, while a browser applies the first and ignores the rest.
+  assert.throws(() => parsePartnerCsp(injected), 'a duplicate script-src must fail');
+});
+
 test('host-wildcard detection separates reviewed subdomain wildcards from arbitrary hosts', () => {
-  for (const bad of ['*', 'https://*', 'https://*.com', 'wss://*', 'https://*.*']) {
+  for (const bad of [
+    '*', 'https://*', 'https://*.com', 'wss://*', 'https://*.*',
+    '*:443', 'https://*:443', '*.com', 'https://*.com:443',
+    'https://user@*:443', 'https://*.googleapis.com.evil.com', '*.',
+  ]) {
     assert.equal(isWildcardHostSource(bad), true, `${bad} sponsors an arbitrary host`);
   }
   for (const reviewed of [
     "'self'",
     'capacitor://localhost',
     'https://*.googleapis.com',
+    'https://*.googleapis.com:443',
+    'https://user@*.razorpay.com',
     'wss://*.firebaseio.com',
     'https://asia-south1-burgonomics-prod.cloudfunctions.net',
     'data:',
@@ -361,6 +432,9 @@ test('the CSP guard rejects wildcard hosts, bare schemes and unreviewed sources'
     ['script-src', '*'],
     ['default-src', 'wss://*'],
     ['frame-src', 'https://*.*'],
+    ['connect-src', '*:443'],
+    ['connect-src', 'https://*:443'],
+    ['connect-src', '*.com'],
   ]) {
     assert.throws(() => assertPartnerCsp(withSources(name, [source])), `${name} accepted ${source}`);
   }
@@ -480,4 +554,103 @@ test('push flags are documented as legacy/no-code, never as working switches', (
   assert.doesNotMatch(section, /Push\/FCM are forced off/i, 'the flags gate nothing; do not claim they force push off');
   assert.match(section, /push[^\n]*not tested/i, 'the doc must say push is not tested');
   assert.match(section, /no source reads|read by no/i, 'the doc must say the flags have no consumer');
+});
+
+// ---------------------------------------------------------------------------
+// W13-R4-F2 (2026-12-19): the demo workflows and their tests still claimed the
+// legacy VITE_PUSH_ENABLED / VITE_FCM_ENABLED flags turn push off. No src file
+// reads them (env.ts hardcodes push.enabled true), so the fixture writing them
+// false gates nothing. The honest claim is "push not tested".
+// ---------------------------------------------------------------------------
+
+test('no workflow claims the legacy push flags disable push', () => {
+  const banned = [
+    /\bforces?\s+(?:the\s+)?push(?:\s*\/\s*FCM)?\s+off\b/i,
+    /\bpush(?:\s*\/\s*FCM)?\s+(?:is\s+|are\s+)?(?:forced\s+off|disabled)\b/i,
+    /\bpush-disabled\b/i,
+  ];
+  // Comment leaders are dropped and lines joined, so a claim split across
+  // commented lines ("forces" / "# push/FCM off") is still one sentence.
+  const normalize = (text) =>
+    text
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .map((line) => line.replace(/^\s*#\s?/, ''))
+      .join(' ');
+
+  // Non-vacuity: the guard fires on the old phrasings and not on the honest one.
+  for (const old of [
+    '# forces push/FCM off',
+    '# push disabled',
+    '# push/FCM forced off',
+    '- name: Prepare staging-demo (push-disabled) configuration',
+  ]) {
+    assert.ok(banned.some((pattern) => pattern.test(normalize(old))), `the guard must reject "${old}"`);
+  }
+  assert.ok(
+    !banned.some((pattern) => pattern.test(normalize('# push not tested; legacy push flags written false'))),
+    'the honest push-not-tested wording must pass',
+  );
+
+  const workflowDir = path.join(APP_ROOT, '.github', 'workflows');
+  const files = readdirSync(workflowDir).filter((name) => /\.ya?ml$/.test(name));
+  assert.ok(files.length > 0, 'no workflow files found');
+  for (const name of files) {
+    const text = normalize(readFileSync(path.join(workflowDir, name), 'utf8'));
+    for (const pattern of banned) {
+      assert.doesNotMatch(
+        text,
+        pattern,
+        `${name} claims a legacy push flag disables push; no source reads it and push is not tested there`,
+      );
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------
+// W13-R4-F1 (2026-12-19): NATIVE-RELEASE.md called incoming app links a dead
+// end ("nothing in the app consumes an incoming URL"), but appLinkRouter.tsx
+// registers App.addListener('appUrlOpen'), drains App.getLaunchUrl() from
+// nativeBootstrap.ts, and <DeepLinkRouter /> navigates in App.tsx. The prose is
+// pinned to the code so the residual cannot go stale again.
+// ---------------------------------------------------------------------------
+
+test('NATIVE-RELEASE documents verified app-link routing instead of a dead URL', () => {
+  const doc = read('NATIVE-RELEASE.md');
+  assert.doesNotMatch(
+    doc,
+    /nothing in the app consumes an incoming URL/i,
+    'the app does consume incoming links (appLinkRouter.tsx); do not restore the stale residual',
+  );
+  const start = doc.indexOf('Incoming verified links are consumed');
+  assert.notStrictEqual(start, -1, 'the app-link residual must state that incoming links are consumed');
+  const end = doc.indexOf('\n\n', start);
+  const block = doc.slice(start, end === -1 ? undefined : end);
+  for (const fact of [
+    /appLinkRouter\.tsx/,
+    /getLaunchUrl/,
+    /appUrlOpen/,
+    /nativeBootstrap\.ts/,
+    /App\.tsx/,
+    /deepLinkRouter\.ts/,
+    /\/orders\//,
+    /\/tickets\//,
+  ]) {
+    assert.match(block, fact, `the app-link residual must document ${fact}`);
+  }
+  for (const host of ['burgonomics.com', 'partner.burgonomics.com', 'burgonomics.netlify.app']) {
+    assert.ok(block.includes(host), `the app-link residual must name the claimed host ${host}`);
+  }
+
+  // Prove the prose against the code: cold launch, warm links, the mount and
+  // the host set the doc describes.
+  const router = read('src/shared/platform/appLinkRouter.tsx');
+  assert.match(router, /addListener\('appUrlOpen'/);
+  assert.match(router, /getLaunchUrl/);
+  assert.match(router, /APP_LINK_SECTIONS = \['orders', 'tickets'\]/);
+  for (const host of ['burgonomics.com', 'partner.burgonomics.com', 'burgonomics.netlify.app']) {
+    assert.ok(router.includes(`'${host}'`), `${host} must stay a claimed host in appLinkRouter.tsx`);
+  }
+  assert.match(read('src/shared/platform/nativeBootstrap.ts'), /initAppLinkRouting/);
+  assert.match(read('src/App.tsx'), /<DeepLinkRouter \/>/);
 });

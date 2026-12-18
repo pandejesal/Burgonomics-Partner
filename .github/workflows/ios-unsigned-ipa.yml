@@ -8,12 +8,14 @@ on:
   workflow_dispatch:
     inputs:
       # Honest name (R4-F15): this lane prepares the STAGING-SHAPED DEMO
-      # fixture via scripts/prepare-demo-simulator.mjs, which forces push/FCM
-      # off, requires a Razorpay TEST key, and writes the staging project's
-      # public config. It is not a real push-enabled staging build, so
-      # `real_staging` overstated it.
+      # fixture via scripts/prepare-demo-simulator.mjs, which requires a
+      # Razorpay TEST key and writes the staging project's public config. The
+      # legacy VITE_PUSH_ENABLED / VITE_FCM_ENABLED flags are written false for
+      # compatibility only: no source reads them, so they gate nothing and push
+      # is not tested here. It is not a real staging build, so `real_staging`
+      # overstated it.
       staging_demo:
-        description: 'Use the staging-shaped DEMO config (push disabled, test payment key; needs staging secrets). Default: offline demo fixtures.'
+        description: 'Use the staging-shaped DEMO config (legacy push flags false; push not tested; test payment key; needs staging secrets). Default: offline demo fixtures.'
         type: boolean
         default: false
 
@@ -50,9 +52,10 @@ jobs:
         env:
           CI_SIMULATOR_ONLY: 'true'
 
-      # Staging-shaped demo: real staging project values, push/FCM forced off and
-      # a Razorpay TEST key required by the script. Named for what it is.
-      - name: Prepare staging-demo (push-disabled) configuration
+      # Staging-shaped demo: real staging project values plus a Razorpay TEST
+      # key required by the script; the legacy push flags are written false but
+      # no source reads them, so push is not tested. Named for what it is.
+      - name: Prepare staging-demo configuration (push not tested)
         if: ${{ inputs.staging_demo == true }}
         run: node scripts/prepare-demo-simulator.mjs
         env:
@@ -88,7 +91,7 @@ jobs:
       - name: Label staging-demo IPA
         if: ${{ inputs.staging_demo == true }}
         run: |
-          printf 'Unsigned IPA: STAGING-SHAPED DEMO configuration (staging_demo=true; push/FCM disabled, test payment key)\n' >> "$GITHUB_STEP_SUMMARY"
+          printf 'Unsigned IPA: STAGING-SHAPED DEMO configuration (staging_demo=true; push not tested, legacy push flags false; test payment key)\n' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload unsigned device IPA (demo by default)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
