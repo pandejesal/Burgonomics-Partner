@@ -1,17 +1,61 @@
 apply plugin: 'com.android.application'
 
 // ── Version management ─────────────────────────────────────────────────
-// Read versionCode/versionName from version.properties if available,
-// otherwise fall back to defaults. CI can bump the file automatically.
+// versionCode/versionName come from android/version.properties, which
+// scripts/bump-release-version.mjs rewrites on every release and the release
+// workflows pass through. CI can bump the file automatically.
+//
+// W7-R4-F4 (2026-12-18): this block used to default to versionCode 1 /
+// versionName "1.0.0" whenever the file was missing, unreadable, or lacked a
+// key. A checkout with a broken or stripped version.properties then built
+// silently as versionCode 1 — a value Play Console rejects on upload, and the
+// worst possible value to discover after a signing run. Every branch below is
+// fail-closed and names android/version.properties in the error. There is no
+// default: the committed file is the only source of truth.
 def versionPropsFile = rootProject.file('version.properties')
-def vCode = 1
-def vName = "1.0.0"
-if (versionPropsFile.canRead()) {
-    def vProps = new Properties()
-    vProps.load(new FileInputStream(versionPropsFile))
-    vCode = (vProps['VERSION_CODE'] ?: '1').toInteger()
-    vName = vProps['VERSION_NAME'] ?: '1.0.0'
+
+if (!versionPropsFile.exists()) {
+    throw new GradleException(
+        "Missing android/version.properties (looked for ${versionPropsFile.absolutePath}). " +
+        'It must define VERSION_CODE and VERSION_NAME; run scripts/bump-release-version.mjs to create or bump it.'
+    )
 }
+if (!versionPropsFile.canRead()) {
+    throw new GradleException(
+        "Unreadable android/version.properties at ${versionPropsFile.absolutePath}. " +
+        'VERSION_CODE and VERSION_NAME cannot be resolved; fix the file permissions or restore the file.'
+    )
+}
+
+def versionProps = new Properties()
+try {
+    versionPropsFile.withInputStream { input -> versionProps.load(input) }
+} catch (Exception error) {
+    throw new GradleException(
+        "Could not parse android/version.properties at ${versionPropsFile.absolutePath}: ${error.message}. " +
+        'It must be a plain java.util.Properties file with VERSION_CODE and VERSION_NAME.'
+    )
+}
+
+def rawVersionCode = versionProps.getProperty('VERSION_CODE')?.trim()
+def rawVersionName = versionProps.getProperty('VERSION_NAME')?.trim()
+def missingVersionKeys = []
+if (!rawVersionCode) { missingVersionKeys << 'VERSION_CODE' }
+if (!rawVersionName) { missingVersionKeys << 'VERSION_NAME' }
+if (!missingVersionKeys.isEmpty()) {
+    throw new GradleException(
+        "android/version.properties at ${versionPropsFile.absolutePath} is missing " +
+        "${missingVersionKeys.join(' and ')}. Both keys are required; this build has no version defaults."
+    )
+}
+if (!(rawVersionCode ==~ /\d+/)) {
+    throw new GradleException(
+        "android/version.properties has VERSION_CODE='${rawVersionCode}' at ${versionPropsFile.absolutePath}; " +
+        'it must be a positive integer (the Play Console versionCode).'
+    )
+}
+def vCode = rawVersionCode.toInteger()
+def vName = rawVersionName
 
 android {
     namespace = "com.burgonomics.partner"

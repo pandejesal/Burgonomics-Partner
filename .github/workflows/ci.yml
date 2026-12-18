@@ -39,6 +39,11 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # W7-R4-F1: no job in this repository pushes with the GITHUB_TOKEN,
+          # so the credential never needs to sit in .git/config where a later
+          # npm script or test could read it.
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
@@ -145,6 +150,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          # W7-R4-F1: the gitleaks action only reads commits; a persisted token
+          # in .git/config is pure blast radius on a scanning lane.
+          persist-credentials: false
       - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -165,6 +173,10 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # W7-R4-F1: compile-only lane; it never pushes, so do not leave the
+          # token in .git/config for the native toolchain to inherit.
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
@@ -313,6 +325,11 @@ jobs:
           ACTUAL_REF: ${{ github.ref }}
           EXPECTED_REF: ${{ format('refs/heads/{0}', github.event.repository.default_branch) }}
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # W7-R4-F1: this is the one job holding signing secrets. A persisted
+          # GITHUB_TOKEN would put a second credential within reach of the npm
+          # install and the Gradle build that follow.
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22

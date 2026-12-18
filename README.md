@@ -151,7 +151,7 @@ npm run probe:firestore
 
 ## 7. 📱 Native Mobile & App Store Release
 
-See [`RELEASE_AND_INTEGRATION_GUIDE.md`](file:///c:/Users/DELL/Desktop/Burgonomics/RELEASE_AND_INTEGRATION_GUIDE.md) and [`STORE_SUBMISSION_GUIDE.md`](file:///c:/Users/DELL/Desktop/Burgonomics/STORE_SUBMISSION_GUIDE.md) for full publication instructions:
+See [`RELEASE_AND_INTEGRATION_GUIDE.md`](../RELEASE_AND_INTEGRATION_GUIDE.md) and [`STORE_SUBMISSION_GUIDE.md`](../STORE_SUBMISSION_GUIDE.md) for full publication instructions:
 - **Package / Bundle ID**: `com.burgonomics.partner`
 - **Android Release AAB**: `npm run build:mobile && npx cap sync android && cd android && ./gradlew bundleRelease`
 - **iOS Xcode Archive**: Run `./mac-build.sh` on macOS and distribute via TestFlight / App Store Connect.

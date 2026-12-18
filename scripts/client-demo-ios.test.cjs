@@ -6,6 +6,8 @@ const path = require('node:path');
 // YAML syntax itself is also checked by Actions and the local Python validation.
 const source = fs.readFileSync(path.join(__dirname, '../.github/workflows/ios-build.yml'), 'utf8');
 const step = (name, text = source) => text.replace(/\r\n/g, '\n').split(`      - name: ${name}\n`)[1]?.split('\n      - ')[0] || '';
+/** A step block with its `#` comment lines removed: gates are asserted on code, not prose. */
+const codeOnly = (text) => text.replace(/\r\n/g, '\n').split('\n').filter((line) => !/^\s*#/.test(line)).join('\n');
 test('partner staging-demo lane is explicit and excludes compile fixture', () => {
   assert.match(source, /staging_demo:[\s\S]*?type: boolean\s+default: false/);
   // R4-F15: the input used to claim REAL staging while this lane runs
@@ -13,7 +15,24 @@ test('partner staging-demo lane is explicit and excludes compile fixture', () =>
   assert.doesNotMatch(source, /inputs\.real_staging/);
   const fixture = step('Prepare simulator-only compile fixture');
   const staging = step('Prepare staging-demo (push-disabled) configuration');
-  assert.match(fixture, /inputs.staging_demo != true/);
+  assert.match(codeOnly(fixture), /inputs\.staging_demo != true/);
+  // W7-R4-F2: ios-build.yml is dispatch-only (see `on:`), so the old
+  // `github.event_name != 'workflow_dispatch' || ...` disjunct was always true
+  // and could never be falsified. The compile-fixture step now keys on the
+  // input alone, like ios-unsigned-ipa.yml. The staging step keeps its explicit
+  // event_name conjunction on purpose (this test pins it): it is the mirror of
+  // that same gate and is the one that reads staging secrets.
+  //
+  // Asserted on code only: the step's explanatory comment names the old
+  // condition, and prose must not be mistaken for a live gate.
+  assert.doesNotMatch(
+    codeOnly(fixture),
+    /github\.event_name/,
+    'the compile-fixture step must gate on the input, not on the event that can only ever be a dispatch',
+  );
+  // Non-vacuity: codeOnly keeps real conditions, including a reintroduced one.
+  assert.match(codeOnly('        # github.event_name in a comment\n        if: github.event_name != 0'), /github\.event_name/);
+  assert.doesNotMatch(codeOnly('        # github.event_name in a comment'), /github\.event_name/);
   assert.match(staging, /github.event_name == 'workflow_dispatch' && inputs.staging_demo == true/);
   assert.match(staging, /MOBILE_STAGING_ENV:.*secrets.MOBILE_STAGING_ENV/);
   assert.match(staging, /STAGING_GOOGLE_SERVICE_INFO_PLIST_BASE64:.*secrets.STAGING_GOOGLE_SERVICE_INFO_PLIST_BASE64/);

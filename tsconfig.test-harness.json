@@ -9,6 +9,9 @@
     "tests/testEnv.ts",
     "tests/hermeticNetworkGuard.ts",
     "tests/hermetic-network-guard.test.ts",
-    "tests/production-config-integrity.test.ts"
-  ]
+    "tests/production-config-integrity.test.ts",
+    "src/test/**/*"
+  ],
+  "//": "W7-R4-F3: tsconfig.json excludes src/test so the app bundle never pulls fixtures in. `exclude` is inherited by an extending config, so including src/test/**/* above without overriding exclude here would be silently vacuous (tsc would just skip the fixtures). The harness program is dev-only and emits nothing.",
+  "exclude": []
 }

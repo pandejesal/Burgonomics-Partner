@@ -53,7 +53,10 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - name: Prepare simulator-only compile fixture
-        if: github.event_name != 'workflow_dispatch' || inputs.staging_demo != true
+        # W7-R4-F2: this workflow is dispatch-only (see `on:`), so the old
+        # `github.event_name != 'workflow_dispatch' || ...` disjunct was dead
+        # weight. Only the input decides now, matching ios-unsigned-ipa.yml.
+        if: ${{ inputs.staging_demo != true }}
         run: node scripts/prepare-simulator-config.mjs
         env:
           CI_SIMULATOR_ONLY: 'true'

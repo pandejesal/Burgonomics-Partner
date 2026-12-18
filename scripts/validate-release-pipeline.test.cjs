@@ -1244,3 +1244,212 @@ test('package.json version matches android VERSION_NAME and every committed iOS 
   assert.strictEqual(lock.version, pkg.version, 'package-lock.json top-level version must equal package.json');
   assert.strictEqual(lock.packages[''].version, pkg.version, 'package-lock.json root package version must equal package.json');
 });
+
+// ---------------------------------------------------------------------------
+// W7-R4-F1 (2026-12-18): five checkout steps left the workflow token in
+// .git/config because `actions/checkout` persists credentials by default:
+// ci.yml's web, secret-scan, android and release-aab jobs, plus
+// secret-history-scan.yml. No lane here pushes with that token, so a persisted
+// remote URL is pure blast radius for every npm script, Gradle build and test
+// process that runs afterwards. Every checkout must opt out.
+// ---------------------------------------------------------------------------
+
+/** `[filename, parsedDocument]` for every workflow in the repository. */
+function allWorkflowDocs() {
+  const dir = path.join(ROOT, '.github', 'workflows');
+  return fs
+    .readdirSync(dir)
+    .filter((name) => /\.ya?ml$/.test(name))
+    .sort()
+    .map((name) => [name, loadWorkflow(path.join('.github', 'workflows', name))]);
+}
+
+/**
+ * Checkout steps that leave the GITHUB_TOKEN persisted. Only a literal YAML
+ * `false` passes: the string "false" is also a truthy input for the action, so
+ * it is reported as an offender.
+ */
+function checkoutsPersistingCredentials(workflowDocs) {
+  const offenders = [];
+  for (const [label, doc] of workflowDocs) {
+    for (const [jobName, job] of Object.entries((doc && doc.jobs) || {})) {
+      for (const step of job.steps || []) {
+        if (!String(step.uses || '').startsWith('actions/checkout@')) continue;
+        const persist = (step.with || {})['persist-credentials'];
+        if (persist !== false) offenders.push(`${label}/${jobName}: persist-credentials=${JSON.stringify(persist)}`);
+      }
+    }
+  }
+  return offenders;
+}
+
+test('every workflow checkout step drops persisted credentials', () => {
+  const docs = allWorkflowDocs();
+  const checkouts = docs.flatMap(([, doc]) =>
+    Object.values((doc && doc.jobs) || {}).flatMap((job) =>
+      (job.steps || []).filter((step) => String(step.uses || '').startsWith('actions/checkout@')),
+    ),
+  );
+  assert.ok(
+    checkouts.length >= 11,
+    `expected at least 11 checkout steps across the partner workflows, found ${checkouts.length} — the pin has gone blind`,
+  );
+  assert.deepStrictEqual(
+    checkoutsPersistingCredentials(docs),
+    [],
+    'these checkout steps persist the GITHUB_TOKEN in .git/config; add `persist-credentials: false`',
+  );
+});
+
+test('the checkout guard is not vacuous: it flags a bare checkout and a fetch-depth-only checkout', () => {
+  const fixture = yaml.load(
+    [
+      'jobs:',
+      '  job:',
+      '    steps:',
+      '      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262',
+      '        with:',
+      '          fetch-depth: 0',
+      '      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262',
+      '        with:',
+      "          persist-credentials: 'false'",
+      '      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262',
+      '        with:',
+      '          fetch-depth: 0',
+      '          persist-credentials: false',
+      '      - run: node --test',
+    ].join('\n'),
+  );
+  const offenders = checkoutsPersistingCredentials([['fixture.yml', fixture]]);
+  assert.strictEqual(offenders.length, 2, `expected the two bad checkouts to be flagged, got ${offenders.join('; ')}`);
+  assert.ok(offenders.every((entry) => entry.startsWith('fixture.yml/job:')), offenders.join('; '));
+  assert.ok(
+    offenders.some((entry) => entry.includes('"false"')),
+    'the quoted "false" string is truthy for the action and must not pass',
+  );
+  // And a workflow with no checkout at all stays silent, so the guard never
+  // invents offenders out of unrelated steps.
+  assert.deepStrictEqual(
+    checkoutsPersistingCredentials([['empty.yml', { jobs: { job: { steps: [{ run: 'node --test' }] } } }]]),
+    [],
+  );
+});
+
+// ---------------------------------------------------------------------------
+// W7-R4-F3 (2026-12-18): src/test/a11yQueries.ts and
+// src/test/fixtures/richStores.ts were excluded from every tsconfig program —
+// tsconfig.json excludes src/test for bundle safety and no other program
+// re-included them, so the shared test fixtures were never typechecked.
+// ---------------------------------------------------------------------------
+
+/** The fixture files the harness program must own. */
+const SRC_TEST_FIXTURES = ['src/test/a11yQueries.ts', 'src/test/fixtures/richStores.ts'];
+
+test('the test-harness program compiles src/test and the app program still excludes it', () => {
+  const app = JSON.parse(read('tsconfig.json'));
+  assert.ok(
+    Array.isArray(app.exclude) && app.exclude.includes('src/test'),
+    'tsconfig.json must keep excluding src/test: the app bundle must never pull fixtures in',
+  );
+
+  for (const fixture of SRC_TEST_FIXTURES) {
+    assert.ok(fs.existsSync(path.join(ROOT, fixture)), `${fixture} is missing; update this pin`);
+  }
+
+  const harness = JSON.parse(read('tsconfig.test-harness.json'));
+  assert.ok(Array.isArray(harness.include), 'tsconfig.test-harness.json has no include list');
+  assert.ok(
+    harness.include.includes('src/test/**/*'),
+    'tsconfig.test-harness.json must include src/test/**/* — otherwise the fixtures are in no program',
+  );
+});
+
+test('the test-harness include is not vacuous: the inherited exclude would hide src/test', () => {
+  // TypeScript inherits `exclude` from the extended config; an include entry
+  // alone is silently filtered out. This mirrors that rule so a future edit
+  // that drops the empty `exclude` override goes red.
+  const inheritsExclude = (harness, base) => (harness.exclude === undefined ? base.exclude : harness.exclude);
+  const base = JSON.parse(read('tsconfig.json'));
+  const harness = JSON.parse(read('tsconfig.test-harness.json'));
+
+  const effective = inheritsExclude(harness, base);
+  assert.ok(Array.isArray(effective), 'the effective exclude list could not be resolved');
+  assert.deepStrictEqual(
+    effective,
+    [],
+    `tsconfig.test-harness.json inherits exclude ${JSON.stringify(effective)}; src/test/**/* would be included and then filtered out again`,
+  );
+
+  // Fixture: the pre-fix harness shape (include added, no exclude override).
+  const preFix = { include: ['tests/testEnv.ts', 'src/test/**/*'] };
+  assert.deepStrictEqual(inheritsExclude(preFix, base), base.exclude, 'the fixture must reproduce the inherited exclude');
+  assert.ok(
+    inheritsExclude(preFix, base).includes('src/test'),
+    'the fixture proves the old shape excluded the fixtures — this test would be vacuous otherwise',
+  );
+});
+
+// ---------------------------------------------------------------------------
+// W7-R4-F4 (2026-12-18): android/app/build.gradle defaulted to versionCode 1 /
+// versionName "1.0.0" when android/version.properties was missing, unreadable
+// or lacked a key. A release from a broken checkout then built as versionCode 1
+// instead of failing. Every branch must throw and name the file.
+// ---------------------------------------------------------------------------
+
+/** Silent version fallbacks still present in an app build.gradle. */
+function versionFallbackOffenders(gradleCode) {
+  const offenders = [];
+  if (/\bvCode\s*=\s*1\b/.test(gradleCode)) offenders.push('versionCode defaulted to 1');
+  if (/\bvName\s*=\s*["']1\.0\.0["']/.test(gradleCode)) offenders.push('versionName defaulted to 1.0.0');
+  if (/\?:\s*'1'/.test(gradleCode)) offenders.push("VERSION_CODE ?: '1' fallback");
+  if (/\?:\s*'1\.0\.0'/.test(gradleCode)) offenders.push("VERSION_NAME ?: '1.0.0' fallback");
+  if (!/canRead\(\)/.test(gradleCode)) offenders.push('the unreadable-file branch is unguarded');
+  if (!/throw new GradleException/.test(gradleCode)) offenders.push('no fail-closed GradleException');
+  if (!/version\.properties/.test(gradleCode)) offenders.push('the error text must name version.properties');
+  if (!/VERSION_CODE/.test(gradleCode) || !/VERSION_NAME/.test(gradleCode)) {
+    offenders.push('both required keys must be named');
+  }
+  return offenders;
+}
+
+test('Gradle fails closed on a broken version.properties instead of defaulting to 1 / 1.0.0', () => {
+  const gradleCode = codeLines(read('android/app/build.gradle'));
+  assert.deepStrictEqual(
+    versionFallbackOffenders(gradleCode),
+    [],
+    'android/app/build.gradle must throw a GradleException naming android/version.properties, never default the version',
+  );
+
+  // The committed tree must still resolve a real version from the file: no
+  // defaults anywhere means a missing file is the only way to 1 / 1.0.0.
+  const props = read('android/version.properties');
+  const code = /^VERSION_CODE=(\d+)\s*$/m.exec(props);
+  const name = /^VERSION_NAME=(\S+)\s*$/m.exec(props);
+  assert.ok(code && name, 'android/version.properties must define VERSION_CODE and VERSION_NAME');
+  assert.ok(Number(code[1]) > 1, `the committed versionCode must be past the old fallback, got ${code[1]}`);
+  assert.notStrictEqual(name[1], '1.0.0', 'the committed VERSION_NAME must be past the old fallback');
+});
+
+test('the version fallback guard is not vacuous: the pre-fix block is flagged', () => {
+  const preFix = [
+    "def versionPropsFile = rootProject.file('version.properties')",
+    'def vCode = 1',
+    'def vName = "1.0.0"',
+    'if (versionPropsFile.canRead()) {',
+    '    def vProps = new Properties()',
+    '    vProps.load(new FileInputStream(versionPropsFile))',
+    "    vCode = (vProps['VERSION_CODE'] ?: '1').toInteger()",
+    "    vName = vProps['VERSION_NAME'] ?: '1.0.0'",
+    '}',
+  ].join('\n');
+  const offenders = versionFallbackOffenders(preFix);
+  assert.ok(
+    offenders.filter((entry) => entry.startsWith('versionCode') || entry.startsWith('versionName')).length === 2,
+    `expected both defaults to be flagged, got ${offenders.join('; ')}`,
+  );
+  assert.ok(
+    offenders.some((entry) => entry.includes('GradleException')),
+    'the pre-fix block must be flagged for having no fail-closed branch',
+  );
+});
+
