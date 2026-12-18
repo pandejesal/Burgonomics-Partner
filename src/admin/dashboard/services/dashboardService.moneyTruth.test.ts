@@ -538,6 +538,8 @@ describe('customer recency cohorts', () => {
     expect(summary.newCustomers).toBe(2);
     expect(summary.returningCustomers).toBe(1);
     expect(summary.totalActive).toBe(3);
+    // Every account was dated: no gap to disclose.
+    expect(summary.undatedAccounts).toBeUndefined();
   });
 
   it('does not classify an undated account as returning', () => {
@@ -545,6 +547,8 @@ describe('customer recency cohorts', () => {
     expect(summary.newCustomers).toBe(0);
     expect(summary.returningCustomers).toBe(0);
     expect(summary.totalActive).toBe(1);
+    // It is in neither cohort but still in the total: the count is disclosed.
+    expect(summary.undatedAccounts).toBe(1);
   });
 });
 

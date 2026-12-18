@@ -16,6 +16,7 @@ vi.mock("../../hooks/useDashboardData", () => ({
 import {
   computeTrend,
   formatFreshness,
+  kpiRangeTitle,
   roundOneDecimal,
   shiftRangeByRangeDuration,
   granularityForRange,
@@ -111,5 +112,50 @@ describe("P0-4: shifted comparison window and series bucketing", () => {
     expect(
       granularityForRange({ from: "2026-09-08T00:00:00.000Z", to: "2026-10-08T14:30:00.000Z" }),
     ).toBe("day");
+  });
+});
+
+/**
+ * F3: the KPI titles used to say "Today's Revenue"/"Today's Orders" for every
+ * selected range. The prefix is derived from the real window.
+ */
+describe("F3: KPI title follows the selected IST window", () => {
+  // 19 Dec 2026, 11:30 IST.
+  const now = Date.parse("2026-12-19T06:00:00.000Z");
+  const DAY = 86_400_000;
+  // 19 Dec 2026 00:00 IST as an absolute instant.
+  const todayStart = Date.UTC(2026, 11, 18, 18, 30);
+  const iso = (ms: number) => new Date(ms).toISOString();
+
+  it("keeps Today's only for today's window", () => {
+    expect(kpiRangeTitle({ from: iso(todayStart), to: iso(now) }, now)).toBe("Today's");
+  });
+
+  it("names yesterday's full day as Yesterday's", () => {
+    expect(
+      kpiRangeTitle(
+        { from: iso(todayStart - DAY), to: iso(todayStart - 1) },
+        now,
+      ),
+    ).toBe("Yesterday's");
+  });
+
+  it("counts multi-day windows instead of claiming today", () => {
+    expect(
+      kpiRangeTitle({ from: iso(todayStart - 6 * DAY), to: iso(now) }, now),
+    ).toBe("7-day");
+    expect(
+      kpiRangeTitle({ from: iso(todayStart - 29 * DAY), to: iso(now) }, now),
+    ).toBe("30-day");
+  });
+
+  it("is generic for an unrelated or unparseable window", () => {
+    expect(
+      kpiRangeTitle(
+        { from: "2026-11-01T00:00:00.000Z", to: "2026-11-08T00:00:00.000Z" },
+        now,
+      ),
+    ).toBe("Selected range");
+    expect(kpiRangeTitle({ from: "nope", to: "nope" }, now)).toBe("Selected range");
   });
 });

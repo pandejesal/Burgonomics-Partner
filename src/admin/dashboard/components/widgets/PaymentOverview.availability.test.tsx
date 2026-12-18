@@ -100,4 +100,78 @@ describe("PaymentOverview unavailable sources", () => {
     expect(html).toContain("Bounded read");
     expect(html).toContain("at least 1 order(s)");
   });
+
+  it("renders an exact net when neither money page is capped", () => {
+    state.reconcile = reconcileOf({ totalPaise: 10000, refundedPaise: 2000 });
+
+    const html = render();
+
+    expect(html).toContain("₹80.00");
+    expect(html).toContain("₹20.00");
+    expect(html).not.toContain("≥");
+    expect(html).not.toContain("≤");
+    expect(html).not.toContain("Not exact");
+    expect(html).not.toContain("Bounded read");
+  });
+
+  it("marks the net as a lower bound when only payments are capped", () => {
+    state.reconcile = reconcileOf({
+      totalPaise: 10000,
+      refundedPaise: 2000,
+      paymentsCapped: true,
+    });
+
+    const html = render();
+
+    expect(html).toContain("≥ ₹80.00");
+    // The refunded ledger itself is not capped, so it stays exact.
+    expect(html).not.toContain("≥ ₹20.00");
+    expect(html).not.toContain("≤");
+    expect(html).toContain("payments hit their page cap");
+  });
+
+  it("marks the net as an upper bound when only refunds are capped", () => {
+    state.reconcile = reconcileOf({
+      totalPaise: 10000,
+      refundedPaise: 2000,
+      refundsCapped: true,
+    });
+
+    const html = render();
+
+    expect(html).toContain("≤ ₹80.00");
+    // The refunded ledger is a lower bound whenever refunds are capped.
+    expect(html).toContain("≥ ₹20.00");
+    // No misleading floor on the net figure.
+    expect(html).not.toContain("≥ ₹80.00");
+    expect(html).not.toContain("totals are at least");
+    expect(html).toContain("refunds hit their page cap");
+  });
+
+  it("shows no bound symbol at all when both money pages are capped", () => {
+    state.reconcile = reconcileOf({
+      totalPaise: 10000,
+      refundedPaise: 2000,
+      paymentsCapped: true,
+      refundsCapped: true,
+    });
+
+    const html = render();
+
+    expect(html).toContain("Not exact");
+    expect(html).toContain("≥ ₹20.00");
+    expect(html).not.toContain("≥ ₹80.00");
+    expect(html).not.toContain("≤ ₹80.00");
+    expect(html).toContain("net figure is not exact");
+  });
+
+  it("discloses a capped duplicate queue even when it returned zero rows", () => {
+    state.duplicates = { rows: [], available: true, capped: true };
+
+    const html = render();
+
+    expect(html).toContain("Duplicate queue page is capped");
+    expect(html).toContain("may exist beyond it");
+    expect(html).not.toContain("CRITICAL: DUPLICATE TRANSACTIONS ENCOUNTERED");
+  });
 });

@@ -22,6 +22,7 @@ import {
 import type { OrderStatusBreakdown } from "../../types";
 import { useAuthStore } from "@/stores/authStore";
 import { isBrandRole } from "@/core/auth/routePolicy";
+import { IST_OFFSET_MS } from "@/utils/istDay";
 
 /* ------------------------------------------------------------------ *
  * P0-4 honesty helpers — pure, unit-tested in KpiSection.trend.test.ts.
@@ -114,6 +115,39 @@ export function granularityForRange(range: { from: string; to: string }): "hour"
   const toMs = Date.parse(range.to);
   if (Number.isNaN(fromMs) || Number.isNaN(toMs)) return "day";
   return toMs - fromMs <= 48 * 60 * 60 * 1000 ? "hour" : "day";
+}
+
+/** IST midnight (as an absolute instant) of the business day containing `ms`. */
+function istMidnightMs(ms: number): number {
+  const ist = new Date(ms + IST_OFFSET_MS);
+  return Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()) - IST_OFFSET_MS;
+}
+
+/**
+ * F3: honest title prefix for the selected window. "Today's" is kept only when
+ * the range really is today's IST day; yesterday and multi-day windows get
+ * their own wording instead of every KPI claiming "Today" while a 7/30-day
+ * filter is active. Ranges that match none of those shapes are generic.
+ */
+export function kpiRangeTitle(
+  range: { from: string; to: string },
+  nowMs: number = Date.now(),
+): string {
+  const fromMs = Date.parse(range.from);
+  const toMs = Date.parse(range.to);
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) return "Selected range";
+  const todayStart = istMidnightMs(nowMs);
+  const fromDay = istMidnightMs(fromMs);
+  const toDay = istMidnightMs(toMs);
+  if (fromDay === todayStart && toDay === todayStart) return "Today's";
+  if (fromDay === todayStart - ONE_DAY_MS && toDay === todayStart - ONE_DAY_MS) {
+    return "Yesterday's";
+  }
+  if (toDay === todayStart) {
+    const days = Math.round((todayStart - fromDay) / ONE_DAY_MS) + 1;
+    if (days > 1) return `${days}-day`;
+  }
+  return "Selected range";
 }
 
 /**
@@ -383,6 +417,14 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
     orderSeries && orderSeries.length > 1
       ? orderSeries.map((point) => point.value)
       : undefined;
+  // Bounded-read disclosure: the orders page is capped at 1000, so a capped
+  // read is a lower bound. The KPI values AND both sparkline totals derive
+  // from that same read, so they share this one flag.
+  const ordersCapped = summaryData?.revenue?.ordersCapped === true;
+  const cappedPrefix = ordersCapped ? "≥ " : "";
+  // F3: the card title names the ACTIVE window (today/yesterday/7-day/...),
+  // not a hardcoded "Today".
+  const rangeTitle = kpiRangeTitle(dateRange);
   // A11y lane 2: sparkline text alternative is label + total only, derived
   // from the same real buckets that draw the shape — never a literal.
   const revenueSparkTotal = revenueSparkline?.reduce((sum, v) => sum + v, 0);
@@ -390,16 +432,11 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
   const revenueSparkLabel =
     revenueSparkTotal === undefined
       ? undefined
-      : `Revenue trend, total ₹${(revenueSparkTotal / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} across ${revenueSparkline!.length} periods`;
+      : `Revenue trend, total ${ordersCapped ? "at least " : ""}₹${(revenueSparkTotal / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} across ${revenueSparkline!.length} periods`;
   const orderSparkLabel =
     orderSparkTotal === undefined
       ? undefined
-      : `Orders trend, total ${orderSparkTotal} orders across ${orderSparkline!.length} periods`;
-
-  // Bounded-read disclosure: the orders page is capped at 1000, so a capped
-  // read is a lower bound. The value is prefixed and the caption says so.
-  const ordersCapped = summaryData?.revenue?.ordersCapped === true;
-  const cappedPrefix = ordersCapped ? "≥ " : "";
+      : `Orders trend, total ${ordersCapped ? "at least " : ""}${orderSparkTotal} orders across ${orderSparkline!.length} periods`;
 
   // Metrics details
   const todayRevenue = summaryData?.revenue?.totalRevenuePaise
@@ -407,15 +444,25 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
     : "₹0.00";
 
   const todayOrders = summaryData?.revenue?.orderCount ?? 0;
-  const aov = summaryData?.revenue?.aov
-    ? `₹${(summaryData.revenue.aov / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-    : "₹0.00";
+  // F4: an average over zero orders is undefined, not ₹0.00. Keep the real
+  // value whenever the service supplies one for a non-empty count.
+  const aov =
+    todayOrders === 0
+      ? "—"
+      : summaryData?.revenue?.aov
+        ? `₹${(summaryData.revenue.aov / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+        : "₹0.00";
 
   // `users` is brand-readable only. Non-brand roles get an honest unavailable
   // KPI here, matching CustomerInsights, instead of a real-looking zero and a
   // link into a route whose data Firestore denies them.
+  //
+  // F7: for a BRAND role `customersAvailable: false` is not a role restriction
+  // — it means the `users` read failed. The copy must say that, while a
+  // non-brand role keeps the role explanation.
+  const isBrand = isBrandRole(user?.role);
   const customersAvailable =
-    isBrandRole(user?.role) &&
+    isBrand &&
     (summaryData as { customersAvailable?: boolean } | undefined)?.customersAvailable !== false;
   // W12-R3-F2: a saturated 500-row directory read makes every customer count a
   // lower bound, so the value is marked and the caption discloses the cap.
@@ -478,9 +525,9 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-      {/* Today's Revenue */}
+      {/* Revenue for the selected window (title follows the active range) */}
       <KpiCard
-        title="Today's Revenue"
+        title={`${rangeTitle} Revenue`}
         value={`${cappedPrefix}${todayRevenue}`}
         icon={IndianRupee}
         trend={revenueTrend}
@@ -503,9 +550,9 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
         navigateTo="/admin/payments"
       />
 
-      {/* Today's Orders */}
+      {/* Orders for the selected window (title follows the active range) */}
       <KpiCard
-        title="Today's Orders"
+        title={`${rangeTitle} Orders`}
         value={`${cappedPrefix}${todayOrders}`}
         icon={ShoppingBag}
         trend={ordersTrend}
@@ -564,7 +611,7 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
       {/* Average Order Value */}
       <KpiCard
         title="Avg Order Value"
-        value={`${cappedPrefix}${aov}`}
+        value={`${aov === "—" ? "" : cappedPrefix}${aov}`}
         icon={Calculator}
         trend={aovTrend}
         lastUpdated={summaryFreshness}
@@ -589,7 +636,9 @@ export const KpiSection: React.FC<KpiSectionProps> = ({ dateRange, storeId }) =>
                   ? " · user directory capped at 500 accounts, so this is a lower bound"
                   : ""
               }`
-            : "Not available for your role"
+            : isBrand
+              ? "Customer data unavailable (read failed)"
+              : "Not available for your role"
         }
         lastUpdated={customersAvailable ? summaryFreshness : undefined}
         isLoading={isSummaryLoading}

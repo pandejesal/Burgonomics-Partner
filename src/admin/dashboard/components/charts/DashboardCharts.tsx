@@ -17,9 +17,19 @@ import { istShortDayLabel } from "@/utils/istDay";
 interface DashboardChartsProps {
   dateRange: { from: string; to: string };
   storeId?: string;
+  /**
+   * F9: both series come from the bounded orders read. When it hit its cap the
+   * buckets are lower bounds, so the text alternative must say "at least"
+   * instead of presenting the summed total as exact.
+   */
+  ordersCapped?: boolean;
 }
 
-export const DashboardCharts: React.FC<DashboardChartsProps> = ({ dateRange, storeId }) => {
+export const DashboardCharts: React.FC<DashboardChartsProps> = ({
+  dateRange,
+  storeId,
+  ordersCapped,
+}) => {
   const [chartTab, setChartTab] = useState<"revenue" | "orders">("revenue");
 
   const {
@@ -112,16 +122,19 @@ export const DashboardCharts: React.FC<DashboardChartsProps> = ({ dateRange, sto
   // alternative states "no data" — a ₹0 / 0-orders total would present
   // unmeasured defaults as a measured zero (P0-3 honesty precedent).
   const hasChartData = chartData.length > 0 && chartData.some((d) => d.value !== 0);
+  // F9: a capped orders read makes every bucket (and therefore the total) a
+  // lower bound. Prefix the figure and disclose it in the table caption.
+  const boundedPrefix = ordersCapped ? "at least " : "";
   const figureLabel = !hasChartData
     ? `${isRevenue ? "Revenue" : "Orders"} chart, ${periodLabel}, no data available`
     : isRevenue
-      ? `Revenue chart, ${periodLabel}, total ₹${chartTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-      : `Orders chart, ${periodLabel}, total ${chartTotal.toLocaleString()} orders`;
+      ? `Revenue chart, ${periodLabel}, total ${boundedPrefix}₹${chartTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+      : `Orders chart, ${periodLabel}, total ${boundedPrefix}${chartTotal.toLocaleString()} orders`;
   const tableCaption = !hasChartData
     ? `${isRevenue ? "Revenue" : "Orders"} by period, ${periodLabel}, no data yet`
     : isRevenue
-      ? `Revenue by period, ${periodLabel}`
-      : `Orders by period, ${periodLabel}`;
+      ? `Revenue by period, ${periodLabel}${ordersCapped ? " (bounded read: at least these values)" : ""}`
+      : `Orders by period, ${periodLabel}${ordersCapped ? " (bounded read: at least these values)" : ""}`;
   const valueHeader = isRevenue ? "Revenue (₹)" : "Orders";
 
   return (

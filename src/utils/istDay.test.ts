@@ -5,7 +5,7 @@
  * else (`TZ` must not change the answer).
  */
 import { describe, expect, it } from 'vitest';
-import { endOfIstDayMs, parseIstDateOnly, IST_OFFSET_MS } from './istDay';
+import { endOfIstDayMs, istDateTimeLabel, parseIstDateOnly, IST_OFFSET_MS } from './istDay';
 
 describe('endOfIstDayMs', () => {
   it('resolves the last instant of an IST day, independent of the device TZ', () => {
@@ -40,5 +40,20 @@ describe('endOfIstDayMs', () => {
 describe('parseIstDateOnly', () => {
   it('accepts a real calendar date and trims surrounding whitespace', () => {
     expect(parseIstDateOnly(' 2026-03-01 ')).toEqual({ year: 2026, month: 3, day: 1 });
+  });
+});
+
+describe('istDateTimeLabel', () => {
+  it('renders an absolute instant on the IST clock, independent of the device TZ', () => {
+    // 18:29Z is 23:59 IST on the same day.
+    expect(istDateTimeLabel(Date.UTC(2030, 0, 31, 18, 29))).toBe('31 Jan 2030, 23:59');
+    // 19:30Z already belongs to the next IST day.
+    expect(istDateTimeLabel(Date.UTC(2030, 0, 31, 19, 30))).toBe('01 Feb 2030, 01:00');
+  });
+
+  it('returns null for a missing or unparseable instant', () => {
+    expect(istDateTimeLabel(null)).toBeNull();
+    expect(istDateTimeLabel(undefined)).toBeNull();
+    expect(istDateTimeLabel('not-a-date')).toBeNull();
   });
 });

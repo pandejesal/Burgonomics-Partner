@@ -11,7 +11,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * link into the denied route.
  */
 
-const session = vi.hoisted(() => ({ role: "regional_manager" as string, capped: false }));
+const session = vi.hoisted(() => ({
+  role: "regional_manager" as string,
+  capped: false,
+  unavailable: false,
+  orderCount: 25,
+  aov: 5000,
+}));
 
 vi.mock("@/stores/authStore", () => ({
   useAuthStore: () => ({ user: { id: "viewer", role: session.role } }),
@@ -28,9 +34,11 @@ vi.mock("../../hooks/useDashboardData", () => {
     refetch: vi.fn(),
   });
   const summary = () => ({
-    revenue: { totalRevenuePaise: 125000, netRevenuePaise: 120000, refundsPaise: 5000, orderCount: 25, aov: 5000 },
+    revenue: { totalRevenuePaise: 125000, netRevenuePaise: 120000, refundsPaise: 5000, orderCount: session.orderCount, aov: session.aov },
     customers: { newCustomers: 7, returningCustomers: 3, totalActive: 10 },
-    customersAvailable: session.role === "brand_owner" || session.role === "developer",
+    customersAvailable:
+      !session.unavailable &&
+      (session.role === "brand_owner" || session.role === "developer"),
     customersCapped: session.capped,
     statusBreakdown: [
       { status: "COMPLETED", count: 20 },
@@ -52,6 +60,11 @@ let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  session.role = "regional_manager";
+  session.capped = false;
+  session.unavailable = false;
+  session.orderCount = 25;
+  session.aov = 5000;
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -140,5 +153,39 @@ describe("KpiSection customer KPI availability", () => {
     expect(text).toContain("≥ 7");
     expect(text).toContain("capped at 500 accounts");
     session.capped = false;
+  });
+
+  it("brand role with a failed users read gets failure copy, not a role restriction", async () => {
+    session.role = "brand_owner";
+    session.unavailable = true;
+    await renderSection();
+
+    const card = customerCard();
+    expect(card).not.toBeNull();
+    expect(card!.textContent).toContain("Customer data unavailable (read failed)");
+    expect(card!.textContent).not.toContain("Not available for your role");
+  });
+
+  it("renders an em dash for AOV when no order was counted", async () => {
+    session.role = "brand_owner";
+    session.orderCount = 0;
+    session.aov = 0;
+    await renderSection();
+
+    const aovCard = host.querySelector('a[href="/admin/analytics-hub"]');
+    expect(aovCard).not.toBeNull();
+    expect(aovCard!.textContent).toContain("Avg Order Value");
+    expect(aovCard!.textContent).toContain("—");
+    expect(aovCard!.textContent).not.toContain("₹0.00");
+  });
+
+  it("does not title a past window Today's", async () => {
+    session.role = "brand_owner";
+    await renderSection();
+
+    // The rendered range is a fixed November window, never today's IST day.
+    expect(host.textContent).not.toContain("Today's Revenue");
+    expect(host.textContent).not.toContain("Today's Orders");
+    expect(host.textContent).toContain("Revenue");
   });
 });

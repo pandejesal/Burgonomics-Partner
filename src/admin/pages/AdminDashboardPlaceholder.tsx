@@ -130,6 +130,11 @@ export interface DashboardCsvInput {
   customersAvailable: boolean;
   /** W12-R3-F2: the user directory read hit its 500-row cap (lower bound). */
   customersCapped?: boolean;
+  /**
+   * F11: the orders page hit its cap, so revenue / order count / AOV are lower
+   * bounds. Exported cells are marked instead of looking exact.
+   */
+  ordersCapped?: boolean;
   statusBreakdown: ReadonlyArray<{ status: string; count: number }>;
 }
 
@@ -155,9 +160,11 @@ export function buildDashboardCsv(input: DashboardCsvInput): string {
     input.metricsScope,
     input.cityFilterApplied,
     input.operatorRole,
-    input.revenueTotalPaise,
-    input.orderCount,
-    input.aovPaise,
+    // F11: a capped orders read makes these lower bounds. Prefix the three
+    // derived cells so the CSV cannot be read as exact; uncapped stays numeric.
+    input.ordersCapped ? `≥ ${input.revenueTotalPaise}` : input.revenueTotalPaise,
+    input.ordersCapped ? `≥ ${input.orderCount}` : input.orderCount,
+    input.ordersCapped ? `≥ ${input.aovPaise}` : input.aovPaise,
     // No readable customer directory: say so instead of exporting a 0 that
     // reads as a measured count. A capped directory is a lower bound, so the
     // cell is marked rather than presented as an exact total.
@@ -352,6 +359,7 @@ export const AdminDashboardPlaceholder: React.FC = () => {
       newCustomers: summaryData.customers.newCustomers,
       customersAvailable: summaryData.customersAvailable,
       customersCapped: summaryData.customersCapped,
+      ordersCapped: summaryData.revenue.ordersCapped,
       statusBreakdown: summaryData.statusBreakdown,
     });
 
@@ -583,6 +591,7 @@ export const AdminDashboardPlaceholder: React.FC = () => {
             <DashboardCharts
               dateRange={dateRange}
               storeId={scopeStoreId}
+              ordersCapped={summaryData?.revenue?.ordersCapped === true}
             />
           </Suspense>
         </div>

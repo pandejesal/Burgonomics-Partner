@@ -6,7 +6,7 @@ import { logger } from '@/core/logging/logger';
  * plugins but nothing ever drove them at runtime: splash auto-hid on a fixed
  * timer and the status bar never got its brand colour. Called once from main.tsx.
  *
- * System-bar semantics (both installed Capacitor 8.5.2 surfaces agree):
+ * System-bar semantics (both installed Capacitor 8.6.0 surfaces agree):
  * `@capacitor/status-bar` `Style.Dark` and core `SystemBarsStyle.Dark` both mean
  * LIGHT icon/text content on a DARK background. Modern Android (targetSdk 36)
  * renders the bar through core `SystemBars`, whose unconfigured default can

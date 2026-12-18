@@ -82,6 +82,13 @@ export interface CustomerInsight {
   newCustomers: number;
   returningCustomers: number;
   totalActive: number;
+  /**
+   * Accounts with no recorded creation time (F5). They cannot be placed in
+   * either age cohort but are still counted in `totalActive`, so the widget
+   * discloses them instead of leaving the percentages silently short.
+   * Absent when zero.
+   */
+  undatedAccounts?: number;
 }
 
 export interface QueueStats {

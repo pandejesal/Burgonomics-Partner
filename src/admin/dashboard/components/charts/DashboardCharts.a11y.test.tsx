@@ -57,11 +57,11 @@ afterEach(async () => {
   host.remove();
 });
 
-async function renderCharts() {
+async function renderCharts(ordersCapped = false) {
   await act(async () =>
     root.render(
       <MemoryRouter>
-        <DashboardCharts dateRange={RANGE} />
+        <DashboardCharts dateRange={RANGE} ordersCapped={ordersCapped} />
       </MemoryRouter>,
     ),
   );
@@ -133,5 +133,15 @@ describe("DashboardCharts text alternatives", () => {
     expect(label).toMatch(/no data available/i);
     expect(figure!.textContent).not.toContain("₹0");
     expect(figure!.querySelectorAll("table tbody tr").length).toBe(0);
+  });
+
+  it("marks a capped series total as a lower bound in the label and caption", async () => {
+    await renderCharts(true);
+    const figure = host.querySelector("figure");
+    expect(figure).not.toBeNull();
+    const label = figure!.querySelector("[aria-label]")?.getAttribute("aria-label") ?? "";
+    expect(label).toMatch(/at least/);
+    const caption = figure!.querySelector("table caption")?.textContent ?? "";
+    expect(caption).toMatch(/bounded read/i);
   });
 });

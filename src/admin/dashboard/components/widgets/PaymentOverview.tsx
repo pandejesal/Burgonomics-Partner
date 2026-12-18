@@ -13,6 +13,35 @@ import {
   Clock,
 } from "lucide-react";
 
+/**
+ * Qualifier for "Recorded Payments Less Refunds".
+ *
+ * A capped payments page undercounts money IN, so the net is a lower bound
+ * (`≥`). A capped refunds page undercounts money OUT, so the net is an UPPER
+ * bound (`≤`) — printing `≥` there would overstate the floor. With both caps
+ * the direction is unknown, so no bound symbol is shown at all.
+ */
+function netBoundPrefix(paymentsCapped: boolean, refundsCapped: boolean): string {
+  if (paymentsCapped && refundsCapped) return "Not exact ";
+  if (paymentsCapped) return "≥ ";
+  if (refundsCapped) return "≤ ";
+  return "";
+}
+
+/** Per-combination disclosure so the notice never claims a floor it lacks. */
+function boundedMoneyNotice(paymentsCapped: boolean, refundsCapped: boolean): string | null {
+  if (paymentsCapped && refundsCapped) {
+    return "Bounded read — payments and refunds both hit their page cap, so the net figure is not exact (payments may be higher and refunds may be higher).";
+  }
+  if (paymentsCapped) {
+    return "Bounded read — payments hit their page cap, so the payment and net figures are at least the shown amount.";
+  }
+  if (refundsCapped) {
+    return "Bounded read — refunds hit their page cap, so the refunded ledger is at least the shown amount while the net figure is at most the shown amount.";
+  }
+  return null;
+}
+
 export const PaymentOverview: React.FC<{
   dateRange: { from: string; to: string };
   /** W10-R3-F1: the money ledgers are branch-scoped reads, not outlet reads. */
@@ -89,8 +118,12 @@ export const PaymentOverview: React.FC<{
   const paymentsUnavailable = !!reconcile && reconcile.paymentsAvailable === false;
   const refundsUnavailable = !!reconcile && reconcile.refundsAvailable === false;
   const moneyUnavailable = paymentsUnavailable || refundsUnavailable;
-  // A capped page is a lower bound; label it instead of presenting it as exact.
-  const moneyCapped = reconcile?.paymentsCapped === true || reconcile?.refundsCapped === true;
+  // A capped page is a bound, not an exact figure, and the DIRECTION differs
+  // per source: capped payments undercount money in (net is a lower bound),
+  // capped refunds undercount money out (net is an upper bound).
+  const paymentsCapped = reconcile?.paymentsCapped === true;
+  const refundsCapped = reconcile?.refundsCapped === true;
+  const moneyCapped = paymentsCapped || refundsCapped;
   const refundsListUnavailable = refunds?.available === false;
 
   const formatPaise = (paise: number) =>
@@ -148,6 +181,19 @@ export const PaymentOverview: React.FC<{
               </p>
             </div>
           </div>
+        ) : duplicatesCapped ? (
+          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 dark:bg-amber-950/20 dark:border-amber-900/50 dark:text-amber-400 mb-4 flex items-start gap-3">
+            <AlertTriangle className="shrink-0 mt-0.5" size={18} />
+            <div>
+              <span className="block font-black text-xs uppercase tracking-wider">
+                Duplicate queue page is capped
+              </span>
+              <p className="text-[11px] font-medium mt-1 leading-relaxed">
+                This page hit its row cap with no duplicates on it, so duplicates may exist
+                beyond it. An empty capped page is not proof that there are none.
+              </p>
+            </div>
+          </div>
         ) : null}
 
         {/* Reconciliation overview */}
@@ -162,7 +208,7 @@ export const PaymentOverview: React.FC<{
               </span>
             ) : (
               <span className="block text-base font-black font-mono text-primary dark:text-emerald-400 mt-1">
-                {moneyCapped ? "≥ " : ""}
+                {netBoundPrefix(paymentsCapped, refundsCapped)}
                 {formatPaise((reconcile?.totalPaise ?? 0) - (reconcile?.refundedPaise ?? 0))}
               </span>
             )}
@@ -178,7 +224,7 @@ export const PaymentOverview: React.FC<{
               </span>
             ) : (
               <span className="block text-base font-black font-mono text-accent dark:text-accent-light mt-1">
-                {reconcile?.refundsCapped ? "≥ " : ""}
+                {refundsCapped ? "≥ " : ""}
                 {formatPaise(reconcile?.refundedPaise ?? 0)}
               </span>
             )}
@@ -186,8 +232,7 @@ export const PaymentOverview: React.FC<{
         </div>
         {moneyCapped && !moneyUnavailable && (
           <p className="text-[9px] font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wider mb-4">
-            Bounded read — payments/refunds hit their page cap, so totals are at least the shown
-            amount.
+            {boundedMoneyNotice(paymentsCapped, refundsCapped)}
           </p>
         )}
         {storeId ? (

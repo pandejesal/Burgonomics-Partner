@@ -104,8 +104,9 @@ export function filterCustomerAccounts<T extends { role?: unknown }>(
  * fact this data supports is account age: accounts created inside the rolling
  * 7-day window versus older accounts. An account with no recorded creation
  * time is neither (it cannot be placed), so it stays out of both cohorts while
- * still counting towards `totalActive`. The UI must label these cohorts by age,
- * never as "Repeat Rate" or "Returning customers".
+ * still counting towards `totalActive`; `undatedAccounts` reports how many were
+ * excluded from both cohorts so the UI can explain the gap. The UI must label
+ * these cohorts by age, never as "Repeat Rate" or "Returning customers".
  *
  * W12-R3-F1: staff documents share the `users` collection, so only customer
  * accounts are counted here (see `isCustomerAccount`). `totalActive` is the
@@ -119,9 +120,16 @@ export function summarizeCustomerRecency(
   const accounts = filterCustomerAccounts(users);
   let newCustomers = 0;
   let olderCustomers = 0;
+  let undatedAccounts = 0;
   for (const user of accounts) {
     const created = toMillis(user.createdAt);
-    if (!created) continue;
+    // F5: an account with no creation time is in neither cohort, but it IS in
+    // `totalActive` (the percentage denominator). Count it so the widget can
+    // disclose why the shares do not add up to 100%.
+    if (!created) {
+      undatedAccounts++;
+      continue;
+    }
     // The boundary is inclusive: exactly seven days old is still inside the
     // rolling window; one millisecond older is not.
     if (created >= cutoff) newCustomers++;
@@ -131,6 +139,8 @@ export function summarizeCustomerRecency(
     newCustomers,
     returningCustomers: olderCustomers,
     totalActive: accounts.length,
+    // Zero stays absent so an all-dated summary keeps its exact shape.
+    ...(undatedAccounts > 0 ? { undatedAccounts } : {}),
   };
 }
 

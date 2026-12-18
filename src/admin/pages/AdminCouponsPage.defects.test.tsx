@@ -153,4 +153,50 @@ describe("AdminCouponsPage defects", () => {
 
     expect(document.body.textContent).not.toContain("Capped list");
   });
+
+  it("renders usage times on the IST clock, not the device clock", async () => {
+    apiMocks.listCoupons.mockResolvedValue({
+      coupons: [
+        {
+          code: "SAVE100",
+          title: "Flat ₹100 off",
+          discountType: "flat",
+          value: 100,
+          minOrder: 0,
+          maxDiscount: null,
+          totalCap: null,
+          totalUsed: 1,
+          committed: 1,
+          reserved: 0,
+          active: true,
+          validToMs: null,
+        },
+      ],
+      truncated: false,
+    });
+    apiMocks.couponUsage.mockResolvedValue({
+      code: "SAVE100",
+      committed: 1,
+      reserved: 0,
+      rows: [
+        {
+          orderId: "ord_1",
+          customerId: "cust_1",
+          branchId: null,
+          discount: 100,
+          status: "committed",
+          // 18:29Z is 23:59 IST on the same day.
+          reservedAtMs: Date.UTC(2030, 0, 31, 18, 29),
+        },
+      ],
+    });
+    await renderPage();
+
+    const usageButton = document.querySelector('button[aria-label="View usage for SAVE100"]');
+    expect(usageButton).not.toBeNull();
+    await click(usageButton!);
+    await flush();
+
+    expect(document.body.textContent).toContain("31 Jan 2030, 23:59");
+  });
 });

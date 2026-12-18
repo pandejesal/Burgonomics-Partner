@@ -94,6 +94,21 @@ describe("buildDashboardCsv", () => {
     expect(rows[2]).toContain('"5"');
     expect(rows[3]).toContain('"orders_cancelled"');
   });
+
+  it("marks revenue, order and AOV cells as lower bounds when the orders read is capped", () => {
+    const metricsRow = buildDashboardCsv({ ...baseInput, ordersCapped: true }).split("\r\n")[1];
+    expect(metricsRow).toContain('"≥ 123450"');
+    expect(metricsRow).toContain('"≥ 7"');
+    expect(metricsRow).toContain('"≥ 17635"');
+  });
+
+  it("keeps the money cells exact when the orders read is not capped", () => {
+    const metricsRow = buildDashboardCsv(baseInput).split("\r\n")[1];
+    expect(metricsRow).toContain('"123450"');
+    expect(metricsRow).toContain('"7"');
+    expect(metricsRow).toContain('"17635"');
+    expect(metricsRow).not.toContain("≥");
+  });
 });
 
 describe("undatedDisclosureLines", () => {

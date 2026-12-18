@@ -145,7 +145,10 @@ export const LiveOperations: React.FC<{
     paymentBacklogUnavailable ||
     petpoojaBacklogUnavailable;
 
-  const paymentPending = paymentsUnavailable
+  // F1: `paymentWebhooksPending` comes from the payment-backlog source, so its
+  // gauge is gated on THAT source's availability. `paymentsAvailable` covers
+  // the captured-payment ledger and is kept for the degraded header only.
+  const paymentPending = paymentBacklogUnavailable
     ? "—"
     : boundedCount(liveData?.paymentWebhooksPending ?? 0, liveData?.paymentBacklogCapped === true);
   const petpoojaPending = petpoojaBacklogUnavailable
@@ -227,7 +230,7 @@ export const LiveOperations: React.FC<{
           value={paymentPending}
           icon={CreditCard}
           colorClass="bg-orange-50 text-[#EF6124] dark:bg-orange-950/20 dark:text-orange-400"
-          bounded={liveData?.paymentBacklogCapped === true}
+          bounded={!paymentBacklogUnavailable && liveData?.paymentBacklogCapped === true}
         />
         <OperationMetric
           label="Petpooja Pending"

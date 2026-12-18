@@ -74,6 +74,16 @@ const IST_SHORT_DAY_FORMAT = new Intl.DateTimeFormat('en-US', {
   day: 'numeric',
 });
 
+const IST_DATE_TIME_FORMAT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Kolkata',
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
 function toValidDate(
   instant: number | string | Date | null | undefined,
 ): Date | null {
@@ -108,4 +118,23 @@ export function istShortDayLabel(
   const date = toValidDate(instant);
   if (!date) return null;
   return IST_SHORT_DAY_FORMAT.format(date);
+}
+
+/**
+ * Format an absolute instant as an IST date-time ("31 Jan 2030, 23:59").
+ *
+ * A business timestamp rendered with `toLocaleString()` follows the DEVICE
+ * timezone, so an admin abroad can see a different day than the IST business
+ * record. Parts are assembled explicitly so the output does not depend on the
+ * device timezone or on ICU locale ordering. `null` when the value is not a
+ * finite instant.
+ */
+export function istDateTimeLabel(
+  instant: number | string | Date | null | undefined,
+): string | null {
+  const date = toValidDate(instant);
+  if (!date) return null;
+  const parts = IST_DATE_TIME_FORMAT.formatToParts(date);
+  const part = (type: string) => parts.find((entry) => entry.type === type)?.value ?? '';
+  return `${part('day')} ${part('month')} ${part('year')}, ${part('hour')}:${part('minute')}`;
 }

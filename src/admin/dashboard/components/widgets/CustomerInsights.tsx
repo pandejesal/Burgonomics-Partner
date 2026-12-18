@@ -22,9 +22,13 @@ export const CustomerInsights: React.FC<{
   // Customer PII (`users`) is brand-readable only: for every other role the
   // service returns an honest empty with `customersAvailable: false`, and the
   // widget says so instead of rendering fabricated zero KPIs.
+  //
+  // F7: for a BRAND role the same flag means the read FAILED, not that the
+  // role is restricted, so the two cases get different copy.
   const { user } = useAuthStore();
+  const isBrand = isBrandRole(user?.role);
   const customersAvailable =
-    isBrandRole(user?.role) &&
+    isBrand &&
     (analytics as { customersAvailable?: boolean } | undefined)?.customersAvailable !== false;
 
   if (!isLoading && !isError && analytics && !customersAvailable) {
@@ -42,7 +46,9 @@ export const CustomerInsights: React.FC<{
           <Users size={16} className="text-primary dark:text-emerald-400 shrink-0" />
         </div>
         <p className="text-xs font-semibold text-gray-400">
-          Customer insights are not available for your role.
+          {isBrand
+            ? "Customer data unavailable (read failed)."
+            : "Customer insights are not available for your role."}
         </p>
       </div>
     );
@@ -62,18 +68,18 @@ export const CustomerInsights: React.FC<{
       <div className="rounded-[20px] border border-red-100 dark:border-red-950/20 bg-red-50/10 dark:bg-red-950/5 p-6 space-y-3">
         <div className="flex justify-between items-center">
           <span className="font-bold text-sm text-gray-900 dark:text-white uppercase font-sans">
-            Customer Conversion
+            Customer Cohorts
           </span>
           <AlertTriangle size={18} className="text-red-500" />
         </div>
         <p className="text-xs font-semibold text-gray-400">
-          Failed to pull database customer profiles and conversion counts.
+          Failed to load customer accounts.
         </p>
         <button
           onClick={() => refetch()}
           className="px-4 py-2 rounded-xl bg-red-50 dark:bg-red-950/15 text-red-600 dark:text-red-400 text-xs font-bold transition-all cursor-pointer"
         >
-          Retry Search
+          Retry
         </button>
       </div>
     );
@@ -87,6 +93,11 @@ export const CustomerInsights: React.FC<{
   // W12-R3-F2: a saturated directory read is a lower bound.
   const customersCapped =
     (analytics as { customersCapped?: boolean } | undefined)?.customersCapped === true;
+  // F5: accounts with no recorded creation time cannot be placed in either
+  // cohort, yet they are counted in `totalActive` (the percentage
+  // denominator). Disclose the gap instead of letting the shares silently
+  // fail to add up.
+  const undatedAccounts = customers.undatedAccounts ?? 0;
   // W12-R3-F4: the denominator may fall back to 1 (never divide by zero) and
   // to the cohort sum for inconsistent legacy data, but the DISPLAYED total is
   // the real value: an empty directory is 0 accounts, not "1".
@@ -191,6 +202,15 @@ export const CustomerInsights: React.FC<{
                 className="text-[9px] font-bold text-amber-700 uppercase tracking-wider dark:text-amber-400"
               >
                 User directory capped at 500 accounts — counts are a lower bound.
+              </p>
+            ) : null}
+            {undatedAccounts > 0 ? (
+              <p
+                role="status"
+                className="text-[9px] font-bold text-amber-700 uppercase tracking-wider dark:text-amber-400"
+              >
+                {undatedAccounts} {undatedAccounts === 1 ? "account has" : "accounts have"} no
+                recorded creation time: excluded from both cohorts but included in the total.
               </p>
             ) : null}
           </div>

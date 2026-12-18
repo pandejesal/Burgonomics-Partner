@@ -7,7 +7,7 @@ import { StatusBadge } from "../components/Badges";
 import { AdminButton } from "../components/Buttons";
 import { toast } from "sonner";
 import { partnerFunctionsApi, type PartnerCoupon, type PartnerCouponUsage } from "../../services/partnerFunctionsApi";
-import { endOfIstDayMs, istDateLabel } from "@/utils/istDay";
+import { endOfIstDayMs, istDateLabel, istDateTimeLabel } from "@/utils/istDay";
 
 /**
  * Coupon manager — REAL as of 2026-11-20.
@@ -545,7 +545,7 @@ export const AdminCouponsPage: React.FC = () => {
                       <td className="py-2 px-2 font-mono">₹{row.discount}</td>
                       <td className="py-2 px-2">{row.status}</td>
                       <td className="py-2 px-2 text-gray-500">
-                        {row.reservedAtMs ? new Date(row.reservedAtMs).toLocaleString() : "—"}
+                        {istDateTimeLabel(row.reservedAtMs) ?? "No time recorded"}
                       </td>
                     </tr>
                   ))}
