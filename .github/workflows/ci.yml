@@ -160,6 +160,12 @@ jobs:
       - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # W15-R4-01: .gitleaks.toml scopes its allowlists with |targetRules|,
+          # which needs gitleaks >= 8.25. The action's built-in default is
+          # 8.24.3, which silently ignores targetRules and makes the scoping a
+          # no-op. Pin explicitly; scripts/validate-release-pipeline.test.cjs
+          # fails if this is missing or below 8.25.
+          GITLEAKS_VERSION: "8.28.0"
 
   android:
     name: Android debug build
@@ -170,9 +176,12 @@ jobs:
     # which still runs prepare-native-config.mjs against MOBILE_PRODUCTION_ENV.
     #
     # Why the split: prepare-native-config.mjs fails closed when
-    # MOBILE_PRODUCTION_ENV is absent, and that secret does not exist in this
-    # repository, so this job could never compile anything. A compile check must
-    # not require production credentials.
+    # MOBILE_PRODUCTION_ENV is absent. This repository stores no such secret
+    # itself: the signed lane in the root repository
+    # (.github/workflows/android-release-aab.yml) supplies it from the
+    # android-release-partner environment (see that workflow's "Prepare native
+    # production configuration" step). A compile check must not require
+    # production credentials.
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:

@@ -10,6 +10,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   REQUIRED_ENV_KEYS,
+  STAGING_PROJECT_ID,
+  assertStagingProject,
   readFirebaseConfig,
   cleanupSmokeOrder,
   sourceHasWebFcmExport,
@@ -41,6 +43,47 @@ test("readFirebaseConfig fails closed naming keys, never values", () => {
       return true;
     },
   );
+});
+
+// W15-R4-06: ambient VITE_* values win over .env.staging, so the probe could be
+// pointed at another project while it creates and deletes documents. The
+// refusal is a pure function on the merged config, checked before initializeApp.
+test("assertStagingProject refuses a hostile ambient project override", () => {
+  const hostile = readFirebaseConfig({
+    env: { ...fullEnv, VITE_FIREBASE_PROJECT_ID: "burgonomics-prod" },
+    fileExists: () => false,
+  });
+  assert.throws(
+    () => assertStagingProject(hostile),
+    (error) => {
+      assert.match(error.message, /burgonomics-prod/);
+      assert.match(error.message, new RegExp(`staging project "${STAGING_PROJECT_ID}"`));
+      assert.ok(
+        !error.message.includes(fullEnv.VITE_FIREBASE_API_KEY),
+        "the refusal must not print other config values",
+      );
+      return true;
+    },
+  );
+});
+
+test("assertStagingProject accepts the staging project", () => {
+  const staging = readFirebaseConfig({
+    env: { ...fullEnv, VITE_FIREBASE_PROJECT_ID: STAGING_PROJECT_ID },
+    fileExists: () => false,
+  });
+  assert.equal(assertStagingProject(staging), undefined);
+});
+
+test("the probe asserts the staging project after the merge and before initializeApp", () => {
+  const readAt = SCRIPT.indexOf("const firebaseConfig = readFirebaseConfig();");
+  const assertAt = SCRIPT.indexOf("assertStagingProject(firebaseConfig)");
+  const initAt = SCRIPT.indexOf("initializeApp(firebaseConfig)");
+  assert.notEqual(readAt, -1, "the probe must read the merged config");
+  assert.notEqual(assertAt, -1, "the probe must assert the project id");
+  assert.notEqual(initAt, -1, "the probe must still initialize Firebase");
+  assert.ok(readAt < assertAt, "the assertion must run on the merged config");
+  assert.ok(assertAt < initAt, "the assertion must run before any Firebase call");
 });
 
 test("cleanupSmokeOrder always unsubscribes and deletes, even after a failed update", async () => {

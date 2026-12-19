@@ -78,6 +78,29 @@ export function readFirebaseConfig({
 }
 
 /**
+ * The one Firebase project this probe may touch. It WRITES and DELETES
+ * documents (a smoke order), so an ambient VITE_FIREBASE_PROJECT_ID pointing at
+ * production must never silently win over .env.staging.
+ */
+export const STAGING_PROJECT_ID = "burgonomics-7faa8";
+
+/**
+ * W15-R4-06: readFirebaseConfig merges ambient VITE_* values over
+ * .env.staging, so nothing stopped `npm run probe:firestore` from creating and
+ * deleting documents in another project. Called after the merge and BEFORE
+ * initializeApp, so a hostile value exits non-zero with zero Firebase calls.
+ */
+export function assertStagingProject(config: FirebaseWebConfig): void {
+  if (config.projectId !== STAGING_PROJECT_ID) {
+    throw new Error(
+      `Refusing to probe project "${config.projectId}": this smoke test writes and deletes documents ` +
+        `and may only run against the staging project "${STAGING_PROJECT_ID}". ` +
+        `Unset VITE_FIREBASE_PROJECT_ID or set it to ${STAGING_PROJECT_ID}.`,
+    );
+  }
+}
+
+/**
  * W5-R4-F7: the smoke order and its onSnapshot listener used to be released
  * only on the happy path, so a failed write or a timed-out lifecycle left a
  * writeable collection stream and a staging document behind. Cleanup now runs
@@ -178,6 +201,8 @@ function recordStep(steps: ProbeStep[], step: ProbeStep): void {
 
 export async function runLiveSmokeTest(): Promise<void> {
   const firebaseConfig = readFirebaseConfig();
+  // Refuse a non-staging project before initializeApp: the probe writes.
+  assertStagingProject(firebaseConfig);
   const projectId = firebaseConfig.projectId;
   console.log(`=== LIVE FIRESTORE SMOKE TEST (${projectId}) ===`);
   const app = initializeApp(firebaseConfig);

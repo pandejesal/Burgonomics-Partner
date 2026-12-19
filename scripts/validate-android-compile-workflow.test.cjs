@@ -7,8 +7,10 @@
 //
 // Background: the signed `release-aab` job and the ordinary `android` compile
 // job both used to call prepare-native-config.mjs, which fails closed without
-// MOBILE_PRODUCTION_ENV. That secret does not exist in this repository, so the
-// compile job could never pass. The two lanes are now separate concerns:
+// MOBILE_PRODUCTION_ENV. This repository stores no such secret itself (the
+// signed lane in the root repository's android-release-aab.yml supplies it via
+// the android-release-partner environment), so the compile job could never
+// pass. The two lanes are now separate concerns:
 //
 //   1. `android` — compile only. Synthetic, non-live configuration from
 //      scripts/prepare-android-compile-config.mjs. Must never mention a

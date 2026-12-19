@@ -704,6 +704,50 @@ test('NATIVE-RELEASE.md lists every hard-required secret, including RELEASE_CERT
 });
 
 // ---------------------------------------------------------------------------
+// W15-R4-03 (2026-12-19): NATIVE-RELEASE.md said "None set means unsigned
+// archive" for the Apple distribution secrets, but ios-distribution.yml
+// hard-requires all seven and fails closed. The unsigned fallback in
+// archive_ios.py is reachable only on a direct local run without opt-in.
+// ---------------------------------------------------------------------------
+
+const IOS_SIGNING_KEYS = [
+  'ASC_API_KEY_BASE64',
+  'ASC_KEY_ID',
+  'ASC_ISSUER_ID',
+  'APPLE_TEAM_ID',
+  'IOS_CERTIFICATE_BASE64',
+  'IOS_CERTIFICATE_PASSWORD',
+  'IOS_PROFILE_BASE64',
+];
+
+test('NATIVE-RELEASE says the iOS release lane hard-requires all seven signing secrets', () => {
+  const doc = read('NATIVE-RELEASE.md');
+  const start = doc.indexOf('## Apple distribution secrets');
+  assert.notStrictEqual(start, -1, 'the Apple distribution secrets section is missing');
+  const section = doc.slice(start).split(/\r?\n## /)[0];
+  assert.ok(
+    !/None set means unsigned archive/i.test(section),
+    'the release workflow fails closed; it never falls back to an unsigned archive',
+  );
+  assert.match(section, /hard-required/i, 'the seven secrets must be described as hard-required');
+  assert.match(section, /fails closed|fail closed/i, 'the fail-closed behaviour must be stated');
+  assert.match(section, /archive_ios\.py/, 'the script that owns the unsigned fallback must be named');
+  assert.match(section, /local/i, 'the unsigned fallback must be described as local-only');
+
+  // Prove the prose against the workflow rather than trusting the wording.
+  const workflow = read('.github/workflows/ios-distribution.yml');
+  const stepStart = workflow.indexOf('- name: Require signing material');
+  assert.notStrictEqual(stepStart, -1, 'the Require signing material step is missing');
+  const step = workflow.slice(stepStart, workflow.indexOf('- name: Prepare native production configuration', stepStart));
+  for (const key of IOS_SIGNING_KEYS) {
+    assert.ok(step.includes(`'${key}'`), `${key} must stay in the hard-required list`);
+  }
+  assert.match(step, /sys\.exit\(1\)/, 'a missing key must fail the job, not skip it');
+  assert.match(step, /fails closed/, 'the step must say it fails closed');
+  assert.match(workflow, /IOS_DISTRIBUTION_OPT_IN: 'true'/, 'the archive step must opt in, so the unsigned path is unreachable');
+});
+
+// ---------------------------------------------------------------------------
 // W9-R4-F2 (2026-12-18): the inventory above was a hand-kept list, so the two
 // staging-demo secrets went unmentioned — even though ios-build.yml feeds both
 // to scripts/prepare-demo-simulator.mjs, which throws without them. The doc is
@@ -983,6 +1027,90 @@ test('the gitleaks config extends the default ruleset instead of replacing it', 
 });
 
 // ---------------------------------------------------------------------------
+// W15-R4-01 (2026-12-19): .gitleaks.toml scopes its allowlists with
+// |targetRules| (requires gitleaks >= 8.25), but gitleaks-action's built-in
+// default is 8.24.3 and no workflow pinned a version: at runtime the scoping
+// was ignored. Every gitleaks-action step must pin a numeric X.Y.Z >= 8.25.
+// ---------------------------------------------------------------------------
+
+const GITLEAKS_MIN_VERSION = [8, 25, 0];
+
+/** Numeric [major, minor, patch] for a bare X.Y.Z string, or null. */
+function parseGitleaksVersion(value) {
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(value ?? '').trim());
+  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
+}
+
+function compareVersions(left, right) {
+  for (let index = 0; index < 3; index += 1) {
+    if (left[index] !== right[index]) return left[index] - right[index];
+  }
+  return 0;
+}
+
+/** Problems with the version pins of every gitleaks-action step (empty = clean). */
+function gitleaksVersionProblems(workflowDocs, minimum) {
+  const problems = [];
+  const versions = new Set();
+  let steps = 0;
+  for (const [label, doc] of workflowDocs) {
+    for (const [jobName, job] of Object.entries((doc && doc.jobs) || {})) {
+      for (const step of job.steps || []) {
+        if (!/^gitleaks\/gitleaks-action@/.test(String(step.uses || ''))) continue;
+        steps += 1;
+        const raw = String((step.env || {}).GITLEAKS_VERSION ?? '');
+        const parsed = parseGitleaksVersion(raw);
+        if (!parsed) {
+          problems.push(`${label}/${jobName}: GITLEAKS_VERSION is ${raw ? `"${raw}"` : 'missing'} (need numeric X.Y.Z)`);
+          continue;
+        }
+        if (compareVersions(parsed, minimum) < 0) {
+          problems.push(`${label}/${jobName}: GITLEAKS_VERSION ${raw} < ${minimum.join('.')} silently ignores targetRules`);
+        }
+        versions.add(raw);
+      }
+    }
+  }
+  return { problems, versions: [...versions], steps };
+}
+
+test('gitleaks-action steps pin a gitleaks version that supports targetRules', () => {
+  const config = read('.gitleaks.toml');
+  const tables = tomlTables(config);
+  const allowlist = tables.get('allowlists') ?? tables.get('allowlist') ?? '';
+  if (!/targetRules\s*=/.test(allowlist)) {
+    // No |targetRules| scoping, so this config imposes no minimum version.
+    return;
+  }
+
+  const { problems, versions, steps } = gitleaksVersionProblems(allWorkflowDocs(), GITLEAKS_MIN_VERSION);
+  assert.deepStrictEqual(problems, [], problems.join('\n'));
+  assert.ok(steps >= 2, `expected both gitleaks lanes to be scanned, found ${steps}`);
+  assert.strictEqual(versions.length, 1, `every gitleaks lane must pin the same version, got ${versions.join(', ')}`);
+  assert.ok(config.includes(versions[0]), `.gitleaks.toml must name the pinned effective version ${versions[0]}`);
+  assert.ok(
+    !/installs the current release/i.test(config),
+    '.gitleaks.toml must not claim the action installs the current release: the version is pinned',
+  );
+
+  // Non-vacuity: a missing pin, the action's 8.24.3 default and a malformed
+  // value are all rejected; the real pin passes.
+  const step = (raw) => ({
+    uses: 'gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7',
+    env: raw === undefined ? {} : { GITLEAKS_VERSION: raw },
+  });
+  const fixture = (raw) => [['fixture.yml', { jobs: { scan: { steps: [step(raw)] } } }]];
+  assert.ok(gitleaksVersionProblems(fixture(undefined), GITLEAKS_MIN_VERSION).problems.length > 0, 'a missing pin must fail');
+  assert.ok(gitleaksVersionProblems(fixture('8.24.3'), GITLEAKS_MIN_VERSION).problems.length > 0, 'the action default must fail');
+  assert.ok(gitleaksVersionProblems(fixture('8.25'), GITLEAKS_MIN_VERSION).problems.length > 0, 'a non-X.Y.Z pin must fail');
+  assert.deepStrictEqual(
+    gitleaksVersionProblems(fixture(versions[0]), GITLEAKS_MIN_VERSION).problems,
+    [],
+    'the pinned version must pass',
+  );
+});
+
+// ---------------------------------------------------------------------------
 // W4-R4-F1 (2026-12-17, prose corrected by W5-R4-F3): the secret scan runs
 // gitleaks with the DEFAULT ruleset restored by [extend]. A one-off full-history
 // audit (now recurring in secret-history-scan.yml) matched `AIza` + 35-char
@@ -1097,6 +1225,35 @@ function apiKeyLiterals(text) {
   return [...text.matchAll(AIZA_LITERAL)].map((match) => match[0]);
 }
 
+/**
+ * W15-R4-05: credential shapes that must never sit in a tracked client env
+ * file, whatever the key is called. Provider-specific on purpose: a generic
+ * "long random string" rule would flag the public sender id or app id. The
+ * public Firebase web key (AIza...) is handled separately — it is allowed only
+ * when it is exactly the value .env.example documents.
+ */
+const CREDENTIAL_VALUE_PATTERNS = [
+  [/\bgh[pousr]_[A-Za-z0-9]{20,}\b/, 'a GitHub token (ghp_/gho_/...)'],
+  [/\bgithub_pat_[A-Za-z0-9_]{20,}\b/, 'a GitHub fine-grained token (github_pat_)'],
+  [/\bsk_live_[A-Za-z0-9]{10,}\b/, 'a Stripe live secret key (sk_live_)'],
+  [/\bAKIA[0-9A-Z]{16}\b/, 'an AWS access key id (AKIA...)'],
+  [/\bxox[bpoa]-[A-Za-z0-9-]{10,}\b/, 'a Slack token (xox...)'],
+  [/\bBearer\s+[A-Za-z0-9._~+/-]{8,}/, 'a bearer token'],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/, 'a JWT'],
+];
+
+/** Non-comment KEY=VALUE entries of a dotenv file. */
+function dotenvEntries(text) {
+  return text
+    .split(/\r?\n/)
+    .map((line) => /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line))
+    .filter(Boolean)
+    .map((match) => ({ key: match[1], value: match[2].trim() }));
+}
+
+/** The only key shape a tracked CLIENT env file may carry: public VITE_*. */
+const PUBLIC_CLIENT_ENV_KEY = /^VITE_[A-Z0-9_]+$/;
+
 /** Violations of the public-only contract for .env.staging (empty means clean). */
 function publicStagingEnvViolations(stagingText, exampleText) {
   const violations = [];
@@ -1109,6 +1266,19 @@ function publicStagingEnvViolations(stagingText, exampleText) {
   }
   if (/rzp_live_/.test(stagingText)) violations.push('.env.staging must never carry a Razorpay live key');
   if (PRIVATE_KEY_MARKER.test(stagingText)) violations.push('.env.staging must never carry a private key');
+
+  // A path exemption in .gitleaks.toml cannot inspect values, so this guard
+  // does: .env.staging is public CLIENT config, so every key must be VITE_*
+  // and every value must be free of credential shapes. Otherwise the
+  // exemption becomes a hiding place for a real secret.
+  for (const { key, value } of dotenvEntries(stagingText)) {
+    if (!PUBLIC_CLIENT_ENV_KEY.test(key)) {
+      violations.push(`.env.staging key ${key} is not a public VITE_* client value`);
+    }
+    for (const [pattern, label] of CREDENTIAL_VALUE_PATTERNS) {
+      if (pattern.test(value)) violations.push(`.env.staging value for ${key} looks like ${label}`);
+    }
+  }
   return violations;
 }
 
@@ -1122,18 +1292,59 @@ test('.env.staging holds only the public staging web config, never a credential'
   const realKey = apiKeyLiterals(example)[0];
   const rogueKey = `AIza${'A'.repeat(35)}`;
   assert.notStrictEqual(rogueKey, realKey, 'the rogue fixture must differ from the public key');
-  assert.ok(
-    publicStagingEnvViolations(`${staging}\nVITE_FIREBASE_API_KEY=${rogueKey}\n`, example).length > 0,
-    'a rogue AIza key in .env.staging must fail the guard',
-  );
-  assert.ok(
-    publicStagingEnvViolations(`${staging}\nRAZORPAY_KEY_ID=rzp_live_fixture\n`, example).length > 0,
-    'a Razorpay live key in .env.staging must fail the guard',
-  );
-  assert.ok(
-    publicStagingEnvViolations(`${staging}\nLEAKED=-----BEGIN PRIVATE KEY-----\n`, example).length > 0,
-    'a private key in .env.staging must fail the guard',
-  );
+  const fixtures = [
+    [`${staging}\nVITE_FIREBASE_API_KEY=${rogueKey}\n`, 'a rogue AIza key'],
+    [`${staging}\nRAZORPAY_KEY_ID=rzp_live_fixture\n`, 'a Razorpay live key'],
+    [`${staging}\nLEAKED=-----BEGIN PRIVATE KEY-----\n`, 'a private key'],
+    [`${staging}\nSOME_TOKEN=secret-value\n`, 'a non-VITE_ key'],
+    [`${staging}\nVITE_GITHUB_TOKEN=ghp_${'a'.repeat(36)}\n`, 'a GitHub token'],
+    [`${staging}\nVITE_GITHUB_PAT=github_pat_${'a'.repeat(30)}\n`, 'a GitHub fine-grained token'],
+    [`${staging}\nVITE_STRIPE_KEY=sk_live_${'a'.repeat(20)}\n`, 'a Stripe live key'],
+    [`${staging}\nVITE_AWS_ACCESS_KEY_ID=AKIA${'A'.repeat(16)}\n`, 'an AWS access key id'],
+    [`${staging}\nVITE_SLACK_TOKEN=xoxb-${'1'.repeat(12)}\n`, 'a Slack token'],
+    [`${staging}\nVITE_AUTH_HEADER=Bearer ${'a'.repeat(20)}\n`, 'a bearer token'],
+    [
+      `${staging}\nVITE_SESSION_JWT=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${'a'.repeat(32)}\n`,
+      'a JWT',
+    ],
+  ];
+  for (const [fixture, label] of fixtures) {
+    assert.ok(
+      publicStagingEnvViolations(fixture, example).length > 0,
+      `${label} in .env.staging must fail the guard`,
+    );
+  }
+});
+
+// ---------------------------------------------------------------------------
+// W15-R4-02 (2026-12-19): .env.example claimed the app "runs fully on the
+// offline mock gateway" when VITE_PETPOOJA_ENABLED is not true. There is no
+// mock: src/core/integrations/petpooja/gateway.ts throws fail-closed on first
+// use. The example is the only operator-facing env inventory, so pin it to the
+// code.
+// ---------------------------------------------------------------------------
+
+test('.env.example describes the fail-closed Petpooja gateway, not a mock', () => {
+  const example = read('.env.example');
+  // Honest negations ("there is no mock gateway") are allowed; a positive
+  // claim that the app runs on one is not.
+  assert.ok(!/runs (?:fully )?on (?:the )?(?:offline )?mock/i.test(example), 'no mock Petpooja gateway exists; do not document one');
+  assert.match(example, /there is no (?:offline\/)?mock|no mock gateway/i, 'the example must say there is no mock fallback');
+  assert.match(example, /^VITE_PETPOOJA_ENABLED=true$/m, 'the example must select the Cloud Functions proxy');
+  assert.ok(!/^VITE_PETPOOJA_ENABLED=false$/m.test(example), 'the example must not ship the throw-at-first-use value');
+  assert.match(example, /fail-closed|fail closed/i, 'the example must say a non-true flag fails closed');
+  assert.match(example, /Cloud Functions/i, 'the example must name the proxy the flag selects');
+
+  // Prove it against the gateway: the throw is real and no mock implementation
+  // exists in the integration directory.
+  const integrationDir = path.join(ROOT, 'src', 'core', 'integrations', 'petpooja');
+  const gateway = read('src/core/integrations/petpooja/gateway.ts');
+  assert.match(gateway, /throw new Error\(/, 'the gateway must keep its fail-closed throw');
+  const mockImplementations = fs
+    .readdirSync(integrationDir)
+    .filter((name) => /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name))
+    .filter((name) => /class\s+\w*Mock\w*/.test(fs.readFileSync(path.join(integrationDir, name), 'utf8')));
+  assert.deepStrictEqual(mockImplementations, [], 'a mock Petpooja gateway now exists; update .env.example');
 });
 
 // ---------------------------------------------------------------------------

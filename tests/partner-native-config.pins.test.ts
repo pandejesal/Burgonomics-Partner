@@ -231,3 +231,42 @@ describe('partner certificate pin does not drift', () => {
     expect(notes).toContain('partner-native-config.pins.test.ts');
   });
 });
+
+/**
+ * W15-R4-04: the AndroidManifest comment claimed the default notification
+ * channel was pinned by this file, but nothing referenced it. FCM payloads that
+ * carry no channelId land on the manifest default; if that names a channel the
+ * app never creates, Android 8+ shows them at importance NONE (silent tray
+ * entry). Pin the meta-data value to a channel `attachListeners` creates, and
+ * the comment's importance claims to the createChannel calls.
+ */
+const PUSH_NOTIFICATIONS = 'src/shared/platform/pushNotifications.ts';
+
+/** Channels created by pushNotifications.ts: createChannel({ id, ..., importance }). */
+const androidChannels = (source: string): Array<{ id: string; importance: number }> =>
+  [...source.matchAll(/createChannel\(\{([\s\S]*?)\}\);/g)].map((match) => ({
+    id: /id:\s*'([^']+)'/.exec(match[1])?.[1] ?? '',
+    importance: Number(/importance:\s*(\d+)/.exec(match[1])?.[1]),
+  }));
+
+describe('partner Android notification channels', () => {
+  it('pins the manifest default channel to a channel the app creates', () => {
+    const manifest = read(MANIFEST);
+    const meta =
+      /<meta-data[^>]*android:name="com\.google\.firebase\.messaging\.default_notification_channel_id"[^>]*android:value="([^"]+)"[^>]*\/>/.exec(
+        manifest,
+      );
+    expect(meta, 'default_notification_channel_id meta-data missing').toBeTruthy();
+    const channelIds = androidChannels(read(PUSH_NOTIFICATIONS)).map((channel) => channel.id);
+    expect(channelIds).toContain(meta![1]);
+    expect(meta![1]).toBe('burgonomics_updates_channel');
+  });
+
+  it('keeps the two documented channels and their importance levels', () => {
+    const channels = androidChannels(read(PUSH_NOTIFICATIONS));
+    expect(Object.fromEntries(channels.map((channel) => [channel.id, channel.importance]))).toEqual({
+      burgonomics_orders_channel: 5,
+      burgonomics_updates_channel: 4,
+    });
+  });
+});
