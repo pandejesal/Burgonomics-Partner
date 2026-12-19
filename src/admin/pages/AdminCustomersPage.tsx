@@ -890,7 +890,7 @@ export const AdminCustomersPage: React.FC = () => {
                           {c.preferredStore.replace("Burgonomics ", "")}
                         </span>
                         <span className="text-[9px] text-gray-400 mt-1 block">
-                          Joined: {c.joinedAt}
+                          Joined: {c.joinedAt || "not recorded"}
                         </span>
                       </td>
 
@@ -912,7 +912,7 @@ export const AdminCustomersPage: React.FC = () => {
                           {c.ordersCount}
                         </span>
                         <span className="text-[9px] text-gray-400 font-sans font-medium">
-                          Last order: {c.lastOrderDate}
+                          Last order: {c.lastOrderDate || "not recorded"}
                         </span>
                       </td>
 

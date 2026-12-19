@@ -49,6 +49,8 @@ export interface Store {
   distanceKm?: number;
   /** Petpooja Restaurant ID, nullable for now. */
   petpoojaRestId?: string | null;
+  /** Server-owned outlet GSTIN. Absent until the outlet's registration is configured. */
+  gstin?: string | null;
   /** Delivery radius in km. */
   deliveryRadiusKm?: number;
   /** Store-specific pricing configuration overrides */

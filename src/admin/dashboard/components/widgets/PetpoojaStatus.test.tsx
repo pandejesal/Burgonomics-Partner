@@ -36,7 +36,8 @@ vi.mock("../../hooks/useDashboardData", () => ({
     "Not wired to a server route yet — this action has no backend endpoint, so nothing was run.",
 }));
 
-import { PetpoojaStatus, formatRetryCount, formatLastAlert } from "./PetpoojaStatus";
+import { PetpoojaStatus, formatRetryCount, formatLastAlert, formatLastSyncAge, formatSyncDuration } from "./PetpoojaStatus";
+import { useSyncHistory } from "../../hooks/useDashboardData";
 import type { MenuSyncLog } from "../../types";
 
 const completedLog: MenuSyncLog = {
@@ -96,5 +97,50 @@ describe("F25: PetpoojaStatus reports unknowns, never fabricated measurements", 
     expect((markup.match(/disabled=""/g) ?? []).length).toBe(3);
     expect(markup).toContain("All three actions above are unavailable");
     expect(markup).toContain("Not wired to a server route yet");
+  });
+
+  it("(d) malformed timestamps render explicit unknowns, never NaN or a negative age", () => {
+    const now = Date.parse("2026-10-16T10:00:00.000Z");
+
+    expect(formatLastSyncAge(undefined, now)).toBe("time not recorded");
+    expect(formatLastSyncAge(null, now)).toBe("time not recorded");
+    expect(formatLastSyncAge("", now)).toBe("time not recorded");
+    expect(formatLastSyncAge("not-a-date", now)).toBe("time not recorded");
+    expect(formatLastSyncAge("2026-10-16T10:00:00.000Z", Number.NaN)).toBe("time not recorded");
+    // A future start time clamps to "Just now" instead of "-5 min ago".
+    expect(formatLastSyncAge("2026-10-16T10:05:00.000Z", now)).toBe("Just now");
+    expect(formatLastSyncAge("2026-10-16T09:30:00.000Z", now)).toBe("30 min ago");
+
+    expect(formatSyncDuration(undefined, "2026-10-16T10:00:01.000Z")).toBe(
+      "duration not recorded",
+    );
+    expect(formatSyncDuration("2026-10-16T10:00:00.000Z", "not-a-date")).toBe(
+      "duration not recorded",
+    );
+    // A finish before the start clamps at zero rather than printing a negative.
+    expect(formatSyncDuration("2026-10-16T10:00:02.000Z", "2026-10-16T10:00:00.000Z")).toBe("0.0s");
+    expect(formatSyncDuration("2026-10-16T10:00:00.000Z", "2026-10-16T10:00:01.500Z")).toBe("1.5s");
+  });
+
+  it("(e) renders malformed history as unknown text, not NaN", () => {
+    vi.mocked(useSyncHistory).mockReturnValueOnce({
+      data: [
+        {
+          ...completedLog,
+          status: "RUNNING",
+          startedAt: "not-a-date",
+          finishedAt: "also-not-a-date",
+        },
+      ],
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    } as never);
+
+    const markup = renderToStaticMarkup(<PetpoojaStatus />);
+
+    expect(markup).toContain("time not recorded");
+    expect(markup).not.toContain("NaN");
+    expect(markup).not.toContain("min ago");
   });
 });

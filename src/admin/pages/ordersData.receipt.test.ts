@@ -149,11 +149,10 @@ describe("thermal invoice reconciliation", () => {
     expect(receipt).toMatchInlineSnapshot(`
   "                  BURGONOMICS
                CRISP BURGERS & SIDES
+        PAYMENT RECEIPT (NOT A TAX INVOICE)
   STORE   : Connaught Place
   ADDRESS : G-24 Connaught Circle
   PHONE   : +91 11 4356 7890
-  GSTIN   : [see outlet board / request tax
-  invoice]
   ------------------------------------------------
   INVOICE : ORD-TRUTH-1
   DATE    : <fixed>
@@ -185,6 +184,34 @@ describe("thermal invoice reconciliation", () => {
                 BURGONOMICS DELIVERS
   "
     `);
+  });
+
+  it("prints a payment-receipt title (never a tax document) and no placeholder GSTIN when the outlet has none", () => {
+    const receipt = getThermalReceiptText(paidModifierWithCoupon(), "INVOICE", 48);
+
+    const title = receipt.split("\n").find((line) => line.includes("RECEIPT"))?.trim();
+    expect(title).toBe("PAYMENT RECEIPT (NOT A TAX INVOICE)");
+    // No "TAX INVOICE"/"TAX RECEIPT" title line and no bracketed instruction.
+    expect(receipt).not.toMatch(/^\s*TAX (INVOICE|RECEIPT)\s*$/m);
+    expect(receipt).not.toContain("[see outlet board");
+    expect(receipt).not.toMatch(/^GSTIN\s*:/m);
+    // The GST split stays as informational disclosure on the receipt.
+    expect(receipt).toContain("CGST");
+    expect(receipt).toContain("SGST");
+  });
+
+  it("prints the server-owned outlet GSTIN and a tax-invoice title when one is configured", () => {
+    const order = paidModifierWithCoupon();
+    const receipt = getThermalReceiptText(
+      { ...order, store: { ...order.store, gstin: "24ABHFP6677N1ZG" } },
+      "INVOICE",
+      48,
+    );
+
+    expect(receipt).toMatch(/^GSTIN\s+: 24ABHFP6677N1ZG$/m);
+    expect(receipt).toMatch(/^\s*TAX INVOICE$/m);
+    expect(receipt).not.toContain("PAYMENT RECEIPT");
+    expect(receipt).not.toContain("[see outlet board");
   });
 
   it("adds the exclusive-model GST so a NEW order's components reconcile", () => {
@@ -284,5 +311,23 @@ describe("undated order printing", () => {
   it("keeps printing the real placement time when the order has one", () => {
     const kot = getThermalReceiptText(paidModifierWithCoupon(), "KOT", 48);
     expect(kot).not.toContain("TIME    : Not recorded");
+  });
+
+  it("prints placement time and date in IST on any device timezone", () => {
+    const originalTz = process.env.TZ;
+    process.env.TZ = "UTC";
+    try {
+      // 22:00 IST is 16:30 UTC: a device-clock formatter would print 16:30.
+      const order: RichOrder = {
+        ...paidModifierWithCoupon(),
+        placedAt: "2026-12-19T16:30:00.000Z",
+      };
+      expect(getThermalReceiptText(order, "KOT", 48)).toMatch(/^TIME\s+: 22:00$/m);
+      expect(getThermalReceiptText(order, "INVOICE", 48)).toMatch(
+        /^DATE\s+: 19 Dec 2026, 22:00$/m,
+      );
+    } finally {
+      process.env.TZ = originalTz;
+    }
   });
 });

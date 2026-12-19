@@ -1,7 +1,8 @@
 # tests/playwright — partner public-route a11y checks
 
 Playwright is **not** declared by this app. The runner resolves from the
-workspace root (`../../node_modules` relative to this app's directory), so run the
+workspace root: `../node_modules` relative to this app's directory
+(`../../../node_modules` from this `tests/playwright/` folder), so run the
 command **from this app's directory**. Do not add a Playwright dependency here
 without the repo owner's decision.
 
@@ -19,5 +20,6 @@ spec throws in CI if the variable is unset.
 Covered routes: `/login`, `/admin/login` (redirect only). The authenticated
 drawer/KDS/orders surfaces need a real session and are out of scope here.
 
-`test-results/` and `playwright-report/` are generated and not currently
-ignored by this repo's `.gitignore`; stage `tests/playwright` explicitly.
+`test-results/` is generated and already ignored by this repo's `.gitignore`;
+`playwright-report/` is generated but **not** ignored, so stage
+`tests/playwright` explicitly and never commit the report.

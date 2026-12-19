@@ -34,13 +34,17 @@ export const adminCustomersService = {
             ordersCount: data.ordersCount || 0,
             totalSpent: data.totalSpent || 0,
             loyaltyTier: data.loyaltyTier || "Bronze",
+            // Absence stays absence: the old fallback stamped "now", which made
+            // an unknown last order look like today's and an unknown join date
+            // look newly registered. Consumers (churn, inactive segments,
+            // ordered-today, growth) treat "" as unknown and skip it.
             lastOrderDate: data.lastActiveAt
               ? new Date(data.lastActiveAt.seconds * 1000).toISOString()
-              : new Date().toISOString(),
+              : "",
             status: data.status || "Active",
             joinedAt: data.createdAt
               ? new Date(data.createdAt.seconds * 1000).toISOString()
-              : new Date().toISOString(),
+              : "",
             gender: data.gender || "Prefer not to say",
             birthday: data.birthday || "",
             preferredLanguage: data.preferredLanguage || "English",

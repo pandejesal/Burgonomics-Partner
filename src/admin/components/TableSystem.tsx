@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { SkeletonTable } from "./FeedbackStates";
-import { escapeCsvValue } from "../../utils/exportCsv";
+import { escapeCsvValue, csvExportFileName } from "../../utils/exportCsv";
 
 export interface TableColumn<T> {
   header: string;
@@ -234,7 +234,7 @@ export function ResponsiveTable<T extends { id: string | number; [key: string]: 
     link.setAttribute("href", url);
     link.setAttribute(
       "download",
-      `${exportFileName}_${new Date().toISOString().split("T")[0]}.csv`,
+      csvExportFileName(exportFileName),
     );
     document.body.appendChild(link);
     link.click();

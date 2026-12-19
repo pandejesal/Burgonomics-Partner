@@ -1,0 +1,236 @@
+// @vitest-environment jsdom
+/**
+ * Admin → Orders drawer honesty (W18-R3-02 / W18-R3-03).
+ *
+ * - The Petpooja "Restaurant ID" was the hardcoded string `PP-RES-CP07` on
+ *   every outlet. It now comes from the server-owned store link
+ *   (`resolveStoreRestId`), and an unlinked/404 store says "not linked".
+ * - The customer card invented a loyalty tier, a fulfilment mode and contact
+ *   details from missing fields ("Gold Tier Member", "Walk-In Dine-In
+ *   Customer", "N/A (Table Client)", "No email on file").
+ */
+import React, { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const listeners = vi.hoisted(() => ({
+  next: null as null | ((rows: unknown[], window?: unknown) => void),
+  error: null as null | ((err: Error) => void),
+}));
+
+const serviceSpy = vi.hoisted(() => ({
+  listenLiveOrders: vi.fn(
+    (
+      _filter: unknown,
+      next: (rows: unknown[], window?: unknown) => void,
+      error: (err: Error) => void,
+    ) => {
+      listeners.next = next;
+      listeners.error = error;
+      return () => undefined;
+    },
+  ),
+  getHistory: vi.fn(async () => []),
+  updateOrderStatus: vi.fn(),
+  listenTodayCompletedOrders: vi.fn(() => () => undefined),
+}));
+
+const links = vi.hoisted(() => ({
+  byStore: {} as Record<string, { storeId: string; branchId: string | null; restId: string | null }>,
+}));
+
+const getStoreLink = vi.hoisted(() =>
+  vi.fn(async (storeId: string) => links.byStore[storeId] ?? null),
+);
+
+const toastSpy = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  info: vi.fn(),
+  warning: vi.fn(),
+  loading: vi.fn(),
+  dismiss: vi.fn(),
+}));
+
+vi.mock("sonner", () => ({ toast: toastSpy }));
+vi.mock("@/admin/services/adminOrdersService", () => ({ adminOrdersService: serviceSpy }));
+vi.mock("@/services/partnerFunctionsApi", () => ({
+  partnerFunctionsApi: {
+    getStoreLink,
+    releaseRefund: vi.fn(),
+    pushOrderToPetpooja: vi.fn(),
+    resolvePetpoojaKot: vi.fn(),
+  },
+}));
+vi.mock("@/config/firebase", () => ({ app: {}, auth: { currentUser: null }, db: {} }));
+vi.mock("@/core/config/firebase", () => ({
+  app: {},
+  auth: { currentUser: null },
+  db: {},
+}));
+vi.mock("@/admin/hooks/useAdmin", () => ({
+  useAdmin: () => ({
+    admin: {
+      id: "u1",
+      email: "owner@example.com",
+      fullName: "Owner",
+      avatar: null,
+      role: { name: "brand_owner", permissions: [] },
+      assignedStoreId: null,
+    },
+    assignedStoreIds: ["branch_a"],
+    role: "brand_owner",
+  }),
+}));
+vi.mock("@/admin/dashboard/hooks/useDashboardData", () => ({
+  useStores: () => ({ data: [] }),
+}));
+
+import { AdminOrdersPage } from "./AdminOrdersPage";
+import { clearStoreLinkCache } from "@/utils/branchScope";
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+const ORDER_ID = "BUR-9101";
+
+function orderFor(storeId: string, overrides: Record<string, unknown> = {}) {
+  return {
+    id: ORDER_ID,
+    orderStatus: "Accepted",
+    paymentStatus: "Paid",
+    fulfillment: "delivery",
+    store: { id: storeId, name: storeId },
+    items: [{ name: "Classic Smash", quantity: 1, price: 199 }],
+    totals: {
+      subtotal: 199,
+      grandTotal: 199,
+      tax: 0,
+      deliveryCharge: 0,
+      packagingCharge: 0,
+      discount: 0,
+    },
+    payment: { method: "online", label: "Online", status: "paid" },
+    petpoojaStatus: "Pending",
+    placedAt: new Date().toISOString(),
+    timeline: [],
+    ...overrides,
+  };
+}
+
+let container: HTMLDivElement;
+let root: Root;
+
+async function flush(times = 12) {
+  for (let i = 0; i < times; i += 1) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+}
+
+async function render(order: Record<string, unknown>) {
+  await act(async () => {
+    root.render(
+      React.createElement(MemoryRouter, null, React.createElement(AdminOrdersPage, null)),
+    );
+  });
+  await flush();
+  await act(async () => {
+    listeners.next?.([order]);
+  });
+  await flush();
+}
+
+async function click(element: Element) {
+  await act(async () => {
+    element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  await flush(6);
+}
+
+function card(orderId: string = ORDER_ID): HTMLElement {
+  const idNode = Array.from(container.querySelectorAll("span")).find(
+    (el) => (el.textContent ?? "").trim() === orderId,
+  );
+  expect(idNode, "the live board must render the order card").toBeTruthy();
+  const element = idNode!.closest("div.cursor-pointer") as HTMLElement | null;
+  expect(element, "the order card must be the clickable row").toBeTruthy();
+  return element!;
+}
+
+async function openDrawer(orderId: string = ORDER_ID) {
+  await click(card(orderId));
+}
+
+beforeEach(() => {
+  listeners.next = null;
+  listeners.error = null;
+  links.byStore = {};
+  getStoreLink.mockClear();
+  clearStoreLinkCache();
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  document.body.innerHTML = "";
+});
+
+describe("AdminOrdersPage drawer — outlet restaurant id", () => {
+  it("renders the selected outlet's server restaurant id", async () => {
+    links.byStore.store_alpha = { storeId: "store_alpha", branchId: "branch_a", restId: "REST-ALPHA" };
+    await render(orderFor("store_alpha"));
+    await openDrawer();
+
+    expect(getStoreLink).toHaveBeenCalledWith("store_alpha");
+    expect(document.body.textContent).toContain("REST-ALPHA");
+    expect(document.body.textContent).not.toContain("PP-RES-CP07");
+  });
+
+  it("renders a second outlet's own id, not the first one", async () => {
+    links.byStore.store_alpha = { storeId: "store_alpha", branchId: "branch_a", restId: "REST-ALPHA" };
+    links.byStore.store_beta = { storeId: "store_beta", branchId: "branch_b", restId: "REST-BETA" };
+    await render(orderFor("store_alpha", { id: "BUR-9101" }));
+    await openDrawer("BUR-9101");
+    expect(document.body.textContent).toContain("REST-ALPHA");
+
+    // The board moves to another outlet's order: the drawer must resolve that
+    // store's own id, never keep showing the first store's cached value.
+    await act(async () => {
+      listeners.next?.([orderFor("store_beta", { id: "BUR-9102" })]);
+    });
+    await flush();
+    await openDrawer("BUR-9102");
+
+    expect(getStoreLink).toHaveBeenCalledWith("store_beta");
+    expect(document.body.textContent).toContain("REST-BETA");
+    expect(document.body.textContent).not.toContain("REST-ALPHA");
+    expect(document.body.textContent).not.toContain("PP-RES-CP07");
+  });
+
+  it("says not linked when the store has no Petpooja link (404)", async () => {
+    await render(orderFor("store_unlinked"));
+    await openDrawer();
+
+    expect(document.body.textContent).toContain("not linked");
+    expect(document.body.textContent).not.toContain("PP-RES-CP07");
+  });
+});
+
+describe("AdminOrdersPage drawer — customer facts", () => {
+  it("does not invent a loyalty tier, fulfilment mode or contact details", async () => {
+    await render(orderFor("store_alpha"));
+    await openDrawer();
+
+    const text = document.body.textContent ?? "";
+    expect(text).not.toContain("Gold Tier Member");
+    expect(text).not.toContain("Walk-In Dine-In Customer");
+    expect(text).not.toContain("N/A (Table Client)");
+    expect(text).not.toContain("No email on file");
+    expect(text).toContain("Not recorded");
+  });
+});

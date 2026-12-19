@@ -6,6 +6,7 @@ import { EmptyState, FailureFeedbackState } from "../components/FeedbackStates";
 import { useAuthStore } from "@/stores/authStore";
 import { useBranches } from "@/hooks/useBranches";
 import { isBrandRole } from "@/core/auth/routePolicy";
+import { istDateTimeLabel } from "@/utils/istDay";
 import {
   AdminRatingsError,
   adminRatingsService,
@@ -68,16 +69,9 @@ export function ratingsBranchOptions(
 }
 
 function formatRatingDate(createdAt: string | null): string {
-  if (!createdAt) return "Date unavailable";
-  const date = new Date(createdAt);
-  if (Number.isNaN(date.getTime())) return "Date unavailable";
-  return date.toLocaleString("en-IN", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  // IST is the business timezone: a device-clock toLocaleString() shows a
+  // different day to an admin abroad. Invalid/absent stays "Date unavailable".
+  return istDateTimeLabel(createdAt) ?? "Date unavailable";
 }
 
 function RatingsLoadingSkeleton() {

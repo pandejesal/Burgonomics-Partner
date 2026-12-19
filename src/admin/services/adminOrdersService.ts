@@ -469,6 +469,7 @@ function toStoreSnapshot(
   storeId: string,
 ): OrderStoreSnapshot {
   const src = (raw.store && typeof raw.store === "object" ? raw.store : {}) as Record<string, any>;
+  const gstin = strOf(src.gstin) || strOf(raw.gstin);
   return {
     id: storeId,
     // Priority the old code had: nested store name → branch name → the id.
@@ -477,6 +478,9 @@ function toStoreSnapshot(
     area: strOf(src.area),
     city: strOf(src.city) || strOf(raw.city) || strOf(o.city),
     phone: strOf(src.phone),
+    // Only a value the document actually carries; the receipt prints a
+    // payment-receipt title when this is absent instead of a fake GSTIN.
+    ...(gstin ? { gstin } : {}),
   };
 }
 

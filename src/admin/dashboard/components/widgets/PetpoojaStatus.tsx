@@ -24,6 +24,42 @@ export function formatRetryCount(_history?: MenuSyncLog[]): string {
   return "—";
 }
 
+const MINUTE_MS = 60_000;
+
+/**
+ * "x min ago" for a sync start time, or an explicit unknown.
+ *
+ * Malformed/missing timestamps used to render "NaN min ago", and a future
+ * timestamp produced a negative age. Both are unmeasured, and the reader must
+ * see that instead of a number.
+ */
+export function formatLastSyncAge(startedAt: unknown, nowMs: number = Date.now()): string {
+  if (startedAt === null || startedAt === undefined || startedAt === "") {
+    return "time not recorded";
+  }
+  const startedMs = new Date(startedAt as string | number | Date).getTime();
+  if (!Number.isFinite(startedMs) || !Number.isFinite(nowMs)) return "time not recorded";
+  const minutes = Math.floor(Math.max(0, nowMs - startedMs) / MINUTE_MS);
+  return minutes < 1 ? "Just now" : `${minutes} min ago`;
+}
+
+/**
+ * Sync build duration, or an explicit unknown. Malformed timestamps used to
+ * render "NaNs"; a finish before start produced a negative duration. The
+ * duration is clamped at zero and never invented.
+ */
+export function formatSyncDuration(startedAt: unknown, finishedAt: unknown): string {
+  const blank = (value: unknown) => value === null || value === undefined || value === "";
+  if (blank(startedAt) || blank(finishedAt)) return "duration not recorded";
+  const startedMs = new Date(startedAt as string | number | Date).getTime();
+  const finishedMs = new Date(finishedAt as string | number | Date).getTime();
+  if (!Number.isFinite(startedMs) || !Number.isFinite(finishedMs)) {
+    return "duration not recorded";
+  }
+  const durationMs = Math.max(0, finishedMs - startedMs);
+  return `${(durationMs / 1000).toFixed(1)}s`;
+}
+
 /**
  * F25: distinguish the honest states for "Last Pipeline Alert":
  *   history never read        → "—"
@@ -176,18 +212,16 @@ export const PetpoojaStatus: React.FC = () => {
   const currentMenuVersion = latestCompletedSync?.version || "—";
 
   let lastSyncTime = "—";
-  if (latestSync?.startedAt) {
-    const diff = Date.now() - new Date(latestSync.startedAt).getTime();
-    const minutes = Math.floor(diff / 60000);
-    lastSyncTime = minutes < 1 ? "Just now" : `${minutes} min ago`;
+  if (latestSync) {
+    lastSyncTime = formatLastSyncAge(latestSync.startedAt);
   }
 
   let syncDuration = "—";
-  if (latestCompletedSync?.startedAt && latestCompletedSync?.finishedAt) {
-    const duration =
-      new Date(latestCompletedSync.finishedAt).getTime() -
-      new Date(latestCompletedSync.startedAt).getTime();
-    syncDuration = `${(duration / 1000).toFixed(1)}s`;
+  if (latestCompletedSync) {
+    syncDuration = formatSyncDuration(
+      latestCompletedSync.startedAt,
+      latestCompletedSync.finishedAt,
+    );
   }
 
   const lastError = formatLastAlert(history);

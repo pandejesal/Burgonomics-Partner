@@ -86,6 +86,12 @@ export interface OrderStoreSnapshot {
   area: string;
   city: string;
   phone: string;
+  /**
+   * Server-owned outlet GSTIN, when the order/store document carries one.
+   * Optional on purpose: nothing client-side can derive it, and a receipt
+   * must never print a placeholder as if it were a registration number.
+   */
+  gstin?: string;
   lat?: number;
   lng?: number;
 }
@@ -215,6 +221,7 @@ export function toStoreSnapshot(store: Store): OrderStoreSnapshot {
     area: store.area,
     city: store.city,
     phone: store.phone,
+    ...(store.gstin ? { gstin: store.gstin } : {}),
     lat: store.lat,
     lng: store.lng,
   };

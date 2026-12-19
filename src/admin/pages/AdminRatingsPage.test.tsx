@@ -233,6 +233,23 @@ describe("AdminRatingsPage — ratings report", () => {
     expect(host.textContent).toContain("Date unavailable");
   });
 
+  it("renders rating timestamps in IST even when the device clock is UTC", async () => {
+    ratingsMocks.fetchBranchRatings.mockResolvedValue(ratingsFixture());
+    const originalTz = process.env.TZ;
+    process.env.TZ = "UTC";
+    try {
+      await renderPage();
+      await settle();
+
+      // 12:00Z is 17:30 IST: a device-clock formatter would print 12:00.
+      expect(host.textContent).toContain("19 Jul 2026, 17:30");
+      expect(host.textContent).toContain("18 Jul 2026, 17:30");
+      expect(host.textContent).not.toContain("12:00");
+    } finally {
+      process.env.TZ = originalTz;
+    }
+  });
+
   it("never renders a uid or customerId, even if the payload carries them", async () => {
     const leaking = ratingsFixture() as AdminRatingsResponse & Record<string, unknown>;
     leaking.uid = "customer-uid-123";

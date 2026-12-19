@@ -3,6 +3,7 @@ import {
 } from "@/features/orders/models";
 import { gstDisplayFor, modifierLabelsFrom } from "@/utils/orderContract";
 import { SLIP_COLUMNS } from "@/utils/printDocument";
+import { istDateTimeLabel, istTimeLabel } from "@/utils/istDay";
 
 /**
  * A7 #6: the per-line kitchen note. `notes` is what the drawer's cart mapper
@@ -745,7 +746,7 @@ export function getThermalReceiptText(
     emit(`ORDER ID: ${order.id}    (${order.fulfillment.toUpperCase()})`, "         ");
     emit(`KOT NO  : ${order.petpoojaDetails?.kotId || "KOT-PENDING"}`);
     emit(`STORE   : ${order.store.name}`);
-    emit(`TIME    : ${order.placedAt ? new Date(order.placedAt).toLocaleTimeString() : undatedLabel}`);
+    emit(`TIME    : ${order.placedAt ? (istTimeLabel(order.placedAt) ?? undatedLabel) : undatedLabel}`);
     emit(doubleLineSeparator);
     emit("QTY   ITEM NAME / MODIFIERS");
     emit(lineSeparator);
@@ -775,15 +776,33 @@ export function getThermalReceiptText(
     }
     emit(center("BURGONOMICS KITCHEN CORE"));
   } else if (type === "INVOICE" || type === "TAX_RECEIPT") {
+    // A tax invoice needs the outlet's GSTIN. Nothing the Partner app can read
+    // currently carries one, so the slip says what it is: a payment receipt
+    // with the GST split as informational disclosure. When a server-owned
+    // GSTIN is present on the order snapshot it is printed verbatim and the
+    // slip carries the tax-invoice title.
+    const gstin = typeof order.store.gstin === "string" ? order.store.gstin.trim() : "";
     emit(center("BURGONOMICS"));
     emit(center("CRISP BURGERS & SIDES"));
+    emit(
+      center(
+        gstin
+          ? type === "TAX_RECEIPT"
+            ? "TAX RECEIPT"
+            : "TAX INVOICE"
+          : "PAYMENT RECEIPT (NOT A TAX INVOICE)",
+      ),
+    );
     emit(`STORE   : ${order.store.name}`, "          ");
     emit(`ADDRESS : ${order.store.address}`, "          ");
     emit(`PHONE   : ${order.store.phone}`);
-    emit("GSTIN   : [see outlet board / request tax invoice]");
+    if (gstin) emit(`GSTIN   : ${gstin}`);
     emit(lineSeparator);
     emit(`INVOICE : ${order.id}`);
-    emit(`DATE    : ${order.placedAt ? new Date(order.placedAt).toLocaleString() : undatedLabel}`, "          ");
+    emit(
+      `DATE    : ${order.placedAt ? (istDateTimeLabel(order.placedAt) ?? undatedLabel) : undatedLabel}`,
+      "          ",
+    );
     emit(`CUST    : ${order.address?.contactName || order.id}`, "          ");
     emit(`PHONE   : ${order.address?.contactPhone || "N/A"}`);
     emit(`TYPE    : ${order.fulfillment.toUpperCase()}`);

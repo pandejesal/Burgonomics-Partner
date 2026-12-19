@@ -15,6 +15,7 @@ import {
   type CanonicalTierLevel,
 } from '@/utils/ticketContract';
 import { TicketEvidence } from '@/components/tickets/TicketEvidence';
+import { istDateTimeLabel } from '@/utils/istDay';
 import {
   ArrowLeft,
   ShieldAlert,
@@ -37,6 +38,21 @@ import {
   FileCode,
   ShoppingBag,
 } from 'lucide-react';
+
+/**
+ * IST label for a ticket timestamp, or an honest unknown.
+ *
+ * The old header rendered `toLocaleString()` on the device clock and said
+ * "Recent" when createdAt was absent — a device-timezone time and an invented
+ * freshness claim. Timestamps are business facts in Asia/Kolkata; absence is
+ * "not recorded".
+ */
+function ticketCreatedAtLabel(createdAt: unknown): string {
+  const candidate = createdAt as { toDate?: () => unknown } | null | undefined;
+  const value =
+    candidate && typeof candidate.toDate === 'function' ? candidate.toDate() : candidate;
+  return istDateTimeLabel(value as number | string | Date | null | undefined) ?? 'not recorded';
+}
 
 /**
  * The server reports a possibly-money-moved refund failure with code
@@ -590,14 +606,7 @@ export function TicketDetailPage() {
             <span className="flex items-center gap-1.5 bg-bg px-3 py-1 rounded-xl border border-border">
               <Clock className="w-3.5 h-3.5 text-zinc-400" />
               <span>
-                {ticket.createdAt?.toDate
-                  ? ticket.createdAt.toDate().toLocaleString([], {
-                      month: 'short',
-                      day: 'numeric',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })
-                  : 'Recent'}
+                {ticketCreatedAtLabel(ticket.createdAt)}
               </span>
             </span>
           </div>

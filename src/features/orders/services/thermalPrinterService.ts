@@ -1,5 +1,6 @@
 import type { Order } from '@/types';
 import { modifierLabelsFrom } from '@/utils/orderContract';
+import { istDateTimeLabel } from '@/utils/istDay';
 
 export interface ThermalKOTData {
   orderId: string;
@@ -69,16 +70,10 @@ export function formatOrderForKOT(order: Order): ThermalKOTData {
 
   // A missing/unreadable timestamp prints "Not recorded" instead of the
   // device's current time: a KOT dated "now" for an undated order is a lie the
-  // kitchen cannot detect later.
+  // kitchen cannot detect later. IST is the business timezone, so the slip
+  // matches the admin drawer on any device.
   const createdAtFormatted = orderDate
-    ? orderDate.toLocaleString('en-IN', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: true,
-      })
+    ? (istDateTimeLabel(orderDate) ?? 'Not recorded')
     : 'Not recorded';
 
   const items = (Array.isArray(order.items) ? order.items : []).map((item) => {

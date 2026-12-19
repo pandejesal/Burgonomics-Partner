@@ -205,6 +205,21 @@ describe('80mm Thermal KOT — hardening (footer, reflow, crash-proofing, QR)', 
     expect(generateASCIIReceipt(kot)).not.toContain('\u001b');
   });
 
+  it('formats the KOT timestamp in IST on any device timezone', () => {
+    const originalTz = process.env.TZ;
+    process.env.TZ = 'UTC';
+    try {
+      // 16:30Z is 22:00 IST: a device-clock formatter on UTC would print 16:30.
+      const kot = formatOrderForKOT({
+        ...sampleOrder,
+        createdAt: { toDate: () => new Date('2026-12-19T16:30:00.000Z') },
+      } as unknown as Order);
+      expect(kot.createdAtFormatted).toBe('19 Dec 2026, 22:00');
+    } finally {
+      process.env.TZ = originalTz;
+    }
+  });
+
   it('falls back to `fulfillment` when orderType is absent (Delivery docs)', () => {
     const aliased = { id: 'ord_alias_1', fulfillment: 'delivery' } as unknown as Order;
     expect(formatOrderForKOT(aliased).orderType).toBe('DELIVERY');

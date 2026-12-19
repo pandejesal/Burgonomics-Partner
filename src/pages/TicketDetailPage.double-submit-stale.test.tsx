@@ -186,4 +186,28 @@ describe('TicketDetailPage — double-submit & stale drafts', () => {
     expect(tabByLabel('Internal note').getAttribute('aria-selected')).toBe('false');
     expect(container.querySelector('input[aria-label="Reply to customer"]')).toBeTruthy();
   });
+
+  it('renders the ticket time in IST and says not recorded when absent', async () => {
+    // The fixture has no createdAt: the header must say so, never "Recent".
+    expect(container.textContent).not.toContain('Recent');
+    expect(container.textContent).toContain('not recorded');
+
+    const originalTz = process.env.TZ;
+    process.env.TZ = 'UTC';
+    try {
+      state.tickets = {
+        ...state.tickets,
+        // 16:30Z is 22:00 IST: a device-clock formatter on UTC would print 16:30.
+        tkt_1: {
+          ...makeTicket('tkt_1'),
+          createdAt: { toDate: () => new Date('2026-12-19T16:30:00.000Z') },
+        },
+      };
+      await renderPage();
+      expect(container.textContent).toContain('19 Dec 2026, 22:00');
+      expect(container.textContent).not.toContain('16:30');
+    } finally {
+      process.env.TZ = originalTz;
+    }
+  });
 });

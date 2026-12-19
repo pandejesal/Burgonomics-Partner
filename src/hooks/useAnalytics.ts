@@ -11,6 +11,7 @@ import {
   limit,
   getDocs,
   orderBy,
+  startAfter,
   Timestamp,
 } from 'firebase/firestore';
 import { subDays } from 'date-fns';
@@ -38,6 +39,14 @@ import {
   resolveScopedBranchIds,
 } from '@/utils/branchScope';
 import { fetchOrdersForBranchChunks } from '@/utils/analyticsOrders';
+
+/**
+ * Brand-wide outlet directory read: Firestore pages of this size, followed by
+ * startAfter until exhausted. MAX_BRANCH_PAGES bounds the read (1000 outlets);
+ * hitting the bound is disclosed in `warnings`, never silent.
+ */
+export const BRANCH_PAGE_SIZE = 100;
+export const MAX_BRANCH_PAGES = 10;
 
 export interface DailyRevenue {
   date: string;
@@ -251,17 +260,38 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
           if (selectedBranchId && selectedBranchId !== 'all') {
             branchIds = [selectedBranchId];
           } else if (['brand_owner', 'developer', 'support'].includes(user.role)) {
-            const branchesSnap = await getDocs(
-              query(collection(db, 'branches'), limit(100))
-            );
-            branchesSnap.docs.forEach((d) => {
-              branchIds.push(d.id);
-              const data = d.data();
-              branchMeta[d.id] = {
-                name: data.name || d.id,
-                city: data.city || 'Gujarat',
-              };
-            });
+            // Every outlet matters: a single limit(100) silently dropped the
+            // 101st branch, and its orders were then filtered out in memory as
+            // if the outlet did not exist. Page until exhausted with the same
+            // document-id order (startAfter needs the matching orderBy), and
+            // disclose a read that stops at the page bound instead of showing
+            // a partial brand as complete.
+            let lastBranchDoc: unknown = null;
+            for (let page = 0; page < MAX_BRANCH_PAGES; page += 1) {
+              const branchesSnap = await getDocs(
+                query(
+                  collection(db, 'branches'),
+                  orderBy('__name__'),
+                  ...(lastBranchDoc ? [startAfter(lastBranchDoc)] : []),
+                  limit(BRANCH_PAGE_SIZE)
+                )
+              );
+              branchesSnap.docs.forEach((d) => {
+                branchIds.push(d.id);
+                const data = d.data();
+                branchMeta[d.id] = {
+                  name: data.name || d.id,
+                  city: data.city || 'Gujarat',
+                };
+              });
+              if (branchesSnap.docs.length < BRANCH_PAGE_SIZE) break;
+              lastBranchDoc = branchesSnap.docs[branchesSnap.docs.length - 1];
+              if (page === MAX_BRANCH_PAGES - 1) {
+                warnings.push(
+                  `Outlet list truncated at ${MAX_BRANCH_PAGES * BRANCH_PAGE_SIZE} outlets - figures may exclude some outlets.`
+                );
+              }
+            }
           }
         }
       } catch (err) {

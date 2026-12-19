@@ -24,6 +24,7 @@ vi.mock('firebase/firestore', () => ({
 
 import { adminCustomersService } from './adminCustomersService';
 import type { CustomerProfile } from '../pages/customersData';
+import { assessChurnRisk } from '../pages/customerChurn';
 
 interface FakeDoc {
   id: string;
@@ -90,5 +91,37 @@ describe('adminCustomersService.listenLiveCustomers', () => {
 
     expect(customers[0].avatar).toBe('https://cdn.burgonomics.test/a.jpg');
     expect(customers[1].avatar).toBe('https://cdn.burgonomics.test/b.jpg');
+  });
+
+  it('leaves absent last-order and join timestamps empty instead of stamping "now"', () => {
+    const [customer] = listen([
+      { id: 'cust_undated', data: { name: 'Undated', ordersCount: 2 } },
+    ]);
+
+    expect(customer.lastOrderDate).toBe('');
+    expect(customer.joinedAt).toBe('');
+    // Consumers treat "" as unknown: churn is unmeasurable, not "active today".
+    expect(
+      assessChurnRisk(
+        { ordersCount: customer.ordersCount, lastOrderDate: customer.lastOrderDate },
+        Date.now(),
+      ).level,
+    ).toBe('unknown');
+  });
+
+  it('maps stored timestamps to their real dates', () => {
+    const [customer] = listen([
+      {
+        id: 'cust_dated',
+        data: {
+          name: 'Dated',
+          lastActiveAt: { seconds: 1_766_000_000 },
+          createdAt: { seconds: 1_700_000_000 },
+        },
+      },
+    ]);
+
+    expect(customer.lastOrderDate).toBe(new Date(1_766_000_000 * 1000).toISOString());
+    expect(customer.joinedAt).toBe(new Date(1_700_000_000 * 1000).toISOString());
   });
 });

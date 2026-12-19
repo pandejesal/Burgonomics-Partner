@@ -406,7 +406,7 @@ export const AdminCustomerProfilePage: React.FC = () => {
               <div className="pt-3.5 border-t border-gray-100 dark:border-gray-800/40 text-[10px] text-gray-400 font-mono flex justify-between">
                 <span>Registration Date:</span>
                 <span className="font-bold text-gray-700 dark:text-gray-300">
-                  {profile.joinedAt}
+                  {profile.joinedAt || "not recorded"}
                 </span>
               </div>
             </div>

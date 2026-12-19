@@ -55,6 +55,7 @@ import { logger } from "@/core/logging/logger";
 import {
   isGlobalRole,
   resolveBoardStoreFilter,
+  resolveStoreRestId,
   scopeTruncationNotice,
 } from "@/utils/branchScope";
 import { isStaleOrderConflict } from "@/utils/orderConflict";
@@ -311,6 +312,13 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
   const [isSimulatorEnabled, setIsSimulatorEnabled] = useState(false);
   const [viewMode, setViewMode] = useState<"live" | "history">(defaultTab);
   const [selectedOrder, setSelectedOrder] = useState<RichOrder | null>(null);
+  // The Petpooja Restaurant ID is server-owned per store (`GET /stores/:id/link`),
+  // resolved asynchronously like every other server-link read. The old drawer
+  // printed a hardcoded "PP-RES-CP07" for every outlet.
+  const [storeRestId, setStoreRestId] = useState<{
+    storeId: string;
+    restId: string | null;
+  } | null>(null);
   // A11Y-08: the slide-over is a modal. It carries dialog semantics, traps Tab,
   // closes on Escape, and returns focus to the row/card that opened it (a
   // mouse click on the card leaves the card unfocused, so the trigger element
@@ -378,6 +386,12 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     order: RichOrder;
     type: "KOT" | "INVOICE" | "TAX_RECEIPT";
   } | null>(null);
+  // Only a server-owned GSTIN makes the slip a tax invoice. Absent, it is a
+  // payment receipt and the preview tabs must not call it a tax document.
+  const printReceiptGstin =
+    typeof printReceiptData?.order?.store?.gstin === "string"
+      ? printReceiptData.order.store.gstin.trim()
+      : "";
 
   // W4-R3-F2: today's completed count + paid revenue come from a dedicated
   // IST-day query, NOT from the live board (`orders` holds open tickets only).
@@ -402,6 +416,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     setConfirmAction(null);
     setBulkCancelSelection(null);
     setPrintReceiptData(null);
+    setStoreRestId(null);
     setTodayStats(null);
     setTodayStatsError(null);
   }, []);
@@ -423,6 +438,29 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     }
     orderDrawerWasOpenRef.current = selectedOrder !== null;
   }, [selectedOrder]);
+
+  // Resolve the selected order's outlet restaurant id from the server link.
+  // A stale answer for a previously selected order is discarded by keying the
+  // state on the store id; a 404/unlinked store resolves to null ("not linked").
+  const selectedStoreId = selectedOrder?.store?.id ?? "";
+  useEffect(() => {
+    if (!selectedStoreId) return;
+    let active = true;
+    resolveStoreRestId(selectedStoreId)
+      .then((restId) => {
+        if (active) setStoreRestId({ storeId: selectedStoreId, restId });
+      })
+      .catch(() => {
+        if (active) setStoreRestId({ storeId: selectedStoreId, restId: null });
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedStoreId]);
+  const selectedRestId =
+    storeRestId && storeRestId.storeId === selectedStoreId
+      ? storeRestId.restId
+      : undefined;
 
   // Fetch Live Orders. The service retires its own listeners on a session
   // change; the owner key restarts them for the new operator.
@@ -1379,26 +1417,28 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                       </div>
                       <div className="flex-1 min-w-0">
                         <span className="block font-black text-sm text-gray-900 dark:text-white truncate">
-                          {selectedOrder.address?.contactName || "Walk-In Dine-In Customer"}
+                          {selectedOrder.address?.contactName || "Not recorded"}
                         </span>
-                        <div className="flex items-center gap-1 text-xs text-accent dark:text-accent-light font-bold mt-0.5">
-                          <Award size={13} />
-                          <span>{selectedOrder.customerCohort || "Gold Tier Member"}</span>
-                        </div>
+                        {selectedOrder.customerCohort && (
+                          <div className="flex items-center gap-1 text-xs text-accent dark:text-accent-light font-bold mt-0.5">
+                            <Award size={13} />
+                            <span>{selectedOrder.customerCohort}</span>
+                          </div>
+                        )}
                       </div>
                     </div>
 
                     <div className="space-y-2 border-t border-gray-100 dark:border-gray-800/40 pt-3 text-xs">
                       <div className="flex items-center gap-2 text-gray-600 dark:text-gray-400 font-bold">
                         <Phone size={13} className="text-gray-400" />
-                        <span>{selectedOrder.address?.contactPhone || "N/A (Table Client)"}</span>
+                        <span>{selectedOrder.address?.contactPhone || "Not recorded"}</span>
                       </div>
-                      <div className="flex items-center gap-2 text-gray-600 dark:text-gray-400 font-bold">
-                        <Mail size={13} className="text-gray-400" />
-                        <span className="truncate">
-                          {selectedOrder.customerEmail || "No email on file"}
-                        </span>
-                      </div>
+                      {selectedOrder.customerEmail && (
+                        <div className="flex items-center gap-2 text-gray-600 dark:text-gray-400 font-bold">
+                          <Mail size={13} className="text-gray-400" />
+                          <span className="truncate">{selectedOrder.customerEmail}</span>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1670,7 +1710,11 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                     <div className="space-y-2 text-[11px] font-mono font-semibold text-gray-400">
                       <div className="flex justify-between">
                         <span>Restaurant ID:</span>
-                        <span className="text-gray-600 dark:text-gray-300">PP-RES-CP07</span>
+                        <span className="text-gray-600 dark:text-gray-300">
+                          {selectedRestId === undefined
+                            ? "checking…"
+                            : selectedRestId || "not linked"}
+                        </span>
                       </div>
                       <div className="flex justify-between">
                         <span>KOT Number:</span>
@@ -2179,8 +2223,12 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                   {t === "KOT"
                     ? "Kitchen KOT"
                     : t === "INVOICE"
-                      ? "Customer Invoice"
-                      : "Tax Receipt"}
+                      ? printReceiptGstin
+                        ? "Tax Invoice"
+                        : "Customer Receipt"
+                      : printReceiptGstin
+                        ? "Tax Receipt"
+                        : "Payment Receipt"}
                 </button>
               ))}
             </div>
@@ -2213,8 +2261,18 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                   // 48-column layout there wraps mid-token at the printer.
                   const config = getStoredPrinterConfig();
                   const columns = SLIP_COLUMNS[config.paperSize];
+                  // The print job name is a document title too: never call an
+                  // unregistered slip a tax invoice/receipt.
+                  const slipTitle =
+                    printReceiptData.type === "KOT"
+                      ? "KOT"
+                      : printReceiptGstin
+                        ? printReceiptData.type === "TAX_RECEIPT"
+                          ? "Tax Receipt"
+                          : "Tax Invoice"
+                        : "Payment Receipt";
                   const outcome = printSlipDocument({
-                    title: `Burgonomics ${printReceiptData.type}`,
+                    title: `Burgonomics ${slipTitle}`,
                     text: getThermalReceiptText(
                       printReceiptData.order,
                       printReceiptData.type,

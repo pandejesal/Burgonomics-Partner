@@ -2,6 +2,7 @@
  * Utility for exporting structured data to CSV files with UTF-8 BOM support.
  */
 import { toast } from "sonner";
+import { istDayKey } from "./analyticsMath";
 
 export interface CsvColumn<T> {
   header: string;
@@ -58,6 +59,16 @@ export function downloadCsv(filename: string, csvContent: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/**
+ * Download name for a CSV export. The date is the ASIA/KOLKATA business day:
+ * `toISOString()` is UTC, so an export taken between 00:00 and 05:29 IST was
+ * stamped with yesterday's date (and a whole non-IST device shifts it too).
+ */
+export function csvExportFileName(filename: string, now: Date = new Date()): string {
+  const day = istDayKey(now);
+  return day ? `${filename}_${day}.csv` : `${filename}.csv`;
+}
+
 export function exportToCsv<T>(
   filename: string,
   data: T[],
@@ -77,8 +88,5 @@ export function exportToCsv<T>(
   );
 
   const csvContent = "\uFEFF" + [headerRow, ...rows].join("\r\n");
-  downloadCsv(
-    `${filename}_${new Date().toISOString().slice(0, 10)}.csv`,
-    csvContent,
-  );
+  downloadCsv(csvExportFileName(filename), csvContent);
 }
