@@ -696,11 +696,13 @@ export function gstDisplayFor(
   const packagingGst = finiteNum(input?.packagingGst);
   // The pricing engine writes both halves. A doc that stamped the model but
   // lost the split still carries the authoritative GST total, so fall back to
-  // it instead of printing a 0 tax row.
+  // it instead of printing a 0 tax row. A HALF split is not a split: summing
+  // {packagingGst: 1} alone would print ₹1 against a ₹25 tax line, so exactly
+  // one half present also falls back to the declared total.
   const split =
-    foodGst === null && packagingGst === null
-      ? null
-      : Math.round(((foodGst ?? 0) + (packagingGst ?? 0)) * 100) / 100;
+    foodGst !== null && packagingGst !== null
+      ? Math.round((foodGst + packagingGst) * 100) / 100
+      : null;
   return { label: 'GST (5%)', amount: split ?? declared, added: true };
 }
 

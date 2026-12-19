@@ -1160,7 +1160,14 @@ export const adminOrdersService = {
           receive(key),
           (error) => {
             if (!active()) return;
+            // Drop the scope key with the listeners: keeping it made the next
+            // identical registry emission hit `nextKey === scopeKey` and never
+            // resubscribe, so the KPI stayed on the error until unrelated data
+            // changed or the page reloaded. The generation fence still stops a
+            // late snapshot from the failed listener from republishing.
+            scopeKey = null;
             clearListeners();
+            publishZero();
             onError(error instanceof Error ? error : new Error(String(error)));
           },
         );
@@ -1220,6 +1227,11 @@ export const adminOrdersService = {
         // Force a fresh window even when the branch scope is unchanged: the
         // day bound moved, so the old chunk listeners are for yesterday.
         scopeKey = null;
+        // The page has no pending state: without this the yesterday figure
+        // keeps rendering under "since 12:00 am IST" until the first new
+        // snapshot (indefinitely while offline). Zero until the new day answers
+        // is the honest choice over a stale number under a new caption.
+        publishZero();
         startScope(registrySnapshot);
         scheduleMidnight();
       }, wait);

@@ -370,6 +370,30 @@ describe('gstDisplayFor labelling (R-GST)', () => {
     });
   });
 
+  it('uses the exact split when BOTH halves are present', () => {
+    expect(gstDisplayFor({ taxModel: 'exclusive', foodGst: 24, packagingGst: 1 })).toEqual({
+      label: 'GST (5%)',
+      amount: 25,
+      added: true,
+    });
+  });
+
+  it('does not treat a packaging-only half as the whole GST: declared 25 wins over 1', () => {
+    expect(gstDisplayFor({ taxModel: 'exclusive', packagingGst: 1, taxes: 25 })).toEqual({
+      label: 'GST (5%)',
+      amount: 25,
+      added: true,
+    });
+  });
+
+  it('does not treat a food-only half as the whole GST: declared 25 wins over 24', () => {
+    expect(gstDisplayFor({ taxModel: 'exclusive', foodGst: 24, tax: 25 })).toEqual({
+      label: 'GST (5%)',
+      amount: 25,
+      added: true,
+    });
+  });
+
   it('labels a legacy order "Incl. GST (5%)" and never marks it ADDED', () => {
     expect(gstDisplayFor({ tax: 4.77, taxes: 4.77 })).toEqual({
       label: 'Incl. GST (5%)',

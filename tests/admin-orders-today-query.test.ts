@@ -212,6 +212,39 @@ describe('listenTodayCompletedOrders', () => {
     expect(errors[0].message).toMatch(/permission/i);
   });
 
+  it('chunk read error drops the scope key so an identical registry re-emit resubscribes', () => {
+    auth.user = { id: 'reg_1', role: 'regional_manager', branchIds: ['forged'] };
+    const published: Array<{ completedCount: number; paidRevenue: number; truncated: boolean }> = [];
+    const errors: Error[] = [];
+    adminOrdersService.listenTodayCompletedOrders(
+      'all',
+      (stats) => published.push(stats),
+      (err) => errors.push(err),
+    );
+    const registry = { role: 'regional_manager', branchIds: ['branch_a'] };
+    registryListener().next(registrySnapshot(registry));
+    expect(captured.queries).toHaveLength(1);
+
+    const failedQuery = captured.queries[0];
+    failedQuery.next(snapshot([openOrder('ord_1')]));
+    expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 250, truncated: false });
+
+    failedQuery.error(new Error('unavailable'));
+    expect(errors).toHaveLength(1);
+    expect(failedQuery.stopped).toBe(true);
+
+    // Same registry answer as before: only a reset scope key lets it rebuild.
+    registryListener().next(registrySnapshot(registry));
+    expect(captured.queries).toHaveLength(2);
+
+    const afterError = published.length;
+    failedQuery.next(snapshot([openOrder('ord_late')]));
+    expect(published.length).toBe(afterError);
+
+    captured.queries[1].next(snapshot([openOrder('ord_2')]));
+    expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 250, truncated: false });
+  });
+
   it('regional registry: revocation tears down the chunk listeners and a late snapshot cannot republish', () => {
     auth.user = { id: 'reg_1', role: 'regional_manager', branchIds: ['forged'] };
     const published: Array<{ completedCount: number; paidRevenue: number; truncated: boolean }> = [];
@@ -265,6 +298,48 @@ describe('listenTodayCompletedOrders', () => {
 
     captured.queries[0].next(snapshot([openOrder('ord_1')]));
     expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 250, truncated: false });
+  });
+
+  it('midnight rollover rebuilds the day window and drops yesterday from the new caption', () => {
+    vi.useFakeTimers();
+    try {
+      // 23:59:59 IST on Dec 19 (18:29:59Z): the rollover timer fires in 2s.
+      vi.setSystemTime(new Date('2026-12-19T18:29:59.000Z'));
+      const published: Array<{ completedCount: number; paidRevenue: number; truncated: boolean }> = [];
+      const stop = adminOrdersService.listenTodayCompletedOrders(
+        'all',
+        (stats) => published.push(stats),
+        () => {},
+      );
+      expect(captured.queries).toHaveLength(1);
+      const oldQuery = captured.queries[0];
+      oldQuery.next(snapshot([openOrder('ord_yesterday')]));
+      expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 250, truncated: false });
+
+      // 00:00:01 IST on Dec 20.
+      vi.advanceTimersByTime(2_000);
+
+      expect(oldQuery.stopped).toBe(true);
+      expect(captured.queries).toHaveLength(2);
+      const dayBound = dayBoundOf(captured.queries[1].constraints);
+      expect(dayBound).toBe(startOfIstDay(new Date()).getTime());
+      expect(new Date(dayBound).toISOString()).toBe('2026-12-19T18:30:00.000Z');
+
+      // The page has no pending state, so the cleared figure is an explicit
+      // zero - never yesterday's count under "since 12:00 am IST".
+      expect(published.at(-1)).toEqual({ completedCount: 0, paidRevenue: 0, truncated: false });
+
+      const afterRollover = published.length;
+      oldQuery.next(snapshot([openOrder('ord_late')]));
+      expect(published.length).toBe(afterRollover);
+      expect(published.at(-1)).toEqual({ completedCount: 0, paidRevenue: 0, truncated: false });
+
+      captured.queries[1].next(snapshot([openOrder('ord_today')]));
+      expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 250, truncated: false });
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
