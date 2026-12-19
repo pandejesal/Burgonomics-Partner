@@ -88,6 +88,7 @@ vi.mock('@/services/partnerFunctionsApi', () => ({ partnerFunctionsApi: { bumpOr
 
 import { adminOrdersService, summarizeTodayCompleted } from '../src/admin/services/adminOrdersService';
 import { startOfIstDay } from '../src/utils/analyticsMath';
+import { getDocs } from 'firebase/firestore';
 
 const openOrder = (id: string) => ({
   id,
@@ -146,6 +147,59 @@ describe('listenTodayCompletedOrders', () => {
     auth.user = { id: 'u1', role: 'branch_owner', branchIds: ['branch_a'] };
     auth.listeners.clear();
     vi.clearAllMocks();
+    vi.mocked(getDocs).mockReset();
+  });
+
+  it('merges the bounded Delivery alias page for a brand reader, keeping only in-scope rows', async () => {
+    auth.user = { id: 'u1', role: 'brand_owner', branchIds: [] };
+    const published: Array<{ completedCount: number; paidRevenue: number; truncated: boolean }> = [];
+    const errors: Error[] = [];
+    const deliveryDoc = {
+      id: 'ord_delivery',
+      data: () => ({
+        // Delivery-shaped: store.id only, NO branchId.
+        store: { id: 'demo' },
+        status: 'delivered',
+        paymentStatus: 'paid',
+        items: [],
+        totals: { grandTotal: 250 },
+        orderType: 'delivery',
+        createdAt: Date.now(),
+      }),
+    };
+    const unlinkedDoc = {
+      id: 'ord_unlinked',
+      data: () => ({
+        store: { id: 'str_other' },
+        status: 'delivered',
+        paymentStatus: 'paid',
+        items: [],
+        totals: { grandTotal: 999 },
+        orderType: 'delivery',
+        createdAt: Date.now(),
+      }),
+    };
+    vi.mocked(getDocs).mockResolvedValue({ docs: [deliveryDoc, unlinkedDoc] } as never);
+
+    adminOrdersService.listenTodayCompletedOrders(
+      'demo',
+      (stats) => published.push(stats),
+      (err) => errors.push(err),
+    );
+
+    await vi.waitFor(() => expect(published.length).toBeGreaterThan(0));
+    expect(errors).toHaveLength(0);
+    expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 250, truncated: false });
+  });
+
+  it('does not issue the brand-wide alias read for a branch_owner with a linked store', () => {
+    auth.user = { id: 'u1', role: 'branch_owner', branchIds: ['demo'] };
+    adminOrdersService.listenTodayCompletedOrders('demo', () => {}, () => {});
+
+    expect(captured.queries).toHaveLength(1);
+    // A branch cannot prove brand-wide access; the page discloses the
+    // Delivery-linked exclusion instead of asking for a denied read.
+    expect(getDocs).not.toHaveBeenCalled();
   });
 
   it('queries only today (IST) for the authorised branch, newest first and bounded', () => {

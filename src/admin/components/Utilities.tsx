@@ -158,6 +158,10 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {
       event.preventDefault();
+      // The confirm may sit on top of a drawer/modal that also listens for
+      // Escape on document. Only this dialog may close: without stopping the
+      // native event, Escape dismissed BOTH layers at once.
+      event.stopPropagation();
       requestClose();
       return;
     }

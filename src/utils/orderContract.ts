@@ -12,6 +12,7 @@ import {
   branchIdForDeliveryStore,
   deliveryStoreIdsForBranches,
 } from './storeBranchRegistry';
+import { FIRESTORE_IN_LIMIT } from './branchScope';
 
 /**
  * orderContract — Partner ↔ Delivery (customer app) order interop adapter.
@@ -837,12 +838,32 @@ export async function fetchAliasedStoreOrders(
   // Refuse BEFORE mapping: a caller without the capability must not even build
   // the predicate, so there is nothing to accidentally send later.
   if (!canReadAliasedStoreOrders(capability?.role)) return [];
-  const storeIds = deliveryStoreIdsForBranches(branchIds).slice(0, 10);
+  const storeIds = deliveryStoreIdsForBranches(branchIds);
   if (storeIds.length === 0) return [];
-  const base = query(collection(db, 'orders'), where('store.id', 'in', storeIds));
   const pageLimit = resolveAliasStorePageLimit(capability);
-  const snap = await getDocs(pageLimit === null ? base : query(base, limit(pageLimit)));
-  return snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, any> }));
+  // Firestore's `in` accepts at most 10 values. The old `.slice(0, 10)` silently
+  // dropped every linked store past the tenth, so a brand scope with 11 links
+  // lost a whole outlet's Delivery docs with no signal. Query in chunks and
+  // merge instead.
+  const rows: RawOrderDoc[] = [];
+  // A caller-supplied page bound is GLOBAL across the chunks, not per chunk:
+  // multiplying it by the chunk count would both over-read and break the
+  // callers' `pageWasCapped(rows.length)` disclosure (a full page must come
+  // back exactly `limit` long). Spend the budget chunk by chunk and stop once
+  // it is exhausted; the truncated result is then disclosed by the caller.
+  let remaining = pageLimit;
+  for (let index = 0; index < storeIds.length; index += FIRESTORE_IN_LIMIT) {
+    const chunk = storeIds.slice(index, index + FIRESTORE_IN_LIMIT);
+    const base = query(collection(db, 'orders'), where('store.id', 'in', chunk));
+    const bounded = remaining === null ? base : query(base, limit(Math.max(1, remaining)));
+    const snap = await getDocs(bounded);
+    snap.docs.forEach((d) => rows.push({ id: d.id, data: d.data() as Record<string, any> }));
+    if (remaining !== null) {
+      remaining -= snap.docs.length;
+      if (remaining <= 0) break;
+    }
+  }
+  return rows;
 }
 
 /** Sort key both apps' timestamps satisfy (ISO string, Timestamp, or number). */

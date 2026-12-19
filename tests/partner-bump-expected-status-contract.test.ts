@@ -57,6 +57,7 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 import { partnerFunctionsApi } from '@/services/partnerFunctionsApi';
 import { useOrder } from '@/hooks/useOrder';
+import { isStaleOrderConflict } from '@/utils/orderConflict';
 
 const realFetch = globalThis.fetch;
 
@@ -138,6 +139,33 @@ describe('partnerFunctionsApi.bumpOrderStatus — expectedStatus reaches the wir
     expect(JSON.parse(String(calls[0].init.body))).toMatchObject({
       expectedStatus: 'preparing',
     });
+  });
+
+  it('keeps the 409 status/code/cause under the mapped staff message', async () => {
+    // The server's stale message carries no "stale"/"conflict" keyword, so a
+    // plain Error(mappedMessage) made isStaleOrderConflict() false: the board
+    // toasted "order unchanged" instead of refreshing, and the offline outbox
+    // retried a permanently stale row forever.
+    recordingFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            code: 'STALE_ORDER_STATUS',
+            error: 'Order o moved to READY since the screen loaded; refresh before acting',
+          }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } },
+        ),
+    );
+
+    const rejection = await partnerFunctionsApi
+      .bumpOrderStatus({ orderId: 'ord_4', status: 'ready', expectedStatus: 'preparing' })
+      .catch((error: unknown) => error);
+
+    expect(rejection).toBeInstanceOf(Error);
+    expect((rejection as { status?: unknown }).status).toBe(409);
+    expect((rejection as { code?: unknown }).code).toBe('STALE_ORDER_STATUS');
+    expect((rejection as { cause?: unknown }).cause).toBeTruthy();
+    expect(isStaleOrderConflict(rejection)).toBe(true);
   });
 });
 

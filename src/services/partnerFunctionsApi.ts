@@ -2213,7 +2213,14 @@ export const partnerFunctionsApi = {
     } catch (error) {
       // Known server verdicts (e.g. DELIVERY_OTP_REQUIRED) get the action staff
       // must take instead of a raw code; unknown failures keep their message.
-      throw new Error(orderStatusWriteErrorMessage(error));
+      const message = orderStatusWriteErrorMessage(error);
+      if (error instanceof Error) {
+        // Keep the original instance's status/code fields for stale-409 checks.
+        error.message = message;
+        (error as Error & { cause?: unknown }).cause = error;
+        throw error;
+      }
+      throw new Error(message);
     }
   },
 

@@ -32,6 +32,7 @@ import {
 import {
   normalizeOrderDoc,
   fetchAliasedStoreOrders,
+  canReadAliasedStoreOrders,
   orderDocTimeMs,
   createKdsIngestionGate,
   resolveGatewayPaymentId,
@@ -1126,13 +1127,19 @@ export const adminOrdersService = {
       const active = () => current() && generation === revision;
       const pages = new Map<string, Map<string, Record<string, any>>>();
       const capped = new Set<string>();
-      const dayStart = Timestamp.fromDate(startOfIstDay(new Date()));
+      const dayStartMs = startOfIstDay(new Date()).getTime();
+      const dayStart = Timestamp.fromDate(new Date(dayStartMs));
 
       const publish = () => {
         if (!active()) return;
         const rows: RichOrder[] = [];
+        // The alias page can overlap a branch chunk (a doc carrying both
+        // branchId and store.id): count each order once.
+        const seen = new Set<string>();
         for (const page of pages.values()) {
           for (const [id, data] of page) {
+            if (seen.has(id)) continue;
+            seen.add(id);
             if (rowBelongsToScope(data, scope, selection)) rows.push(toRichOrder(id, data));
           }
         }
@@ -1184,6 +1191,45 @@ export const adminOrdersService = {
         chunkOrderBranchIds(directQueryBranchIds(scope, selection)).forEach((chunk, index) => {
           subscribe(`branch:${index}`, [where("branchId", "in", chunk)]);
         });
+      }
+
+      // Delivery-shaped docs carry store.id, not branchId, so the chunk
+      // listeners above can never see them. A brand-wide reader may issue the
+      // store-selected alias read (the rules only authorise it for that
+      // capability); merge its bounded page into the same figures, keeping
+      // only rows this scope and this IST day actually own. Scoped roles
+      // cannot prove brand-wide access, and the page discloses their
+      // exclusion instead of presenting the figure as brand-complete.
+      if (canReadAliasedStoreOrders(user?.role)) {
+        const aliasScope = selection ? outletSelectionIds(selection) : [...scope.branchIds];
+        void fetchAliasedStoreOrders(db, aliasScope, {
+          role: user?.role ?? null,
+          limit: OPEN_ORDER_PAGE_SIZE,
+        })
+          .then((rows) => {
+            if (!active()) return;
+            if (pageWasCapped(rows.length)) capped.add("alias");
+            else capped.delete("alias");
+            const page = new Map<string, Record<string, any>>();
+            for (const row of rows) {
+              // No createdAt-bearing Delivery doc can be inside the day
+              // window the chunk queries enforce, so filter here rather than
+              // widening the KPI to all time.
+              if (orderDocTimeMs(row.data) >= dayStartMs) page.set(row.id, row.data);
+            }
+            pages.set("alias", page);
+            publish();
+          })
+          .catch((error) => {
+            if (!active()) return;
+            // A refused/failed alias read must not masquerade as a smaller
+            // total: fail the KPI (with Retry on the page) exactly like a
+            // failed chunk listener.
+            scopeKey = null;
+            clearListeners();
+            publishZero();
+            onError(error instanceof Error ? error : new Error(String(error)));
+          });
       }
       // No placeholder publish: until a snapshot lands there is no figure, and
       // the page renders "—" rather than a confident zero.

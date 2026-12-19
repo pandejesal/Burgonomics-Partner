@@ -45,6 +45,7 @@ import { PetpoojaKotResolver } from "@/features/orders/components/PetpoojaKotRes
 import {
   PETPOOJA_KOT_UNCONFIRMED_LABEL,
   PETPOOJA_KOT_FAILED_LABEL,
+  canReadAliasedStoreOrders,
   describePetpoojaSyncOutcome,
   gstDisplayFor,
 } from "@/utils/orderContract";
@@ -61,7 +62,7 @@ import {
 import { isStaleOrderConflict } from "@/utils/orderConflict";
 import { historyWindowTruncationNotice, orderWindowTruncationNotice } from "@/utils/orderWindow";
 import { istDateTimeLabel } from "@/utils/istDay";
-import { outletSelectionMatchesStore } from "@/utils/storeBranchRegistry";
+import { outletSelectionMatchesStore, outletSelectionIds, deliveryStoreIdsForBranches } from "@/utils/storeBranchRegistry";
 import {
   PAYMENT_METHOD_FILTER_OPTIONS,
   paymentMethodMatchesFilter,
@@ -342,10 +343,6 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
   // mouse click on the card leaves the card unfocused, so the trigger element
   // is captured explicitly rather than relying on document.activeElement).
   const lastOrderTriggerRef = useRef<HTMLElement | null>(null);
-  const orderDrawerRef = useDialogFocusTrap<HTMLDivElement>({
-    active: selectedOrder !== null,
-    onEscape: () => setSelectedOrder(null),
-  });
 
   // Audio & Simulation controllers
   const [isSoundEnabled, setIsSoundEnabled] = useState<boolean>(true);
@@ -356,6 +353,44 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
   const [filterFulfillment, setFilterFulfillment] = useState<string>("all");
   const [filterPayment, setFilterPayment] = useState<string>("all");
 
+  // M4: options are built from the real store directory (plus any outlet
+  // already present in loaded orders) — never the old hardcoded id list.
+  // Scoped operators only get outlets they are assigned: the dropdown used to
+  // offer every store from the brand-readable directory, but choosing an
+  // unassigned one made the KPI read the whole assignment while the table
+  // filtered to a store it may not read. Every selectable option must make
+  // both agree.
+  const storeOptions = useMemo(() => {
+    const options = buildStoreOptions(storeDirectory, orders);
+    const role = (selectedRole || undefined) as UserRole | undefined;
+    if (isGlobalRole(role)) return options;
+    const seen = new Set<string>();
+    return assignedStoreIds
+      .filter((id) => {
+        if (!id || seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      })
+      .map((id) => {
+        const match =
+          options.find((option) => option.id === id) ??
+          options.find((option) => outletSelectionMatchesStore(option.id, id));
+        return { id, name: match?.name ?? id };
+      });
+  }, [storeDirectory, orders, selectedRole, assignedStoreIds]);
+
+  // A persisted filter outside the selectable set (localStorage is
+  // user-writable, and a role can change between sessions) must not narrow the
+  // table to nothing while the KPI reads the whole assignment. Global roles may
+  // keep any outlet id (a store can legitimately have no live rows right now,
+  // so the option list is not proof the id is invalid).
+  const effectiveStoreFilter = useMemo(() => {
+    if (filterStore === "all") return "all";
+    const role = (selectedRole || undefined) as UserRole | undefined;
+    if (isGlobalRole(role)) return filterStore;
+    return assignedStoreIds.includes(filterStore) ? filterStore : "all";
+  }, [filterStore, selectedRole, assignedStoreIds]);
+
   // F8: scoped roles read the FULL assigned scope; the outlet filter narrows
   // within it. The old clamp to branchIds[0] made the filter inert — a
   // branch_owner with two outlets could never see the second one.
@@ -364,9 +399,9 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
       resolveBoardStoreFilter(
         (selectedRole || undefined) as UserRole | undefined,
         assignedStoreIds,
-        filterStore,
+        effectiveStoreFilter,
       ),
-    [selectedRole, assignedStoreIds, filterStore],
+    [selectedRole, assignedStoreIds, effectiveStoreFilter],
   );
 
   // F6: the Firestore `in` cap truncates scoped reads to 10 outlets — say so
@@ -428,6 +463,22 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
       ? printReceiptData.order.store.gstin.trim()
       : "";
 
+  // A11Y-08: the slide-over is a modal (dialog semantics + Tab trap + Escape +
+  // focus restore). A nested overlay owns Escape while it is open: closing the
+  // drawer underneath would throw away the operator's confirmation/preview.
+  const orderDrawerRef = useDialogFocusTrap<HTMLDivElement>({
+    active: selectedOrder !== null,
+    onEscape: () => {
+      if (confirmAction || bulkCancelSelection || printReceiptData) return;
+      setSelectedOrder(null);
+    },
+  });
+  // F07: the thermal ticket preview is a modal too, not a bare div overlay.
+  const printReceiptRef = useDialogFocusTrap<HTMLDivElement>({
+    active: printReceiptData !== null,
+    onEscape: () => setPrintReceiptData(null),
+  });
+
   // W4-R3-F2: today's completed count + paid revenue come from a dedicated
   // IST-day query, NOT from the live board (`orders` holds open tickets only).
   // Declared before `resetOwnedView`, which clears them on an operator switch.
@@ -445,6 +496,10 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     message: string;
     filter: string | null;
   } | null>(null);
+  // Retry counter for the day read: bumping it re-runs the listener effect
+  // with the SAME outlet filter instead of waiting for a filter change or a
+  // reload after a failed read.
+  const [kpiEpoch, setKpiEpoch] = useState(0);
 
   // Everything on this board belongs to one operator and one read scope: the
   // rows, the open drawer and any staged confirmation, bulk cancel or receipt.
@@ -687,7 +742,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
       },
     );
     return () => unsubscribe();
-  }, [boardStoreFilter, ownerKey, hasAdmin]);
+  }, [boardStoreFilter, ownerKey, hasAdmin, kpiEpoch]);
 
   // The signed-in operator is the audit actor for every action this board takes
   // (never a hardcoded name, never a made-up team label).
@@ -718,12 +773,26 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     todayStatsError && todayStatsError.filter === boardStoreFilter
       ? todayStatsError.message
       : null;
+  // A scoped role cannot prove brand-wide access, so the store-selected
+  // Delivery alias read is refused for it (rules are not filters). When a
+  // verified Delivery↔Partner link exists in what it is reading, say those
+  // orders are outside this figure instead of presenting it as brand-complete.
+  // A selection narrows the read, so it also narrows what is excluded; with no
+  // selection a brand-wide read already covers every Delivery doc.
+  const deliveryAliasScopeIds =
+    effectiveStoreFilter !== "all" ? outletSelectionIds(effectiveStoreFilter) : assignedStoreIds;
+  const deliveryAliasExcluded =
+    !canReadAliasedStoreOrders(selectedRole) &&
+    deliveryStoreIdsForBranches(deliveryAliasScopeIds).length > 0;
+  const deliveryAliasNotice = deliveryAliasExcluded
+    ? " · Delivery-linked orders are not counted for this role"
+    : "";
   const todayStatsCaption = visibleTodayStatsError
     ? visibleTodayStatsError
-    : `Placed & completed since 12:00 am IST${todayWindowNotice}`;
+    : `Placed & completed since 12:00 am IST${todayWindowNotice}${deliveryAliasNotice}`;
   const todayRevenueCaption = visibleTodayStatsError
     ? "Revenue could not be read"
-    : `Completed & paid, placed since 12:00 am IST${todayWindowNotice}`;
+    : `Completed & paid, placed since 12:00 am IST${todayWindowNotice}${deliveryAliasNotice}`;
 
   // Asynchronous state updating function + audit logging write
   const handleUpdateStatus = async (
@@ -790,25 +859,18 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     }
   };
 
-  // M4: options are built from the real store directory (plus any outlet
-  // already present in loaded orders) — never the old hardcoded id list.
-  const storeOptions = useMemo(
-    () => buildStoreOptions(storeDirectory, orders),
-    [storeDirectory, orders],
-  );
-
   // Filter implementation
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
       // The selected outlet is matched by its full identity (storefront id,
       // mapped branch, linked delivery ids), not the raw id: a verified
       // Delivery↔Partner link is one outlet under either filter value.
-      if (!outletSelectionMatchesStore(o.store.id, filterStore)) return false;
+      if (!outletSelectionMatchesStore(o.store.id, effectiveStoreFilter)) return false;
       if (filterFulfillment !== "all" && o.fulfillment !== filterFulfillment) return false;
       if (!paymentMethodMatchesFilter(o.payment.method, filterPayment)) return false;
       return true;
     });
-  }, [orders, filterStore, filterFulfillment, filterPayment]);
+  }, [orders, effectiveStoreFilter, filterFulfillment, filterPayment]);
 
   // Kanban Columns configuration
   const KANBAN_COLUMNS: Array<{
@@ -1064,6 +1126,27 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
         />
       </div>
 
+      {/* A failed day read is retryable in place: without this the error
+          caption stayed until the outlet filter changed or the page reloaded. */}
+      {visibleTodayStatsError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-amber-50 dark:bg-amber-950/20 px-4 py-3 text-xs font-bold text-amber-800 dark:text-amber-200"
+        >
+          <span>{visibleTodayStatsError}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setTodayStatsError(null);
+              setKpiEpoch((epoch) => epoch + 1);
+            }}
+            className="shrink-0 rounded-xl border border-amber-500/40 px-3 py-1.5 font-black uppercase tracking-wider hover:bg-amber-100 dark:hover:bg-amber-900/30"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Live Alarm / Flashing alert bar */}
       <AnimatePresence>
         {newOrderAlert && (
@@ -1172,7 +1255,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
         {/* Store outlet filter */}
         <div className="relative">
           <select
-            value={filterStore}
+            value={effectiveStoreFilter}
             onChange={(e) => setFilterStore(e.target.value)}
             className="w-full px-4 py-3 text-xs font-bold rounded-2xl border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] text-gray-700 dark:text-gray-300 focus:outline-none"
           >
@@ -1281,8 +1364,23 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                           <motion.div
                             key={order.id}
                             layoutId={order.id}
-                            tabIndex={-1}
+                            role="button"
+                            tabIndex={0}
+                            aria-label={`Open order ${order.id} details`}
                             onClick={(event) => {
+                              lastOrderTriggerRef.current = event.currentTarget;
+                              setSelectedOrder(order);
+                            }}
+                            onKeyDown={(event) => {
+                              // The card is the only way into the drawer for
+                              // Ready / Out-for-Delivery tickets: a mouse-only
+                              // div left keyboard and screen-reader operators
+                              // with no path at all. Ignore keys from the
+                              // nested action buttons (Accept/Prepare/Ready):
+                              // they own their own activation.
+                              if (event.target !== event.currentTarget) return;
+                              if (event.key !== "Enter" && event.key !== " ") return;
+                              event.preventDefault();
                               lastOrderTriggerRef.current = event.currentTarget;
                               setSelectedOrder(order);
                             }}
@@ -2342,7 +2440,13 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
       {/* Printable Thermal Receipt Modal overlay */}
       {printReceiptData && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-[#1A1A1A] w-full max-w-md rounded-3xl overflow-hidden flex flex-col h-[90vh] shadow-2xl">
+          <div
+            ref={printReceiptRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Thermal ticket preview for order ${printReceiptData.order.id}`}
+            className="bg-white dark:bg-[#1A1A1A] w-full max-w-md rounded-3xl overflow-hidden flex flex-col h-[90vh] shadow-2xl"
+          >
             {/* Modal Header */}
             <div className="px-6 py-4 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between">
               <span className="text-xs font-black uppercase tracking-wider text-gray-500">

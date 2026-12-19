@@ -5,6 +5,7 @@ import {
   KDS_DRAIN_RETRY_DELAY_MS,
   type PendingKdsBump,
 } from './useKDSRealtimeStream';
+import { partnerFunctionsApi } from '@/services/partnerFunctionsApi';
 
 function bump(orderId: string): PendingKdsBump {
   return {
@@ -80,6 +81,46 @@ describe('offline bump replay (useKDSRealtimeStream)', () => {
     expect(result.staleDropped).toBe(1);
     expect(result.failed).toBe(0);
     expect(retire).toHaveBeenCalledTimes(1);
+  });
+
+  it('the real bump wrapper still classifies a keyword-less 409 as stale', async () => {
+    // The server's stale body is a human sentence with no "stale"/"conflict"
+    // word: only the structured 409 survives classification. This pins the
+    // REAL partnerFunctionsApi wrapper (not a hand-built rejection) so a
+    // message-only rethrow cannot silently turn the row into an endless retry.
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              code: 'STALE_ORDER_STATUS',
+              error: 'Order o moved to READY since the screen loaded; refresh before acting',
+            }),
+            { status: 409, headers: { 'Content-Type': 'application/json' } },
+          ),
+      ),
+    );
+    try {
+      const rows = [bump('ord-real')];
+      const retire = vi.fn();
+      const result = await replayPendingKdsBumps({
+        eligible: rows,
+        mutate: () =>
+          partnerFunctionsApi.bumpOrderStatus({
+            orderId: 'ord-real',
+            status: 'preparing',
+            expectedStatus: 'pending',
+          }),
+        retire,
+        isCurrent: () => true,
+      });
+      expect(result).toEqual({ acked: 0, failed: 0, staleDropped: 1 });
+      expect(retire).toHaveBeenCalledWith(rows[0]);
+    } finally {
+      vi.stubGlobal('fetch', realFetch);
+    }
   });
 
   it('stops issuing new replays once the scope is gone', async () => {

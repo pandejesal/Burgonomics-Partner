@@ -76,6 +76,13 @@ export function useDialogFocusTrap<T extends HTMLElement>({
       const first = items[0];
       const last = items[items.length - 1];
       const activeEl = document.activeElement;
+      // A nested dialog (confirm, receipt preview) owns focus while it is open.
+      // This trap must not yank Tab back into the layer underneath it.
+      const activeDialog =
+        activeEl && typeof (activeEl as Element).closest === 'function'
+          ? (activeEl as Element).closest('[role="dialog"]')
+          : null;
+      if (activeDialog && activeDialog !== node) return;
 
       if (!node.contains(activeEl)) {
         event.preventDefault();

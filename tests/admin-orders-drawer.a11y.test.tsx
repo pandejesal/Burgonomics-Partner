@@ -154,6 +154,16 @@ async function press(key: string) {
   await flush(2);
 }
 
+/** Dispatch a keydown on a specific element (React handlers live on the root). */
+async function pressOn(element: Element, key: string) {
+  await act(async () => {
+    element.dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+    );
+  });
+  await flush(2);
+}
+
 /**
  * The drawer sits inside <AnimatePresence>, so after Escape the node stays in
  * the tree until its exit spring finishes. Poll (bounded) instead of assuming
@@ -245,5 +255,71 @@ describe("A11Y-08: order details slide-over is a labelled modal", () => {
 
     getByRole(document.body, "dialog", { name: ORDER_ID });
     expect(document.body.textContent).toContain("PLACED AT: not recorded");
+  });
+
+  it("kanban card is a keyboard button: Enter opens the drawer and Escape returns focus", async () => {
+    await render();
+    const row = card();
+    expect(row.getAttribute("role")).toBe("button");
+    expect(row.getAttribute("tabindex")).toBe("0");
+    expect(row.getAttribute("aria-label")).toContain(ORDER_ID);
+
+    row.focus();
+    await pressOn(row, "Enter");
+
+    getByRole(document.body, "dialog", { name: ORDER_ID });
+
+    await press("Escape");
+    await waitForDrawerToClose();
+    expect(queryByRole(document.body, "dialog")).toBeNull();
+    expect(document.activeElement).toBe(row);
+  });
+
+  it("Escape in a nested confirm closes only the confirm, never the drawer", async () => {
+    await render();
+    await click(card());
+    const drawer = getByRole(document.body, "dialog", { name: ORDER_ID });
+    const voidButton = Array.from(drawer.querySelectorAll("button")).find((button) =>
+      (button.textContent ?? "").includes("Void Order"),
+    );
+    expect(voidButton, "the drawer must offer Void Order").toBeTruthy();
+    await click(voidButton!);
+
+    const confirm = getByRole(document.body, "dialog", { name: "Cancel & Void Order?" });
+    await pressOn(confirm, "Escape");
+
+    expect(queryByRole(document.body, "dialog", { name: "Cancel & Void Order?" })).toBeNull();
+    expect(queryByRole(document.body, "dialog", { name: ORDER_ID })).not.toBeNull();
+
+    // Only a second Escape (no nested overlay left) closes the drawer.
+    await press("Escape");
+    await waitForDrawerToClose();
+    expect(queryByRole(document.body, "dialog")).toBeNull();
+  });
+
+  it("thermal ticket preview is a labelled modal: Tab stays, Escape closes and restores focus", async () => {
+    await render();
+    await click(card());
+    const drawer = getByRole(document.body, "dialog", { name: ORDER_ID });
+    const printButton = Array.from(drawer.querySelectorAll("button")).find((button) =>
+      (button.textContent ?? "").includes("Kitchen KOT"),
+    );
+    expect(printButton, "the drawer must offer the KOT preview").toBeTruthy();
+
+    printButton!.focus();
+    await click(printButton!);
+
+    const preview = getByRole(document.body, "dialog", { name: /Thermal ticket preview/i });
+    expect(preview.getAttribute("aria-modal")).toBe("true");
+    expect(preview.contains(document.activeElement)).toBe(true);
+
+    for (let i = 0; i < 20; i += 1) await press("Tab");
+    expect(preview.contains(document.activeElement)).toBe(true);
+
+    await press("Escape");
+    expect(queryByRole(document.body, "dialog", { name: /Thermal ticket preview/i })).toBeNull();
+    // The drawer underneath stays open, and focus returns to the print button.
+    expect(queryByRole(document.body, "dialog", { name: ORDER_ID })).not.toBeNull();
+    expect(document.activeElement).toBe(printButton);
   });
 });

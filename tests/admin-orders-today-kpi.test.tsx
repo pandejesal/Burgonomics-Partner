@@ -14,20 +14,31 @@
 import React, { type ReactElement, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({
-  states: [] as unknown[],
-  stateIndex: 0,
-  assignedStoreIds: ['branch_a', 'branch_b'] as string[],
-  updates: vi.fn(),
-  listenLiveOrders: vi.fn(),
-  getHistory: vi.fn(),
-  /** Captured (filter, onUpdate, onError) of the day listener. */
-  today: null as null | {
-    filter: unknown;
-    next: (stats: { completedCount: number; paidRevenue: number; truncated: boolean }) => void;
-    error: (err: Error) => void;
-  },
-}));
+const h = vi.hoisted(() => {
+  const state = {
+    states: [] as unknown[],
+    stateIndex: 0,
+    assignedStoreIds: ['branch_a', 'branch_b'] as string[],
+    storeDirectory: [] as Array<{ id: string; name: string }>,
+    updates: vi.fn(),
+    listenLiveOrders: vi.fn(),
+    getHistory: vi.fn(),
+    /** Captured (filter, onUpdate, onError) of the day listener. */
+    today: null as null | {
+      filter: unknown;
+      next: (stats: { completedCount: number; paidRevenue: number; truncated: boolean }) => void;
+      error: (err: Error) => void;
+    },
+    todayListener: null as unknown as ReturnType<typeof vi.fn>,
+  };
+  state.todayListener = vi.fn(
+    (filter: unknown, next: (stats: unknown) => void, error: (err: Error) => void) => {
+      state.today = { filter, next: next as never, error };
+      return () => undefined;
+    },
+  );
+  return state;
+});
 
 vi.mock('react', async (original) => ({
   ...(await original<typeof import('react')>()),
@@ -77,7 +88,7 @@ vi.mock('@/admin/hooks/useAdmin', () => ({
 }));
 
 vi.mock('@/admin/dashboard/hooks/useDashboardData', () => ({
-  useStores: () => ({ data: [] }),
+  useStores: () => ({ data: h.storeDirectory }),
 }));
 
 vi.mock('@/admin/services/adminOrdersService', () => ({
@@ -85,12 +96,7 @@ vi.mock('@/admin/services/adminOrdersService', () => ({
     listenLiveOrders: h.listenLiveOrders,
     getHistory: h.getHistory,
     updateOrderStatus: h.updates,
-    listenTodayCompletedOrders: vi.fn(
-      (filter: unknown, next: (stats: unknown) => void, error: (err: Error) => void) => {
-        h.today = { filter, next: next as never, error };
-        return () => undefined;
-      },
-    ),
+    listenTodayCompletedOrders: h.todayListener,
   },
 }));
 
@@ -151,6 +157,8 @@ describe('AdminOrdersPage — today KPIs read a day-scoped source (W4-R3-F2)', (
     h.states = [];
     h.stateIndex = 0;
     h.today = null;
+    h.assignedStoreIds = ['branch_a', 'branch_b'];
+    h.storeDirectory = [];
     vi.clearAllMocks();
     h.getHistory.mockResolvedValue({ rows: [], truncated: false });
     h.listenLiveOrders.mockReturnValue(() => undefined);
@@ -219,6 +227,65 @@ describe('AdminOrdersPage — today KPIs read a day-scoped source (W4-R3-F2)', (
     expect(card(tree, 'Completed Orders (Placed Today)').props.subtext).toBe(
       "Today's completed orders and revenue could not be read.",
     );
+  });
+
+  it('offers a Retry that re-runs the same day read and restores the figures', () => {
+    page();
+    h.today!.error(new Error('permission-denied'));
+    let tree = page();
+    expect(card(tree, 'Completed Orders (Placed Today)').props.value).toBe('—');
+
+    const callsBefore = h.todayListener.mock.calls.length;
+    const retry = findAll(
+      tree,
+      (el) => el.type === 'button' && textOf(el).includes('Retry'),
+    )[0];
+    expect(retry, 'a failed KPI read must offer Retry').toBeTruthy();
+
+    retry.props.onClick();
+    tree = page();
+    expect(h.todayListener.mock.calls.length).toBeGreaterThan(callsBefore);
+    // Same outlet filter as the failed read: Retry is not a filter reset.
+    expect(h.todayListener.mock.calls.at(-1)![0]).toBe(null);
+
+    h.today!.next({ completedCount: 3, paidRevenue: 300, truncated: false });
+    expect(card(page(), 'Completed Orders (Placed Today)').props.value).toBe(3);
+    expect(card(page(), 'Paid Revenue (Placed Today)').props.value).toBe('₹300');
+  });
+
+  it('discloses Delivery-linked exclusion when a scoped role has a linked store', () => {
+    h.assignedStoreIds = ['demo'];
+
+    const tree = page();
+
+    expect(card(tree, 'Completed Orders (Placed Today)').props.subtext).toMatch(
+      /Delivery-linked orders are not counted/i,
+    );
+    expect(card(tree, 'Paid Revenue (Placed Today)').props.subtext).toMatch(
+      /Delivery-linked orders are not counted/i,
+    );
+  });
+
+  it('offers only assigned outlets to a scoped role', () => {
+    h.assignedStoreIds = ['branch_a'];
+    h.storeDirectory = [
+      { id: 'branch_a', name: 'Assigned Outlet' },
+      { id: 'branch_b', name: 'Someone Else' },
+    ];
+
+    const tree = page();
+    const select = findAll(
+      tree,
+      (el) => el.type === 'select' && textOf(el).includes('ALL STORES OUTLETS'),
+    )[0];
+    const values = findAll(select.props.children as ReactNode, (el) => el.type === 'option').map(
+      (option) => option.props.value,
+    );
+
+    expect(values).toContain('branch_a');
+    // An unassigned option made the table filter to a store the KPI read
+    // ignores; it must not be selectable at all.
+    expect(values).not.toContain('branch_b');
   });
 
   it('drops the previous outlet’s KPI error when the outlet filter changes', () => {
