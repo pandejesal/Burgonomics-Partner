@@ -295,22 +295,30 @@ function asTeamStringArray(value: unknown): string[] {
   return value.filter((entry): entry is string => typeof entry === 'string');
 }
 
+/** ISO string for a valid Date, or undefined for an invalid one. `new Date(1e20)`
+ * is constructible but its `toISOString()` throws RangeError, which used to abort
+ * the whole roster render. */
+function teamTimeIso(date: Date): string | undefined {
+  return date instanceof Date && Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+}
+
 /** Firestore Timestamp / Date / number -> render-safe ISO string. Never let a
  * Timestamp object reach a React child (`Objects are not valid as a React child`). */
 function asTeamTime(value: unknown): string | undefined {
   if (value == null) return undefined;
   if (typeof value === 'string') return value || undefined;
   if (typeof value === 'number' && Number.isFinite(value)) {
-    return new Date(value).toISOString();
+    return teamTimeIso(new Date(value));
   }
   const candidate = value as { toDate?: () => unknown; seconds?: unknown };
   try {
     if (typeof candidate.toDate === 'function') {
       const date = candidate.toDate();
-      if (date instanceof Date && Number.isFinite(date.getTime())) return date.toISOString();
+      const iso = date instanceof Date ? teamTimeIso(date) : undefined;
+      if (iso) return iso;
     }
     if (typeof candidate.seconds === 'number' && Number.isFinite(candidate.seconds)) {
-      return new Date(candidate.seconds * 1000).toISOString();
+      return teamTimeIso(new Date(candidate.seconds * 1000));
     }
   } catch {
     // fall through to undefined

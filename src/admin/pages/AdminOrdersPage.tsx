@@ -61,6 +61,11 @@ import {
 import { isStaleOrderConflict } from "@/utils/orderConflict";
 import { historyWindowTruncationNotice, orderWindowTruncationNotice } from "@/utils/orderWindow";
 import { istDateTimeLabel } from "@/utils/istDay";
+import { outletSelectionMatchesStore } from "@/utils/storeBranchRegistry";
+import {
+  PAYMENT_METHOD_FILTER_OPTIONS,
+  paymentMethodMatchesFilter,
+} from "@/utils/paymentMethodFilter";
 import type { UserRole } from "@/types";
 
 /** Rows the history tab loads per outlet window; the table discloses the cut. */
@@ -607,16 +612,26 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
   // to the kitchen, regressing it, or "Void Order" on an order A dispatched.
   // Re-synced from the live list whenever the row changes, and closed outright
   // once the row leaves the list (it is no longer actionable).
+  //
+  // A history read is a REQUEST, not a stream: it clears the table while it
+  // reloads, so an empty `orders` during the in-flight read does not prove the
+  // drawer's row is gone. Only a SETTLED history answer (rows, empty or error)
+  // closes it. The live feed can also publish a transient empty page while a
+  // listener is replaced, so there it still takes a non-empty board.
   useEffect(() => {
     if (!selectedOrder) return;
     const current = orders.find((o) => o.id === selectedOrder.id);
     if (!current) {
-      if (orders.length > 0) setSelectedOrder(null);
+      if (viewMode === "history") {
+        if (!historyLoading) setSelectedOrder(null);
+      } else if (orders.length > 0) {
+        setSelectedOrder(null);
+      }
       return;
     }
     if (current === selectedOrder) return;
     setSelectedOrder(current);
-  }, [orders, selectedOrder]);
+  }, [orders, selectedOrder, viewMode, historyLoading]);
 
   // Alert trigger whenever a "New" status order exists and sound is on
   const hasNewOrders = useMemo(() => orders.some((o) => o.orderStatus === "New"), [orders]);
@@ -677,6 +692,12 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
   // different outlet filter is hidden for the same reason.
   const visibleTodayStats =
     todayStats && todayStats.filter === boardStoreFilter ? todayStats : null;
+  // One truncation sentence shared by BOTH KPI cards: a capped day page cuts the
+  // revenue total exactly like it cuts the completed count, so the money card
+  // must disclose it too instead of carrying a fixed subtext.
+  const todayWindowNotice = visibleTodayStats?.truncated
+    ? " — page filled, some tickets may be missing"
+    : "";
   const todayCompletedValue: string | number = visibleTodayStats
     ? visibleTodayStats.completedCount
     : "—";
@@ -685,9 +706,10 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     : "—";
   const todayStatsCaption = todayStatsError
     ? todayStatsError
-    : visibleTodayStats?.truncated
-      ? "Placed & completed since 12:00 am IST — page filled, some tickets may be missing"
-      : "Placed & completed since 12:00 am IST";
+    : `Placed & completed since 12:00 am IST${todayWindowNotice}`;
+  const todayRevenueCaption = todayStatsError
+    ? "Revenue could not be read"
+    : `Completed & paid, placed since 12:00 am IST${todayWindowNotice}`;
 
   // Asynchronous state updating function + audit logging write
   const handleUpdateStatus = async (
@@ -764,9 +786,12 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
   // Filter implementation
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
-      if (filterStore !== "all" && o.store.id !== filterStore) return false;
+      // The selected outlet is matched by its full identity (storefront id,
+      // mapped branch, linked delivery ids), not the raw id: a verified
+      // Delivery↔Partner link is one outlet under either filter value.
+      if (!outletSelectionMatchesStore(o.store.id, filterStore)) return false;
       if (filterFulfillment !== "all" && o.fulfillment !== filterFulfillment) return false;
-      if (filterPayment !== "all" && o.payment.method !== filterPayment) return false;
+      if (!paymentMethodMatchesFilter(o.payment.method, filterPayment)) return false;
       return true;
     });
   }, [orders, filterStore, filterFulfillment, filterPayment]);
@@ -1021,11 +1046,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
           title="Paid Revenue (Placed Today)"
           value={todayRevenueValue}
           icon={ShoppingBag}
-          subtext={
-            todayStatsError
-              ? "Revenue could not be read"
-              : "Completed & paid, placed since 12:00 am IST"
-          }
+          subtext={todayRevenueCaption}
         />
       </div>
 
@@ -1172,9 +1193,11 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
             className="w-full px-4 py-3 text-xs font-bold rounded-2xl border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] text-gray-700 dark:text-gray-300 focus:outline-none"
           >
             <option value="all">ALL PAYMENT METHODS</option>
-            <option value="upi">UPI / GPAY / PHONEPE</option>
-            <option value="card">DEBIT / CREDIT CARD</option>
-            <option value="online">NET BANKING</option>
+            {PAYMENT_METHOD_FILTER_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label.toUpperCase()}
+              </option>
+            ))}
           </select>
         </div>
       </div>

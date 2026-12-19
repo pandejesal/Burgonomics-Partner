@@ -39,7 +39,8 @@ import {
 import { OPEN_ORDER_PAGE_SIZE, pageWasCapped } from "@/utils/orderWindow";
 import { startOfIstDay } from "@/utils/analyticsMath";
 import type { Order as NormalizedOrder } from "@/types";
-import { branchIdForDeliveryStore } from "@/utils/storeBranchRegistry";
+import { outletSelectionIds } from "@/utils/storeBranchRegistry";
+import { PAYMENT_METHOD_LABELS } from "@/utils/paymentMethodFilter";
 import { logger } from "@/core/logging/logger";
 import { orderStatusWriteErrorMessage } from "@/utils/orderErrors";
 import type { QueryConstraint, QuerySnapshot } from "firebase/firestore";
@@ -110,6 +111,10 @@ async function readRegionalRegistry(uid: string): Promise<unknown> {
  * can deliver a row outside the authorised set (a revocation racing a page);
  * a branchless Delivery row is reachable only through a brand reader's
  * store-selected alias read.
+ *
+ * The selection is matched through its resolved identity (`outletSelectionIds`):
+ * a row keyed by the Delivery storefront and the same outlet's Partner branch
+ * are one outlet, so selecting either id must keep both sides of the link.
  */
 function rowBelongsToScope(
   data: Record<string, any>,
@@ -119,9 +124,26 @@ function rowBelongsToScope(
   if (scope.global && !selection) return true;
   const branchId = typeof data.branchId === "string" ? data.branchId : null;
   if (branchId && scope.branchIds.includes(branchId)) return true;
-  if (!scope.global) return false;
-  const storeId = typeof data.store?.id === "string" ? data.store.id : data.storeId;
-  return storeId === selection;
+  const storeId =
+    typeof data.store?.id === "string"
+      ? data.store.id
+      : typeof data.storeId === "string"
+        ? data.storeId
+        : null;
+  if (selection && storeId && outletSelectionIds(selection).includes(storeId)) return true;
+  return false;
+}
+
+/**
+ * Branch ids to page directly for a selection. A selected Delivery storefront
+ * id is not a branch, so its Partner branch must be paged too or the branch's
+ * own orders disappear from the view. Only a brand-wide reader may add the
+ * mapped branch; a scoped reader keeps exactly its assigned set (the selection
+ * was already intersected, never widened).
+ */
+function directQueryBranchIds(scope: OrderReadScope, selection: string | null): string[] {
+  if (!selection || !scope.global) return scope.branchIds;
+  return [...new Set([...scope.branchIds, ...outletSelectionIds(selection)])];
 }
 
 /** Newest-first merge of every page read for this scope. */
@@ -233,17 +255,6 @@ const PAYMENT_METHODS: readonly PaymentMethod[] = [
   "netbanking",
   "wallet",
 ];
-
-const PAYMENT_METHOD_LABELS: Record<OrderPaymentInfo["method"], string> = {
-  online: "Online Payment",
-  cash: "Cash",
-  upi: "UPI",
-  card: "Card",
-  netbanking: "Net Banking",
-  wallet: "Wallet",
-  cod: "Cash on Delivery",
-  unknown: "Method not recorded",
-};
 
 /**
  * Doc payment method → board enum. `razorpay` is a gateway, not an instrument,
@@ -703,7 +714,7 @@ async function fetchScopedOrders(
     return { docs: sortMergedDocs(merged), truncated };
   }
 
-  for (const chunk of chunkOrderBranchIds([...scope.branchIds])) {
+  for (const chunk of chunkOrderBranchIds(directQueryBranchIds(scope, selection))) {
     const snap = await getDocs(
       query(collection(db, "orders"), where("branchId", "in", chunk), orderBy("createdAt", "desc"), limit(OPEN_ORDER_PAGE_SIZE))
     );
@@ -714,9 +725,9 @@ async function fetchScopedOrders(
   // Delivery-shaped docs carry store.id, not branchId. The helper refuses the
   // store.id-only query for any role that cannot prove brand-wide access, so a
   // regional operator issues no such read (no branchId-less regional alias).
-  const aliasScope = selection
-    ? [...new Set([selection, branchIdForDeliveryStore(selection)].filter((id): id is string => !!id))]
-    : [...scope.branchIds];
+  // The selection is resolved to its full identity (storefront, mapped branch,
+  // linked delivery ids) so either side of a verified link reads the same set.
+  const aliasScope = selection ? outletSelectionIds(selection) : [...scope.branchIds];
   // Bounded exactly like the direct pages above: the alias read rides the same
   // page contract, so it must not pull a store's whole Delivery history.
   const aliasedRows = await fetchAliasedStoreOrders(db, aliasScope, {
@@ -899,7 +910,7 @@ export const adminOrdersService = {
         pages.set(key, page);
         void (async () => {
           try {
-            const aliasScope = selection ? [selection] : scope.branchIds;
+            const aliasScope = selection ? outletSelectionIds(selection) : scope.branchIds;
             const aliased = await fetchAliasedStoreOrders(db, aliasScope, {
               role: user?.role ?? null,
               // Same page contract as the direct feeds: this store-id read
@@ -941,7 +952,7 @@ export const adminOrdersService = {
         subscribe("createdAt", "createdAt", []);
         subscribe("placedAt", "placedAt", []);
       } else {
-        chunkOrderBranchIds(scope.branchIds).forEach((chunk, index) => {
+        chunkOrderBranchIds(directQueryBranchIds(scope, selection)).forEach((chunk, index) => {
           subscribe(`branch:${index}`, "createdAt", [where("branchId", "in", chunk)]);
         });
       }
@@ -1058,8 +1069,14 @@ export const adminOrdersService = {
     let cancelled = false;
     let revision = 0;
     let unsubscribers: Array<() => void> = [];
+    let unsubscribeRegistry = () => {};
     let unsubscribeAuth = () => {};
     let midnightTimer: ReturnType<typeof setTimeout> | null = null;
+    // The scope the current chunk listeners were built for. A registry change
+    // that resolves to the same scope keeps them; anything else tears them down.
+    let scopeKey: string | null = null;
+    // Latest authoritative registry answer, reused when the IST day rolls over.
+    let registrySnapshot: unknown = null;
 
     const current = () =>
       !cancelled && orderSessionKey(useAuthStore.getState().user) === sessionKey;
@@ -1068,9 +1085,12 @@ export const adminOrdersService = {
       unsubscribers.forEach((unsubscribe) => unsubscribe());
       unsubscribers = [];
     };
+    const publishZero = () =>
+      onUpdate({ completedCount: 0, paidRevenue: 0, truncated: false });
     const retire = () => {
       cancelled = true;
       clearListeners();
+      unsubscribeRegistry();
       unsubscribeAuth();
       if (midnightTimer) {
         clearTimeout(midnightTimer);
@@ -1080,27 +1100,25 @@ export const adminOrdersService = {
     unsubscribeAuth = useAuthStore.subscribe((state) => {
       if (orderSessionKey(state.user) !== sessionKey) {
         retire();
-        onUpdate({ completedCount: 0, paidRevenue: 0, truncated: false });
+        publishZero();
       }
     });
 
-    const start = async () => {
+    const startScope = (registry: unknown) => {
       if (!current()) return;
-      let registry: unknown = null;
-      if (user?.role === "regional_manager" && user.id) {
-        try {
-          registry = await readRegionalRegistry(user.id);
-        } catch (error) {
-          if (current()) onError(error instanceof Error ? error : new Error(String(error)));
-          return;
-        }
-      }
-      if (!current()) return;
+      registrySnapshot = registry;
       const scope = resolveAdminOrderReadScope(user, selection, registry);
-      if (!scopeIsAuthorised(scope)) {
-        onUpdate({ completedCount: 0, paidRevenue: 0, truncated: false });
-        return;
-      }
+      const nextKey = orderScopeKey(scope);
+      if (nextKey === scopeKey) return;
+      const replacing = scopeKey !== null;
+      scopeKey = nextKey;
+      clearListeners();
+      // A scope change invalidates every figure already on screen: revocation
+      // says zero (no orders remain readable), a grant starts from zero until
+      // its own snapshots land. The old read-once registry kept counting
+      // Completed orders and Paid revenue after a revocation until midnight.
+      if (replacing || !scopeIsAuthorised(scope)) publishZero();
+      if (!scopeIsAuthorised(scope)) return;
       const generation = revision;
       const active = () => current() && generation === revision;
       const pages = new Map<string, Map<string, Record<string, any>>>();
@@ -1153,13 +1171,40 @@ export const adminOrdersService = {
       if (scope.global && scope.branchIds.length === 0) {
         subscribe("all", []);
       } else {
-        chunkOrderBranchIds(scope.branchIds).forEach((chunk, index) => {
+        chunkOrderBranchIds(directQueryBranchIds(scope, selection)).forEach((chunk, index) => {
           subscribe(`branch:${index}`, [where("branchId", "in", chunk)]);
         });
       }
       // No placeholder publish: until a snapshot lands there is no figure, and
       // the page renders "—" rather than a confident zero.
     };
+
+    if (user?.role === "regional_manager" && user.id) {
+      // The registry is the only authority for a regional scope and it can be
+      // revoked or reassigned with no UI event: follow it, exactly like the
+      // live board. A cache-served or pending snapshot proves nothing and
+      // resolves as denied (same rule as readRegionalRegistry).
+      unsubscribeRegistry = onSnapshot(
+        doc(db, "admins", user.id),
+        { includeMetadataChanges: true },
+        (snapshot) => {
+          startScope(
+            snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites || !snapshot.exists()
+              ? null
+              : snapshot.data(),
+          );
+        },
+        (error) => {
+          if (!current()) return;
+          clearListeners();
+          scopeKey = null;
+          publishZero();
+          onError(error);
+        },
+      );
+    } else {
+      startScope(null);
+    }
 
     // A board left open across midnight must move its window forward, otherwise
     // "today" silently means the day the page was first opened.
@@ -1172,12 +1217,14 @@ export const adminOrdersService = {
         midnightTimer = null;
         if (!current()) return;
         clearListeners();
-        void start();
+        // Force a fresh window even when the branch scope is unchanged: the
+        // day bound moved, so the old chunk listeners are for yesterday.
+        scopeKey = null;
+        startScope(registrySnapshot);
         scheduleMidnight();
       }, wait);
     };
 
-    void start();
     scheduleMidnight();
     return retire;
   },

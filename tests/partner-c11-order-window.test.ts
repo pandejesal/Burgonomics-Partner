@@ -79,6 +79,15 @@ describe('A7 #2 — the open-ticket window is generous, bounded and explicit', (
     expect(orderWindowTruncationNotice(true, 250)).toContain('250');
   });
 
+  it('states the bound per outlet feed instead of claiming a global newest-500 list', () => {
+    const notice = orderWindowTruncationNotice(true)!;
+
+    expect(notice).toMatch(/each outlet feed shows at most 500 orders/i);
+    // The old copy described the merged board as "the newest 500 orders", which
+    // understates a per-chunk bound when several outlets are merged.
+    expect(notice).not.toMatch(/showing the newest/i);
+  });
+
   it('keeps the 10-branch `in` budget next to any status disjunction', () => {
     // Firestore's fixed cap is 30 disjunctions; the current query uses none
     // beyond the branch `in`, so the branch chunk is unaffected.
@@ -111,6 +120,17 @@ describe('history window notice — states the limit, never a count it cannot kn
 
     expect(notice).toContain('newest 50');
     expect(notice).toContain('50 loaded');
+  });
+
+  it('never states a per-outlet quota: the slice is total across the merged list', () => {
+    const notice = historyWindowTruncationNotice(true, 50, 7)!;
+
+    // The old copy said "per outlet page", but the 50-row slice applies to the
+    // merged result, so it promised each outlet its own 50.
+    expect(notice).not.toMatch(/per outlet/i);
+    expect(notice).toMatch(/across the selected outlets/i);
+    expect(notice).toContain('newest 50');
+    expect(notice).toContain('7 loaded');
   });
 
   it('still names the limit when no loaded count is passed', () => {

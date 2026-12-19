@@ -77,9 +77,10 @@ export function orderWindowTruncationNotice(
   // could not shrink anything. The real remedy is the status-filtered read this
   // wave deferred until the composite indexes are live; say that plainly.
   return (
-    `Showing the newest ${limit} orders — older still-open tickets may be outside this ` +
-    `window. The status filter that keeps open tickets in view is coming once the new ` +
-    `indexes are deployed; until then narrow the outlet filter to see older work.`
+    `Each outlet feed shows at most ${limit} orders — older still-open tickets may be ` +
+    `outside this window. The status filter that keeps open tickets in view is coming ` +
+    `once the new indexes are deployed; until then narrow the outlet filter to see ` +
+    `older work.`
   );
 }
 
@@ -111,9 +112,9 @@ export function historyWindowTruncationNotice(
       : null;
   const loadedText = loadedCount === null ? "" : ` (${loadedCount} loaded)`;
   return (
-    `History is limited to the newest ${shown} matching records per outlet ` +
-    `page${loadedText}. Older completed, cancelled or refunded orders are outside ` +
-    `this window and are NOT in the table or its CSV export. Narrow the outlet ` +
+    `History is limited to the newest ${shown} matching records across the ` +
+    `selected outlets${loadedText}. Older completed, cancelled or refunded orders are ` +
+    `outside this window and are NOT in the table or its CSV export. Narrow the outlet ` +
     `filter to load older work.`
   );
 }

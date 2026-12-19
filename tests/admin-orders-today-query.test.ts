@@ -17,8 +17,19 @@ const captured = vi.hoisted(() => ({
     constraints: Array<{ kind: string; field?: string; op?: string; value?: unknown; direction?: string; n?: number }>;
     next: (snapshot: unknown) => void;
     error: (err: Error) => void;
+    stopped: boolean;
+  }>,
+  registry: [] as Array<{
+    next: (snapshot: unknown) => void;
+    error: (err: Error) => void;
+    stopped: boolean;
   }>,
   unsubscribes: 0,
+}));
+
+const auth = vi.hoisted(() => ({
+  user: { id: 'u1', role: 'branch_owner', branchIds: ['branch_a'] } as any,
+  listeners: new Set<(state: any) => void>(),
 }));
 
 vi.mock('@/core/config/firebase', () => ({ db: {} }));
@@ -28,14 +39,34 @@ vi.mock('firebase/firestore', () => ({
   orderBy: vi.fn((field: string, direction: string) => ({ kind: 'orderBy', field, direction })),
   limit: vi.fn((n: number) => ({ kind: 'limit', n })),
   query: vi.fn((col: unknown, ...constraints: unknown[]) => ({ col, constraints })),
-  onSnapshot: vi.fn((q: any, next: (snapshot: unknown) => void, error: (err: Error) => void) => {
-    captured.queries.push({ constraints: q.constraints, next, error });
+  onSnapshot: vi.fn((target: any, optionsOrNext: any, nextOrError: any, maybeError?: any) => {
+    if (target?.kind === 'doc') {
+      const next = typeof optionsOrNext === 'function' ? optionsOrNext : nextOrError;
+      const error = typeof optionsOrNext === 'function' ? nextOrError : maybeError;
+      const listener = { next, error, stopped: false };
+      captured.registry.push(listener);
+      return () => {
+        listener.stopped = true;
+      };
+    }
+    captured.queries.push({
+      constraints: target.constraints,
+      next: optionsOrNext,
+      error: nextOrError,
+      stopped: false,
+    });
+    const entry = captured.queries[captured.queries.length - 1];
     return () => {
+      entry.stopped = true;
       captured.unsubscribes += 1;
     };
   }),
   getDocs: vi.fn(),
-  doc: vi.fn(),
+  doc: vi.fn((_db: unknown, collectionName: string, id: string) => ({
+    kind: 'doc',
+    collectionName,
+    id,
+  })),
   getDoc: vi.fn(),
   Timestamp: {
     fromDate: (date: Date) => ({ __timestamp: date.getTime() }),
@@ -45,8 +76,11 @@ vi.mock('firebase/firestore', () => ({
 
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: {
-    getState: () => ({ user: { id: 'u1', role: 'branch_owner', branchIds: ['branch_a'] } }),
-    subscribe: () => () => {},
+    getState: () => ({ user: auth.user }),
+    subscribe: (listener: (state: any) => void) => {
+      auth.listeners.add(listener);
+      return () => auth.listeners.delete(listener);
+    },
   },
 }));
 
@@ -107,6 +141,10 @@ describe('summarizeTodayCompleted', () => {
 describe('listenTodayCompletedOrders', () => {
   beforeEach(() => {
     captured.queries = [];
+    captured.registry = [];
+    captured.unsubscribes = 0;
+    auth.user = { id: 'u1', role: 'branch_owner', branchIds: ['branch_a'] };
+    auth.listeners.clear();
     vi.clearAllMocks();
   });
 
@@ -173,4 +211,77 @@ describe('listenTodayCompletedOrders', () => {
     expect(errors).toHaveLength(1);
     expect(errors[0].message).toMatch(/permission/i);
   });
+
+  it('regional registry: revocation tears down the chunk listeners and a late snapshot cannot republish', () => {
+    auth.user = { id: 'reg_1', role: 'regional_manager', branchIds: ['forged'] };
+    const published: Array<{ completedCount: number; paidRevenue: number; truncated: boolean }> = [];
+    const stop = adminOrdersService.listenTodayCompletedOrders('all', (stats) => published.push(stats), () => {});
+
+    // The registry is the only authority: no order read before it answers.
+    expect(captured.registry).toHaveLength(1);
+    expect(captured.queries).toHaveLength(0);
+
+    registryListener().next(registrySnapshot({ role: 'regional_manager', branchIds: ['branch_a'] }));
+    expect(captured.queries).toHaveLength(1);
+    const oldQuery = captured.queries[0];
+
+    oldQuery.next(snapshot([openOrder('ord_1')]));
+    expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 250, truncated: false });
+
+    const unsubscribesBefore = captured.unsubscribes;
+    registryListener().next(registrySnapshot({ role: 'regional_manager', branchIds: [] }));
+
+    // The money figure is not allowed to outlive the scope that produced it.
+    expect(captured.unsubscribes).toBe(unsubscribesBefore + 1);
+    expect(oldQuery.stopped).toBe(true);
+    expect(published.at(-1)).toEqual({ completedCount: 0, paidRevenue: 0, truncated: false });
+
+    const afterRevocation = published.length;
+    oldQuery.next(snapshot([openOrder('ord_2')]));
+    expect(published.length).toBe(afterRevocation);
+    expect(published.at(-1)).toEqual({ completedCount: 0, paidRevenue: 0, truncated: false });
+    stop();
+  });
+
+  it('regional registry: a grant subscribes the new scope and its figures replace the zero', () => {
+    auth.user = { id: 'reg_1', role: 'regional_manager', branchIds: [] };
+    const published: Array<{ completedCount: number; paidRevenue: number; truncated: boolean }> = [];
+    adminOrdersService.listenTodayCompletedOrders('all', (stats) => published.push(stats), () => {});
+
+    // A cache-served registry proves nothing (same rule as readRegionalRegistry).
+    registryListener().next(
+      registrySnapshot({ role: 'regional_manager', branchIds: ['branch_a'] }, { fromCache: true }),
+    );
+    expect(captured.queries).toHaveLength(0);
+
+    registryListener().next(
+      registrySnapshot({ role: 'regional_manager', branchIds: ['branch_a', 'branch_b'] }),
+    );
+    expect(captured.queries).toHaveLength(1);
+    expect(captured.queries[0].constraints.find((c) => c.field === 'branchId')).toMatchObject({
+      op: 'in',
+      value: ['branch_a', 'branch_b'],
+    });
+
+    captured.queries[0].next(snapshot([openOrder('ord_1')]));
+    expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 250, truncated: false });
+  });
 });
+
+const registrySnapshot = (
+  data: Record<string, unknown> | null,
+  options: { fromCache?: boolean; hasPendingWrites?: boolean } = {},
+) => ({
+  exists: () => data !== null,
+  data: () => data,
+  metadata: {
+    fromCache: options.fromCache ?? false,
+    hasPendingWrites: options.hasPendingWrites ?? false,
+  },
+});
+
+const registryListener = () => {
+  const listener = [...captured.registry].reverse().find((entry) => !entry.stopped);
+  expect(listener, 'the regional registry listener must be subscribed').toBeTruthy();
+  return listener!;
+};

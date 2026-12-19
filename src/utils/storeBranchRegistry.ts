@@ -81,3 +81,54 @@ export function deliveryStoreIdsForBranches(branchIds: string[]): string[] {
 export function isMappedDeliveryStore(deliveryStoreId: string): boolean {
   return branchIdForDeliveryStore(deliveryStoreId) !== null;
 }
+
+/**
+ * Every id an outlet selection stands for: the selected id itself, the Partner
+ * branch it maps to when it is a Delivery store id, and the verified Delivery
+ * store ids linked to it when it is a branch id.
+ *
+ * The Control Room compares rows by `store.id`, which can be either side of the
+ * link (a Delivery doc carries the storefront id, a Partner doc the branch id).
+ * Comparing the raw selection alone hid one side: selecting the branch dropped
+ * its Delivery rows from the client filter, and selecting the storefront made
+ * the alias read compute an empty store set.
+ *
+ * `links` is injectable so the resolution itself is provable against a
+ * multi-outlet table; production callers use the verified registry.
+ */
+export function outletSelectionIdsForLinks(
+  selection: string | null | undefined,
+  links: readonly StoreBranchLink[],
+): string[] {
+  const id = typeof selection === 'string' ? selection.trim() : '';
+  if (!id || id === 'all') return [];
+  const ids = new Set<string>([id]);
+  for (const link of links) {
+    if (!link.verified) continue;
+    if (link.deliveryStoreId === id && link.branchId) ids.add(link.branchId);
+    if (link.branchId === id && link.deliveryStoreId) ids.add(link.deliveryStoreId);
+  }
+  return [...ids];
+}
+
+/** `outletSelectionIdsForLinks` against the verified production registry. */
+export function outletSelectionIds(selection: string | null | undefined): string[] {
+  return outletSelectionIdsForLinks(selection, LINKS);
+}
+
+/**
+ * Pure outlet-filter predicate for board/table rows: a row belongs to the
+ * selection when its store id is any id that selection resolves to (see
+ * `outletSelectionIds`). An unmapped Delivery store is therefore visible only
+ * under "All Outlets" - never attributed to an unrelated branch.
+ */
+export function outletSelectionMatchesStore(
+  storeId: string | null | undefined,
+  selection: string | null | undefined,
+  links: readonly StoreBranchLink[] = LINKS,
+): boolean {
+  if (!selection || selection === 'all') return true;
+  const id = typeof storeId === 'string' ? storeId.trim() : '';
+  if (!id) return false;
+  return outletSelectionIdsForLinks(selection, links).includes(id);
+}

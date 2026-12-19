@@ -90,6 +90,29 @@ vi.mock("@/admin/dashboard/hooks/useDashboardData", () => ({
   useStores: () => ({ data: [] }),
 }));
 
+// One verified Delivery↔Partner link for the outlet-filter wiring tests. The
+// real registry has only the DEMO pair (same id both sides), so a two-id link
+// is injected here; the predicate itself is unit-tested against this table in
+// src/utils/storeBranchRegistry.test.ts.
+vi.mock("@/utils/storeBranchRegistry", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/utils/storeBranchRegistry")>();
+  const links = [
+    {
+      deliveryStoreId: "store_delivery",
+      branchId: "branch_kitchen",
+      verified: true,
+      note: "test link",
+    },
+  ];
+  return {
+    ...actual,
+    outletSelectionMatchesStore: (
+      storeId: string | null | undefined,
+      selection: string | null | undefined,
+    ) => actual.outletSelectionMatchesStore(storeId, selection, links),
+  };
+});
+
 import { AdminOrdersPage } from "./AdminOrdersPage";
 import { clearStoreLinkCache } from "@/utils/branchScope";
 
@@ -477,5 +500,164 @@ describe("AdminOrdersPage history window", () => {
     });
     await flush();
     expect(document.body.textContent).toContain("BUR-9202");
+  });
+});
+
+describe("AdminOrdersPage outlet filter and drawer lifecycle", () => {
+  function outletSelect(): HTMLSelectElement {
+    const select = [...document.body.querySelectorAll("select")].find((entry) =>
+      (entry.textContent ?? "").includes("ALL STORES OUTLETS"),
+    );
+    expect(select, "the board must offer the outlet filter").toBeTruthy();
+    return select as HTMLSelectElement;
+  }
+
+  async function chooseOutlet(value: string) {
+    const select = outletSelect();
+    await act(async () => {
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush(2);
+  }
+
+  async function waitForDrawerToClose() {
+    for (let i = 0; i < 80; i += 1) {
+      if (!document.querySelector('[role="dialog"]')) return;
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      });
+    }
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  }
+
+  it("keeps both sides of a verified outlet link under either filter value", async () => {
+    await render(orderFor("store_delivery", { id: "BUR-D1" }));
+    await act(async () => {
+      listeners.next?.([
+        orderFor("store_delivery", { id: "BUR-D1" }),
+        orderFor("branch_kitchen", { id: "BUR-B1" }),
+        orderFor("store_unmapped", { id: "BUR-U1" }),
+      ]);
+    });
+    await flush();
+
+    const optionValues = [...outletSelect().querySelectorAll("option")].map((o) => o.value);
+    expect(optionValues).toEqual(
+      expect.arrayContaining(["store_delivery", "branch_kitchen", "store_unmapped"]),
+    );
+
+    // Selecting the branch keeps its linked Delivery rows.
+    await chooseOutlet("branch_kitchen");
+    let text = document.body.textContent ?? "";
+    expect(text).toContain("BUR-D1");
+    expect(text).toContain("BUR-B1");
+    // An unmapped Delivery store is never attributed to an unrelated branch.
+    expect(text).not.toContain("BUR-U1");
+
+    // Selecting the Delivery storefront keeps the branch's own rows.
+    await chooseOutlet("store_delivery");
+    text = document.body.textContent ?? "";
+    expect(text).toContain("BUR-D1");
+    expect(text).toContain("BUR-B1");
+    expect(text).not.toContain("BUR-U1");
+
+    // All Outlets is the only place an unmapped storefront surfaces.
+    await chooseOutlet("all");
+    expect(document.body.textContent).toContain("BUR-U1");
+  });
+
+  it("filters cash and COD together, and never routes online to net banking", async () => {
+    await render(orderFor("store_alpha", { id: "BUR-CASH" }));
+    await act(async () => {
+      listeners.next?.([
+        orderFor("store_alpha", { id: "BUR-CASH", payment: { method: "cash", label: "Cash", status: "paid" } }),
+        orderFor("store_alpha", { id: "BUR-COD", payment: { method: "cod", label: "COD", status: "pending" } }),
+        orderFor("store_alpha", { id: "BUR-UPI", payment: { method: "upi", label: "UPI", status: "paid" } }),
+        orderFor("store_alpha", { id: "BUR-NET", payment: { method: "netbanking", label: "Net Banking", status: "paid" } }),
+        orderFor("store_alpha", { id: "BUR-ONLINE", payment: { method: "online", label: "Online", status: "paid" } }),
+      ]);
+    });
+    await flush();
+
+    const paySelect = [...document.body.querySelectorAll("select")].find((select) =>
+      (select.textContent ?? "").includes("ALL PAYMENT METHODS"),
+    ) as HTMLSelectElement;
+    expect(paySelect).toBeTruthy();
+    const choosePayment = async (value: string) => {
+      await act(async () => {
+        paySelect.value = value;
+        paySelect.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await flush(2);
+    };
+
+    await choosePayment("cash");
+    let text = document.body.textContent ?? "";
+    expect(text).toContain("BUR-CASH");
+    expect(text).toContain("BUR-COD");
+    expect(text).not.toContain("BUR-UPI");
+
+    // `online` is the gateway bucket: the old "NET BANKING" option filtered it.
+    await choosePayment("netbanking");
+    text = document.body.textContent ?? "";
+    expect(text).toContain("BUR-NET");
+    expect(text).not.toContain("BUR-ONLINE");
+    expect(text).not.toContain("BUR-CASH");
+  });
+
+  it("keeps the drawer during an in-flight history reload and closes it once the read settles empty", async () => {
+    serviceSpy.getHistory.mockResolvedValueOnce({
+      rows: [orderFor("store_alpha")],
+      truncated: false,
+    });
+    await renderHistory();
+
+    const monitor = [...document.body.querySelectorAll("button")].find(
+      (button) => (button.textContent ?? "").trim() === "Monitor",
+    );
+    expect(monitor, "the history row must offer Monitor").toBeTruthy();
+    await click(monitor!);
+    expect(document.querySelector('[role="dialog"]')).toBeTruthy();
+
+    let release!: (page: { rows: any[]; truncated: boolean }) => void;
+    serviceSpy.getHistory.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    await chooseOutlet("store_alpha");
+
+    // In flight: the empty table is not proof the row is gone.
+    expect(document.querySelector('[role="dialog"]')).toBeTruthy();
+
+    await act(async () => {
+      release({ rows: [], truncated: false });
+    });
+    await flush();
+    await waitForDrawerToClose();
+  });
+
+  it("closes the drawer when a history reload settles as an error", async () => {
+    serviceSpy.getHistory.mockResolvedValueOnce({
+      rows: [orderFor("store_alpha")],
+      truncated: false,
+    });
+    await renderHistory();
+
+    const monitor = [...document.body.querySelectorAll("button")].find(
+      (button) => (button.textContent ?? "").trim() === "Monitor",
+    );
+    expect(monitor).toBeTruthy();
+    await click(monitor!);
+    expect(document.querySelector('[role="dialog"]')).toBeTruthy();
+
+    serviceSpy.getHistory.mockRejectedValueOnce(new Error("permission-denied"));
+    await chooseOutlet("store_alpha");
+    await flush();
+
+    await waitForDrawerToClose();
+    expect(alertText()).toContain("permission-denied");
   });
 });

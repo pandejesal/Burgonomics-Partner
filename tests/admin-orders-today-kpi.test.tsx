@@ -108,6 +108,11 @@ vi.mock('motion/react', () => ({
 }));
 
 import { AdminOrdersPage } from '../src/admin/pages/AdminOrdersPage';
+import {
+  PAYMENT_METHOD_FILTER_OPTIONS,
+  PAYMENT_METHOD_LABELS,
+  paymentMethodMatchesFilter,
+} from '../src/utils/paymentMethodFilter';
 
 function page() {
   h.stateIndex = 0;
@@ -237,5 +242,77 @@ describe('AdminOrdersPage — today KPIs read a day-scoped source (W4-R3-F2)', (
 
     h.today!.next({ completedCount: 2, paidRevenue: 200, truncated: false });
     expect(card(page(), 'Completed Orders (Placed Today)').props.value).toBe(2);
+  });
+
+  it('drops a stale money figure when the scope listener reports a revocation', () => {
+    page();
+    h.today!.next({ completedCount: 9, paidRevenue: 900, truncated: false });
+    expect(card(page(), 'Paid Revenue (Placed Today)').props.value).toBe('₹900');
+
+    // The service follows admins/{uid}: a revoked assignment publishes zeros.
+    h.today!.next({ completedCount: 0, paidRevenue: 0, truncated: false });
+
+    const tree = page();
+    expect(card(tree, 'Completed Orders (Placed Today)').props.value).toBe(0);
+    expect(card(tree, 'Paid Revenue (Placed Today)').props.value).toBe('₹0');
+  });
+
+  it('shows the newly granted scope’s figures after a revocation zero', () => {
+    page();
+    h.today!.next({ completedCount: 0, paidRevenue: 0, truncated: false });
+    // A grant re-subscribes new chunks; their snapshot replaces the zero.
+    h.today!.next({ completedCount: 4, paidRevenue: 640, truncated: false });
+
+    const tree = page();
+    expect(card(tree, 'Completed Orders (Placed Today)').props.value).toBe(4);
+    expect(card(tree, 'Paid Revenue (Placed Today)').props.value).toBe('₹640');
+  });
+
+  it('discloses a capped day page on BOTH money cards, and on neither when complete', () => {
+    page();
+    h.today!.next({ completedCount: 500, paidRevenue: 90000, truncated: true });
+
+    let tree = page();
+    expect(card(tree, 'Completed Orders (Placed Today)').props.subtext).toMatch(/may be missing/);
+    // The revenue total is cut by the same page bound: it must say so too.
+    expect(card(tree, 'Paid Revenue (Placed Today)').props.subtext).toMatch(/may be missing/);
+
+    h.today!.next({ completedCount: 1, paidRevenue: 100, truncated: false });
+    tree = page();
+    expect(card(tree, 'Completed Orders (Placed Today)').props.subtext).not.toMatch(/may be missing/);
+    expect(card(tree, 'Paid Revenue (Placed Today)').props.subtext).not.toMatch(/may be missing/);
+  });
+
+  it('offers every payment method the board can render, and never calls online net banking', () => {
+    const tree = page();
+    const select = findAll(
+      tree,
+      (el) => el.type === 'select' && textOf(el).includes('ALL PAYMENT METHODS'),
+    )[0];
+    expect(select, 'the board must offer the payment filter').toBeTruthy();
+
+    const options = findAll(select.props.children, (el) => el.type === 'option');
+    const values = options.map((option) => option.props.value);
+    expect(values).toEqual(['all', ...PAYMENT_METHOD_FILTER_OPTIONS.map((option) => option.value)]);
+
+    const textOfOption = (value: string) =>
+      textOf(options.find((option) => option.props.value === value));
+
+    // `online` is the Razorpay/gateway bucket; the old label called it NET BANKING.
+    expect(textOfOption('online')).not.toMatch(/NET BANKING/i);
+    expect(textOfOption('online')).toMatch(/ONLINE PAYMENT/i);
+    expect(textOfOption('cash')).toMatch(/CASH ON DELIVERY/i);
+
+    // Every method a row can carry is reachable through some option.
+    for (const method of Object.keys(PAYMENT_METHOD_LABELS)) {
+      expect(
+        values.some((value) => value !== 'all' && paymentMethodMatchesFilter(method, value)),
+        `payment method ${method} must be filterable`,
+      ).toBe(true);
+    }
+    // Cash groups both cash tenders; an UPI row never matches the cash option.
+    expect(paymentMethodMatchesFilter('cod', 'cash')).toBe(true);
+    expect(paymentMethodMatchesFilter('cash', 'cash')).toBe(true);
+    expect(paymentMethodMatchesFilter('upi', 'cash')).toBe(false);
   });
 });
