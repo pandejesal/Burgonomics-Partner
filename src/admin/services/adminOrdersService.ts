@@ -1077,6 +1077,9 @@ export const adminOrdersService = {
     let scopeKey: string | null = null;
     // Latest authoritative registry answer, reused when the IST day rolls over.
     let registrySnapshot: unknown = null;
+    // A registry listener error is terminal: without a live registry there is
+    // no authority left to rebuild the day read from at midnight.
+    let registryFailed = false;
 
     const current = () =>
       !cancelled && orderSessionKey(useAuthStore.getState().user) === sessionKey;
@@ -1195,6 +1198,7 @@ export const adminOrdersService = {
         doc(db, "admins", user.id),
         { includeMetadataChanges: true },
         (snapshot) => {
+          registryFailed = false;
           startScope(
             snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites || !snapshot.exists()
               ? null
@@ -1203,6 +1207,11 @@ export const adminOrdersService = {
         },
         (error) => {
           if (!current()) return;
+          // The listener is dead and its last answer may already be stale:
+          // forget it, or the midnight rollover would rebuild chunk listeners
+          // for a scope no live registry still vouches for.
+          registryFailed = true;
+          registrySnapshot = null;
           clearListeners();
           scopeKey = null;
           publishZero();
@@ -1223,6 +1232,12 @@ export const adminOrdersService = {
       midnightTimer = setTimeout(() => {
         midnightTimer = null;
         if (!current()) return;
+        // Nothing can be read without a live registry: keep the timer chain
+        // alive but never resurrect a dead scope from its last answer.
+        if (registryFailed) {
+          scheduleMidnight();
+          return;
+        }
         clearListeners();
         // Force a fresh window even when the branch scope is unchanged: the
         // day bound moved, so the old chunk listeners are for yesterday.

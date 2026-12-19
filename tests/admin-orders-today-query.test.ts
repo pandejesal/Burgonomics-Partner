@@ -341,6 +341,54 @@ describe('listenTodayCompletedOrders', () => {
       vi.useRealTimers();
     }
   });
+
+  it('a dead registry is not resurrected at midnight from its last answer', () => {
+    vi.useFakeTimers();
+    try {
+      // 23:59:59 IST on Dec 19 (18:29:59Z): the rollover timer fires in 2s.
+      vi.setSystemTime(new Date('2026-12-19T18:29:59.000Z'));
+      auth.user = { id: 'reg_1', role: 'regional_manager', branchIds: ['forged'] };
+      const published: Array<{ completedCount: number; paidRevenue: number; truncated: boolean }> = [];
+      const errors: Error[] = [];
+      adminOrdersService.listenTodayCompletedOrders(
+        'all',
+        (stats) => published.push(stats),
+        (err) => errors.push(err),
+      );
+
+      registryListener().next(registrySnapshot({ role: 'regional_manager', branchIds: ['branch_a'] }));
+      expect(captured.queries).toHaveLength(1);
+      captured.queries[0].next(snapshot([openOrder('ord_1')]));
+      expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 250, truncated: false });
+
+      // The registry listener fails terminally: its last answer is no longer
+      // an authority for anything.
+      registryListener().error(new Error('permission-denied'));
+      expect(errors).toHaveLength(1);
+      expect(published.at(-1)).toEqual({ completedCount: 0, paidRevenue: 0, truncated: false });
+      const afterError = published.length;
+      const queriesAfterError = captured.queries.length;
+
+      // Midnight: the old snapshot must NOT rebuild chunk listeners, and no
+      // figure may republish for a scope nobody vouches for.
+      vi.advanceTimersByTime(2_000);
+      expect(captured.queries).toHaveLength(queriesAfterError);
+      expect(published.length).toBe(afterError);
+
+      // A fresh mount gets a fresh registry authority and reads normally.
+      adminOrdersService.listenTodayCompletedOrders(
+        'all',
+        (stats) => published.push(stats),
+        () => {},
+      );
+      registryListener().next(registrySnapshot({ role: 'regional_manager', branchIds: ['branch_a'] }));
+      expect(captured.queries).toHaveLength(queriesAfterError + 1);
+      captured.queries[captured.queries.length - 1].next(snapshot([openOrder('ord_2')]));
+      expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 250, truncated: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 const registrySnapshot = (

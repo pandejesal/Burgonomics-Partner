@@ -221,6 +221,51 @@ describe('AdminOrdersPage — today KPIs read a day-scoped source (W4-R3-F2)', (
     );
   });
 
+  it('drops the previous outlet’s KPI error when the outlet filter changes', () => {
+    page();
+    h.today!.error(new Error('permission-denied'));
+    expect(card(page(), 'Completed Orders (Placed Today)').props.subtext).toBe(
+      "Today's completed orders and revenue could not be read.",
+    );
+
+    // Narrow the outlet filter: the failed read belonged to the old filter.
+    const storeSelect = findAll(
+      page(),
+      (el) => el.type === 'select' && textOf(el).includes('ALL STORES OUTLETS'),
+    )[0];
+    expect(storeSelect, 'live board must offer the outlet filter').toBeTruthy();
+    storeSelect.props.onChange({ target: { value: 'branch_b' } });
+
+    let tree = page();
+    expect(h.today!.filter).toBe('branch_b');
+    // The old filter's error must not be attributed to the new one: until
+    // branch_b answers, the caption is neutral and the figure is absent.
+    expect(card(tree, 'Completed Orders (Placed Today)').props.value).toBe('—');
+    expect(card(tree, 'Completed Orders (Placed Today)').props.subtext).toBe(
+      'Placed & completed since 12:00 am IST',
+    );
+    expect(card(tree, 'Paid Revenue (Placed Today)').props.value).toBe('—');
+    expect(card(tree, 'Paid Revenue (Placed Today)').props.subtext).toBe(
+      'Completed & paid, placed since 12:00 am IST',
+    );
+
+    // branch_b's OWN failure is the one that surfaces under branch_b.
+    h.today!.error(new Error('unavailable'));
+    tree = page();
+    expect(card(tree, 'Completed Orders (Placed Today)').props.value).toBe('—');
+    expect(card(tree, 'Completed Orders (Placed Today)').props.subtext).toBe(
+      "Today's completed orders and revenue could not be read.",
+    );
+
+    // And branch_b's recovery replaces the error with its own figure.
+    h.today!.next({ completedCount: 3, paidRevenue: 300, truncated: false });
+    tree = page();
+    expect(card(tree, 'Completed Orders (Placed Today)').props.value).toBe(3);
+    expect(card(tree, 'Completed Orders (Placed Today)').props.subtext).toBe(
+      'Placed & completed since 12:00 am IST',
+    );
+  });
+
   it('never shows the previous outlet’s totals under a new outlet filter', () => {
     page();
     h.today!.next({ completedCount: 9, paidRevenue: 900, truncated: false });

@@ -439,7 +439,12 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     truncated: boolean;
     filter: string | null;
   } | null>(null);
-  const [todayStatsError, setTodayStatsError] = useState<string | null>(null);
+  // Tagged with the outlet filter it was read under: after a filter change the
+  // previous outlet's failure must not be attributed to the new one.
+  const [todayStatsError, setTodayStatsError] = useState<{
+    message: string;
+    filter: string | null;
+  } | null>(null);
 
   // Everything on this board belongs to one operator and one read scope: the
   // rows, the open drawer and any staged confirmation, bulk cancel or receipt.
@@ -675,7 +680,10 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
       },
       () => {
         setTodayStats(null);
-        setTodayStatsError("Today's completed orders and revenue could not be read.");
+        setTodayStatsError({
+          message: "Today's completed orders and revenue could not be read.",
+          filter: boardStoreFilter,
+        });
       },
     );
     return () => unsubscribe();
@@ -704,10 +712,16 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
   const todayRevenueValue: string | number = visibleTodayStats
     ? `₹${visibleTodayStats.paidRevenue.toLocaleString("en-IN")}`
     : "—";
-  const todayStatsCaption = todayStatsError
-    ? todayStatsError
+  // An error tagged to another outlet filter is hidden exactly like a figure
+  // read under it: the caption must not attribute A's failure to B.
+  const visibleTodayStatsError =
+    todayStatsError && todayStatsError.filter === boardStoreFilter
+      ? todayStatsError.message
+      : null;
+  const todayStatsCaption = visibleTodayStatsError
+    ? visibleTodayStatsError
     : `Placed & completed since 12:00 am IST${todayWindowNotice}`;
-  const todayRevenueCaption = todayStatsError
+  const todayRevenueCaption = visibleTodayStatsError
     ? "Revenue could not be read"
     : `Completed & paid, placed since 12:00 am IST${todayWindowNotice}`;
 
