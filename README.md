@@ -170,7 +170,7 @@ npm run probe:firestore
 
 ## 7. 📱 Native Mobile & App Store Release
 
-See [`RELEASE_AND_INTEGRATION_GUIDE.md`](../RELEASE_AND_INTEGRATION_GUIDE.md) and [`STORE_SUBMISSION_GUIDE.md`](../STORE_SUBMISSION_GUIDE.md) for full publication instructions:
+See the workspace-level `RELEASE_AND_INTEGRATION_GUIDE.md` and `STORE_SUBMISSION_GUIDE.md` (plain paths, not links: they live in the parent Burgonomics workspace, outside this clone) for full publication instructions:
 - **Package / Bundle ID**: `com.burgonomics.partner`
 - **Android Release AAB**: run `npm run build:mobile`, then `npx cap sync android`, then `cd android` and `./gradlew bundleRelease` (one command per line; PowerShell 5.1 cannot chain them with `&&`).
 - **iOS Xcode Archive**: Run `./mac-build.sh` on macOS and distribute via TestFlight / App Store Connect.

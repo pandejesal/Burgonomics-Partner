@@ -2,11 +2,25 @@
 
 This application follows the **Interpretable Context Methodology (ICM)** (arXiv:2603.16021v2) anchored at the repository root.
 
-- **Global Agent Identity & Rules**: See [GEMINI.md](../GEMINI.md)
-- **Task Router & Stage Index (Layer 1)**: See [CONTEXT.md](../CONTEXT.md)
-- **Global Factory Configuration (Layer 3)**: See [_config/](../_config)
-- **Domain Reference Specs (Layer 3)**: See [references/](../references)
-- **Stages & Working Artifacts (Layer 2 & 4)**: See [stages/](../stages)
+## In this repository
+
+These documents ship with this clone and resolve from its root:
+
+- [README.md](README.md) — partner app architecture, verification commands and scope notes
+- [AGENTS.md](AGENTS.md) — this entrypoint
+
+## Workspace-level only (not in this clone)
+
+The parent Burgonomics workspace — the checkout that contains
+`burgonomics-partner/` — holds the factory-level documentation. It is **not**
+part of this repository, so a standalone `git clone` of the partner app cannot
+resolve those targets. They are listed as plain paths, not links, on purpose:
+
+- `../GEMINI.md` — global agent identity and rules
+- `../CONTEXT.md` — task router and stage index (Layer 1)
+- `../_config/` — global factory configuration (Layer 3)
+- `../references/` — domain reference specs (Layer 3)
+- `../stages/` — stages and working artifacts (Layer 2 & 4)
 
 ---
 
