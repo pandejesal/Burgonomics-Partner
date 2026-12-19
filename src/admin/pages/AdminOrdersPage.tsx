@@ -59,9 +59,12 @@ import {
   scopeTruncationNotice,
 } from "@/utils/branchScope";
 import { isStaleOrderConflict } from "@/utils/orderConflict";
-import { orderWindowTruncationNotice } from "@/utils/orderWindow";
+import { historyWindowTruncationNotice, orderWindowTruncationNotice } from "@/utils/orderWindow";
 import { istDateTimeLabel } from "@/utils/istDay";
 import type { UserRole } from "@/types";
+
+/** Rows the history tab loads per outlet window; the table discloses the cut. */
+const HISTORY_PAGE_LIMIT = 50;
 
 /**
  * The order facts the accept-confirm label reads. `RichOrder` carries all of
@@ -155,6 +158,17 @@ export interface StoreFilterOption {
   id: string;
   name: string;
 }
+
+/**
+ * Server-owned Petpooja link read for the open drawer. `loading` and `error`
+ * are DISTINCT from a resolved "not linked" (404): collapsing them made a
+ * failed check look like an unlinked outlet, and an empty store id look like
+ * "checking…" forever. `error` is retryable; `resolved` with a null restId is
+ * the server saying the outlet has no Petpooja restaurant id.
+ */
+type StoreRestIdState =
+  | { storeId: string; attempt: number; status: "resolved"; restId: string | null }
+  | { storeId: string; attempt: number; status: "error" };
 
 /**
  * M4: store filter options must come from the authorized store directory, not
@@ -315,10 +329,9 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
   // The Petpooja Restaurant ID is server-owned per store (`GET /stores/:id/link`),
   // resolved asynchronously like every other server-link read. The old drawer
   // printed a hardcoded "PP-RES-CP07" for every outlet.
-  const [storeRestId, setStoreRestId] = useState<{
-    storeId: string;
-    restId: string | null;
-  } | null>(null);
+  const [storeRestId, setStoreRestId] = useState<StoreRestIdState | null>(null);
+  // Bumping this retries a failed link read for the same store.
+  const [restIdAttempt, setRestIdAttempt] = useState(0);
   // A11Y-08: the slide-over is a modal. It carries dialog semantics, traps Tab,
   // closes on Escape, and returns focus to the row/card that opened it (a
   // mouse click on the card leaves the card unfocused, so the trigger element
@@ -361,6 +374,11 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
   // here too — the live board must never look like it lists every open ticket.
   const [windowTruncated, setWindowTruncated] = useState(false);
   const windowNotice = orderWindowTruncationNotice(windowTruncated);
+  // History is its own bounded window (newest page per outlet, filtered to
+  // terminal statuses, then capped at HISTORY_PAGE_LIMIT): disclose it
+  // separately so the live listener's cap can never stand in for it.
+  const [historyTruncated, setHistoryTruncated] = useState(false);
+  const historyNotice = historyWindowTruncationNotice(historyTruncated, HISTORY_PAGE_LIMIT);
 
   // Confirm actions
   const [confirmAction, setConfirmAction] = useState<{
@@ -417,6 +435,8 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     setBulkCancelSelection(null);
     setPrintReceiptData(null);
     setStoreRestId(null);
+    setRestIdAttempt(0);
+    setHistoryTruncated(false);
     setTodayStats(null);
     setTodayStatsError(null);
   }, []);
@@ -441,26 +461,38 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
 
   // Resolve the selected order's outlet restaurant id from the server link.
   // A stale answer for a previously selected order is discarded by keying the
-  // state on the store id; a 404/unlinked store resolves to null ("not linked").
+  // state on the store id. Three outcomes are kept apart: a resolved link, a
+  // 404/unlinked store (resolved with null), and a FAILED check (error, can be
+  // retried) — the old catch turned a failure into "not linked".
   const selectedStoreId = selectedOrder?.store?.id ?? "";
   useEffect(() => {
     if (!selectedStoreId) return;
     let active = true;
     resolveStoreRestId(selectedStoreId)
       .then((restId) => {
-        if (active) setStoreRestId({ storeId: selectedStoreId, restId });
+        if (active) setStoreRestId({ storeId: selectedStoreId, attempt: restIdAttempt, status: "resolved", restId });
       })
       .catch(() => {
-        if (active) setStoreRestId({ storeId: selectedStoreId, restId: null });
+        if (active) setStoreRestId({ storeId: selectedStoreId, attempt: restIdAttempt, status: "error" });
       });
     return () => {
       active = false;
     };
-  }, [selectedStoreId]);
-  const selectedRestId =
-    storeRestId && storeRestId.storeId === selectedStoreId
-      ? storeRestId.restId
-      : undefined;
+  }, [selectedStoreId, restIdAttempt]);
+  const selectedRestIdState =
+    selectedStoreId &&
+    storeRestId &&
+    storeRestId.storeId === selectedStoreId &&
+    storeRestId.attempt === restIdAttempt
+      ? storeRestId
+      : null;
+  const selectedRestIdText = !selectedStoreId
+    ? "not recorded"
+    : !selectedRestIdState
+      ? "checking…"
+      : selectedRestIdState.status === "error"
+        ? "could not check"
+        : selectedRestIdState.restId || "not linked";
 
   // Fetch Live Orders. The service retires its own listeners on a session
   // change; the owner key restarts them for the new operator.
@@ -491,9 +523,12 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     const load = () => {
       const issued = ++request;
       adminOrdersService
-        .getHistory(boardStoreFilter, 50)
-        .then((rows) => {
-          if (active && issued === request) setOrders(rows);
+        .getHistory(boardStoreFilter, HISTORY_PAGE_LIMIT)
+        .then((page) => {
+          if (active && issued === request) {
+            setOrders(page.rows);
+            setHistoryTruncated(page.truncated);
+          }
         })
         .catch((err) => {
           if (active && issued === request) {
@@ -787,7 +822,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
             {row.address?.contactName || row.id}
           </span>
           <span className="block text-xs font-mono text-gray-400">
-            {row.address?.contactPhone || "Dine-In Client"}
+            {row.address?.contactPhone || "Not recorded"}
           </span>
         </div>
       ),
@@ -910,12 +945,23 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
 
       {/* A7 #2: a capped live feed says so — this board never claims to list
           every open ticket when the page bound was reached. */}
-      {windowNotice && (
+      {viewMode === "live" && windowNotice && (
         <div
           role="note"
           className="rounded-2xl border border-amber-500/40 bg-amber-50 dark:bg-amber-950/20 px-4 py-3 text-xs font-bold text-amber-800 dark:text-amber-200"
         >
           {windowNotice}
+        </div>
+      )}
+
+      {/* History is a bounded window too: the table and its CSV export are
+          partial when older terminal orders sit outside the loaded page. */}
+      {viewMode === "history" && historyNotice && (
+        <div
+          role="note"
+          className="rounded-2xl border border-amber-500/40 bg-amber-50 dark:bg-amber-950/20 px-4 py-3 text-xs font-bold text-amber-800 dark:text-amber-200"
+        >
+          {historyNotice}
         </div>
       )}
 
@@ -1157,9 +1203,10 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                           : Number.NaN;
                         // An undated order has no elapsed time: never render
                         // "NaNm"/"0m ago" from a fabricated epoch, and never
-                        // mark it late off a guess.
+                        // mark it late off a guess. A future placedAt (clock
+                        // skew) clamps to 0 instead of a negative age.
                         const elapsedMins = Number.isFinite(placedAtMs)
-                          ? Math.round((Date.now() - placedAtMs) / 60000)
+                          ? Math.max(0, Math.round((Date.now() - placedAtMs) / 60000))
                           : null;
                         const isLate =
                           elapsedMins !== null &&
@@ -1199,7 +1246,11 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                                 <span
                                   className={`text-[10px] font-mono font-bold ${isLate ? "text-red-500" : "text-gray-400"}`}
                                 >
-                                  {elapsedMins === null ? "not recorded" : `${elapsedMins}m ago`}
+                                  {elapsedMins === null
+                                    ? "not recorded"
+                                    : elapsedMins <= 0
+                                      ? "just now"
+                                      : `${elapsedMins}m ago`}
                                 </span>
                               </div>
                             </div>
@@ -1210,7 +1261,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                                 {order.id}
                               </span>
                               <span className="block font-bold text-xs text-gray-900 dark:text-white truncate">
-                                {order.address?.contactName || "Dine-In Client"}
+                                {order.address?.contactName || "Not recorded"}
                               </span>
                             </div>
 
@@ -1288,6 +1339,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
           searchPlaceholder="Search OMS core database by Customer, ID, Phone, Store..."
           searchFields={["id", "address.contactName", "address.contactPhone", "store.name"]}
           exportFileName="burgonomics-orders-audit"
+          windowTruncated={historyTruncated}
           onRowClick={(row) => {
             // The table path already has focusable triggers (the row's
             // "Monitor"/details button), so the trap's own restore is correct.
@@ -1505,7 +1557,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                                 {step.title}
                               </span>
                               <span className="text-[10px] text-gray-400 font-mono font-bold">
-                                {step.timestamp}
+                                {istDateTimeLabel(step.timestamp) ?? "not recorded"}
                               </span>
                             </div>
                             <span className="block text-[10px] font-black uppercase text-accent dark:text-accent-light">
@@ -1711,9 +1763,16 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                       <div className="flex justify-between">
                         <span>Restaurant ID:</span>
                         <span className="text-gray-600 dark:text-gray-300">
-                          {selectedRestId === undefined
-                            ? "checking…"
-                            : selectedRestId || "not linked"}
+                          {selectedRestIdText}
+                          {selectedRestIdState?.status === "error" && (
+                            <button
+                              type="button"
+                              onClick={() => setRestIdAttempt((attempt) => attempt + 1)}
+                              className="ml-2 underline decoration-dotted text-accent dark:text-accent-light hover:text-accent-hover"
+                            >
+                              retry
+                            </button>
+                          )}
                         </span>
                       </div>
                       <div className="flex justify-between">
@@ -1833,7 +1892,12 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                         className="py-2.5 text-xs font-bold rounded-xl border border-gray-200 text-gray-700 hover:bg-gray-50 flex items-center justify-center gap-1.5 transition-all"
                       >
                         <FileText size={13} />
-                        <span>Tax Invoice</span>
+                        <span>
+                          {typeof selectedOrder.store.gstin === "string" &&
+                          selectedOrder.store.gstin.trim()
+                            ? "Tax Invoice"
+                            : "Customer Receipt"}
+                        </span>
                       </button>
                     </div>
                   </div>

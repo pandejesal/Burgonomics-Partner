@@ -13,6 +13,8 @@ const { captured, state } = vi.hoisted(() => ({
     branchPages: [] as Array<Array<{ id: string; data: () => Record<string, unknown> }>>,
     branchQueries: [] as unknown[][],
     orderBranchIds: [] as string[][],
+    orderDocs: null as null | Array<{ id: string; data: Record<string, unknown> }>,
+    selectedBranchId: undefined as string | undefined,
   },
 }));
 
@@ -26,7 +28,7 @@ vi.mock('@/stores/authStore', () => ({
   useAuthStore: () => ({ user: { id: 'u1', role: 'brand_owner', branchIds: [] } }),
 }));
 vi.mock('@/stores/appStore', () => ({
-  useAppStore: () => ({ selectedBranchId: undefined, selectedCity: undefined }),
+  useAppStore: () => ({ selectedBranchId: state.selectedBranchId, selectedCity: undefined }),
 }));
 vi.mock('@/config/firebase', () => ({ db: {} }));
 vi.mock('firebase/firestore', () => ({
@@ -53,7 +55,7 @@ vi.mock('@/utils/analyticsOrders', () => ({
   fetchOrdersForBranchChunks: vi.fn(async (_db: unknown, branchIds: string[]) => {
     state.orderBranchIds.push([...branchIds]);
     return {
-      docs: [
+      docs: state.orderDocs ?? [
         {
           id: 'ord_101',
           data: {
@@ -97,6 +99,8 @@ async function run(): Promise<AnalyticsResult> {
 function resetCaptured() {
   state.branchQueries = [];
   state.orderBranchIds = [];
+  state.orderDocs = null;
+  state.selectedBranchId = undefined;
 }
 
 describe('useAnalytics — brand-wide outlet directory pagination', () => {
@@ -129,5 +133,66 @@ describe('useAnalytics — brand-wide outlet directory pagination', () => {
 
     expect(state.branchQueries).toHaveLength(MAX_BRANCH_PAGES);
     expect(result.warnings.join(' ')).toMatch(/truncated at 1000 outlets/i);
+  });
+
+  it('keeps an outlet city empty when the branch document records none', async () => {
+    state.branchPages = [
+      [{ id: 'branch_101', data: () => ({ name: 'Outlet 101' }) }],
+    ];
+    resetCaptured();
+    state.orderDocs = [
+      {
+        id: 'ord_cityless',
+        data: {
+          branchId: 'branch_101',
+          status: 'delivered',
+          paymentChannel: 'razorpay',
+          orderType: 'delivery',
+          deliveryFee: 0,
+          total: 500,
+          items: [{ name: 'Burger', quantity: 1, price: 500 }],
+          createdAt: new Date().toISOString(),
+        },
+      },
+    ];
+    useAnalytics('month');
+
+    const result = await run();
+    const branch = result.branchStats.find((entry) => entry.branchId === 'branch_101');
+    expect(branch?.city).toBe('');
+  });
+
+  it('never names a seeded demo outlet that the branch directory did not return', async () => {
+    state.branchPages = [];
+    resetCaptured();
+    // A selected outlet narrows the scope without a branch-document read, so
+    // branchMeta stays empty: the row must fall back to the real id, not a
+    // hardcoded Surat/Ahmedabad seed.
+    state.selectedBranchId = 'branch_surat_01';
+    state.orderDocs = [
+      {
+        id: 'ord_seed_probe',
+        data: {
+          branchId: 'branch_surat_01',
+          status: 'delivered',
+          paymentChannel: 'razorpay',
+          orderType: 'delivery',
+          deliveryFee: 0,
+          total: 500,
+          items: [{ name: 'Burger', quantity: 1, price: 500 }],
+          createdAt: new Date().toISOString(),
+        },
+      },
+    ];
+    useAnalytics('month');
+
+    const result = await run();
+    const branch = result.branchStats.find((entry) => entry.branchId === 'branch_surat_01');
+    expect(branch?.branchName).toBe('branch_surat_01');
+    expect(branch?.city).toBe('');
+    expect(result.branchStats.map((entry) => entry.branchName)).not.toContain('Surat Adajan Outlet');
+    expect(result.branchStats.map((entry) => entry.branchName)).not.toContain(
+      'Ahmedabad SG Highway Flagship',
+    );
   });
 });

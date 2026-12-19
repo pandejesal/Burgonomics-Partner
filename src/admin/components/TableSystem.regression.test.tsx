@@ -14,6 +14,8 @@ type Row = { id: number; name: string };
 const Table = ResponsiveTable as unknown as React.ComponentType<{
   data: Row[];
   columns: TableColumn<Row>[];
+  windowTruncated?: boolean;
+  exportFileName?: string;
 }>;
 const columns: TableColumn<Row>[] = [{ header: "Name", accessorKey: "name" }];
 const rows: Row[] = Array.from({ length: 25 }, (_, i) => ({
@@ -88,6 +90,26 @@ describe("TableSystem regressions", () => {
     expect(escapeCsvValue("\uFEFF@SUM(A1)")).toBe("\"'\uFEFF@SUM(A1)\"");
     expect(escapeCsvValue("  hello")).toBe("\"  hello\"");
     expect(escapeCsvValue(-450)).toBe("\"-450\"");
+  });
+
+  it("labels a bounded data window as partial in the footer and the CSV name", async () => {
+    const setAttribute = vi.spyOn(HTMLAnchorElement.prototype, "setAttribute");
+    await act(async () =>
+      root.render(
+        React.createElement(Table, {
+          data: rows,
+          columns,
+          windowTruncated: true,
+          exportFileName: "orders-audit",
+        }),
+      ),
+    );
+
+    expect(container.textContent).toContain("records of 25 loaded (partial window)");
+
+    await act(async () => buttonByText("CSV Export")!.click());
+    const download = setAttribute.mock.calls.find(([name]) => name === "download")?.[1];
+    expect(String(download)).toMatch(/^orders-audit-partial_\d{4}-\d{2}-\d{2}\.csv$/);
   });
 
   it("clamps to the last page synchronously when data shrinks", async () => {

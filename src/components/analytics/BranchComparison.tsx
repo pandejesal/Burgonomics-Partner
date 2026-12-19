@@ -60,7 +60,7 @@ export function BranchComparison({ branches }: BranchComparisonProps) {
                     <Store className="w-4 h-4 text-accent-light" />
                     <span className="font-bold text-white text-sm">{branch.branchName}</span>
                     <span className="text-[10px] px-1.5 py-0.2 rounded bg-[#112415] text-zinc-400 border border-border">
-                      {branch.city}
+                      {branch.city || 'Not recorded'}
                     </span>
                   </div>
 

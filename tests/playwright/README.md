@@ -20,6 +20,8 @@ spec throws in CI if the variable is unset.
 Covered routes: `/login`, `/admin/login` (redirect only). The authenticated
 drawer/KDS/orders surfaces need a real session and are out of scope here.
 
-`test-results/` is generated and already ignored by this repo's `.gitignore`;
-`playwright-report/` is generated but **not** ignored, so stage
-`tests/playwright` explicitly and never commit the report.
+The committed config uses Playwright's `list` reporter, so the command above
+writes run output to `test-results/` only, which this repo's `.gitignore`
+already ignores. A `playwright-report/` directory appears only if you override
+the reporter (`--reporter=html`), and it is **not** ignored: if you do that,
+stage `tests/playwright` explicitly and never commit the report.

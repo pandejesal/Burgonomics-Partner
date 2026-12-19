@@ -636,7 +636,9 @@ function toRichOrder(id: string, raw: Record<string, any>): RichOrder {
     timeline: Array.isArray(raw.timeline)
       ? raw.timeline.map((t: any) => ({
           title: String(t?.title ?? ""),
-          timestamp: isoTime(t?.timestamp, createdAt),
+          // Absence stays absence: the drawer renders "not recorded" instead
+          // of borrowing the order's createdAt and presenting it as the event.
+          timestamp: isoTime(t?.timestamp, ""),
           actor: String(t?.actor ?? t?.actorName ?? ""),
           description: String(t?.description ?? t?.message ?? ""),
         }))
@@ -679,25 +681,33 @@ async function fetchScopedOrders(
   scope: OrderReadScope,
   selection: string | null,
   readRole: string | null,
-): Promise<Array<{ id: string; data: Record<string, any> }>> {
+): Promise<{ docs: Array<{ id: string; data: Record<string, any> }>; truncated: boolean }> {
   const merged = new Map<string, Record<string, any>>();
+  // A full page means the window may have dropped older docs. It travels with
+  // the rows so a history table can disclose a partial set instead of calling
+  // the slice "all orders".
+  let truncated = false;
 
   if (scope.global && scope.branchIds.length === 0) {
     // Both order schemas need an ordered page: Delivery docs can lack createdAt.
     const pages = await Promise.all(["createdAt", "placedAt"].map((field) =>
       getDocs(query(collection(db, "orders"), orderBy(field, "desc"), limit(OPEN_ORDER_PAGE_SIZE)))
     ));
-    for (const [index, snap] of pages.entries()) snap.forEach((d) => {
-      const data = d.data() as Record<string, any>;
-      if (index === 0 || data.createdAt === undefined) merged.set(d.id, data);
-    });
-    return sortMergedDocs(merged);
+    for (const [index, snap] of pages.entries()) {
+      if (pageWasCapped(snap.size)) truncated = true;
+      snap.forEach((d) => {
+        const data = d.data() as Record<string, any>;
+        if (index === 0 || data.createdAt === undefined) merged.set(d.id, data);
+      });
+    }
+    return { docs: sortMergedDocs(merged), truncated };
   }
 
   for (const chunk of chunkOrderBranchIds([...scope.branchIds])) {
     const snap = await getDocs(
       query(collection(db, "orders"), where("branchId", "in", chunk), orderBy("createdAt", "desc"), limit(OPEN_ORDER_PAGE_SIZE))
     );
+    if (pageWasCapped(snap.size)) truncated = true;
     snap.forEach((d) => merged.set(d.id, d.data() as Record<string, any>));
   }
 
@@ -709,14 +719,19 @@ async function fetchScopedOrders(
     : [...scope.branchIds];
   // Bounded exactly like the direct pages above: the alias read rides the same
   // page contract, so it must not pull a store's whole Delivery history.
-  for (const aliased of await fetchAliasedStoreOrders(db, aliasScope, {
+  const aliasedRows = await fetchAliasedStoreOrders(db, aliasScope, {
     role: readRole,
     limit: OPEN_ORDER_PAGE_SIZE,
-  })) {
+  });
+  if (pageWasCapped(aliasedRows.length)) truncated = true;
+  for (const aliased of aliasedRows) {
     if (!merged.has(aliased.id)) merged.set(aliased.id, aliased.data);
   }
 
-  return sortMergedDocs(merged).filter(({ data }) => rowBelongsToScope(data, scope, selection));
+  return {
+    docs: sortMergedDocs(merged).filter(({ data }) => rowBelongsToScope(data, scope, selection)),
+    truncated,
+  };
 }
 
 const LIVE_STATUSES: ReadonlySet<RichOrder["orderStatus"]> = new Set([
@@ -736,6 +751,18 @@ const HISTORY_STATUSES: ReadonlySet<RichOrder["orderStatus"]> = new Set([
   // data-loss fail-open of its own.
   "Needs Review",
 ]);
+
+/**
+ * One bounded history page. `rows` is the newest slice; `truncated` means an
+ * older terminal order exists outside it (the status filter filled the
+ * caller's limit, or an outlet's feed page hit `OPEN_ORDER_PAGE_SIZE`). The
+ * table and its CSV export must disclose a truncated window instead of
+ * presenting the slice as every order.
+ */
+export interface OrderHistoryWindow {
+  rows: RichOrder[];
+  truncated: boolean;
+}
 
 /** Today's completed work, as the OMS KPI cards must report it. */
 export interface TodayCompletedStats {
@@ -1144,8 +1171,13 @@ export const adminOrdersService = {
 
   /**
    * Fetch historical orders (completed/cancelled) for the given store.
+   *
+   * Returns a WINDOW, not a promise of completeness: the read is the newest
+   * `OPEN_ORDER_PAGE_SIZE` docs per outlet, filtered to terminal statuses, so
+   * `truncated` is true when the caller's limit cut matching rows or an outlet
+   * page filled. Callers must disclose it (see historyWindowTruncationNotice).
    */
-  async getHistory(storeId: string | null, limitCount = 50): Promise<RichOrder[]> {
+  async getHistory(storeId: string | null, limitCount = 50): Promise<OrderHistoryWindow> {
     const user = useAuthStore.getState().user;
     const selection = storeId && storeId !== "all" ? storeId : null;
     const sessionKey = orderSessionKey(user);
@@ -1156,16 +1188,28 @@ export const adminOrdersService = {
     try {
       const registry = user?.role === "regional_manager" && user.id ? await readRegionalRegistry(user.id) : null;
       const scope = resolveAdminOrderReadScope(user, selection, registry);
-      if (retired || !scopeIsAuthorised(scope)) return [];
-      const docs = await fetchScopedOrders(scope, selection, user?.role ?? null);
-      if (retired || orderSessionKey(useAuthStore.getState().user) !== sessionKey) return [];
+      if (retired || !scopeIsAuthorised(scope)) return { rows: [], truncated: false };
+      const { docs, truncated: feedTruncated } = await fetchScopedOrders(scope, selection, user?.role ?? null);
+      if (retired || orderSessionKey(useAuthStore.getState().user) !== sessionKey) {
+        return { rows: [], truncated: false };
+      }
       if (user?.role === "regional_manager") {
         const latest = await readRegionalRegistry(user.id);
-        if (retired || orderScopeKey(resolveAdminOrderReadScope(user, selection, latest)) !== orderScopeKey(scope)) return [];
+        if (retired || orderScopeKey(resolveAdminOrderReadScope(user, selection, latest)) !== orderScopeKey(scope)) {
+          return { rows: [], truncated: false };
+        }
       }
-      return docs.map(({ id, data }) => toRichOrder(id, data))
-        .filter((order) => HISTORY_STATUSES.has(order.orderStatus))
-        .slice(0, Math.max(0, Math.min(100, limitCount)));
+      const limit = Number.isFinite(limitCount)
+        ? Math.max(0, Math.min(100, Math.trunc(limitCount)))
+        : 50;
+      const matching = docs.map(({ id, data }) => toRichOrder(id, data))
+        .filter((order) => HISTORY_STATUSES.has(order.orderStatus));
+      return {
+        rows: matching.slice(0, limit),
+        // A capped feed can hide an older terminal order even when the status
+        // filter itself fits under the limit.
+        truncated: feedTruncated || matching.length > limit,
+      };
     } catch (e) {
       // Rethrow (never phantom-empty): the caller renders the error state
       // with retry. A rules denial/offline used to look like "No orders".

@@ -162,7 +162,7 @@ describe('AdminOrdersPage — bulk accept names the operator and reports one res
     h.states = [];
     h.stateIndex = 0;
     vi.clearAllMocks();
-    h.getHistory.mockResolvedValue([]);
+    h.getHistory.mockResolvedValue({ rows: [], truncated: false });
     h.listenLiveOrders.mockReturnValue(() => undefined);
     h.updates.mockResolvedValue(undefined);
   });
@@ -247,7 +247,7 @@ describe('AdminOrdersPage — acceptance never claims a print (F3)', () => {
     h.states = [];
     h.stateIndex = 0;
     vi.clearAllMocks();
-    h.getHistory.mockResolvedValue([]);
+    h.getHistory.mockResolvedValue({ rows: [], truncated: false });
     h.listenLiveOrders.mockReturnValue(() => undefined);
     h.updates.mockResolvedValue(undefined);
   });

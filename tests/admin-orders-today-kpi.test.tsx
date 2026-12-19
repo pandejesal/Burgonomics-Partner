@@ -147,7 +147,7 @@ describe('AdminOrdersPage — today KPIs read a day-scoped source (W4-R3-F2)', (
     h.stateIndex = 0;
     h.today = null;
     vi.clearAllMocks();
-    h.getHistory.mockResolvedValue([]);
+    h.getHistory.mockResolvedValue({ rows: [], truncated: false });
     h.listenLiveOrders.mockReturnValue(() => undefined);
   });
 

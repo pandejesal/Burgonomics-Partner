@@ -174,7 +174,7 @@ describe('AdminOrdersPage — bulk cancel is honest and gated (F1)', () => {
     h.stateIndex = 0;
     h.cleanups = [];
     vi.clearAllMocks();
-    h.getHistory.mockResolvedValue([]);
+    h.getHistory.mockResolvedValue({ rows: [], truncated: false });
     h.listenLiveOrders.mockReturnValue(() => undefined);
   });
 
@@ -250,7 +250,7 @@ describe('AdminOrdersPage — POS state is not fabricated locally (F2)', () => {
     h.stateIndex = 0;
     h.cleanups = [];
     vi.clearAllMocks();
-    h.getHistory.mockResolvedValue([]);
+    h.getHistory.mockResolvedValue({ rows: [], truncated: false });
     h.listenLiveOrders.mockReturnValue(() => undefined);
   });
 
@@ -279,7 +279,7 @@ describe('AdminOrdersPage — 409 conflicts refresh, never "unchanged" (F11)', (
     h.assignedStoreIds = ['branch_a'];
     h.cleanups = [];
     vi.clearAllMocks();
-    h.getHistory.mockResolvedValue([]);
+    h.getHistory.mockResolvedValue({ rows: [], truncated: false });
     h.listenLiveOrders.mockReturnValue(() => undefined);
   });
 
@@ -322,7 +322,7 @@ describe('AdminOrdersPage — scope truth (F6/F8)', () => {
     h.assignedStoreIds = ['branch_a', 'branch_b'];
     h.cleanups = [];
     vi.clearAllMocks();
-    h.getHistory.mockResolvedValue([]);
+    h.getHistory.mockResolvedValue({ rows: [], truncated: false });
     h.listenLiveOrders.mockReturnValue(() => undefined);
   });
 

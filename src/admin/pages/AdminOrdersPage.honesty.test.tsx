@@ -31,7 +31,10 @@ const serviceSpy = vi.hoisted(() => ({
       return () => undefined;
     },
   ),
-  getHistory: vi.fn(async () => []),
+  getHistory: vi.fn(async (): Promise<{ rows: any[]; truncated: boolean }> => ({
+    rows: [],
+    truncated: false,
+  })),
   updateOrderStatus: vi.fn(),
   listenTodayCompletedOrders: vi.fn(() => () => undefined),
 }));
@@ -232,5 +235,143 @@ describe("AdminOrdersPage drawer — customer facts", () => {
     expect(text).not.toContain("N/A (Table Client)");
     expect(text).not.toContain("No email on file");
     expect(text).toContain("Not recorded");
+  });
+});
+
+describe("AdminOrdersPage drawer — restaurant id states", () => {
+  it("says the check failed (with retry) when the server link read rejects, never 'not linked'", async () => {
+    getStoreLink.mockRejectedValueOnce(new Error("network down"));
+    await render(orderFor("store_alpha"));
+    await openDrawer();
+
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("could not check");
+    expect(text).not.toContain("not linked");
+    expect(
+      [...document.body.querySelectorAll("button")].some((b) =>
+        (b.textContent ?? "").includes("retry"),
+      ),
+    ).toBe(true);
+  });
+
+  it("does not check forever when the order carries no store id", async () => {
+    await render(orderFor("", { store: { id: "", name: "" } }));
+    await openDrawer();
+
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("not recorded");
+    expect(text).not.toContain("checking…");
+    expect(getStoreLink).not.toHaveBeenCalled();
+  });
+});
+
+describe("AdminOrdersPage drawer and board honesty", () => {
+  it("labels the print action 'Customer Receipt' when the store has no GSTIN", async () => {
+    await render(orderFor("store_alpha"));
+    await openDrawer();
+
+    expect(document.body.textContent).toContain("Customer Receipt");
+    expect(document.body.textContent).not.toContain("Tax Invoice");
+  });
+
+  it("labels the print action 'Tax Invoice' only when a GSTIN is configured", async () => {
+    await render(
+      orderFor("store_alpha", {
+        store: { id: "store_alpha", name: "Alpha", gstin: "24ABHFP6677N1ZG" },
+      }),
+    );
+    await openDrawer();
+
+    expect(document.body.textContent).toContain("Tax Invoice");
+  });
+
+  it("never invents a 'Dine-In Client' for a delivery order missing contact fields", async () => {
+    await render(orderFor("store_alpha", { fulfillment: "delivery" }));
+    await openDrawer();
+
+    expect(document.body.textContent).not.toContain("Dine-In Client");
+  });
+
+  it("history table says Not recorded, never 'Dine-In Client'", async () => {
+    serviceSpy.getHistory.mockResolvedValueOnce({
+      rows: [orderFor("store_alpha", { fulfillment: "delivery" })],
+      truncated: false,
+    });
+    await act(async () => {
+      root.render(
+        React.createElement(
+          MemoryRouter,
+          null,
+          React.createElement(AdminOrdersPage, { defaultTab: "history" }),
+        ),
+      );
+    });
+    await flush();
+
+    const text = document.body.textContent ?? "";
+    expect(text).not.toContain("Dine-In Client");
+    expect(text).toContain("Not recorded");
+  });
+
+  it("clamps a future placedAt to 'just now' instead of a negative age", async () => {
+    await render(
+      orderFor("store_alpha", {
+        placedAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+      }),
+    );
+
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("just now");
+    expect(text).not.toMatch(/-\d+m ago/);
+  });
+
+  it("renders timeline timestamps in IST and an empty one as not recorded", async () => {
+    await render(
+      orderFor("store_alpha", {
+        timeline: [
+          {
+            title: "Placed",
+            timestamp: "2026-12-19T16:30:00.000Z",
+            actor: "system",
+            description: "created",
+          },
+          { title: "Packed", timestamp: "", actor: "system", description: "packed" },
+        ],
+      }),
+    );
+    await openDrawer();
+
+    const logsHeading = [...document.querySelectorAll("span")].find(
+      (el) => (el.textContent ?? "").trim() === "Chronological Logs",
+    );
+    const stamps = [...(logsHeading?.parentElement?.querySelectorAll("span.font-mono") ?? [])]
+      .map((el) => (el.textContent ?? "").trim())
+      .filter(Boolean);
+    expect(stamps).toContain("19 Dec 2026, 22:00");
+    expect(stamps).toContain("not recorded");
+    expect(document.body.textContent).not.toContain("2026-12-19T16:30:00.000Z");
+  });
+});
+
+describe("AdminOrdersPage history window", () => {
+  it("discloses a truncated history window and labels the table partial", async () => {
+    serviceSpy.getHistory.mockResolvedValueOnce({
+      rows: [orderFor("store_alpha")],
+      truncated: true,
+    });
+    await act(async () => {
+      root.render(
+        React.createElement(
+          MemoryRouter,
+          null,
+          React.createElement(AdminOrdersPage, { defaultTab: "history" }),
+        ),
+      );
+    });
+    await flush();
+
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("Showing the newest 50 matching history records");
+    expect(text).toContain("partial window");
   });
 });

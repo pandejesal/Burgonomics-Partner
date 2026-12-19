@@ -38,7 +38,7 @@ const h = vi.hoisted(() => ({
   }>,
   queryWait: null as Promise<void> | null,
   deferredHistoryResolvers: [] as Array<{
-    resolve: (orders: RichOrder[]) => void;
+    resolve: (window: { rows: RichOrder[]; truncated: boolean }) => void;
     reject: (err: Error) => void;
   }>,
 }));
@@ -258,13 +258,13 @@ describe('Admin history scope and cross-scope ownership regression', () => {
 
   it('regression: delayed history promise from Operator A resolving after switch to Operator B must NOT repaint A data under B', async () => {
     // Intercept adminOrdersService.getHistory to return deferred promises
-    let deferredA: { resolve: (val: RichOrder[]) => void; reject: (err: any) => void } | null = null;
-    let deferredB: { resolve: (val: RichOrder[]) => void; reject: (err: any) => void } | null = null;
+    let deferredA: { resolve: (val: { rows: RichOrder[]; truncated: boolean }) => void; reject: (err: any) => void } | null = null;
+    let deferredB: { resolve: (val: { rows: RichOrder[]; truncated: boolean }) => void; reject: (err: any) => void } | null = null;
     let callCount = 0;
 
     vi.spyOn(adminOrdersService, 'getHistory').mockImplementation(() => {
       callCount++;
-      return new Promise<RichOrder[]>((resolve, reject) => {
+      return new Promise<{ rows: RichOrder[]; truncated: boolean }>((resolve, reject) => {
         if (callCount === 1) {
           deferredA = { resolve, reject };
         } else {
@@ -298,7 +298,7 @@ describe('Admin history scope and cross-scope ownership regression', () => {
 
     // A's request resolves only after B owns the page: it must not repaint.
     await act(async () => {
-      deferredA!.resolve([createDummyRichOrder('ord_a_1', 'branch_a')]);
+      deferredA!.resolve({ rows: [createDummyRichOrder('ord_a_1', 'branch_a')], truncated: false });
     });
     expect(container.textContent).not.toContain('ord_a_1');
     expect(container.textContent).not.toContain('Branch branch_a');
@@ -306,7 +306,7 @@ describe('Admin history scope and cross-scope ownership regression', () => {
     // When Operator B's deferred promise resolves, only Operator B's orders appear
     expect(deferredB).not.toBeNull();
     await act(async () => {
-      deferredB!.resolve([createDummyRichOrder('ord_b_1', 'branch_b')]);
+      deferredB!.resolve({ rows: [createDummyRichOrder('ord_b_1', 'branch_b')], truncated: false });
     });
     expect(container.textContent).toContain('ord_b_1');
   });
@@ -315,7 +315,9 @@ describe('Admin history scope and cross-scope ownership regression', () => {
     const orderA = createDummyRichOrder('ord_settled_a', 'branch_a');
     // I/O model only: the service returns the signed-in operator's own history.
     vi.spyOn(adminOrdersService, 'getHistory').mockImplementation(async () =>
-      h.user?.id === 'user_a' ? [orderA] : []);
+      h.user?.id === 'user_a'
+        ? { rows: [orderA], truncated: false }
+        : { rows: [], truncated: false });
 
     await act(async () => {
       root.render(<MemoryRouter><AdminOrdersPage defaultTab="history" defaultOrderId="ord_settled_a" /></MemoryRouter>);
@@ -416,7 +418,7 @@ describe('Admin history scope and cross-scope ownership regression', () => {
     ];
 
     // Real adminOrdersService.getHistory call with controlled Firestore docs
-    const historyOrders = await adminOrdersService.getHistory(null);
+    const historyOrders = (await adminOrdersService.getHistory(null)).rows;
     expect(historyOrders.map((o) => o.id)).toContain('ord_reg_1');
 
     // Now registry is revoked on server (empty branchIds or null)
@@ -426,7 +428,7 @@ describe('Admin history scope and cross-scope ownership regression', () => {
     };
 
     // Immediate re-fetch under revoked registry must return empty (fail closed)
-    const revokedHistory = await adminOrdersService.getHistory(null);
+    const revokedHistory = (await adminOrdersService.getHistory(null)).rows;
     expect(revokedHistory).toEqual([]);
 
     // Stale cached registry snapshot must also be refused
@@ -435,7 +437,7 @@ describe('Admin history scope and cross-scope ownership regression', () => {
       branchIds: ['branch_reg_1'],
     };
     h.registryFromCache = true;
-    const cachedHistory = await adminOrdersService.getHistory(null);
+    const cachedHistory = (await adminOrdersService.getHistory(null)).rows;
     expect(cachedHistory).toEqual([]);
   });
 });

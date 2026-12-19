@@ -73,7 +73,7 @@ describe('Control Room order payment id mapping', () => {
   ])('maps %s into RichOrder payment.transactionId', async (_label, payment) => {
     h.docs = [historyDoc('ord_board_1', payment)];
 
-    const [order] = await adminOrdersService.getHistory(null, 10);
+    const { rows: [order] } = await adminOrdersService.getHistory(null, 10);
 
     expect(order.payment.transactionId).toBe('pay_DOC');
   });
@@ -81,7 +81,7 @@ describe('Control Room order payment id mapping', () => {
   it('leaves transactionId unset when the doc recorded no gateway payment id', async () => {
     h.docs = [historyDoc('ord_board_2', { method: 'cod' })];
 
-    const [order] = await adminOrdersService.getHistory(null, 10);
+    const { rows: [order] } = await adminOrdersService.getHistory(null, 10);
 
     expect(order.payment.transactionId).toBeUndefined();
   });
@@ -95,7 +95,7 @@ describe('Control Room order payment id mapping', () => {
       }),
     ];
 
-    const [order] = await adminOrdersService.getHistory(null, 10);
+    const { rows: [order] } = await adminOrdersService.getHistory(null, 10);
 
     expect(order.payment.transactionId).toBe('pay_TXN');
   });
@@ -109,7 +109,7 @@ describe('Control Room order payment id mapping', () => {
       }),
     ];
 
-    const [order] = await adminOrdersService.getHistory(null, 10);
+    const { rows: [order] } = await adminOrdersService.getHistory(null, 10);
 
     expect(order.payment.transactionId).toBe('pay_TXN');
   });

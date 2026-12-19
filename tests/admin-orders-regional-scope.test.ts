@@ -451,7 +451,7 @@ describe('Control Room history — orders read policy', () => {
     h.docs = [historyRow('assigned', 'a'), historyRow('foreign', 'b')];
     h.registry = { role: 'regional_manager', branchIds: ['a'] };
 
-    const result = await adminOrdersService.getHistory(null, 50);
+    const result = (await adminOrdersService.getHistory(null, 50)).rows;
 
     expect(result.map((order) => order.id)).toEqual(['assigned']);
     expect(h.storeIdWheres).toEqual([]);
@@ -462,17 +462,17 @@ describe('Control Room history — orders read policy', () => {
     h.docs = [historyRow('assigned', 'a')];
 
     h.registry = null;
-    expect(await adminOrdersService.getHistory(null, 50)).toEqual([]);
+    expect((await adminOrdersService.getHistory(null, 50)).rows).toEqual([]);
     expect(h.branchIdWheres).toEqual([]);
 
     h.registry = { role: 'regional_manager', branchIds: ['a'] };
     h.registryFromCache = true;
-    expect(await adminOrdersService.getHistory(null, 50)).toEqual([]);
+    expect((await adminOrdersService.getHistory(null, 50)).rows).toEqual([]);
     expect(h.branchIdWheres).toEqual([]);
 
     h.registryFromCache = false;
     h.registryPendingWrites = true;
-    expect(await adminOrdersService.getHistory(null, 50)).toEqual([]);
+    expect((await adminOrdersService.getHistory(null, 50)).rows).toEqual([]);
     expect(h.branchIdWheres).toEqual([]);
 
     h.registryPendingWrites = false;
@@ -484,7 +484,7 @@ describe('Control Room history — orders read policy', () => {
     h.user = { id: 'staff_1', role: 'branch_owner', branchIds: ['a'] };
     h.docs = [historyRow('assigned', 'a'), historyRow('forged', 'b')];
 
-    expect(await adminOrdersService.getHistory('b', 50)).toEqual([]);
+    expect((await adminOrdersService.getHistory('b', 50)).rows).toEqual([]);
     expect(h.branchIdWheres).toEqual([]);
   });
 
@@ -492,7 +492,7 @@ describe('Control Room history — orders read policy', () => {
     const ids = Array.from({ length: 23 }, (_, index) => `b${index}`);
     h.registry = { role: 'regional_manager', branchIds: ids };
     h.docs = ids.map((id) => historyRow(`order_${id}`, id));
-    const result = await adminOrdersService.getHistory(null, 50);
+    const result = (await adminOrdersService.getHistory(null, 50)).rows;
     expect(result).toHaveLength(23);
     expect(h.branchIdWheres.map((predicate) => predicate.value)).toEqual([
       ids.slice(0, 10), ids.slice(10, 20), ids.slice(20),
@@ -514,7 +514,7 @@ describe('Control Room history — orders read policy', () => {
       setUser(original);
     }
     release();
-    expect(await result).toEqual([]);
+    expect((await result).rows).toEqual([]);
     expect(h.authListeners.size).toBe(0);
   });
 
@@ -522,9 +522,43 @@ describe('Control Room history — orders read policy', () => {
     h.user = { id: 'support_1', role: 'support', branchIds: [] };
     h.docs = [historyRow('any_branch', 'branch_any')];
 
-    const result = await adminOrdersService.getHistory(null, 50);
+    const result = (await adminOrdersService.getHistory(null, 50)).rows;
 
     expect(result.map((order) => order.id)).toEqual(['any_branch']);
     expect(h.branchIdWheres).toEqual([]);
+  });
+
+  it('discloses a history window cut by the row limit', async () => {
+    h.user = { id: 'owner_1', role: 'brand_owner', branchIds: [] };
+    h.docs = Array.from({ length: 60 }, (_, index) => historyRow(`order_${index}`, 'a'));
+
+    const page = await adminOrdersService.getHistory(null, 50);
+
+    expect(page.rows).toHaveLength(50);
+    expect(page.truncated).toBe(true);
+  });
+
+  it('does not claim truncation when the filtered set fits the limit', async () => {
+    h.user = { id: 'owner_1', role: 'brand_owner', branchIds: [] };
+    h.docs = Array.from({ length: 50 }, (_, index) => historyRow(`order_${index}`, 'a'));
+
+    const page = await adminOrdersService.getHistory(null, 50);
+
+    expect(page.rows).toHaveLength(50);
+    expect(page.truncated).toBe(false);
+  });
+
+  it('discloses a capped feed page even when the status filter fits', async () => {
+    h.user = { id: 'owner_1', role: 'brand_owner', branchIds: [] };
+    // The page bound (500) is hit, but only 5 docs are terminal history: the
+    // old slice-only check would call this complete.
+    h.docs = Array.from({ length: 500 }, (_, index) =>
+      historyRow(`order_${index}`, 'a', index < 5 ? 'delivered' : 'pending'),
+    );
+
+    const page = await adminOrdersService.getHistory(null, 50);
+
+    expect(page.rows).toHaveLength(5);
+    expect(page.truncated).toBe(true);
   });
 });

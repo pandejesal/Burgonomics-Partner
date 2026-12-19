@@ -344,7 +344,7 @@ describe('scoped order surfaces never send the privileged legacy read', () => {
 
       expect(capturedStoreIdWheres()).toEqual([]);
       expect(result).not.toBeInstanceOf(Error);
-      expect((result as Array<{ id: string }>).map((o) => o.id)).toEqual([COMPLETED_ID]);
+      expect((result as { rows: Array<{ id: string }> }).rows.map((o) => o.id)).toEqual([COMPLETED_ID]);
     });
 
     it('the live board paints its canonical ticket without a forbidden request', async () => {

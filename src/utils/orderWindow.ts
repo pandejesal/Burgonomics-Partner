@@ -82,3 +82,25 @@ export function orderWindowTruncationNotice(
     `indexes are deployed; until then narrow the outlet filter to see older work.`
   );
 }
+
+/**
+ * Honest on-screen copy for a bounded HISTORY window, or `null` when the
+ * loaded set is complete.
+ *
+ * History is read as the newest page of each outlet and only then filtered to
+ * terminal statuses, so a busy outlet's older completed/cancelled/refunded
+ * tickets can fall outside the page. The table (and its CSV export) must say
+ * "partial" instead of presenting the slice as all orders.
+ */
+export function historyWindowTruncationNotice(
+  truncated: boolean,
+  limit: number,
+): string | null {
+  if (!truncated) return null;
+  const shown = Number.isFinite(limit) && limit > 0 ? limit : 50;
+  return (
+    `Showing the newest ${shown} matching history records. Older completed, ` +
+    `cancelled or refunded orders are outside this window and are NOT in the ` +
+    `table or its CSV export. Narrow the outlet filter to load older work.`
+  );
+}

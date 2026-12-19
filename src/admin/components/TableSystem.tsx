@@ -38,6 +38,12 @@ interface ResponsiveTableProps<T> {
   /** Announced by the loading skeleton's status region. */
   loadingLabel?: string;
   exportFileName?: string;
+  /**
+   * True when `data` is a bounded window, not the complete result set. The
+   * footer and the CSV file name then say "partial" instead of presenting the
+   * slice as a total.
+   */
+  windowTruncated?: boolean;
 }
 
 export function ResponsiveTable<T extends { id: string | number; [key: string]: any }>({
@@ -50,6 +56,7 @@ export function ResponsiveTable<T extends { id: string | number; [key: string]: 
   isLoading = false,
   loadingLabel = "Loading records",
   exportFileName = "export-data",
+  windowTruncated = false,
 }: ResponsiveTableProps<T>) {
   // States
   const [searchTerm, setSearchTerm] = useState("");
@@ -234,7 +241,7 @@ export function ResponsiveTable<T extends { id: string | number; [key: string]: 
     link.setAttribute("href", url);
     link.setAttribute(
       "download",
-      csvExportFileName(exportFileName),
+      csvExportFileName(windowTruncated ? `${exportFileName}-partial` : exportFileName),
     );
     document.body.appendChild(link);
     link.click();
@@ -555,7 +562,9 @@ export function ResponsiveTable<T extends { id: string | number; [key: string]: 
               </option>
             ))}
           </select>
-          <span>records of {processedData.length} total</span>
+          <span>
+            records of {processedData.length} {windowTruncated ? "loaded (partial window)" : "total"}
+          </span>
         </div>
 
         <div className="flex items-center gap-1">

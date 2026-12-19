@@ -124,4 +124,32 @@ describe('adminCustomersService.listenLiveCustomers', () => {
     expect(customer.lastOrderDate).toBe(new Date(1_766_000_000 * 1000).toISOString());
     expect(customer.joinedAt).toBe(new Date(1_700_000_000 * 1000).toISOString());
   });
+
+  it('reads ISO-string and { toMillis } timestamps without aborting the snapshot', () => {
+    const [customer] = listen([
+      {
+        id: 'cust_mixed_shapes',
+        data: {
+          name: 'Mixed',
+          lastActiveAt: '2026-12-01T10:00:00.000Z',
+          createdAt: { toMillis: () => 0 },
+        },
+      },
+    ]);
+
+    expect(customer.lastOrderDate).toBe('2026-12-01T10:00:00.000Z');
+    expect(customer.joinedAt).toBe(new Date(0).toISOString());
+  });
+
+  it('returns an empty date for an unreadable timestamp shape instead of throwing', () => {
+    const [customer] = listen([
+      {
+        id: 'cust_unreadable',
+        data: { name: 'Unreadable', lastActiveAt: { seconds: 'nope' }, createdAt: {} },
+      },
+    ]);
+
+    expect(customer.lastOrderDate).toBe('');
+    expect(customer.joinedAt).toBe('');
+  });
 });

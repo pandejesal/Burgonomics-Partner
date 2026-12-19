@@ -162,19 +162,13 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
       // is not used here.
       const readRole = user?.role ?? null;
       let branchIds: string[] = [];
+      // Filled ONLY from real branch documents (directory or scoped getDoc).
+      // The old hardcoded Surat/Ahmedabad seeds named outlets that might not
+      // exist and put a fabricated city beside their orders.
       const branchMeta: Record<
         string,
         { name: string; city: string }
-      > = {
-        branch_surat_01: {
-          name: 'Surat Adajan Outlet',
-          city: 'Surat',
-        },
-        branch_ahmedabad_01: {
-          name: 'Ahmedabad SG Highway Flagship',
-          city: 'Ahmedabad',
-        },
-      };
+      > = {};
 
       // Empty, honest result for fail-closed scopes (assigned branches
       // missing) — never unfiltered brand-wide numbers for a scoped role.
@@ -281,7 +275,7 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
                 const data = d.data();
                 branchMeta[d.id] = {
                   name: data.name || d.id,
-                  city: data.city || 'Gujarat',
+                  city: data.city || '',
                 };
               });
               if (branchesSnap.docs.length < BRANCH_PAGE_SIZE) break;

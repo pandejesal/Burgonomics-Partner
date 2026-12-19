@@ -154,7 +154,7 @@ describe.each(['iso', 'timestamp'] as const)('bounded recent-order queries (%s)'
   it.each(['scoped', 'global'])('Control Room history includes newest (%s)', async (scope) => {
     if (scope === 'global') { h.user.role = 'brand_owner'; h.selectedBranchId = null; }
     seed('delivered', shape);
-    const orders = await adminOrdersService.getHistory(scope === 'global' ? null : 'branch_recent', 100);
+    const orders = (await adminOrdersService.getHistory(scope === 'global' ? null : 'branch_recent', 100)).rows;
     expect(orders.map((o) => o.id)).toContain(newestId);
     if (scope === 'scoped') {
       expect(orders.map((o) => o.id)).not.toContain('foreign_newest');
@@ -334,7 +334,7 @@ describe.each(['iso', 'timestamp'] as const)('bounded recent-order queries (%s)'
         useOrders({ dateRange: 'all' });
         orders = (await h.queryOptions.queryFn()).orders;
       } else if (surface === 'history') {
-        orders = await adminOrdersService.getHistory(null, 100);
+        orders = (await adminOrdersService.getHistory(null, 100)).rows;
       } else if (surface === 'board') {
         const next = vi.fn();
         const error = vi.fn();
@@ -374,7 +374,7 @@ describe.each(['iso', 'timestamp'] as const)('bounded recent-order queries (%s)'
         useOrders({ dateRange: 'all' });
         orders = (await h.queryOptions.queryFn()).orders;
       } else if (surface === 'history') {
-        orders = await adminOrdersService.getHistory(null, 100);
+        orders = (await adminOrdersService.getHistory(null, 100)).rows;
       } else if (surface === 'board') {
         const next = vi.fn();
         const cleanup = adminOrdersService.listenLiveOrders(null, next, vi.fn());
