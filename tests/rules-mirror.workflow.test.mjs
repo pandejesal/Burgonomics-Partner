@@ -240,12 +240,13 @@ const APPROVED_PINNED_ACTIONS = {
     v8: '9000827ccba6bdab643e8b6fd33ac0654aef8333',
   },
   'gitleaks/gitleaks-action': {
-    // v2.3.9 tag commit (verified: `gh api repos/gitleaks/gitleaks-action/
-    // git/refs/tags/v2.3.9` -> ff98106e..., and the commit endpoint returns 200
-    // upstream). The previous pin dcedce43... resolved only from the runner's
-    // action cache and 404/422'd against the API, so a fresh runner could not
-    // fetch it.
-    v2: 'ff98106e4c7b2bc287b24eaf42907196329070c7',
+    // W17-R4-03: v3.0.0 tag commit, the node24 release (v2.3.9 declared
+    // node20, which GitHub removed from its runners). Verified:
+    // `git ls-remote --tags https://github.com/gitleaks/gitleaks-action`
+    // -> e0c47f4f... for refs/tags/v3 and refs/tags/v3.0.0, and the GitHub API
+    // ref endpoint reports object type commit; action.yml at that commit
+    // declares `runs: using: node24`.
+    v3: 'e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e',
   },
 };
 

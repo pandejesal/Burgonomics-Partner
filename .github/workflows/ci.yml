@@ -157,7 +157,7 @@ jobs:
           # W7-R4-F1: the gitleaks action only reads commits; a persisted token
           # in .git/config is pure blast radius on a scanning lane.
           persist-credentials: false
-      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # W15-R4-01: .gitleaks.toml scopes its allowlists with |targetRules|,

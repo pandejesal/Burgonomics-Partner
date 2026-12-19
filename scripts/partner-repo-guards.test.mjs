@@ -260,6 +260,10 @@ const EXPECTED_CSP = Object.freeze({
     'https://*.razorpay.com',
     'https://api.razorpay.com',
     'https://lumberjack.razorpay.com',
+    // W17-R4-01: reCAPTCHA v3 (web App Check provider) XHR origins. The root
+    // firebase.json partner hosting header allows the same two.
+    'https://www.google.com',
+    'https://*.gstatic.com',
   ],
   'worker-src': ["'self'"],
   'object-src': ["'none'"],
@@ -316,6 +320,7 @@ const REVIEWED_WILDCARD_HOSTS = new Set([
   '*.firebaseapp.com',
   '*.firebaseio.com',
   '*.googleapis.com',
+  '*.gstatic.com',
   '*.razorpay.com',
 ]);
 
@@ -386,6 +391,91 @@ function assertPartnerCsp(directives) {
 test('index.html ships exactly the reviewed CSP for the Capacitor WebView', () => {
   assertPartnerCsp(parsePartnerCsp(read('index.html')));
 });
+
+/**
+ * W17-R4-01: App Check's web provider is reCAPTCHA v3 (src/config/firebase.ts
+ * initAppCheck, only when VITE_RECAPTCHA_SITE_KEY is set). The api.js script
+ * and the anchor frame come from https://www.google.com (Google may also serve
+ * a frame from https://recaptcha.google.com); the token XHRs go to
+ * https://www.google.com and https://*.gstatic.com. initAppCheck swallows a
+ * failure, so a policy that names a script/frame origin but not the connect
+ * origins loses attestation silently. The two sets therefore move together,
+ * and the required connect origins are pinned here independently of
+ * EXPECTED_CSP.
+ */
+const RECAPTCHA_SCRIPT_FRAME_ORIGINS = Object.freeze([
+  'https://www.google.com',
+  'https://recaptcha.google.com',
+]);
+const RECAPTCHA_REQUIRED_CONNECT_ORIGINS = Object.freeze([
+  'https://www.google.com',
+  'https://*.gstatic.com',
+]);
+
+/** Problems with the reCAPTCHA origins of a parsed policy (empty = clean). */
+function recaptchaConnectProblems(directives) {
+  const problems = [];
+  const script = directives.get('script-src') ?? [];
+  const frame = directives.get('frame-src') ?? [];
+  const sponsored = RECAPTCHA_SCRIPT_FRAME_ORIGINS.filter(
+    (origin) => script.includes(origin) || frame.includes(origin),
+  );
+  if (sponsored.length === 0) return problems; // reCAPTCHA is not sponsored: nothing to require.
+  const connect = directives.get('connect-src') ?? [];
+  for (const origin of RECAPTCHA_REQUIRED_CONNECT_ORIGINS) {
+    if (!connect.includes(origin)) {
+      problems.push(
+        `reCAPTCHA is allowed from ${sponsored.join(', ')} as script/frame, ` +
+          `but connect-src lacks ${origin}: App Check would fail silently`,
+      );
+    }
+  }
+  return problems;
+}
+
+test('the CSP names every reCAPTCHA connect origin the App Check provider needs', () => {
+  const shipped = parsePartnerCsp(read('index.html'));
+  assert.deepEqual(recaptchaConnectProblems(shipped), []);
+  // Positive control: the shipped policy really does sponsor reCAPTCHA, so the
+  // check above is not vacuous.
+  assert.ok(shipped.get('script-src').includes('https://www.google.com'));
+  // The pinned required set may not drift from the reviewed allowlist.
+  for (const origin of RECAPTCHA_REQUIRED_CONNECT_ORIGINS) {
+    assert.ok(EXPECTED_CSP['connect-src'].includes(origin), `EXPECTED_CSP connect-src must review ${origin}`);
+  }
+
+  // Negative fixture: removing one connect origin while the script/frame
+  // origin stays must fail.
+  for (const origin of RECAPTCHA_REQUIRED_CONNECT_ORIGINS) {
+    const without = new Map(shipped).set(
+      'connect-src',
+      shipped.get('connect-src').filter((source) => source !== origin),
+    );
+    assert.notDeepEqual(without.get('connect-src'), shipped.get('connect-src'), `the fixture must remove ${origin}`);
+    assert.ok(
+      recaptchaConnectProblems(without).length > 0,
+      `connect-src without ${origin} must fail while reCAPTCHA script/frame is allowed`,
+    );
+  }
+
+  // The frame host alone also sponsors reCAPTCHA: a policy that swaps the
+  // script origin for the recaptcha.google.com frame still needs the connect
+  // origins.
+  const frameOnly = new Map(shipped)
+    .set('script-src', ["'self'"])
+    .set('frame-src', ['https://recaptcha.google.com']);
+  assert.ok(recaptchaConnectProblems(frameOnly).length === 0, 'frame-only fixture keeps the connect origins');
+  const frameOnlyWithout = new Map(frameOnly).set('connect-src', shipped.get('connect-src').filter((source) => source !== 'https://*.gstatic.com'));
+  assert.ok(
+    recaptchaConnectProblems(frameOnlyWithout).length > 0,
+    'the recaptcha.google.com frame alone must also require the gstatic connect origin',
+  );
+
+  // A policy that sponsors neither script nor frame has nothing to require.
+  const unrelated = new Map(shipped).set('script-src', ["'self'"]).set('frame-src', ["'self'"]);
+  assert.deepEqual(recaptchaConnectProblems(unrelated), []);
+});
+
 
 test('a CSP that exists only inside an HTML comment is not a policy', () => {
   const html = [

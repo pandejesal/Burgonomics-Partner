@@ -832,25 +832,34 @@ test('NATIVE-RELEASE.md documents the staging-demo lane prerequisites, not just 
 // R4-F7 (2026-12-17): the gitleaks pin was not resolvable upstream — it only
 // worked from the runner's action cache. ff98106e is the v2.3.9 tag commit
 // (verified with `gh api repos/gitleaks/gitleaks-action/git/refs/tags/v2.3.9`).
+// W17-R4-03 (2026-12-19): v2.3.9 declares runs.using node20, which GitHub
+// removed from its runners; v3 is the node24 release. e0c47f4f is the v3
+// (v3.0.0) tag commit, verified with `git ls-remote --tags` and the GitHub API
+// ref endpoint, and its action.yml declares `runs: using: node24`.
 // ---------------------------------------------------------------------------
 
-const GITLEAKS_V2_3_9 = 'ff98106e4c7b2bc287b24eaf42907196329070c7';
+const GITLEAKS_V3_0_0 = 'e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e';
 
-test('the gitleaks action is pinned to the resolvable v2.3.9 commit', () => {
+test('the gitleaks action is pinned to the resolvable node24 v3 commit', () => {
   const ci = read('.github/workflows/ci.yml');
   const pin = /gitleaks\/gitleaks-action@([0-9a-f]{40})/.exec(ci);
   assert.ok(pin, 'gitleaks action pin missing');
-  assert.strictEqual(pin[1], GITLEAKS_V2_3_9, 'gitleaks must pin the v2.3.9 commit');
+  assert.strictEqual(pin[1], GITLEAKS_V3_0_0, 'gitleaks must pin the v3.0.0 commit');
   assert.ok(
     !ci.includes('dcedce43c6f43de0b836d1fe38946645c9c638dc'),
     'the upstream-unreachable pin must not come back',
   );
-  // No other workflow may carry the dead SHA either.
+  // No other workflow may carry the dead SHA, or the retired node20 pin.
   for (const name of fs.readdirSync(path.join(ROOT, '.github', 'workflows'))) {
     if (!/\.ya?ml$/.test(name)) continue;
+    const workflow = read(path.join('.github', 'workflows', name));
     assert.ok(
-      !read(path.join('.github', 'workflows', name)).includes('dcedce43c6f43de0b836d1fe38946645c9c638dc'),
+      !workflow.includes('dcedce43c6f43de0b836d1fe38946645c9c638dc'),
       `${name} still pins the unreachable gitleaks commit`,
+    );
+    assert.ok(
+      !workflow.includes('ff98106e4c7b2bc287b24eaf42907196329070c7'),
+      `${name} still pins the node20 gitleaks v2 commit`,
     );
   }
 });
@@ -899,7 +908,7 @@ test('a scheduled full-history secret scan exists and is not gated away', () => 
   assert.strictEqual(checkout.with && checkout.with['fetch-depth'], 0, `${relative}: a shallow clone cannot scan history`);
   const gitleaks = steps.find((step) => /^gitleaks\/gitleaks-action@/.test(String(step.uses || '')));
   assert.ok(gitleaks, `${relative}: gitleaks action missing`);
-  assert.ok(String(gitleaks.uses).endsWith(GITLEAKS_V2_3_9), `${relative}: gitleaks must use the pinned v2.3.9 commit`);
+  assert.ok(String(gitleaks.uses).endsWith(GITLEAKS_V3_0_0), `${relative}: gitleaks must use the pinned v3.0.0 commit`);
 
   // No credential beyond the built-in token: this lane must never widen its blast radius.
   const secrets = [...JSON.stringify(doc).matchAll(/secrets\.([A-Za-z0-9_]+)/g)].map((match) => match[1]);
@@ -1096,7 +1105,7 @@ test('gitleaks-action steps pin a gitleaks version that supports targetRules', (
   // Non-vacuity: a missing pin, the action's 8.24.3 default and a malformed
   // value are all rejected; the real pin passes.
   const step = (raw) => ({
-    uses: 'gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7',
+    uses: `gitleaks/gitleaks-action@${GITLEAKS_V3_0_0}`,
     env: raw === undefined ? {} : { GITLEAKS_VERSION: raw },
   });
   const fixture = (raw) => [['fixture.yml', { jobs: { scan: { steps: [step(raw)] } } }]];
@@ -1240,6 +1249,7 @@ const CREDENTIAL_VALUE_PATTERNS = [
   [/\bxox[bpoa]-[A-Za-z0-9-]{10,}\b/, 'a Slack token (xox...)'],
   [/\bBearer\s+[A-Za-z0-9._~+/-]{8,}/, 'a bearer token'],
   [/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/, 'a JWT'],
+  [/\bGOCSPX-[A-Za-z0-9_-]{10,}\b/, 'a Google OAuth client secret (GOCSPX-)'],
 ];
 
 /** Non-comment KEY=VALUE entries of a dotenv file. */
@@ -1282,6 +1292,23 @@ function publicStagingEnvViolations(stagingText, exampleText) {
   return violations;
 }
 
+/**
+ * W17-R4-02: .env.example is the operator-facing inventory, tracked in git and
+ * exempted from gitleaks by path. It documents server keys (PORTER_*, ...), so
+ * the VITE_*-only rule above does not apply to it, but no credential shape may
+ * be pasted into a placeholder either: an operator copies this file, and a real
+ * secret in the "example" is a leak. Empty means clean.
+ */
+function publicExampleEnvViolations(exampleText) {
+  const violations = [];
+  for (const { key, value } of dotenvEntries(exampleText)) {
+    for (const [pattern, label] of CREDENTIAL_VALUE_PATTERNS) {
+      if (pattern.test(value)) violations.push(`.env.example value for ${key} looks like ${label}`);
+    }
+  }
+  return violations;
+}
+
 test('.env.staging holds only the public staging web config, never a credential', () => {
   const staging = read('.env.staging');
   const example = read('.env.example');
@@ -1307,6 +1334,7 @@ test('.env.staging holds only the public staging web config, never a credential'
       `${staging}\nVITE_SESSION_JWT=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${'a'.repeat(32)}\n`,
       'a JWT',
     ],
+    [`${staging}\nVITE_GOOGLE_CLIENT_SECRET=GOCSPX-${'a'.repeat(24)}\n`, 'a Google OAuth client secret'],
   ];
   for (const [fixture, label] of fixtures) {
     assert.ok(
@@ -1314,6 +1342,23 @@ test('.env.staging holds only the public staging web config, never a credential'
       `${label} in .env.staging must fail the guard`,
     );
   }
+});
+
+test('.env.example documents no credential values', () => {
+  const example = read('.env.example');
+  assert.deepStrictEqual(publicExampleEnvViolations(example), []);
+
+  // Non-vacuity: a Google OAuth client secret pasted as a placeholder fails in
+  // .env.example, and the same shape fails the .env.staging exemption too.
+  const rogue = `GOCSPX-${'a'.repeat(24)}`;
+  assert.ok(
+    publicExampleEnvViolations(`${example}\nVITE_GOOGLE_CLIENT_SECRET=${rogue}\n`).length > 0,
+    'a GOCSPX- value in .env.example must fail the guard',
+  );
+  assert.ok(
+    publicStagingEnvViolations(`${read('.env.staging')}\nVITE_GOOGLE_CLIENT_SECRET=${rogue}\n`, example).length > 0,
+    'a GOCSPX- value in .env.staging must fail the guard',
+  );
 });
 
 // ---------------------------------------------------------------------------

@@ -11,13 +11,19 @@
          asia-south1 Cloud Functions hosts (production and staging), Razorpay
          checkout/API/lumberjack, Google reCAPTCHA hosts, and capacitor://
          localhost for the packaged iOS shell (Android serves https://localhost,
-         covered by 'self'). No 'unsafe-eval' and no bare scheme in script-src or
-         connect-src: every remote origin is named. style-src keeps
-         'unsafe-inline' (Tailwind/React inline styles) and img-src keeps https:
-         because menu imagery is an arbitrary CDN URL. -->
+         covered by 'self'). W17-R4-01: App Check's reCAPTCHA v3 provider loads
+         its api.js script and anchor frame from https://www.google.com and sends
+         the token XHRs to https://www.google.com and https://*.gstatic.com, so
+         connect-src names both. The root firebase.json partner hosting header
+         already allows them; the deployed policy is the intersection of header
+         and meta, and the meta policy used to block App Check silently. No
+         'unsafe-eval' and no bare scheme in script-src or connect-src: every
+         remote origin is named. style-src keeps 'unsafe-inline'
+         (Tailwind/React inline styles) and img-src keeps https: because menu
+         imagery is an arbitrary CDN URL. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self' capacitor://localhost; script-src 'self' https://checkout.razorpay.com https://*.razorpay.com https://apis.google.com https://www.google.com https://www.gstatic.com; frame-src 'self' https://checkout.razorpay.com https://*.razorpay.com https://*.firebaseapp.com https://accounts.google.com https://www.google.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https:; connect-src 'self' capacitor://localhost https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://asia-south1-burgonomics-prod.cloudfunctions.net https://asia-south1-burgonomics-7faa8.cloudfunctions.net https://*.razorpay.com https://api.razorpay.com https://lumberjack.razorpay.com; worker-src 'self'; object-src 'none'; base-uri 'self'"
+      content="default-src 'self' capacitor://localhost; script-src 'self' https://checkout.razorpay.com https://*.razorpay.com https://apis.google.com https://www.google.com https://www.gstatic.com; frame-src 'self' https://checkout.razorpay.com https://*.razorpay.com https://*.firebaseapp.com https://accounts.google.com https://www.google.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https:; connect-src 'self' capacitor://localhost https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://asia-south1-burgonomics-prod.cloudfunctions.net https://asia-south1-burgonomics-7faa8.cloudfunctions.net https://*.razorpay.com https://api.razorpay.com https://lumberjack.razorpay.com https://www.google.com https://*.gstatic.com; worker-src 'self'; object-src 'none'; base-uri 'self'"
     />
     <title>Burgonomics Partner</title>
   </head>

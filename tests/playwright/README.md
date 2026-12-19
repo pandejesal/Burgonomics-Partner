@@ -1,7 +1,7 @@
 # tests/playwright — partner public-route a11y checks
 
 Playwright is **not** declared by this app. The runner resolves from the
-workspace root (`C:\Users\DELL\Desktop\Burgonomics\node_modules`), so run the
+workspace root (`../../node_modules` relative to this app's directory), so run the
 command **from this app's directory**. Do not add a Playwright dependency here
 without the repo owner's decision.
 
