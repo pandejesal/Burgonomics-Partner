@@ -8,6 +8,7 @@
 // Run:  node --test scripts/partner-repo-guards.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -194,6 +195,56 @@ test('.gitignore ignores agent swarm worktrees and state', () => {
       `.gitignore must not re-include ${required}`,
     );
   }
+});
+
+/**
+ * Split a `git ls-files` listing into tracked paths. Pure so the guard's
+ * interpretation can be pinned by a fixture without a repository.
+ */
+function trackedPaths(listing) {
+  return String(listing ?? '')
+    .split(/\r?\n/)
+    .filter(Boolean);
+}
+
+/**
+ * Tracked paths under `.opencode/` as git reports them. Fail closed: a missing
+ * git binary, a non-repo checkout or a non-zero exit is an ERROR, never an
+ * empty answer that would read as "clean".
+ */
+function trackedOpencodeFiles() {
+  const result = spawnSync('git', ['ls-files', '--', '.opencode'], {
+    cwd: APP_ROOT,
+    encoding: 'utf8',
+  });
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, `git ls-files .opencode failed: ${result.stderr}`);
+  return trackedPaths(result.stdout);
+}
+
+test('the tracked swarm-state listing is read strictly (fixture)', () => {
+  assert.deepEqual(trackedPaths(''), []);
+  assert.deepEqual(trackedPaths('\r\n'), []);
+  assert.deepEqual(trackedPaths('.opencode/.gitignore\n.opencode/package.json\n'), [
+    '.opencode/.gitignore',
+    '.opencode/package.json',
+  ]);
+  // The exact legacy contradiction this guard now rejects.
+  assert.deepEqual(trackedPaths('.opencode/opencode-swarm.json'), ['.opencode/opencode-swarm.json']);
+});
+
+test('.opencode holds no tracked agent swarm state', () => {
+  // W25-R4-F06: .opencode/opencode-swarm.json was committed even though
+  // .gitignore ignores it. Swarm state is local runtime data, never source, so
+  // the chosen state is: nothing under .opencode/ is tracked. The orchestrator
+  // untracks the committed copy while keeping the local file:
+  //   git -C burgonomics-partner rm --cached -- .opencode/opencode-swarm.json
+  assert.deepEqual(
+    trackedOpencodeFiles(),
+    [],
+    'agent swarm state is tracked; untrack it (the local file stays): ' +
+      'git rm --cached -- .opencode/opencode-swarm.json',
+  );
 });
 
 // ---------------------------------------------------------------------------
