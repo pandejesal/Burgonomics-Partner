@@ -17,12 +17,53 @@ import { formatDistanceToNow } from 'date-fns';
 
 type NotificationTab = 'all' | 'order' | 'ticket' | 'system';
 
+/**
+ * Trailing sentence for the mark-all failure banner.
+ *
+ * A partial batch DID mark some rows read (the hook rejects with
+ * "Partial failure: marked N of M …"), so the old unconditional
+ * "Nothing was marked read." contradicted the message right before it.
+ */
+export function markAllReadOutcomeCopy(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.startsWith('Partial failure')
+    ? 'Some notifications may still be unread.'
+    : 'Nothing was marked read.';
+}
+
+/**
+ * Row time for the inbox. A missing or unreadable timestamp is said plainly
+ * ("Time not recorded") instead of the old "Just now", which invented a fresh
+ * arrival for a doc that carries no time at all. "Recent" survives only for a
+ * value that EXISTED but threw while being formatted.
+ */
+export function notificationTimeAgo(createdAt: unknown): string {
+  if (createdAt === null || createdAt === undefined || createdAt === '') {
+    return 'Time not recorded';
+  }
+  try {
+    const candidate = createdAt as { toDate?: () => Date };
+    const date =
+      typeof candidate?.toDate === 'function'
+        ? candidate.toDate()
+        : createdAt instanceof Date
+          ? createdAt
+          : new Date(createdAt as string | number);
+    if (!(date instanceof Date) || Number.isNaN(date.getTime())) return 'Time not recorded';
+    return formatDistanceToNow(date, { addSuffix: true });
+  } catch {
+    return 'Recent';
+  }
+}
+
 export function NotificationsPage() {
   const {
     notifications = [],
     // Server total (hook counts the whole inbox); the displayed list is
     // capped, so deriving the badge from it undercounts unread.
     unreadCount: serverUnreadCount,
+    /** True when the server aggregate failed and the badge is a list count. */
+    unreadCountDegraded,
     /** Whole-inbox total and cap flag: the list is only a window (F7). */
     inboxTotal,
     inboxCapped,
@@ -65,7 +106,8 @@ export function NotificationsPage() {
             <span>Notifications & Operational Alerts</span>
             {unreadCount > 0 && (
               <span className="text-xs px-2.5 py-0.5 rounded-full bg-accent text-white font-bold">
-                {unreadCount} New
+                {unreadCount}
+                {unreadCountDegraded ? '+' : ''} New
               </span>
             )}
           </h1>
@@ -127,7 +169,7 @@ export function NotificationsPage() {
               {markAllAsRead.error instanceof Error
                 ? markAllAsRead.error.message
                 : String(markAllAsRead.error)}{' '}
-              Nothing was marked read.
+              {markAllReadOutcomeCopy(markAllAsRead.error)}
             </p>
           )}
         </div>
@@ -251,16 +293,7 @@ export function NotificationsPage() {
       ) : (
         <div className="bg-neutral-900 rounded-3xl border border-neutral-800 divide-y divide-neutral-850 overflow-hidden shadow-xl">
           {filteredNotifications.map((notif) => {
-            const timeAgo = (() => {
-              try {
-                if (notif.createdAt?.toDate) {
-                  return formatDistanceToNow(notif.createdAt.toDate(), { addSuffix: true });
-                }
-                return 'Just now';
-              } catch {
-                return 'Recent';
-              }
-            })();
+            const timeAgo = notificationTimeAgo(notif.createdAt);
 
             const isOrder = notif.type === 'order';
             const isTicket = notif.type === 'ticket';

@@ -124,11 +124,17 @@ export function CustomersPage() {
               ? 'Customer records & analytics scoped to your branch'
               : 'Customer profiles and spend history across all outlets'}
           </p>
-          <p className="text-[11px] text-neutral-500">
-            {directoryFiltered
-              ? CUSTOMER_DIRECTORY_CAP_NOTICE
-              : `Showing the newest ${CUSTOMER_DIRECTORY_CAP} customer profiles by createdAt — older profiles are not listed.`}
-          </p>
+          {/* The cap claim is a fact about LOADED data: while the directory is
+              loading (or after a failed read) there is no window to describe,
+              and printing "Showing the newest 500" next to a spinner or an
+              error banner claimed rows that were never read. */}
+          {directoryReady && (
+            <p className="text-[11px] text-neutral-500">
+              {directoryFiltered
+                ? CUSTOMER_DIRECTORY_CAP_NOTICE
+                : `Showing the newest ${CUSTOMER_DIRECTORY_CAP} customer profiles by createdAt — older profiles are not listed.`}
+            </p>
+          )}
         </div>
 
         <button

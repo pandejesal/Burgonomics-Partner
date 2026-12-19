@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeOrderDoc } from '../src/utils/orderContract';
 import { toRichOrderForTest } from '../src/admin/services/adminOrdersService';
+import { acceptConfirmLabel } from '../src/admin/pages/AdminOrdersPage';
 
 /**
  * Item 3/4 on the admin surface: the order row must mark an ambiguous KOT as
@@ -90,5 +91,73 @@ describe('admin order row — ambiguous KOT', () => {
       rawOrder({ petpoojaAcceptedNoId: true, petpoojaOrderId: 'pp_kot_7' })
     );
     expect(rich.petpoojaKotUnconfirmed).toBe(false);
+  });
+});
+
+/**
+ * The accept button promises a print only where the server's cash-KOT lane
+ * actually queues one: cash/pay-at-store AND paid counter-UPI walk-ins
+ * (orderStatus.ts accept transaction → posSyncQueue.isPaidCounterUpiWalkIn).
+ * An online prepaid order prints from the capture instead.
+ */
+describe('admin accept confirmation label — KOT lane parity', () => {
+  it('prints on accept for a paid counter-UPI walk-in', () => {
+    const walkIn = toRichOrderForTest(
+      'ord_walkin_paid',
+      rawOrder({
+        customerId: 'cust_walkin',
+        userId: 'cust_walkin',
+        walkInActorUid: 'staff_actor_1',
+        paymentMethod: 'upi',
+        paymentStatus: 'completed',
+        payment: { method: 'upi', status: 'paid', label: 'UPI' },
+      })
+    );
+    expect(walkIn.customerId).toBe('cust_walkin');
+    expect(walkIn.walkInActorUid).toBe('staff_actor_1');
+    expect(acceptConfirmLabel(walkIn)).toBe('Print & Accept');
+  });
+
+  it('does not promise a print for an online prepaid order', () => {
+    const online = toRichOrderForTest(
+      'ord_online_paid',
+      rawOrder({
+        customerId: 'cust_1',
+        paymentMethod: 'razorpay',
+        paymentStatus: 'completed',
+        payment: { method: 'razorpay', status: 'paid', label: 'Razorpay' },
+      })
+    );
+    expect(acceptConfirmLabel(online)).toBe('Accept Order');
+  });
+
+  it('keeps the cash/pay-at-store lane printing', () => {
+    expect(acceptConfirmLabel({ payment: { method: 'cod', label: 'COD', status: 'pending' } })).toBe(
+      'Print & Accept'
+    );
+    expect(acceptConfirmLabel({ payment: { method: 'cash', label: 'Cash', status: 'pending' } })).toBe(
+      'Print & Accept'
+    );
+  });
+
+  it('a walk-in whose UPI is still pending waits for money (no print promise)', () => {
+    expect(
+      acceptConfirmLabel({
+        payment: { method: 'upi', label: 'UPI', status: 'pending' },
+        customerId: 'cust_walkin',
+        paymentStatus: 'Pending',
+        walkInActorUid: 'staff_actor_1',
+      })
+    ).toBe('Accept Order');
+  });
+
+  it('a paid walk-in UPI without a recorded actor is not promised a print', () => {
+    expect(
+      acceptConfirmLabel({
+        payment: { method: 'upi', label: 'UPI', status: 'paid' },
+        customerId: 'cust_walkin',
+        paymentStatus: 'Paid',
+      })
+    ).toBe('Accept Order');
   });
 });

@@ -124,7 +124,10 @@ export function useNotifications() {
   // where('read','!=',true)) keeps docs missing `read` counted unread,
   // matching markAllAsRead's client-side filter. The same aggregate returns
   // the whole-inbox total for the cap disclosure.
-  const { data: inboxCounts } = useQuery<{ total: number; unread: number }>({
+  const {
+    data: inboxCounts,
+    isError: isUnreadCountError,
+  } = useQuery<{ total: number; unread: number }>({
     queryKey: ['notifications-unread-count', userId],
     queryFn: async () => {
       if (!userId) return { total: 0, unread: 0 };
@@ -240,6 +243,12 @@ export function useNotifications() {
 
   // Server count wins when present; the capped-list count is only the
   // pre-load/degraded fallback.
+  //
+  // A FAILED aggregate used to fall back silently, so a badge fed by the
+  // 50-row window looked exactly like the whole-inbox total. The degradation
+  // is now part of the hook result: every surface renders the fallback as a
+  // lower bound ("N+") instead of presenting it as the count.
+  const unreadCountDegraded = isUnreadCountError;
   const unreadCount =
     inboxCounts?.unread ?? notifications.filter((n) => !n.read).length;
   /**
@@ -258,6 +267,9 @@ export function useNotifications() {
     readError,
     readFailCopy,
     unreadCount,
+    /** True when the server aggregate failed: `unreadCount` is then a list
+     *  fallback (a lower bound while the inbox is capped), never the total. */
+    unreadCountDegraded,
     inboxTotal,
     inboxCapped,
     inboxLimit: NOTIFICATION_INBOX_LIMIT,

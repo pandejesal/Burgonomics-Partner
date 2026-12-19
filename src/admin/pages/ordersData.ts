@@ -18,6 +18,13 @@ export interface RichOrder extends Omit<Order, "status" | "petpoojaStatus"> {
   // We'll keep our own flexible status for admin state but match features/orders/models
   customerEmail?: string;
   customerCohort?: string;
+  /**
+   * Walk-in identity facts, carried verbatim so the accept-confirm label can
+   * mirror the server's paid counter-UPI KOT lane (isPaidCounterUpiWalkIn).
+   */
+  customerId?: string;
+  userId?: string;
+  walkInActorUid?: string;
   orderStatus:
     | "New"
     | "Accepted"

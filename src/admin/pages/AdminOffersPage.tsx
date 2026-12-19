@@ -209,7 +209,9 @@ export const AdminOffersPage: React.FC = () => {
       cell: (row) => (
         <span className="text-xs text-gray-400 flex items-center gap-1">
           <Store size={12} />
-          {row.stores && row.stores.length > 0 ? `${row.stores.length} Outlets` : "National (All)"}
+          {row.stores && row.stores.length > 0
+            ? `${row.stores.length} Outlets`
+            : "Not configured (local draft)"}
         </span>
       ),
     },

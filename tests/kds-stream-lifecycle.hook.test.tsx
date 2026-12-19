@@ -85,9 +85,20 @@ vi.mock('@/utils/kdsAudio', () => ({
   resetKDSAlarmState: vi.fn(),
   syncKDSAlarmState: vi.fn(),
 }));
+vi.mock('@/utils/orderContract', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/utils/orderContract')>();
+  return {
+    ...actual,
+    // Bounded alias-store merge is asserted directly; the real query is
+    // covered by orderContract.aliasStore.test.ts.
+    fetchAliasedStoreOrders: vi.fn(async () => []),
+  };
+});
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { resetKDSAlarmState, syncKDSAlarmState } from '@/utils/kdsAudio';
+import { fetchAliasedStoreOrders } from '@/utils/orderContract';
+import { OPEN_ORDER_PAGE_SIZE } from '@/utils/orderWindow';
 import { useKDSRealtimeStream } from '@/features/kds/hooks/useKDSRealtimeStream';
 
 type Stream = ReturnType<typeof useKDSRealtimeStream>;
@@ -155,6 +166,7 @@ describe('useKDSRealtimeStream — real React lifecycle', () => {
     h.renders.length = 0;
     h.mutateAsync.mockReset();
     h.mutateAsync.mockResolvedValue(undefined);
+    vi.mocked(fetchAliasedStoreOrders).mockClear();
     // Only the KDS outbox key is touched — no other storage is inspected.
     window.localStorage.removeItem('kds-pending-bumps:v1');
     latest = null;
@@ -814,6 +826,30 @@ describe('useKDSRealtimeStream — real React lifecycle', () => {
       await flush();
     });
   }
+
+  it('bounds the alias-store merge to one page and discloses a full alias page', async () => {
+    await mountScopedA();
+    const aliasMock = vi.mocked(fetchAliasedStoreOrders);
+    aliasMock.mockClear();
+    // A page of exactly the bound is possibly capped, never a complete set.
+    aliasMock.mockResolvedValueOnce(
+      Array.from({ length: OPEN_ORDER_PAGE_SIZE }, (_, index) => ({
+        id: `alias_${index}`,
+        data: { ...order(`alias_${index}`), createdAt: '2026-12-01T00:00:00.000Z' },
+      })),
+    );
+
+    await deliver('createdAt', [branchOrder('A2', 'branch_1')]);
+    await act(async () => {
+      await flush();
+    });
+
+    expect(aliasMock).toHaveBeenCalledWith({}, ['branch_1'], {
+      role: 'brand_owner',
+      limit: OPEN_ORDER_PAGE_SIZE,
+    });
+    expect(latest!.windowCapped).toBe(true);
+  });
 
   it('SCOPE1: a successful bump makes recall available, and any auth-scope change clears it', async () => {
     await mountScopedA();

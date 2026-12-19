@@ -19,7 +19,7 @@ vi.mock('@/hooks/useAnalytics', () => ({
 }));
 vi.mock('@/utils/exportCsv', () => ({ exportToCsv: (...a: unknown[]) => state.exportToCsv(...a) }));
 
-import { DailyReportsPage, filterDailyRows, validateReportRange } from './DailyReportsPage';
+import { DailyReportsPage, filterDailyRows, validateReportRange, defaultReportRange } from './DailyReportsPage';
 
 const base: AnalyticsResult = {
   period: 'year', totalRevenue: 0, totalOrders: 0, averageOrderValue: 0,
@@ -53,6 +53,21 @@ beforeEach(() => {
 afterEach(() => { act(() => root?.unmount()); container?.remove(); });
 
 describe('DailyReportsPage range/export honesty', () => {
+  it('defaults the range to the IST calendar day, not the device date', () => {
+    const originalTz = process.env.TZ;
+    process.env.TZ = 'UTC';
+    try {
+      // Mocked clock: 19:30Z on 5 Dec is 01:00 IST on 6 Dec. A device-date
+      // default (UTC here) would end the range on 5 Dec and exclude the
+      // current IST day, which is exactly where analytics.dailyRevenue rows live.
+      const now = new Date('2026-12-05T19:30:00.000Z');
+      expect(now.getUTCDate()).toBe(5);
+      expect(defaultReportRange(now)).toEqual({ from: '2026-11-30', to: '2026-12-06' });
+    } finally {
+      process.env.TZ = originalTz;
+    }
+  });
+
   it('rejects an inverted range with an announced, described error and no export', () => {
     expect(validateReportRange('2026-12-10', '2026-12-01')).toBe('inverted');
     render({ initialFrom: '2026-12-10', initialTo: '2026-12-01' });

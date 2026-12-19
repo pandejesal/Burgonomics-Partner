@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   aggregateCalls: [] as unknown[],
   batchSets: [] as Array<{ ref: unknown; data: unknown; options: unknown }>,
   invalidations: [] as unknown[][],
+  countQueryError: false,
   list: Array.from({ length: 50 }, (_, i) => ({
     id: `n${i}`,
     read: i < 10,
@@ -56,10 +57,14 @@ vi.mock('@tanstack/react-query', () => ({
     state.queries.push(options);
     const isCountQuery = options.queryKey[0] === 'notifications-unread-count';
     return {
-      data: isCountQuery ? { total: 80, unread: 64 } : state.list,
+      data: isCountQuery
+        ? state.countQueryError
+          ? undefined
+          : { total: 80, unread: 64 }
+        : state.list,
       isLoading: false,
-      isError: false,
-      error: null,
+      isError: isCountQuery ? state.countQueryError : false,
+      error: isCountQuery && state.countQueryError ? new Error('aggregate unavailable') : null,
     };
   },
   useQueryClient: () => ({
@@ -93,6 +98,7 @@ beforeEach(() => {
   state.aggregateCalls.length = 0;
   state.batchSets.length = 0;
   state.invalidations.length = 0;
+  state.countQueryError = false;
   vi.mocked(updateDoc).mockClear();
 });
 
@@ -100,8 +106,19 @@ describe('useNotifications unreadCount — server count, capped list aside', () 
   it('badge uses the server count (64), not the 40 unread in the 50-doc list', () => {
     const hook = useNotifications();
     expect(hook.unreadCount).toBe(64);
+    expect(hook.unreadCountDegraded).toBe(false);
     expect(hook.inboxTotal).toBe(80);
     expect(hook.inboxCapped).toBe(true);
+  });
+
+  it('flags the badge as degraded when the aggregate rejects, instead of presenting the list count as the total', () => {
+    state.countQueryError = true;
+    const hook = useNotifications();
+    // The 50-doc window holds 40 unread rows; that is only a lower bound.
+    expect(hook.unreadCount).toBe(40);
+    expect(hook.unreadCountDegraded).toBe(true);
+    expect(hook.inboxTotal).toBeUndefined();
+    expect(hook.inboxCapped).toBe(false);
   });
 
   it('count queryFn computes total − read===true via getAggregateFromServer', async () => {

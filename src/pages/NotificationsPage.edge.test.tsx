@@ -11,13 +11,17 @@ interface Row { id: string; title: string; message: string; type: string; read: 
 const state = vi.hoisted(() => ({
   notifications: [] as Row[],
   unreadCount: 0,
+  unreadCountDegraded: false,
   inboxTotal: undefined as number | undefined,
+  markAllIsError: false,
+  markAllError: null as unknown,
 }));
 
 vi.mock('@/hooks/useNotifications', () => ({
   useNotifications: () => ({
     notifications: state.notifications,
     unreadCount: state.unreadCount,
+    unreadCountDegraded: state.unreadCountDegraded,
     inboxTotal: state.inboxTotal,
     inboxCapped:
       state.inboxTotal !== undefined && state.inboxTotal > state.notifications.length,
@@ -25,7 +29,12 @@ vi.mock('@/hooks/useNotifications', () => ({
     isReadError: false,
     readFailCopy: 'Notifications could not be read.',
     markAsRead: { mutate: vi.fn(), isPending: false },
-    markAllAsRead: { mutate: vi.fn(), isPending: false, isError: false, error: null },
+    markAllAsRead: {
+      mutate: vi.fn(),
+      isPending: false,
+      isError: state.markAllIsError,
+      error: state.markAllError,
+    },
   }),
 }));
 
@@ -51,7 +60,10 @@ function row(id: string, type: string, read: boolean): Row {
 beforeEach(() => {
   state.notifications = [row('n1', 'order', true)];
   state.unreadCount = 0;
+  state.unreadCountDegraded = false;
   state.inboxTotal = undefined;
+  state.markAllIsError = false;
+  state.markAllError = null;
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -108,5 +120,53 @@ describe('NotificationsPage edge cases', () => {
     act(() => { root.render(<MemoryRouter><NotificationsPage /></MemoryRouter>); });
     expect(container.textContent).toContain('All Caught Up!');
     expect(container.textContent).not.toContain('Show all notifications');
+  });
+
+  it('a partial mark-all failure says some rows may still be unread, not "nothing"', () => {
+    state.markAllIsError = true;
+    state.markAllError = new Error(
+      'Partial failure: marked 2 of 3 notifications as read; 1 could not be marked read: permission-denied',
+    );
+    act(() => { root.render(<MemoryRouter><NotificationsPage /></MemoryRouter>); });
+    expect(container.textContent).toContain('Partial failure');
+    expect(container.textContent).toContain('Some notifications may still be unread.');
+    expect(container.textContent).not.toContain('Nothing was marked read.');
+  });
+
+  it('a total mark-all failure keeps the plain "Nothing was marked read" sentence', () => {
+    state.markAllIsError = true;
+    state.markAllError = new Error('permission-denied');
+    act(() => { root.render(<MemoryRouter><NotificationsPage /></MemoryRouter>); });
+    expect(container.textContent).toContain('Nothing was marked read.');
+    expect(container.textContent).not.toContain('Some notifications may still be unread.');
+  });
+
+  it('renders "Time not recorded" for a notification without createdAt', () => {
+    state.notifications = [row('n_no_time', 'system', true)];
+    act(() => { root.render(<MemoryRouter><NotificationsPage /></MemoryRouter>); });
+    expect(container.textContent).toContain('Time not recorded');
+    expect(container.textContent).not.toContain('Just now');
+  });
+
+  it('keeps "Recent" only when a timestamp existed but threw while formatting', () => {
+    state.notifications = [
+      {
+        ...row('n_bad_time', 'system', true),
+        createdAt: {
+          toDate: () => {
+            throw new Error('unreadable timestamp');
+          },
+        },
+      } as unknown as Row,
+    ];
+    act(() => { root.render(<MemoryRouter><NotificationsPage /></MemoryRouter>); });
+    expect(container.textContent).toContain('Recent');
+  });
+
+  it('marks the unread badge as a lower bound when the server count is degraded', () => {
+    state.unreadCount = 7;
+    state.unreadCountDegraded = true;
+    act(() => { root.render(<MemoryRouter><NotificationsPage /></MemoryRouter>); });
+    expect(container.textContent).toContain('7+ New');
   });
 });

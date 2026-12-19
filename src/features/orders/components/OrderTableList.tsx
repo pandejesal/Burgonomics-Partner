@@ -13,6 +13,7 @@ import {
 import { OrderStatusBadge } from './OrderStatusBadge';
 import { orderRef } from '../utils/orderRef';
 import { orderPaymentChannel } from '@/utils/analyticsMath';
+import { istTimeLabel } from '@/utils/istDay';
 import type { Order } from '@/types';
 
 interface OrderTableListProps {
@@ -149,20 +150,25 @@ export function OrderTableList({
     );
   }
 
+  // Business time, never device time: Firestore Timestamps, serialized
+  // {seconds,nanoseconds} objects and ISO strings all normalize to one instant,
+  // and istTimeLabel renders it in Asia/Kolkata. The old toLocaleTimeString()
+  // followed the DEVICE timezone and painted a timestamp-less order as
+  // "Just now" (inventing an arrival). A missing/unreadable value is said
+  // plainly instead.
   const formatTime = (ts: any) => {
-    if (!ts) return 'Just now';
-    let date: Date;
+    if (ts === null || ts === undefined || ts === '') return 'Time not recorded';
+    let value: unknown = ts;
     try {
-      date = ts.toDate
-        ? ts.toDate()
-        : typeof ts.seconds === 'number'
-          ? new Date(ts.seconds * 1000 + Math.floor((ts.nanoseconds ?? 0) / 1_000_000))
-          : new Date(ts);
+      if (typeof ts === 'object' && typeof ts.toDate === 'function') {
+        value = ts.toDate();
+      } else if (typeof ts === 'object' && typeof ts.seconds === 'number') {
+        value = new Date(ts.seconds * 1000 + Math.floor((ts.nanoseconds ?? 0) / 1_000_000));
+      }
     } catch {
-      return 'Just now';
+      return 'Time not recorded';
     }
-    if (!(date instanceof Date) || Number.isNaN(date.getTime())) return 'Just now';
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return istTimeLabel(value as number | string | Date | null | undefined) ?? 'Time not recorded';
   };
 
   return (

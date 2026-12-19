@@ -6,6 +6,7 @@ import {
   toDeliveryStatusMeta,
   toPartnerStatus,
 } from './orderContract';
+import { orderMatchesDateRange } from './orderBoardFilters';
 
 describe('orderContract — Partner ↔ Delivery interop', () => {
   it('normalizes a delivery-shaped doc to Partner Order', () => {
@@ -277,5 +278,44 @@ describe('orderContract — courier tracking survives normalization', () => {
     ).toBe('https://shadowfax.in/t/b');
     expect(resolveOrderTrackingUrl({ id: 'c' } as any)).toBeNull();
     expect(resolveOrderTrackingUrl(null)).toBeNull();
+  });
+});
+
+describe("orderContract - undated docs stay undated", () => {
+  it("keeps createdAt/updatedAt absent instead of stamping now", () => {
+    const before = Date.now();
+    const order = normalizeOrderDoc("ord_undated", { items: [] });
+    const after = Date.now();
+
+    expect(order.createdAt).toBeUndefined();
+    expect(order.updatedAt).toBeUndefined();
+    // The old normalizer returned an ISO string of the wall clock; prove no
+    // fabricated instant in [before, after] leaked into either field.
+    for (const value of [order.createdAt, order.updatedAt]) {
+      expect(value).not.toBeTypeOf("string");
+      if (value && typeof (value as any).toMillis === "function") {
+        expect((value as any).toMillis()).toBe(0);
+      }
+    }
+    expect(orderDocTimeMs(order as unknown as Record<string, any>)).toBe(0);
+    expect(after).toBeGreaterThanOrEqual(before);
+  });
+
+  it("is excluded from a dated window (today) by orderMatchesDateRange", () => {
+    const order = normalizeOrderDoc("ord_undated", { items: [] });
+    const now = new Date("2026-12-19T10:00:00.000Z");
+    expect(orderMatchesDateRange(order as unknown as Record<string, any>, "today", now)).toBe(false);
+    expect(orderMatchesDateRange(order as unknown as Record<string, any>, "week", now)).toBe(false);
+    // "all" is not a window: an undated ticket is still listed there.
+    expect(orderMatchesDateRange(order as unknown as Record<string, any>, "all", now)).toBe(true);
+  });
+
+  it("keeps a real placedAt as the order instant", () => {
+    const order = normalizeOrderDoc("ord_dated", {
+      items: [],
+      placedAt: "2026-09-04T10:00:00.000Z",
+    });
+    expect(order.createdAt).toBe("2026-09-04T10:00:00.000Z");
+    expect(order.updatedAt).toBe("2026-09-04T10:00:00.000Z");
   });
 });

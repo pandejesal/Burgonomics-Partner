@@ -142,6 +142,10 @@ describe("defect 2b — geo copy matches the local-draft data model", () => {
     expect(text).not.toContain("Geo-Fenced");
     expect(text).not.toContain("Geo-boundary targeting active");
     expect(text).not.toMatch(/1 outlet/);
+    // The empty-stores row is "not configured", never a national scope claim
+    // that contradicts the no-geo card above.
+    expect(text).not.toContain("National (All)");
+    expect(text).toContain("Not configured (local draft)");
   });
 });
 

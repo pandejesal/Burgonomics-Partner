@@ -63,17 +63,61 @@ import { istDateTimeLabel } from "@/utils/istDay";
 import type { UserRole } from "@/types";
 
 /**
+ * The order facts the accept-confirm label reads. `RichOrder` carries all of
+ * them; the shape stays open so a unit test can state each condition alone.
+ */
+export type AcceptConfirmOrderShape = Pick<RichOrder, 'payment'> & {
+  customerId?: string;
+  userId?: string;
+  walkInActorUid?: string;
+  paymentStatus?: string;
+  paymentMethod?: string;
+};
+
+/**
+ * Mirror of the server's `isPaidCounterUpiWalkIn` (functions
+ * payments/posSyncQueue.ts): a walk-in whose counter tender is already
+ * collected, with a real walk-in actor. Counter UPI never reaches the Razorpay
+ * capture webhook, so this order gets its KOT on staff acceptance exactly like
+ * cash. A bare `method: "upi"` label is NOT enough (an online prepaid UPI order
+ * also says upi, and its ticket comes from the capture).
+ */
+export function isPaidCounterUpiWalkInForAccept(
+  order: AcceptConfirmOrderShape | null | undefined,
+): boolean {
+  if (!order) return false;
+  if (order.customerId !== 'cust_walkin') return false;
+  const status = String(order.paymentStatus ?? order.payment?.status ?? '')
+    .trim()
+    .toLowerCase();
+  if (status !== 'completed' && status !== 'paid' && status !== 'captured') return false;
+  const tender = String(order.paymentMethod ?? order.payment?.method ?? '')
+    .trim()
+    .toLowerCase();
+  if (!['upi', 'card', 'razorpay'].includes(tender)) return false;
+  const actor = String(
+    order.walkInActorUid ||
+      (order.userId && order.userId !== 'cust_walkin' ? order.userId : ''),
+  ).trim();
+  return actor !== '';
+}
+
+/**
  * Accept-confirmation label. Accepting moves the order into the kitchen queue,
- * but a KOT is queued on accept only for cash / pay-at-store (and paid
- * counter-UPI walk-in) orders — the server's cash-KOT lane. An online prepaid
- * order gets its ticket from the payment capture, so the button must not
- * promise a print it will not perform.
+ * but a KOT is queued on accept only for cash / pay-at-store orders AND paid
+ * counter-UPI walk-ins (the server's cash-KOT lane: orderStatus.ts accept
+ * transaction + posSyncQueue.isPaidCounterUpiWalkIn). An online prepaid order
+ * gets its ticket from the payment capture, so the button must not promise a
+ * print it will not perform.
  */
 export function acceptConfirmLabel(
-  order: Pick<RichOrder, "payment"> | null | undefined,
+  order: AcceptConfirmOrderShape | null | undefined,
 ): "Print & Accept" | "Accept Order" {
-  const method = String(order?.payment?.method ?? "").toLowerCase();
-  return method === "cod" || method === "cash" ? "Print & Accept" : "Accept Order";
+  const method = String(order?.payment?.method ?? order?.paymentMethod ?? '').toLowerCase();
+  const cashLane = method === 'cod' || method === 'cash';
+  return cashLane || isPaidCounterUpiWalkInForAccept(order)
+    ? "Print & Accept"
+    : "Accept Order";
 }
 
 /**

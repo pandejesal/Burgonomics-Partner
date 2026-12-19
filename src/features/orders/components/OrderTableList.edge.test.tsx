@@ -60,10 +60,19 @@ describe('OrderTableList edge cases', () => {
       order({ id: 'ord_bad', createdAt: 'not-a-date' as unknown as Order['createdAt'] }),
     ]);
     expect(container.textContent).not.toContain('Invalid Date');
-    expect(container.textContent).toContain('Just now');
+    expect(container.textContent).toContain('Time not recorded');
+    expect(container.textContent).not.toContain('Just now');
   });
 
-  it('renders a serialized Firestore timestamp ({seconds,nanoseconds}) as its real time', async () => {
+  it('renders an absent timestamp as "Time not recorded", never "Just now"', async () => {
+    await render([
+      order({ id: 'ord_undated', createdAt: undefined as unknown as Order['createdAt'] }),
+    ]);
+    expect(container.textContent).toContain('Time not recorded');
+    expect(container.textContent).not.toContain('Just now');
+  });
+
+  it('renders a serialized Firestore timestamp ({seconds,nanoseconds}) as its real IST time', async () => {
     const date = new Date('2026-11-03T21:30:00+05:30');
     const serialized = {
       seconds: Math.floor(date.getTime() / 1000),
@@ -71,9 +80,17 @@ describe('OrderTableList edge cases', () => {
     };
     await render([order({ createdAt: serialized as unknown as Order['createdAt'] })]);
     expect(container.textContent).not.toContain('Invalid Date');
-    expect(container.textContent).toContain(
-      date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    );
+    expect(container.textContent).toContain('21:30');
+  });
+
+  it('renders a UTC instant in IST independent of the device timezone', async () => {
+    // 20:00Z is 01:30 IST the next day; a device-timezone formatter would show
+    // 20:00 (UTC) or 12:00 (US Pacific) for the same ticket.
+    await render([
+      order({ id: 'ord_ist', createdAt: '2026-10-30T20:00:00.000Z' as unknown as Order['createdAt'] }),
+    ]);
+    expect(container.textContent).toContain('01:30');
+    expect(container.textContent).not.toContain('20:00');
   });
 
   it('exposes the full value behind truncated customer and item text via title', async () => {

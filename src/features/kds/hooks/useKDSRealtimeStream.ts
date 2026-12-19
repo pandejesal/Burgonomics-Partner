@@ -1825,12 +1825,16 @@ export function useKDSRealtimeStream() {
       const chunkSizes = new Map<number, number>();
       const chunkFromCache = new Map<number, boolean>();
       const deliveredChunks = new Set<number>();
+      // A full alias page is a DISCLOSED bound, not a complete set (the
+      // fetchAliasedStoreOrders contract): the merge below can never prove it
+      // saw every linked Delivery doc, so the makeline's cap notice must stay on.
+      let aliasPageCapped = false;
 
       const refreshChunkedCapped = (): void => {
         if (!alive) return;
-        const capped = [...chunkSizes.values()].some((size) =>
-          pageWasCapped(size),
-        );
+        const capped =
+          aliasPageCapped ||
+          [...chunkSizes.values()].some((size) => pageWasCapped(size));
         setCappedFeeds((prev) =>
           prev.primary === capped ? prev : { ...prev, primary: capped },
         );
@@ -1844,6 +1848,10 @@ export function useKDSRealtimeStream() {
         // or merge must not publish data or advertise recovery (same rule as
         // the single-listener ingest below).
         if (feedFailures.has("primary")) return;
+        if (pageWasCapped(aliased.length)) {
+          aliasPageCapped = true;
+          refreshChunkedCapped();
+        }
         const seen = new Set<string>();
         const merged: Array<{ id: string; data: Record<string, any> }> = [];
         for (const page of chunkPages.values()) {
@@ -1897,7 +1905,15 @@ export function useKDSRealtimeStream() {
               // the LATEST rendered scope, so a resolution that outlives an
               // identity switch is rejected.
               const mergeScope = authScopeKey;
-              fetchAliasedStoreOrders(db, scopeBranchIds, { role: scopeRole })
+              // Bounded exactly like useOrders' alias read: this merge runs on
+              // every chunk snapshot, so an unbounded store-id query would
+              // re-download the outlet's whole Delivery history per snapshot.
+              // A full page is disclosed above (aliasPageCapped), never
+              // presented as a complete set.
+              fetchAliasedStoreOrders(db, scopeBranchIds, {
+                role: scopeRole,
+                limit: OPEN_ORDER_PAGE_SIZE,
+              })
                 .then((aliased) => {
                   if (!alive) return;
                   if (!ingestionGate.isCurrent(mergeToken)) return;
@@ -1977,10 +1993,21 @@ export function useKDSRealtimeStream() {
         // ownership), so the helper refuses to send it for anyone but a brand
         // reader. `scopeRole` is the exact role this subscription was built
         // for; `isGlobalRole` is a selection test and is never used here.
-        fetchAliasedStoreOrders(db, scopeBranchIds, { role: scopeRole })
+        fetchAliasedStoreOrders(db, scopeBranchIds, {
+          role: scopeRole,
+          // Same bound as the direct page (useOrders passes it too): this
+          // merge rides every snapshot, so the store-id read must not pull the
+          // whole Delivery history each time. A full page is disclosed below.
+          limit: OPEN_ORDER_PAGE_SIZE,
+        })
           .then((aliased) => {
             if (!ingestionGate.isCurrent(mergeToken)) return;
             if (latestAuthScopeKeyRef.current !== mergeScope) return;
+            // Contract: a page of exactly `limit` docs is possibly capped,
+            // never a complete set. Keep the makeline's window notice on.
+            if (pageWasCapped(aliased.length)) {
+              noteFeedPage("primary", OPEN_ORDER_PAGE_SIZE);
+            }
             const seen = new Set(direct.map((d) => d.id));
             const merged = [...direct];
             for (const doc of aliased) {

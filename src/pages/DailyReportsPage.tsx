@@ -1,11 +1,26 @@
 import React, { useId, useMemo, useState } from 'react';
 import { useAnalytics, type DailyRevenue } from '@/hooks/useAnalytics';
 import { exportToCsv } from '@/utils/exportCsv';
+import { istDayKey } from '@/utils/analyticsMath';
 
 /** Local YYYY-MM-DD for a Date (never UTC-shifted by toISOString). */
 export function toLocalISODate(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/**
+ * Default report range: the last seven IST calendar days, inclusive of today.
+ *
+ * `analytics.dailyRevenue` rows are IST day keys (Asia/Kolkata), so the default
+ * range must be built on the same anchor. Deriving it from the DEVICE date put
+ * "today" on the wrong day for any admin outside IST (and for a UTC machine
+ * before 05:30 IST): the current IST day was silently excluded by default.
+ * `now` is injectable so the anchor is provable in a test.
+ */
+export function defaultReportRange(now: Date = new Date()): { from: string; to: string } {
+  const sevenDaysBack = new Date(now.getTime() - 6 * 86400000);
+  return { from: istDayKey(sevenDaysBack), to: istDayKey(now) };
 }
 
 export type ReportRangeError = 'missing-from' | 'missing-to' | 'inverted';
@@ -38,8 +53,9 @@ export interface DailyReportsPageProps {
 
 export function DailyReportsPage({ initialFrom, initialTo }: DailyReportsPageProps = {}) {
   const today = useMemo(() => new Date(), []);
-  const [from, setFrom] = useState(initialFrom ?? toLocalISODate(new Date(today.getTime() - 6 * 86400000)));
-  const [to, setTo] = useState(initialTo ?? toLocalISODate(today));
+  const defaults = useMemo(() => defaultReportRange(today), [today]);
+  const [from, setFrom] = useState(initialFrom ?? defaults.from);
+  const [to, setTo] = useState(initialTo ?? defaults.to);
   const { data: analytics, isLoading, isError, refetch } = useAnalytics('year');
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const fromId = `daily-report-from-${uid}`;

@@ -54,24 +54,32 @@ export function formatOrderForKOT(order: Order): ThermalKOTData {
   }
   if (!rawShortCode) rawShortCode = 'NA';
 
-  let orderDate = new Date();
+  let orderDate: Date | null = null;
   try {
-    orderDate = order.createdAt?.toDate
-      ? order.createdAt.toDate()
-      : new Date(raw.createdAt || Date.now());
-    if (Number.isNaN(orderDate.getTime())) orderDate = new Date();
+    if (order.createdAt?.toDate) {
+      orderDate = order.createdAt.toDate();
+    } else if (raw.createdAt) {
+      const parsed = new Date(raw.createdAt);
+      if (!Number.isNaN(parsed.getTime())) orderDate = parsed;
+    }
   } catch {
-    orderDate = new Date();
+    orderDate = null;
   }
+  if (orderDate && Number.isNaN(orderDate.getTime())) orderDate = null;
 
-  const createdAtFormatted = orderDate.toLocaleString('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: true,
-  });
+  // A missing/unreadable timestamp prints "Not recorded" instead of the
+  // device's current time: a KOT dated "now" for an undated order is a lie the
+  // kitchen cannot detect later.
+  const createdAtFormatted = orderDate
+    ? orderDate.toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      })
+    : 'Not recorded';
 
   const items = (Array.isArray(order.items) ? order.items : []).map((item) => {
     // Modifiers arrive as strings OR `{ name }`/`{ label }` objects depending

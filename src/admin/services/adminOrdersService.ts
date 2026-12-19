@@ -628,6 +628,11 @@ function toRichOrder(id: string, raw: Record<string, any>): RichOrder {
     ...(tableNumber ? { tableNumber } : {}),
     ...(kitchenNotes ? { kitchenNotes } : {}),
     ...(customerEmail ? { customerEmail } : {}),
+    // Walk-in identity for the accept-confirm KOT label: the same fields the
+    // server predicate reads. Absent on a normal customer order.
+    ...(o.customerId ? { customerId: o.customerId } : {}),
+    ...(strOf(raw.userId) ? { userId: strOf(raw.userId) } : {}),
+    ...(strOf(raw.walkInActorUid) ? { walkInActorUid: strOf(raw.walkInActorUid) } : {}),
     ...(estimatedAt ? { estimatedAt } : {}),
     ...(completedAt ? { completedAt } : {}),
     ...(refundStatus ? { refundStatus } : {}),

@@ -431,8 +431,13 @@ export function normalizeOrderDoc(id: string, data: Record<string, any>): Order 
               ? 'pending_retry'
               : 'pending';
 
-  const createdAt = (data.createdAt ?? data.placedAt ?? new Date().toISOString()) as Timestamp;
-  const updatedAt = (data.updatedAt ?? data.createdAt ?? data.placedAt ?? new Date().toISOString()) as Timestamp;
+  // Undated docs keep their ABSENCE. Stamping `new Date().toISOString()` here
+  // fabricated "now" for every row without a timestamp: the board sorted it as
+  // the newest ticket, dated windows included it, and the KDS SLA painted it
+  // fresh. Consumers render the absence ("Time not recorded") or exclude it
+  // from a dated window (orderDocTimeMs → 0, below any range start).
+  const createdAt = (data.createdAt ?? data.placedAt) as Timestamp;
+  const updatedAt = (data.updatedAt ?? data.createdAt ?? data.placedAt) as Timestamp;
 
   // Branch identity: explicit field wins; Delivery nested store id resolves
   // via the registry; unmapped stores keep their raw id (truthful display,

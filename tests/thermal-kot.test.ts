@@ -198,6 +198,8 @@ describe('80mm Thermal KOT — hardening (footer, reflow, crash-proofing, QR)', 
     expect(kot.shortCode).toBe('#77');
     expect(kot.orderType).toBe('PICKUP');
     expect(kot.items).toEqual([]);
+    // No fabricated "now": an undated order prints as not recorded.
+    expect(kot.createdAtFormatted).toBe('Not recorded');
     expect(() => generateASCIIReceipt(kot)).not.toThrow();
     // Nothing binary left to throw from — and no ESC/GS bytes in the slip.
     expect(generateASCIIReceipt(kot)).not.toContain('\u001b');

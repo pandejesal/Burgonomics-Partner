@@ -129,17 +129,31 @@ describe('refundRequestIdentity', () => {
   });
 
   describe('buildOpsRefundKey', () => {
-    it('constructs ops_refund_<orderId> for partner whole-order refund', () => {
+    it('constructs ops_refund_<orderId>_<amountPaise> for partner ops refunds', () => {
       const orderId = 'BUR-8205';
-      const key = buildOpsRefundKey(orderId);
-      expect(key).toBe('ops_refund_BUR-8205');
+      const key = buildOpsRefundKey(orderId, 48000);
+      expect(key).toBe('ops_refund_BUR-8205_48000');
       expect(isValidRefundRequestId(key)).toBe(true);
     });
 
+    it('keys different requested amounts apart, and retries of one amount stably', () => {
+      const partial = buildOpsRefundKey('BUR-8205', 20000);
+      const remainder = buildOpsRefundKey('BUR-8205', 28000);
+      expect(partial).not.toBe(remainder);
+      // Same order, same amount, retried after a reload -> same idempotent key.
+      expect(buildOpsRefundKey('BUR-8205', 20000)).toBe(partial);
+    });
+
     it('fails locally on missing or invalid order id', () => {
-      expect(() => buildOpsRefundKey('')).toThrow();
-      expect(() => buildOpsRefundKey(undefined as any)).toThrow();
-      expect(() => buildOpsRefundKey('undefined')).toThrow();
+      expect(() => buildOpsRefundKey('', 48000)).toThrow();
+      expect(() => buildOpsRefundKey(undefined as any, 48000)).toThrow();
+      expect(() => buildOpsRefundKey('undefined', 48000)).toThrow();
+    });
+
+    it('fails locally without an amount, so an amount-blind key can never be built', () => {
+      expect(() => buildOpsRefundKey('BUR-8205', undefined as any)).toThrow(/amount/);
+      expect(() => buildOpsRefundKey('BUR-8205', 0)).toThrow(/amount/);
+      expect(() => buildOpsRefundKey('BUR-8205', Number.NaN)).toThrow(/amount/);
     });
   });
 
@@ -217,7 +231,7 @@ describe('refundRequestIdentity', () => {
           payment: { transactionId: 'pay_BOARD1' },
         }),
       ).toEqual({
-        refundRequestId: 'ops_refund_ord_board_1',
+        refundRequestId: 'ops_refund_ord_board_1_48000',
         orderId: 'ord_board_1',
         razorpayPaymentId: 'pay_BOARD1',
         amountRupees: 480,
@@ -248,7 +262,7 @@ describe('refundRequestIdentity', () => {
 
     it('sends only what is left after a partial refund, never the grand total', () => {
       expect(buildOpsRefundRequest(partiallyRefunded)).toEqual({
-        refundRequestId: 'ops_refund_ord_board_partial',
+        refundRequestId: 'ops_refund_ord_board_partial_28000',
         orderId: 'ord_board_partial',
         razorpayPaymentId: 'pay_BOARDPART',
         amountRupees: 280,

@@ -93,10 +93,18 @@ export function buildCancelRefundKey(orderId: string): string {
 }
 
 /**
- * Builds a deterministic partner ops whole-order refund request key.
- * Format: ops_refund_<orderId>
+ * Builds a deterministic partner ops refund request key for a specific
+ * requested amount.
+ * Format: ops_refund_<orderId>_<amountPaise>
+ *
+ * The amount is part of the identity because the server keys a refund request
+ * on order/payment/refundRequestId and REFUSES a completed request for a
+ * different amount. A remainder refund after a partial refund therefore needs
+ * its own key: the old order-only key made a ₹280 remainder retry collide with
+ * the already-completed ₹200 request. Retrying the SAME amount reuses the SAME
+ * key (idempotent), which is the point of a deterministic key.
  */
-export function buildOpsRefundKey(orderId: string): string {
+export function buildOpsRefundKey(orderId: string, amountPaise: number): string {
   if (
     !orderId ||
     typeof orderId !== 'string' ||
@@ -108,7 +116,18 @@ export function buildOpsRefundKey(orderId: string): string {
       `Invalid order id "${orderId}": valid order id is required for ops refund request key`,
     );
   }
-  const key = `ops_refund_${orderId}`;
+  if (typeof amountPaise !== 'number' || !Number.isFinite(amountPaise) || amountPaise <= 0) {
+    throw new Error(
+      `Invalid refund amount "${String(amountPaise)}": a positive paise amount is required for ops refund request key`,
+    );
+  }
+  const roundedPaise = Math.round(amountPaise);
+  if (roundedPaise <= 0) {
+    throw new Error(
+      `Invalid refund amount "${String(amountPaise)}": a positive paise amount is required for ops refund request key`,
+    );
+  }
+  const key = `ops_refund_${orderId}_${roundedPaise}`;
   return validateRefundRequestId(key);
 }
 
@@ -361,7 +380,7 @@ export function buildOpsRefundRequest(order: OpsRefundOrder): CancelRefundReques
   const allowance = opsRefundAllowance(order);
   if (allowance.status !== 'refundable') return null;
   return {
-    refundRequestId: buildOpsRefundKey(order.id),
+    refundRequestId: buildOpsRefundKey(order.id, Math.round(allowance.remainingRupees * 100)),
     orderId: order.id,
     razorpayPaymentId: paymentId,
     amountRupees: allowance.remainingRupees,

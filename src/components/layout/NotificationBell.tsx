@@ -5,7 +5,7 @@ import { canAccessRoute } from '@/core/auth/routePolicy';
 import { Bell } from 'lucide-react';
 
 export function NotificationBell() {
-  const { unreadCount } = useNotifications();
+  const { unreadCount, unreadCountDegraded } = useNotifications();
   const { user } = useAuthStore();
 
   // /notifications is denied for roles outside the policy allowlist
@@ -21,7 +21,7 @@ export function NotificationBell() {
       title="Notifications"
       aria-label={
         unreadCount > 0
-          ? `Notifications, ${unreadCount} unread`
+          ? `Notifications, ${unreadCount}${unreadCountDegraded ? '+' : ''} unread`
           : 'Notifications'
       }
     >
@@ -31,7 +31,7 @@ export function NotificationBell() {
           aria-hidden="true"
           className="absolute -top-1 -right-1 min-w-4.5 h-4.5 px-1 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center shadow-xs"
         >
-          {unreadCount > 9 ? '9+' : unreadCount}
+          {unreadCount > 9 ? '9+' : `${unreadCount}${unreadCountDegraded ? '+' : ''}`}
         </span>
       )}
     </Link>
