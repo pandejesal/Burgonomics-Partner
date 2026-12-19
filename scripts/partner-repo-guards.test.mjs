@@ -527,26 +527,31 @@ test('the CSP names every reCAPTCHA connect origin the App Check provider needs'
 // reCAPTCHA-origin contract: every reCAPTCHA v3 origin the meta sponsors
 // (RECAPTCHA_META_ORIGINS) must also appear in the header. initAppCheck
 // swallows a reCAPTCHA failure, so that contract breaks silently, which is why
-// it is pinned. It is NOT a full header ⊇ meta intersection check.
+// it is pinned. It is NOT a header ⊇ meta requirement.
 //
-// Known reviewed divergences, accepted and deliberately NOT asserted here:
-//   - header img-src lacks blob: (meta has it; object URLs currently feed
-//     download anchors only);
-//   - header frame-src lacks https://accounts.google.com (meta has it; no
-//     Google Identity Services popup code exists);
-//   - header connect-src lacks capacitor://localhost (native-only origin; the
-//     hosting header never applies inside the Capacitor shell).
-// A full intersection check, or widening the root header, is an owner decision
-// for the root repository, not something this partner-repo guard can require.
-// The header check runs only in the monorepo checkout; a standalone partner
-// clone has no ../firebase.json and skips explicitly.
+// Known reviewed divergences (meta sources the header does not name). The
+// complete list is KNOWN_META_ONLY_CSP_SOURCES below and is asserted against
+// both live policies, so it cannot drift unnoticed:
+//   - default-src: capacitor://localhost (native shell origin);
+//   - script-src: the Razorpay checkout hosts and apis.google.com;
+//   - frame-src: the Razorpay checkout hosts, *.firebaseapp.com and
+//     accounts.google.com (no Google Identity Services popup code exists);
+//   - img-src: blob: (object URLs currently feed download anchors only);
+//   - connect-src: capacitor://localhost (native-only), the two explicit
+//     Cloud Functions hosts (the header sponsors https://*.cloudfunctions.net
+//     instead) and the Razorpay API hosts;
+//   - worker-src: 'self' (the header's default-src 'self' still covers it).
+// A full intersection requirement, or widening the root header, is an owner
+// decision for the root repository, not something this partner-repo guard can
+// require. The header check runs only in the monorepo checkout; a standalone
+// partner clone has no ../firebase.json and skips explicitly.
 // ---------------------------------------------------------------------------
 
 /**
  * reCAPTCHA v3 origins the partner meta CSP sponsors, by directive. Both the
  * header and the meta must allow each one for the provider to work. This is the
- * whole cross-repo contract: other header/meta divergences are recorded in the
- * block above, not checked.
+ * cross-repo contract that breaks reCAPTCHA silently; the remaining header/meta
+ * divergences are pinned separately in KNOWN_META_ONLY_CSP_SOURCES above.
  */
 const RECAPTCHA_META_ORIGINS = Object.freeze({
   'script-src': ['https://www.google.com', 'https://www.gstatic.com'],
@@ -584,6 +589,43 @@ function rootPartnerHostingCsp() {
 
 const ROOT_FIREBASE_JSON = path.join(APP_ROOT, '..', 'firebase.json');
 
+/**
+ * The complete meta − header source difference, per directive (sorted, with
+ * directives that have no meta-only source omitted). Every entry is reviewed;
+ * the comment block above explains each one. The test asserts this equals the
+ * live difference so neither policy can change without a matching review.
+ */
+const KNOWN_META_ONLY_CSP_SOURCES = Object.freeze({
+  'default-src': ['capacitor://localhost'],
+  'script-src': ['https://*.razorpay.com', 'https://apis.google.com', 'https://checkout.razorpay.com'],
+  'frame-src': [
+    'https://*.firebaseapp.com',
+    'https://*.razorpay.com',
+    'https://accounts.google.com',
+    'https://checkout.razorpay.com',
+  ],
+  'img-src': ['blob:'],
+  'connect-src': [
+    'capacitor://localhost',
+    'https://*.razorpay.com',
+    'https://api.razorpay.com',
+    'https://asia-south1-burgonomics-7faa8.cloudfunctions.net',
+    'https://asia-south1-burgonomics-prod.cloudfunctions.net',
+    'https://lumberjack.razorpay.com',
+  ],
+  'worker-src': ["'self'"],
+});
+
+/** Sources `meta` names that `header` does not, per directive (sorted). */
+function metaOnlyCspSources(meta, header) {
+  const difference = {};
+  for (const [directive, sources] of meta) {
+    const missing = sources.filter((source) => !(header.get(directive) ?? []).includes(source)).sort();
+    if (missing.length > 0) difference[directive] = missing;
+  }
+  return difference;
+}
+
 test(
   'the root partner hosting CSP header allows every reCAPTCHA origin the partner meta sponsors',
   {
@@ -620,6 +662,31 @@ test(
         );
       }
     }
+  },
+);
+
+test(
+  'the reviewed meta-only CSP difference is exactly the pinned set',
+  {
+    skip: existsSync(ROOT_FIREBASE_JSON)
+      ? false
+      : 'standalone partner clone: ../firebase.json is not present, so there is no deployed header to compare',
+  },
+  () => {
+    const meta = parsePartnerCsp(read('index.html'));
+    const header = rootPartnerHostingCsp();
+    assert.deepEqual(metaOnlyCspSources(meta, header), KNOWN_META_ONLY_CSP_SOURCES);
+
+    // Non-vacuity: the pinned set is not empty, and both directions of a policy
+    // change must break the equality instead of hiding in an unchecked gap.
+    assert.ok(Object.keys(KNOWN_META_ONLY_CSP_SOURCES).length > 0);
+    const widened = new Map(header).set('img-src', [...(header.get('img-src') ?? []), 'blob:']);
+    assert.notDeepEqual(metaOnlyCspSources(meta, widened), KNOWN_META_ONLY_CSP_SOURCES);
+    const narrowed = new Map(header).set(
+      'connect-src',
+      (header.get('connect-src') ?? []).filter((source) => source !== 'https://www.google.com'),
+    );
+    assert.notDeepEqual(metaOnlyCspSources(meta, narrowed), KNOWN_META_ONLY_CSP_SOURCES);
   },
 );
 
@@ -764,6 +831,74 @@ test('the README gate block is one command per line', () => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// W22-R4-F3 (2026-12-19): the README presented Borzo/Shadowfax as live dispatch
+// partners. Borzo has only been proven on its TEST host, and Shadowfax refuses
+// traffic until a human sets SHADOWFAX_CONTRACT_VERIFIED=true plus a production
+// webhook secret (functions/src/config/env.ts contractVerified). The root repo
+// guard W20-R7-F01 pins this for its docs; this is the partner-side copy.
+// ---------------------------------------------------------------------------
+
+const DISPATCH_LIVE_CLAIM =
+  /\b(?:Borzo|Shadowfax)\b[^\n]{0,100}\blive\b|\blive\b[^\n]{0,100}\b(?:Borzo|Shadowfax)\b/i;
+
+/** Per-provider qualification required when a line presents that courier as live. */
+const DISPATCH_LIVE_QUALIFIERS = [
+  ['Borzo', /\bBorzo\b[^\n]{0,120}\btest[-\s]?host\b|\btest[-\s]?host\b[^\n]{0,120}\bBorzo\b/i],
+  [
+    'Shadowfax',
+    /\bShadowfax\b[^\n]{0,120}\bSHADOWFAX_CONTRACT_VERIFIED\b|\bSHADOWFAX_CONTRACT_VERIFIED\b[^\n]{0,120}\bShadowfax\b/i,
+  ],
+];
+
+/** Live-partner claims in `text` that lack the named provider's own qualification. */
+function dispatchLiveClaimProblems(name, text) {
+  const problems = [];
+  text.split(/\r?\n/).forEach((line, index) => {
+    if (!DISPATCH_LIVE_CLAIM.test(line)) return;
+    for (const [provider, qualifier] of DISPATCH_LIVE_QUALIFIERS) {
+      if (!new RegExp(`\\b${provider}\\b`, 'i').test(line)) continue;
+      if (!qualifier.test(line)) {
+        problems.push(
+          `${name}:${index + 1} presents ${provider} as live without its gate qualification: ${line.trim().slice(0, 160)}`,
+        );
+      }
+    }
+  });
+  return problems;
+}
+
+test('the README qualifies Borzo/Shadowfax instead of calling them live partners', () => {
+  const readme = read('README.md');
+  assert.deepEqual(dispatchLiveClaimProblems('README.md', readme), []);
+
+  // The qualification must be stated, not silently dropped by deleting the
+  // providers from the sentence.
+  assert.match(readme, /\bBorzo\b[^\n]*\btest[-\s]?host\b/i, 'README must say Borzo is proven on its test host only');
+  assert.match(
+    readme,
+    /\bShadowfax\b[^\n]*\bSHADOWFAX_CONTRACT_VERIFIED\b/i,
+    'README must say Shadowfax is contract-gated',
+  );
+
+  // Negative fixture: the previous unqualified wording must fail for BOTH
+  // providers, even though the same line also says Porter retired.
+  assert.ok(
+    dispatchLiveClaimProblems(
+      'fixture.md',
+      '- Dispatch: multi-provider courier quotes (Borzo/Shadowfax live; Porter retired and opt-in behind PORTER_ENABLED).',
+    ).length >= 2,
+    'the old "Borzo/Shadowfax live" wording must be rejected',
+  );
+  assert.deepEqual(
+    dispatchLiveClaimProblems(
+      'fixture.md',
+      '- Dispatch: courier quotes (Borzo proven on its test host only; Shadowfax contract-gated until `SHADOWFAX_CONTRACT_VERIFIED=true`).',
+    ),
+    [],
+  );
+});
+
 test('MAC_INSTRUCTIONS runs the Python privacy guard under python3, never bare python', () => {
   const doc = read('MAC_INSTRUCTIONS.txt');
   // macOS ships no `python`; `python3` is the interpreter the lanes use.
@@ -821,6 +956,57 @@ test('.env.example documents no maintenance PIN while no code reads one', () => 
     assert.ok(!code.includes(key), `${key} is now read by code: document it as a live setting`);
     assert.ok(!read('.env.example').includes(key), `${key} is read by no code: do not document it as a live setting`);
   }
+});
+
+// ---------------------------------------------------------------------------
+// W22-R4-F1/F2 (2026-12-19): the SERVER section of .env.example is this app's
+// operator-facing inventory of the Cloud Functions runtime env. It named
+// PETPOOJA_ORDERS_BASE / PETPOOJA_MENU_BASE (the backend reads PETPOOJA_ORDER_URL
+// / PETPOOJA_MENU_URL: functions/src/config/env.ts) and PORTER_CITY (read by no
+// code), and omitted PORTER_ENABLED / PORTER_BASE_URL which the backend does
+// read. Every provider key documented there must have a reader in the functions
+// source; the cross-repo half skips in a standalone partner clone.
+// ---------------------------------------------------------------------------
+
+const SERVER_SECTION_MARKER = /^#\s*---\s*SERVER ONLY/;
+const ENV_TOKEN = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g;
+
+/** Provider env names the SERVER part of .env.example documents (entries and prose). */
+function documentedServerEnvKeys(example) {
+  const lines = example.split(/\r?\n/);
+  const start = lines.findIndex((line) => SERVER_SECTION_MARKER.test(line));
+  assert.notStrictEqual(start, -1, '.env.example must keep its "SERVER ONLY" section marker');
+  const section = lines.slice(start).join('\n');
+  return [...new Set([...section.matchAll(ENV_TOKEN)].map((match) => match[0]))]
+    .filter((key) => !key.startsWith('VITE_'))
+    .sort();
+}
+
+test('partner .env.example SERVER keys name real backend settings', (t) => {
+  const example = read('.env.example');
+  const documented = documentedServerEnvKeys(example);
+
+  // Concrete regressions: *_BASE is not a backend name, PORTER_CITY is read by
+  // no code, and the URL overrides use the names env.ts actually reads.
+  assert.ok(!documented.includes('PORTER_CITY'), 'PORTER_CITY is read by no code: remove it');
+  assert.deepEqual(documented.filter((key) => key.endsWith('_BASE')), [], 'the backend reads *_URL, never *_BASE');
+  assert.ok(documented.includes('PETPOOJA_ORDER_URL') && documented.includes('PETPOOJA_MENU_URL'));
+  assert.ok(documented.includes('PORTER_ENABLED'), 'the PORTER_ENABLED opt-in must be documented');
+
+  const functionsSrc = path.join(APP_ROOT, '..', 'functions', 'src');
+  if (!existsSync(functionsSrc)) {
+    t.skip('functions backend not checked out beside the partner app');
+    return;
+  }
+  const source = walk(functionsSrc, ['.ts'])
+    .map((file) => readFileSync(file, 'utf8'))
+    .join('\n');
+  const readKeys = new Set([...source.matchAll(/process\.env\.([A-Z][A-Z0-9_]*)/g)].map((match) => match[1]));
+  assert.deepEqual(
+    documented.filter((key) => !readKeys.has(key)),
+    [],
+    'these SERVER keys are documented in partner .env.example but read by no functions code',
+  );
 });
 
 // ---------------------------------------------------------------------------

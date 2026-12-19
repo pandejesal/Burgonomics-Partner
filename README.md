@@ -10,7 +10,7 @@
 The **Burgonomics Partner App** is the central operational command centre for Burgonomics franchise outlets and brand headquarters. It manages the full restaurant operations lifecycle:
 
 - **Live Orders & KOT Stream**: Real-time kitchen order ticketing with preparation stage progression and looping audible alert chimes.
-- **Delivery Queue & Dispatch**: Live delivery address verification, multi-provider courier quotes (Borzo/Shadowfax live; Porter retired and opt-in behind `PORTER_ENABLED`), 1-tap rider booking, rebook and cancel, and in-house rider assignment fallback.
+- **Delivery Queue & Dispatch**: Live delivery address verification, multi-provider courier quotes (Borzo proven on its test host only; Shadowfax contract-gated until `SHADOWFAX_CONTRACT_VERIFIED=true` with a production webhook secret; Porter retired and opt-in behind `PORTER_ENABLED`), 1-tap rider booking, rebook and cancel, and in-house rider assignment fallback.
 - **3-Tier Support Ticket Escalator**: Direct resolution for customer order complaints with Razorpay full/partial refunds, goodwill coupons, or escalation to Brand Support and Developer diagnostics.
 - **Branch Combo & Offer Creator**: Branch Managers create outlet-specific bundles; Brand Owners and Developers deploy brand-wide promotions.
 - **Role-Based Scoping (RBAC)**: Branch Managers and Kitchen Staff operate strictly within their assigned branch scope, while Brand Owners have global multi-branch oversight and Royalty split visibility.

@@ -1393,6 +1393,84 @@ test('.env.example describes the fail-closed Petpooja gateway, not a mock', () =
 });
 
 // ---------------------------------------------------------------------------
+// W22-R4-F5 (2026-12-19): the SERVER scope of partner .env.example is the
+// Cloud Functions RUNTIME env (functions/.env at deploy time), never a client
+// .env and never a hosting-dashboard/Netlify build setting. Wave 21 corrected
+// the wording; this pins it so it cannot regress silently.
+// ---------------------------------------------------------------------------
+
+/**
+ * The SERVER scope declaration lines: every line carrying the SERVER label plus
+ * its contiguous comment continuations (a wrapped declaration is one statement).
+ */
+function serverScopeLines(exampleText) {
+  const lines = exampleText.split(/\r?\n/);
+  const scope = [];
+  lines.forEach((line, index) => {
+    if (!/\bSERVER\b/.test(line)) return;
+    scope.push(line);
+    for (let next = index + 1; next < lines.length && /^\s*#/.test(lines[next]); next += 1) {
+      scope.push(lines[next]);
+    }
+  });
+  return scope;
+}
+
+/**
+ * Problems with the SERVER attribution lines of .env.example (empty = clean).
+ * Every line declaring the SERVER scope must attribute it to the Cloud
+ * Functions runtime (functions/.env) and never to a hosting dashboard.
+ */
+function serverScopeProblems(exampleText) {
+  const problems = [];
+  // Case-sensitive: the scope LABEL is upper-case; "server functions" prose in
+  // the Porter comment is not a scope declaration.
+  const serverLines = serverScopeLines(exampleText);
+  if (serverLines.length === 0) {
+    problems.push('no SERVER scope line');
+    return problems;
+  }
+  const scope = serverLines.join('\n');
+  if (!/Cloud Functions/i.test(scope)) problems.push('SERVER lines must name the Cloud Functions backend');
+  if (!/functions\/\.env/.test(scope)) problems.push('SERVER lines must name functions/.env (the deploy-time runtime env)');
+  if (!/RUNTIME/i.test(scope)) problems.push('SERVER lines must say the values are read at RUNTIME');
+  if (/(?:Netlify|Vercel|hosting dashboard|Firebase Hosting|build[-\s]time)/i.test(scope)) {
+    problems.push('SERVER lines must not attribute the values to a hosting dashboard or build-time env');
+  }
+  return problems;
+}
+
+/** The SERVER scope lines joined for phrase assertions. */
+function serverScopeText(exampleText) {
+  return serverScopeLines(exampleText)
+    .join(' ')
+    .replace(/#/g, ' ')
+    .replace(/\s+/g, ' ');
+}
+
+test('.env.example attributes SERVER keys to the Cloud Functions runtime, not a hosting dashboard', () => {
+  const example = read('.env.example');
+  assert.deepStrictEqual(serverScopeProblems(example), []);
+
+  // The canonical wording is present, not merely implied.
+  const scope = serverScopeText(example);
+  assert.match(scope, /Cloud Functions backend at RUNTIME/i);
+  assert.match(scope, /functions\/\.env at deploy time/i);
+  assert.match(scope, /SERVER ONLY \(Cloud Functions runtime env, never client \.env\)/);
+
+  // Negative fixture: the pre-Wave-21 attribution (hosting dashboard/Netlify,
+  // build time) must fail the very check the current file passes.
+  const mutated = example
+    .replace(
+      /read by the Firebase Cloud Functions backend at[\s\S]*?client \.env\./,
+      'read from the Firebase Hosting dashboard (or Netlify) at build time.',
+    )
+    .replace(/SERVER ONLY \(Cloud Functions runtime env, never client \.env\)/, 'SERVER ONLY (hosting dashboard env)');
+  assert.notStrictEqual(mutated, example, 'the fixture must actually change the SERVER wording');
+  assert.ok(serverScopeProblems(mutated).length > 0, 'the old hosting-dashboard attribution must fail');
+});
+
+// ---------------------------------------------------------------------------
 // W3-R4-F2 (2026-12-17): three installs ran with lifecycle scripts enabled —
 // including `release-aab`, the job that holds every signing secret. A package
 // install hook is arbitrary code; it must not run in that job, and the iOS lanes
