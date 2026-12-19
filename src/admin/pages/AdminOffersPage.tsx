@@ -259,7 +259,7 @@ export const AdminOffersPage: React.FC = () => {
     <div className="space-y-6">
       <PageHeader
         title="Promotional Offers & Rewards"
-        description="Configure Buy-One-Get-One deals, student and festival percentages, and free delivery boundaries across outlets."
+        description="Configure Buy-One-Get-One deals, student and festival percentages, and free delivery thresholds. Offers on this page are local drafts stored in this browser and are not synced to checkout."
         breadcrumbs={[{ label: "Marketing Hub", to: "/admin/marketing" }, { label: "Offers" }]}
         actions={
           <AdminButton
@@ -288,13 +288,13 @@ export const AdminOffersPage: React.FC = () => {
         <AdminCard className="flex items-center justify-between">
           <div>
             <span className="block text-xs font-bold text-gray-400 uppercase tracking-widest">
-              Store Specific Limits
+              Geo Targeting
             </span>
             <span className="block text-2xl font-black text-primary dark:text-emerald-400 mt-1">
-              Geo-Fenced
+              Not configured
             </span>
             <p className="text-[10px] text-gray-400 mt-0.5">
-              Geo-boundary targeting active on 1 outlet.
+              No geo targeting configured — offers on this page are local drafts.
             </p>
           </div>
           <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-orange-50 text-accent">

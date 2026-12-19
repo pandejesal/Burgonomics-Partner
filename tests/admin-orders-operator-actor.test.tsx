@@ -270,6 +270,9 @@ describe('AdminOrdersPage — acceptance never claims a print (F3)', () => {
     expect(dialog).toBeTruthy();
     expect(String(dialog.props.description)).not.toMatch(/print the kitchen receipt/i);
     expect(String(dialog.props.description)).toMatch(/kitchen queue/i);
+    // Online prepaid: accept does not queue a KOT, so the button must not
+    // promise a print.
+    expect(dialog.props.confirmLabel).toBe('Accept Order');
 
     await dialog.props.onConfirm();
 
@@ -281,5 +284,30 @@ describe('AdminOrdersPage — acceptance never claims a print (F3)', () => {
       description: `Accepted by ${ACTOR}`,
     });
     expect(String(timeline.description)).not.toMatch(/printer|pushed|print/i);
+  });
+
+  it('keeps Print & Accept only for a cash order where accept actually queues a KOT', () => {
+    const table = findTable(page());
+    table.props.onRowClick(
+      order({
+        id: 'ord_cash',
+        orderStatus: 'New',
+        payment: { method: 'cod', label: 'Cash on Delivery' },
+      }),
+    );
+
+    const acceptButton = findAll(
+      page(),
+      (el) => el.type === 'button' && textOf(el).includes('Accept Order'),
+    )[0];
+    expect(acceptButton, 'drawer must offer Accept Order for a New cash order').toBeTruthy();
+    acceptButton.props.onClick();
+
+    const dialog = findAll(
+      page(),
+      (el) => el.props?.title === 'Accept Incoming Order?',
+    )[0];
+    expect(dialog).toBeTruthy();
+    expect(dialog.props.confirmLabel).toBe('Print & Accept');
   });
 });

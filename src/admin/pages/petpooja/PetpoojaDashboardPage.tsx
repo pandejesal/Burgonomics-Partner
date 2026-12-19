@@ -3,6 +3,7 @@ import { motion } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { petpoojaGateway } from "@/core/integrations/petpooja";
 import { gatewayStatusLabel } from "./gatewayStatus";
+import { istTimeLabel } from "@/utils/istDay";
 import { StatCard, AdminCard } from "@/admin/components/Cards";
 import { AdminButton } from "@/admin/components/Buttons";
 import {
@@ -72,7 +73,7 @@ export function PetpoojaDashboardPage() {
   // a successful connection. 0 means no read has completed yet; show "—" instead
   // of a timer tick that implies a cadence.
   const lastHealthReadLabel = dataUpdatedAt
-    ? new Date(dataUpdatedAt).toLocaleTimeString()
+    ? (istTimeLabel(dataUpdatedAt) ?? "—")
     : "—";
 
   // O1: the "Live" chip is only earned by a series that actually carries a

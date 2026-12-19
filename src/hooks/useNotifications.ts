@@ -45,6 +45,11 @@ export function normalizeNotificationType(raw: unknown): NotificationType {
   return 'system';
 }
 
+// The inbox list is bounded: the page shows the newest rows only. The cap and
+// the whole-inbox total travel together so no surface can present the window
+// as the total (F7).
+export const NOTIFICATION_INBOX_LIMIT = 50;
+
 // Per-doc updateDoc calls are issued in chunks of this many concurrent
 // writes, so a large unread inbox cannot fan out unbounded parallel writes.
 const MARK_ALL_READ_CHUNK_SIZE = 400;
@@ -88,7 +93,7 @@ export function useNotifications() {
         query(
           inboxCollection(userId),
           orderBy('createdAt', 'desc'),
-          limit(50)
+          limit(NOTIFICATION_INBOX_LIMIT)
         )
       );
 
@@ -113,15 +118,16 @@ export function useNotifications() {
     retry: 1,
   });
 
-  // The list above is capped at 50 for display, but markAllAsRead scans the
-  // whole inbox — deriving the badge from the capped list undercounted it.
-  // Count on the server instead: total minus read===true. The subtraction
-  // (not where('read','!=',true)) keeps docs missing `read` counted unread,
-  // matching markAllAsRead's client-side filter.
-  const { data: serverUnreadCount } = useQuery<number>({
+  // The list above is capped for display, but markAllAsRead scans the whole
+  // inbox and the page must not print the window as the total. Count on the
+  // server instead: total minus read===true. The subtraction (not
+  // where('read','!=',true)) keeps docs missing `read` counted unread,
+  // matching markAllAsRead's client-side filter. The same aggregate returns
+  // the whole-inbox total for the cap disclosure.
+  const { data: inboxCounts } = useQuery<{ total: number; unread: number }>({
     queryKey: ['notifications-unread-count', userId],
     queryFn: async () => {
-      if (!userId) return 0;
+      if (!userId) return { total: 0, unread: 0 };
       const inbox = inboxCollection(userId);
       const [totalSnap, readSnap] = await Promise.all([
         getAggregateFromServer(inbox, { total: count() }),
@@ -129,7 +135,8 @@ export function useNotifications() {
           readTotal: count(),
         }),
       ]);
-      return Math.max(0, totalSnap.data().total - readSnap.data().readTotal);
+      const total = totalSnap.data().total;
+      return { total, unread: Math.max(0, total - readSnap.data().readTotal) };
     },
     enabled: !!userId,
     retry: 1,
@@ -234,7 +241,15 @@ export function useNotifications() {
   // Server count wins when present; the capped-list count is only the
   // pre-load/degraded fallback.
   const unreadCount =
-    serverUnreadCount ?? notifications.filter((n) => !n.read).length;
+    inboxCounts?.unread ?? notifications.filter((n) => !n.read).length;
+  /**
+   * Whole-inbox document total (undefined until the aggregate read lands) and
+   * whether the displayed list is a capped window of it. Consumers must render
+   * the total, never `notifications.length`, when this is known.
+   */
+  const inboxTotal = inboxCounts?.total;
+  const inboxCapped =
+    inboxTotal !== undefined && inboxTotal > notifications.length;
 
   return {
     notifications,
@@ -243,6 +258,9 @@ export function useNotifications() {
     readError,
     readFailCopy,
     unreadCount,
+    inboxTotal,
+    inboxCapped,
+    inboxLimit: NOTIFICATION_INBOX_LIMIT,
     /** Real retry for the inbox read (the page's error banner button). */
     refetchNotifications: refetch,
     isRefetching,

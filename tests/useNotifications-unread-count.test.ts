@@ -56,7 +56,7 @@ vi.mock('@tanstack/react-query', () => ({
     state.queries.push(options);
     const isCountQuery = options.queryKey[0] === 'notifications-unread-count';
     return {
-      data: isCountQuery ? 64 : state.list,
+      data: isCountQuery ? { total: 80, unread: 64 } : state.list,
       isLoading: false,
       isError: false,
       error: null,
@@ -98,7 +98,10 @@ beforeEach(() => {
 
 describe('useNotifications unreadCount — server count, capped list aside', () => {
   it('badge uses the server count (64), not the 40 unread in the 50-doc list', () => {
-    expect(useNotifications().unreadCount).toBe(64);
+    const hook = useNotifications();
+    expect(hook.unreadCount).toBe(64);
+    expect(hook.inboxTotal).toBe(80);
+    expect(hook.inboxCapped).toBe(true);
   });
 
   it('count queryFn computes total − read===true via getAggregateFromServer', async () => {
@@ -106,7 +109,7 @@ describe('useNotifications unreadCount — server count, capped list aside', () 
     const countQuery = state.queries.find(
       (q) => q.queryKey[0] === 'notifications-unread-count',
     );
-    await expect(countQuery?.queryFn()).resolves.toBe(64);
+    await expect(countQuery?.queryFn()).resolves.toEqual({ total: 80, unread: 64 });
     expect(state.aggregateCalls).toHaveLength(2);
     expect(
       state.aggregateCalls.some((q) =>

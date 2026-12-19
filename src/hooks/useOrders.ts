@@ -23,6 +23,7 @@ import {
 import { chunkOrderBranchIds, isGlobalRole, resolveOrderReadScope, resolveScopedBranchIds } from '@/utils/branchScope';
 import { OPEN_ORDER_PAGE_SIZE, pageWasCapped } from '@/utils/orderWindow';
 import { branchIdForDeliveryStore } from '@/utils/storeBranchRegistry';
+import { orderMatchesDateRange } from '@/utils/orderBoardFilters';
 
 /**
  * Demo seeds are DEV-only (Runbook §8). Production shows real orders or an
@@ -708,25 +709,13 @@ export function useOrders(params: UseOrdersParams = {}) {
       // silently drop customer docs whose createdAt/placedAt is an ISO
       // string (Firestore only range-serves Timestamps). orderDocTimeMs
       // understands Timestamps, ISO strings and epoch numbers alike.
-      const rangeStartMs = (() => {
-        const now = new Date();
-        if (params.dateRange === 'today') {
-          return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-        }
-        if (params.dateRange === 'week') {
-          return now.getTime() - 7 * 24 * 60 * 60 * 1000;
-        }
-        if (params.dateRange === 'month') {
-          return now.getTime() - 30 * 24 * 60 * 60 * 1000;
-        }
-        return null;
-      })();
-
-      if (rangeStartMs !== null) {
-        list = list.filter(
-          (o) => orderDocTimeMs(o as unknown as Record<string, any>) >= rangeStartMs
-        );
-      }
+      // F5 (W15): the window predicate lives in orderBoardFilters, anchored to
+      // the IST business day for "today" (device midnight is not the day).
+      // One anchor for the whole page so a midnight boundary cannot split rows.
+      const rangeNow = new Date();
+      list = list.filter((o) =>
+        orderMatchesDateRange(o as unknown as Record<string, any>, params.dateRange, rangeNow)
+      );
 
       // The cap travels with the rows. A caller cannot recover it from the
       // length: a client-side filter can turn a capped 500 into 3.
@@ -816,16 +805,17 @@ export function useOrders(params: UseOrdersParams = {}) {
   // `orders` (KDS seeding) set state on every render — an unbounded loop. The
   // rows only change when the feed or a filter changes, exactly as React
   // Query's `data` behaves on the unscoped path.
-  const scopedOrders = useMemo(() => scopedFeed.orders.filter((order) => {
-    if (selectedCity && selectedCity !== 'all' && order.city && order.city.toLowerCase() !== selectedCity.toLowerCase()) return false;
-    if (params.status && params.status !== 'all' && order.status !== params.status) return false;
-    if (params.dateRange && params.dateRange !== 'all') {
-      const now = new Date();
-      const start = params.dateRange === 'today' ? new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() : now.getTime() - (params.dateRange === 'week' ? 7 : 30) * 86400000;
-      if (orderDocTimeMs(order as unknown as Record<string, any>) < start) return false;
-    }
-    return true;
-  }), [scopedFeed.orders, selectedCity, params.status, params.dateRange]);
+  const scopedOrders = useMemo(() => {
+    // One anchor per recompute: the IST day boundary cannot split rows.
+    const rangeNow = new Date();
+    return scopedFeed.orders.filter((order) => {
+      if (selectedCity && selectedCity !== 'all' && order.city && order.city.toLowerCase() !== selectedCity.toLowerCase()) return false;
+      if (params.status && params.status !== 'all' && order.status !== params.status) return false;
+      // F5 (W15): same IST-anchored window as the unscoped path.
+      if (!orderMatchesDateRange(order as unknown as Record<string, any>, params.dateRange, rangeNow)) return false;
+      return true;
+    });
+  }, [scopedFeed.orders, selectedCity, params.status, params.dateRange]);
   return {
     orders: scopedFeed.scoped ? scopedOrders : page.orders,
     isLoading: scopedFeed.scoped ? scopedFeed.loading : isLoading,

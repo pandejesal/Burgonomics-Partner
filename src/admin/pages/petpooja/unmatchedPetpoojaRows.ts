@@ -1,4 +1,5 @@
 import type { UnmatchedPetpoojaRow } from '@/services/partnerFunctionsApi';
+import { istDateTimeLabel } from '@/utils/istDay';
 
 /**
  * Read helpers for the Petpooja parked-event review queues.
@@ -116,16 +117,15 @@ export function unmatchedTimestampMs(value: unknown): number | null {
   return null;
 }
 
-/** Local-time label for an evidence timestamp; "Unknown" when absent/legacy. */
+/**
+ * IST label for an evidence timestamp; "Unknown" when absent/legacy.
+ * F6 (W15): the old local-clock formatting showed a different day/time to an
+ * operator outside IST, while this queue is a business record.
+ */
 export function unmatchedTimeLabel(value: unknown): string {
   const ms = unmatchedTimestampMs(value);
   if (ms === null) return 'Unknown';
-  const date = new Date(ms);
-  if (Number.isNaN(date.getTime())) return 'Unknown';
-  const pad = (part: number) => String(part).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
-    date.getHours(),
-  )}:${pad(date.getMinutes())}`;
+  return istDateTimeLabel(ms) ?? 'Unknown';
 }
 
 /**

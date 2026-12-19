@@ -21,8 +21,11 @@ export function NotificationsPage() {
   const {
     notifications = [],
     // Server total (hook counts the whole inbox); the displayed list is
-    // capped at 50, so deriving the badge from it undercounts unread.
+    // capped, so deriving the badge from it undercounts unread.
     unreadCount: serverUnreadCount,
+    /** Whole-inbox total and cap flag: the list is only a window (F7). */
+    inboxTotal,
+    inboxCapped,
     isLoading,
     isReadError,
     readFailCopy,
@@ -142,7 +145,7 @@ export function NotificationsPage() {
               : 'text-neutral-400 hover:text-white'
           }`}
         >
-          All ({notifications.length})
+          All ({inboxTotal ?? notifications.length})
         </button>
 
         <button
@@ -187,6 +190,15 @@ export function NotificationsPage() {
           <span>System Alerts</span>
         </button>
       </div>
+
+      {/* F7: the list is a bounded window. The tab shows the server total and
+          this line says so; the window is never presented as the inbox. */}
+      {inboxCapped && (
+        <p className="text-[11px] text-neutral-500" role="note">
+          Showing the newest {notifications.length} of {inboxTotal} notifications. Older
+          notifications are not listed.
+        </p>
+      )}
 
       {/* Notification Stream List */}
       {isLoading ? (

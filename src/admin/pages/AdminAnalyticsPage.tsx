@@ -261,9 +261,16 @@ export const AdminAnalyticsPage: React.FC = () => {
             />
             <StatCard
               title="Average Order Value"
-              value={!hasSnapshot ? "—" : formatINR(aovPaise)}
+              // AOV is a ratio over counted orders: with none, ₹0.00 would
+              // read as a measured ticket, so render the no-value dash and
+              // keep a real AOV whenever orders exist.
+              value={!hasSnapshot ? "—" : orderCount === 0 ? "—" : formatINR(aovPaise)}
               icon={Eye}
-              subtext="Invoiced value before courier fee, net of refunds ÷ counted orders"
+              subtext={
+                orderCount === 0
+                  ? "No counted orders in this range"
+                  : "Invoiced value before courier fee, net of refunds ÷ counted orders"
+              }
             />
           </div>
 

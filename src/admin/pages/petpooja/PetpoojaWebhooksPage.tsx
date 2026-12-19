@@ -18,6 +18,7 @@ import {
   Info,
 } from "lucide-react";
 import { toast } from "sonner";
+import { istDateTimeLabel, istTimeLabel } from "@/utils/istDay";
 import {
   WEBHOOK_FEED_EMPTY_NOTICE,
   WEBHOOK_FEED_SCOPE_NOTICE,
@@ -319,7 +320,7 @@ export function PetpoojaWebhooksPage() {
                       }`}
                     >
                       <td className="py-4 px-4 font-mono text-[10px] text-gray-400">
-                        {wh.timestamp ? new Date(wh.timestamp).toLocaleTimeString() : "not recorded"}
+                        {wh.timestamp ? (istTimeLabel(wh.timestamp) ?? "not recorded") : "not recorded"}
                       </td>
                       <td className="py-4 px-4 font-black text-gray-900 dark:text-white">
                         {wh.storeName.replace("Burgonomics ", "")}
@@ -383,7 +384,7 @@ export function PetpoojaWebhooksPage() {
 
                 <AdminCard
                   title={`Packet ID: ${selectedWh.id}`}
-                  subtitle={`Dispatched at ${selectedWh.timestamp ? new Date(selectedWh.timestamp).toLocaleString() : "not recorded"}`}
+                  subtitle={`Dispatched at ${selectedWh.timestamp ? (istDateTimeLabel(selectedWh.timestamp) ?? "not recorded") : "not recorded"}`}
                   extra={
                     <div className="flex gap-1">
                       <AdminButton

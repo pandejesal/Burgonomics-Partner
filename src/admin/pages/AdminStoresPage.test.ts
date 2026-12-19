@@ -185,8 +185,10 @@ describe("P0-3: honest placeholders for a freshly created store", () => {
     expect(petpoojaHealthStatus("failed")).toBe("degraded");
     expect(displayMenuVersion("v4.0.0")).toBe("v4.0.0");
     expect(displayCircuitBreaker("closed")).toBe("CLOSED");
-    const at = new Date("2026-01-02T10:30:00");
-    expect(displayLastSyncTime(at.toISOString())).toBe(at.toLocaleTimeString());
+    // Fixed UTC instant: 10:30Z is 16:00 IST. Pinning the IST clock (not the
+    // device's) keeps the assertion true on a UTC CI box and an IST machine.
+    const at = new Date("2026-01-02T10:30:00Z");
+    expect(displayLastSyncTime(at.toISOString())).toBe("16:00");
   });
 
   it("analytics charts render honest placeholders for a new store", () => {

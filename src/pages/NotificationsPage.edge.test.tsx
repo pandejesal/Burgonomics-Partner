@@ -11,12 +11,16 @@ interface Row { id: string; title: string; message: string; type: string; read: 
 const state = vi.hoisted(() => ({
   notifications: [] as Row[],
   unreadCount: 0,
+  inboxTotal: undefined as number | undefined,
 }));
 
 vi.mock('@/hooks/useNotifications', () => ({
   useNotifications: () => ({
     notifications: state.notifications,
     unreadCount: state.unreadCount,
+    inboxTotal: state.inboxTotal,
+    inboxCapped:
+      state.inboxTotal !== undefined && state.inboxTotal > state.notifications.length,
     isLoading: false,
     isReadError: false,
     readFailCopy: 'Notifications could not be read.',
@@ -47,6 +51,7 @@ function row(id: string, type: string, read: boolean): Row {
 beforeEach(() => {
   state.notifications = [row('n1', 'order', true)];
   state.unreadCount = 0;
+  state.inboxTotal = undefined;
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -66,6 +71,19 @@ describe('NotificationsPage edge cases', () => {
     act(() => { root.render(<MemoryRouter><NotificationsPage /></MemoryRouter>); });
     expect(container.textContent).toContain('73 New');
     expect(buttonByText('Mark all as read')).toBeDefined();
+  });
+
+  it('labels the All tab with the whole-inbox total and discloses the window', () => {
+    state.notifications = Array.from({ length: 50 }, (_, i) => row(`n${i}`, 'order', i % 2 === 0));
+    state.inboxTotal = 51;
+    state.unreadCount = 25;
+    act(() => { root.render(<MemoryRouter><NotificationsPage /></MemoryRouter>); });
+
+    const allTab = buttonByText('All');
+    expect(allTab.textContent).toContain('51');
+    // The 50-row window must never be printed as the total.
+    expect(allTab.textContent).not.toContain('(50)');
+    expect(container.textContent).toContain('Showing the newest 50 of 51 notifications');
   });
 
   it('exposes the active filter tab via aria-pressed', () => {

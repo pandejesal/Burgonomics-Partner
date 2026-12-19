@@ -156,6 +156,27 @@ describe("LiveOperations source availability", () => {
     expect(html).toContain("≥12");
   });
 
+  it("does not label Petpooja Pending as bounded when the backlog source failed", () => {
+    state.live = {
+      paymentsAvailable: true,
+      refundsAvailable: true,
+      paymentBacklogAvailable: true,
+      petpoojaBacklogAvailable: false,
+      paymentWebhooksPending: 0,
+      // The cap flag can still arrive from a capped orders read even though
+      // the Petpooja backlog source itself failed and its gauge has no value.
+      petpoojaWebhooksPending: 5,
+      petpoojaBacklogCapped: true,
+      refundsPendingCount: 0,
+    };
+
+    const html = render();
+    const segment = (html.split("Petpooja Pending")[1] ?? "").split("Refund Pending")[0];
+
+    expect(segment).toContain(">—<");
+    expect(segment).not.toContain("Bounded read");
+  });
+
   it("does not label Refund Pending as bounded when the refunds source failed", () => {
     state.live = {
       paymentsAvailable: true,

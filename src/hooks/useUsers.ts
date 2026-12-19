@@ -4,8 +4,9 @@ import { db } from '@/config/firebase';
 import {
   collection,
   query,
-  where,
   limit,
+  startAfter,
+  getDoc,
   getDocs,
   doc,
   updateDoc,
@@ -350,6 +351,64 @@ export function normalizeTeamUserDoc(id: string, raw: unknown): TeamUser {
   };
 }
 
+/** Firestore page size for the paginated `admins` staff-registry read. */
+export const STAFF_REGISTRY_PAGE_SIZE = 500;
+
+/**
+ * Staff roles the partner console knows how to render. The shared `users`
+ * collection also holds customer profiles; rendering those as "Staff" offered
+ * Edit/Suspend/Revoke and could grant a customer a partner-console role.
+ */
+const STAFF_ROLES = new Set([
+  'brand_owner',
+  'developer',
+  'regional_manager',
+  'branch_owner',
+  'branch_staff',
+  'support',
+]);
+
+/**
+ * Merge the authoritative `admins/{uid}` registry row with the optional
+ * `users/{uid}` profile.
+ *
+ * Registry wins for every AUTHORIZATION field (role, branch/city scope,
+ * suspension): firestore.rules trusts `admins/{uid}` as the sole role
+ * authority, so a profile can never promote or widen a row. The profile only
+ * supplies display fields (name, email, phone, PIN state, timestamps). A
+ * missing/unreadable profile keeps the registry row visible instead of
+ * dropping the operator from the roster.
+ */
+export function mergeStaffRegistryRow(
+  uid: string,
+  registry: unknown,
+  profile: unknown,
+): TeamUser {
+  const reg =
+    registry && typeof registry === 'object'
+      ? (registry as Record<string, unknown>)
+      : ({} as Record<string, unknown>);
+  const hasProfile = profile !== null && typeof profile === 'object';
+  const profileUser = normalizeTeamUserDoc(uid, profile);
+  const registryRole = typeof reg.role === 'string' ? reg.role : '';
+  return {
+    ...profileUser,
+    id: uid,
+    // Registry role first; a profile role is display fallback only.
+    role: (registryRole || profileUser.role) as UserRole,
+    // An explicit empty list on the registry is a deliberate clear.
+    branchIds: 'branchIds' in reg ? asTeamStringArray(reg.branchIds) : profileUser.branchIds,
+    cityIds: 'cityIds' in reg ? asTeamStringArray(reg.cityIds) : profileUser.cityIds,
+    // Suspension is server-owned on BOTH rows: an explicit false on either
+    // wins, and a missing flag is legacy-active.
+    active: reg.active === false || profileUser.active === false ? false : true,
+    // Nothing proves a PIN exists without a profile document.
+    pinSet: hasProfile ? profileUser.pinSet : false,
+    name: profileUser.name || asTeamText(reg.name),
+    email: profileUser.email || asTeamText(reg.email),
+  };
+}
+
 export function useUsers() {
   const { user } = useAuthStore();
   const queryClient = useQueryClient();
@@ -357,56 +416,61 @@ export function useUsers() {
   const { data: users = [], isLoading, error } = useQuery<TeamUser[]>({
     queryKey: ['team-users', user?.id],
     queryFn: async () => {
-      // Loop 43/120: bounded (same class as prior loops). Note: non-brand
-      // roles read near-nothing here by rules design (users/{uid} is
-      // owner-or-brand) — a permission-denied is an HONEST empty, never a
-      // seed roster (Runbook §8: no fake staff masks a rules denial). Only a
-      // genuinely EMPTY collection in DEV serves the seed roster; any OTHER
-      // read failure surfaces as an error instead of seeds (no fake data
-      // masks broken wiring).
-      let usersQuery = query(collection(db, 'users'), limit(500));
-
-      if (user?.role === 'regional_manager' && user.cityIds?.length) {
-        usersQuery = query(
-          collection(db, 'users'),
-          where('cityIds', 'array-contains-any', user.cityIds),
-          limit(500)
-        );
+      // F1 (W15): `users` is the shared customer collection, so a fixed
+      // 500-doc window could silently drop staff sorted after the boundary.
+      // `admins/{uid}` is the authoritative staff registry (the sole role
+      // authority in firestore.rules) and contains operators only, so it is
+      // paged to EXHAUSTION here and each row is merged with its users/{uid}
+      // profile for display fields. Brand roles may read both collections;
+      // every other role gets the same honest permission-denied empty as
+      // before (never a seed roster masking a rules denial).
+      const registryRows: Array<{ id: string; data: Record<string, unknown> }> = [];
+      let cursor: any = null;
+      for (;;) {
+        const registrySnap = await getDocs(
+          cursor
+            ? query(collection(db, 'admins'), limit(STAFF_REGISTRY_PAGE_SIZE), startAfter(cursor))
+            : query(collection(db, 'admins'), limit(STAFF_REGISTRY_PAGE_SIZE)),
+        ).catch((err) => {
+          if (isPermissionDenied(err)) return null; // honest empty by design
+          throw err; // real backend failure — surface, never mask with seeds
+        });
+        if (registrySnap === null) return [];
+        for (const d of registrySnap.docs) {
+          registryRows.push({ id: d.id, data: d.data() as Record<string, unknown> });
+        }
+        // A short page is the last page: the registry has been read in full.
+        if (registrySnap.docs.length < STAFF_REGISTRY_PAGE_SIZE) break;
+        cursor = registrySnap.docs[registrySnap.docs.length - 1];
       }
 
-      const usersSnap = await getDocs(usersQuery).catch((err) => {
-        if (isPermissionDenied(err)) return null; // honest empty by design
-        throw err; // real backend failure — surface, never mask with seeds
-      });
-      if (usersSnap === null) return [];
-      if (usersSnap.empty) {
+      if (registryRows.length === 0) {
         if (!import.meta.env.DEV) return [];
         return demoSeedRoster();
       }
 
-      // Per-document isolation: one malformed staff row must not blank the
-      // whole roster. The normalizer keeps real ids/roles and turns missing
-      // text into safe strings instead of letting null reach the render.
-      const normalizedUsers: TeamUser[] = [];
-      usersSnap.docs.forEach((d) => {
-        try {
-          normalizedUsers.push(normalizeTeamUserDoc(d.id, d.data()));
-        } catch (err) {
-          console.error(`[useUsers] Skipping unreadable user document ${d.id}:`, err);
-        }
-      });
-      // The collection contains customer-app profiles too. Rendering them as
-      // "Staff" offered Edit/Suspend/Revoke and could grant a customer a
-      // partner-console role. Staff roles only.
-      const STAFF_ROLES = new Set([
-        'brand_owner',
-        'developer',
-        'regional_manager',
-        'branch_owner',
-        'branch_staff',
-        'support',
-      ]);
-      return normalizedUsers.filter((u) => STAFF_ROLES.has(String(u.role)));
+      // Role authority is the registry row; unknown roles render nothing.
+      const staffRows = registryRows.filter((row) =>
+        STAFF_ROLES.has(String(row.data.role)),
+      );
+
+      // Per-document isolation: one malformed or unreadable profile must not
+      // blank the whole roster. The registry row still proves the operator.
+      return Promise.all(
+        staffRows.map(async (row) => {
+          let profile: Record<string, unknown> | null = null;
+          try {
+            const snap = await getDoc(doc(db, 'users', row.id));
+            profile = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+          } catch (err) {
+            console.error(
+              `[useUsers] Profile read failed for ${row.id}; showing registry fields only:`,
+              err,
+            );
+          }
+          return mergeStaffRegistryRow(row.id, row.data, profile);
+        }),
+      );
     },
     enabled: !!user,
   });

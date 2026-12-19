@@ -59,6 +59,7 @@ import {
 } from "../services/adminStoresService";
 import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
 import { downloadCsv } from "@/utils/exportCsv";
+import { istTimeLabel } from "@/utils/istDay";
 import {
   applyStaffStoreStatus,
   storeBranchIdFor,
@@ -327,8 +328,8 @@ export function displayLastSyncTime(
   lastSyncTime: RichStore["lastSyncTime"],
 ): string {
   if (!lastSyncTime) return "Never";
-  const at = new Date(lastSyncTime);
-  return Number.isNaN(at.getTime()) ? "Never" : at.toLocaleTimeString();
+  // F6 (W15): a business timestamp is IST, not the device clock.
+  return istTimeLabel(lastSyncTime) ?? "Never";
 }
 
 export function displayWebhookUrl(webhookUrl: RichStore["webhookUrl"]): string {

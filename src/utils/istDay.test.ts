@@ -5,7 +5,13 @@
  * else (`TZ` must not change the answer).
  */
 import { describe, expect, it } from 'vitest';
-import { endOfIstDayMs, istDateTimeLabel, parseIstDateOnly, IST_OFFSET_MS } from './istDay';
+import {
+  endOfIstDayMs,
+  istDateTimeLabel,
+  istTimeLabel,
+  parseIstDateOnly,
+  IST_OFFSET_MS,
+} from './istDay';
 
 describe('endOfIstDayMs', () => {
   it('resolves the last instant of an IST day, independent of the device TZ', () => {
@@ -55,5 +61,21 @@ describe('istDateTimeLabel', () => {
     expect(istDateTimeLabel(null)).toBeNull();
     expect(istDateTimeLabel(undefined)).toBeNull();
     expect(istDateTimeLabel('not-a-date')).toBeNull();
+  });
+});
+
+describe('istTimeLabel', () => {
+  it('renders time-of-day on the IST clock, independent of the device TZ', () => {
+    // 18:29Z is 23:59 IST; 19:30Z is 01:00 IST the next day.
+    expect(istTimeLabel(Date.UTC(2030, 0, 31, 18, 29))).toBe('23:59');
+    expect(istTimeLabel(Date.UTC(2030, 0, 31, 19, 30))).toBe('01:00');
+    // 00:15Z is 05:45 IST (not a local-clock value).
+    expect(istTimeLabel(Date.UTC(2030, 0, 31, 0, 15))).toBe('05:45');
+  });
+
+  it('returns null for a missing or unparseable instant', () => {
+    expect(istTimeLabel(null)).toBeNull();
+    expect(istTimeLabel(undefined)).toBeNull();
+    expect(istTimeLabel('not-a-date')).toBeNull();
   });
 });

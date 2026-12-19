@@ -104,6 +104,30 @@ describe("buildDashboardCsv", () => {
     expect(metricsRow).not.toContain('"≥ 17635"');
   });
 
+  it("marks AOV not applicable instead of exporting a measured 0 when no orders counted", () => {
+    const metricsRow = buildDashboardCsv({
+      ...baseInput,
+      orderCount: 0,
+      aovPaise: 0,
+    }).split("\r\n")[1];
+    const cells = metricsRow.slice(1, -1).split('","');
+    expect(cells[9]).toBe("not applicable (no counted orders)");
+    // The order-count cell may honestly be 0; the AOV cell must not read as a
+    // measured ₹0 ticket.
+    expect(cells[8]).toBe("0");
+    expect(cells[9]).not.toBe("0");
+  });
+
+  it("keeps the no-orders AOV verdict even when the orders read is capped", () => {
+    const metricsRow = buildDashboardCsv({
+      ...baseInput,
+      orderCount: 0,
+      aovPaise: 0,
+      ordersCapped: true,
+    }).split("\r\n")[1];
+    expect(metricsRow).toContain('"not applicable (no counted orders)"');
+  });
+
   it("keeps the money cells exact when the orders read is not capped", () => {
     const metricsRow = buildDashboardCsv(baseInput).split("\r\n")[1];
     expect(metricsRow).toContain('"123450"');

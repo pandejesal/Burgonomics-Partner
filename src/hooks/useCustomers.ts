@@ -73,6 +73,26 @@ export const CUSTOMER_DIRECTORY_CAP_NOTICE =
   "(500 cap per query, in document-id order), then sorted newest-first — " +
   "newest among that window, not guaranteed newest overall.";
 
+/**
+ * True when the directory read is capped BEFORE its in-memory newest-first
+ * sort, so the rows are not guaranteed to be the newest overall. Only the
+ * unfiltered brand-wide path orders by createdAt server-side.
+ *
+ * `regional_manager` resolves its scope from the `admins` registry at read
+ * time; this pure helper cannot see it, so regional is treated as filtered.
+ * That renders the notice that is honest in both cases instead of
+ * overclaiming "newest 500".
+ */
+export function customerDirectoryIsFiltered(input: {
+  role?: string | null;
+  selectedCity?: string | null;
+  selectedBranchId?: string | null;
+}): boolean {
+  if (input.selectedCity && input.selectedCity !== 'all') return true;
+  if (input.selectedBranchId && input.selectedBranchId !== 'all') return true;
+  return !['brand_owner', 'developer', 'support'].includes(input.role ?? '');
+}
+
 function createdAtMillis(customer: Customer): number {
   const value: unknown = customer.createdAt;
   if (value && typeof value === "object" && "toMillis" in value) {

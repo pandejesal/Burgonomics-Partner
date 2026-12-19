@@ -4,7 +4,7 @@
 // wiring guards live in tests/partner-staff-hook-honesty-guard.test.ts.
 
 import { describe, it, expect } from 'vitest';
-import { demoSeedRoster, isPermissionDenied } from './useUsers';
+import { demoSeedRoster, isPermissionDenied, mergeStaffRegistryRow } from './useUsers';
 
 describe('demoSeedRoster (dev-only roster, Runbook §8)', () => {
   const roster = demoSeedRoster();
@@ -50,5 +50,47 @@ describe('isPermissionDenied', () => {
     expect(isPermissionDenied(new Error('boom'))).toBe(false);
     expect(isPermissionDenied(null)).toBe(false);
     expect(isPermissionDenied(undefined)).toBe(false);
+  });
+});
+
+describe('mergeStaffRegistryRow (admins authority + users profile)', () => {
+  it('keeps the registry role and scope even when the profile claims a stronger role', () => {
+    const row = mergeStaffRegistryRow(
+      'u1',
+      { role: 'branch_staff', branchIds: ['b1'], cityIds: ['Surat'], active: true },
+      {
+        role: 'brand_owner',
+        branchIds: ['b2'],
+        cityIds: [],
+        name: 'Asha Patel',
+        email: 'asha@example.in',
+        active: true,
+        pinSet: false,
+      },
+    );
+
+    expect(row.role).toBe('branch_staff');
+    expect(row.branchIds).toEqual(['b1']);
+    expect(row.cityIds).toEqual(['Surat']);
+    expect(row.name).toBe('Asha Patel');
+    expect(row.email).toBe('asha@example.in');
+    expect(row.active).toBe(true);
+  });
+
+  it('lets an explicit suspension on either row win', () => {
+    expect(
+      mergeStaffRegistryRow('u1', { role: 'branch_owner', active: true }, { active: false }).active,
+    ).toBe(false);
+    expect(
+      mergeStaffRegistryRow('u1', { role: 'branch_owner', active: false }, { active: true }).active,
+    ).toBe(false);
+  });
+
+  it('keeps a registry row with no profile and claims no PIN', () => {
+    const row = mergeStaffRegistryRow('u1', { role: 'branch_owner' }, null);
+    expect(row.id).toBe('u1');
+    expect(row.role).toBe('branch_owner');
+    expect(row.pinSet).toBe(false);
+    expect(row.active).toBe(true);
   });
 });

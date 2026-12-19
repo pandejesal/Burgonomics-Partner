@@ -21,6 +21,7 @@ import {
   isCountedSaleOrder,
   istDayKey,
   istDayRange,
+  istHourOfDay,
   istMonthKey,
   orderNetEarnings,
   orderPaymentChannel,
@@ -722,7 +723,10 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
                 ? new Date(c)
                 : null;
         if (!d || isNaN(d.getTime())) continue;
-        const h = d.getHours();
+        // F4 (W15): every other analytics bucket is IST; the device hour made
+        // the rush heatmap shift with the viewer's timezone.
+        const h = istHourOfDay(d);
+        if (h === null) continue;
         const cur = hourAgg.get(h) || { orders: 0, revenue: 0 };
         cur.orders += 1;
         cur.revenue += orderNetEarnings(o as any);

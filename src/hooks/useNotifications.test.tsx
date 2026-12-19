@@ -338,6 +338,29 @@ describe('useNotifications — inbox collection path', () => {
     expect(byId.get('chat')?.targetId).toBe('thread_1');
   });
 
+  it('reports the whole-inbox total and cap instead of presenting the 50-row window as the inbox', async () => {
+    seedInbox(
+      Array.from({ length: 51 }, (_, index) => notificationDoc(`n${index}`, index % 2 === 0)),
+    );
+
+    const hook = await mount();
+
+    expect(hook.notifications).toHaveLength(50);
+    expect(hook.inboxTotal).toBe(51);
+    expect(hook.inboxCapped).toBe(true);
+    // 26 of 51 are read; unread comes from the server aggregate, not the window.
+    expect(hook.unreadCount).toBe(25);
+  });
+
+  it('does not claim a cap when the inbox fits in the window', async () => {
+    seedInbox([notificationDoc('n1', false), notificationDoc('n2', true)]);
+
+    const hook = await mount();
+
+    expect(hook.inboxTotal).toBe(2);
+    expect(hook.inboxCapped).toBe(false);
+  });
+
   it('marks a single notification read at users/{uid}/notifications/{id}', async () => {
     seedInbox([notificationDoc('n1', false)]);
     const hook = await mount();

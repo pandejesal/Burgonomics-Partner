@@ -13,6 +13,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { partnerFunctionsApi } from '@/services/partnerFunctionsApi';
 import { orderPaymentChannel } from '@/utils/analyticsMath';
+import { filterOrderRows } from '@/utils/orderBoardFilters';
 import { orderWindowTruncationNotice } from '@/utils/orderWindow';
 import { walkInPaymentNotice } from '@/utils/orderContract';
 import type { PaymentFilter } from '@/features/orders/components/OrderFiltersBar';
@@ -78,54 +79,14 @@ export function OrdersPage() {
     dateRange,
   });
 
-  // Filtered orders computation
+  // Filtered orders computation (the predicate lives in orderBoardFilters so
+  // the shipped filter is what the suite tests).
   const filteredOrders = useMemo(() => {
-    return orders.filter((o) => {
-      // 1. Channel Filter
-      if (channelFilter !== 'all' && o.orderType !== channelFilter) {
-        return false;
-      }
-
-      // 1b. Payment stream (only the server marker proves Razorpay). Counter
-      // UPI is money collected at the store, so it belongs under "Cash & counter".
-      if (paymentFilter !== 'all') {
-        const stream = orderPaymentChannel(o);
-        const matches =
-          stream === paymentFilter ||
-          (paymentFilter === 'cash' && stream === 'counterUpi');
-        if (!matches) return false;
-      }
-
-      // 2. Status Filter
-      if (statusFilter !== 'all' && o.status !== statusFilter) {
-        return false;
-      }
-
-      // 3. Search query
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        // Legacy docs may store the code as a number — String() avoids a
-        // .toLowerCase() crash that would blank the whole board.
-        const shortCode = String((o as any).shortCode || (o as any).orderNumber || o.id || '');
-        const matchesId =
-          shortCode.toLowerCase().includes(q) || String(o.id || '').toLowerCase().includes(q);
-        const matchesCustomer = (o.customerName || '').toLowerCase().includes(q);
-        // Phones arrive formatted (+91 98251-12345); compare digit-only forms
-        // so a typed 10-digit number still finds the order.
-        const queryDigits = q.replace(/\D/g, '');
-        const phoneDigits = String(o.customerPhone || '').replace(/\D/g, '');
-        const matchesPhone =
-          queryDigits.length > 0
-            ? phoneDigits.includes(queryDigits)
-            : (o.customerPhone || '').toLowerCase().includes(q);
-        const matchesBranch = (o.branchName || '').toLowerCase().includes(q);
-
-        if (!matchesId && !matchesCustomer && !matchesPhone && !matchesBranch) {
-          return false;
-        }
-      }
-
-      return true;
+    return filterOrderRows(orders, {
+      channel: channelFilter,
+      payment: paymentFilter,
+      status: statusFilter,
+      searchQuery,
     });
   }, [orders, channelFilter, paymentFilter, statusFilter, searchQuery]);
 

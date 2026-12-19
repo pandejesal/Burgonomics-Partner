@@ -137,6 +137,20 @@ export function istHourKey(value: unknown): string {
 }
 
 /**
+ * 0-23 Asia/Kolkata hour of `value`, or null when it is not a timestamp.
+ *
+ * F4 (W15): the rush heatmap bucketed with `Date#getHours()`, i.e. the DEVICE
+ * timezone, while every other analytics bucket is IST. On a UTC machine a
+ * 19:00Z order landed in hour 19 instead of IST hour 0. Shifting by the fixed
+ * offset and reading UTC fields makes the bucket device-independent.
+ */
+export function istHourOfDay(value: unknown): number | null {
+  const ms = toMillis(value);
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms + IST_OFFSET_MS).getUTCHours();
+}
+
+/**
  * The last `days` IST calendar days ending on the day that contains `now`,
  * oldest first. Anchor arithmetic runs on the date string at UTC midnight so
  * the result is a stable list of IST day keys.

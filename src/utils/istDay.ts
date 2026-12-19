@@ -84,6 +84,13 @@ const IST_DATE_TIME_FORMAT = new Intl.DateTimeFormat('en-GB', {
   hourCycle: 'h23',
 });
 
+const IST_TIME_FORMAT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Kolkata',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
 function toValidDate(
   instant: number | string | Date | null | undefined,
 ): Date | null {
@@ -137,4 +144,21 @@ export function istDateTimeLabel(
   const parts = IST_DATE_TIME_FORMAT.formatToParts(date);
   const part = (type: string) => parts.find((entry) => entry.type === type)?.value ?? '';
   return `${part('day')} ${part('month')} ${part('year')}, ${part('hour')}:${part('minute')}`;
+}
+
+/**
+ * Format an absolute instant as IST time only ("23:59").
+ *
+ * Device-timezone `toLocaleTimeString()` shifts a business timestamp for any
+ * viewer outside IST; time-of-day on this product's surfaces is Asia/Kolkata.
+ * `null` when the value is not a finite instant.
+ */
+export function istTimeLabel(
+  instant: number | string | Date | null | undefined,
+): string | null {
+  const date = toValidDate(instant);
+  if (!date) return null;
+  const parts = IST_TIME_FORMAT.formatToParts(date);
+  const part = (type: string) => parts.find((entry) => entry.type === type)?.value ?? '';
+  return `${part('hour')}:${part('minute')}`;
 }

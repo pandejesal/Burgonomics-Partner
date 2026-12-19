@@ -1,145 +1,139 @@
 import { describe, it, expect } from 'vitest';
+import {
+  filterOrderRows,
+  orderDateRangeStartMs,
+  orderMatchesDateRange,
+} from '../src/utils/orderBoardFilters';
 
-export interface PosOrder {
-  id: string;
-  orderNumber: string;
-  customerName: string;
-  customerPhone: string;
-  status: 'pending' | 'preparing' | 'ready' | 'dispatched' | 'delivered' | 'cancelled';
-  fulfillmentType: 'delivery' | 'takeaway' | 'dine_in';
-  branchId: string;
-  totalAmount: number;
-  createdAt: number;
-}
+/**
+ * F11 (W15): this suite used to define its own `filterPosOrders` copy, so it
+ * stayed green while the shipped filter drifted or broke. It now imports the
+ * production helpers that useOrders and OrdersPage actually run; replacing a
+ * production predicate with `() => []` fails these tests.
+ *
+ * F5: every fixed instant below straddles IST midnight, so the assertions hold
+ * on any device timezone (and fail if local midnight sneaks back in).
+ */
 
-export function filterPosOrders(
-  orders: PosOrder[],
-  filters: {
-    statusTab?: 'all' | 'active' | 'completed' | 'cancelled';
-    fulfillmentType?: 'all' | 'delivery' | 'takeaway' | 'dine_in';
-    searchQuery?: string;
-    branchId?: string;
-  }
-): PosOrder[] {
-  return orders.filter((order) => {
-    // 1. Branch filter
-    if (filters.branchId && filters.branchId !== 'all' && order.branchId !== filters.branchId) {
-      return false;
-    }
+// 2026-10-31 01:30 IST (UTC already Oct 30 evening).
+const NOW = new Date('2026-10-30T20:00:00Z');
+const orderAt = (id: string, iso: string) => ({ id, createdAt: iso });
 
-    // 2. Status tab filter
-    if (filters.statusTab && filters.statusTab !== 'all') {
-      if (filters.statusTab === 'active') {
-        const activeStatuses = ['pending', 'preparing', 'ready', 'dispatched'];
-        if (!activeStatuses.includes(order.status)) return false;
-      } else if (filters.statusTab === 'completed') {
-        if (order.status !== 'delivered') return false;
-      } else if (filters.statusTab === 'cancelled') {
-        if (order.status !== 'cancelled') return false;
-      }
-    }
+describe('order date-range window (IST business day)', () => {
+  it('today starts at IST midnight: 00:15 IST is in, yesterday 23:45 IST is out', () => {
+    const todayEarly = orderAt('today_0015', '2026-10-30T18:45:00Z'); // Oct 31 00:15 IST
+    const yesterdayLate = orderAt('yesterday_2345', '2026-10-30T18:15:00Z'); // Oct 30 23:45 IST
 
-    // 3. Fulfillment type filter
-    if (
-      filters.fulfillmentType &&
-      filters.fulfillmentType !== 'all' &&
-      order.fulfillmentType !== filters.fulfillmentType
-    ) {
-      return false;
-    }
-
-    // 4. Search query
-    if (filters.searchQuery && filters.searchQuery.trim() !== '') {
-      const q = filters.searchQuery.toLowerCase().trim();
-      const matchOrderNum = order.orderNumber.toLowerCase().includes(q);
-      const matchName = order.customerName.toLowerCase().includes(q);
-      const matchPhone = order.customerPhone.toLowerCase().includes(q);
-      if (!matchOrderNum && !matchName && !matchPhone) return false;
-    }
-
-    return true;
+    expect(orderDateRangeStartMs('today', NOW)).toBe(Date.parse('2026-10-30T18:30:00Z'));
+    expect(orderMatchesDateRange(todayEarly, 'today', NOW)).toBe(true);
+    expect(orderMatchesDateRange(yesterdayLate, 'today', NOW)).toBe(false);
   });
-}
 
-describe('Partner POS Orders Stream & Filter Suite', () => {
-  const mockOrders: PosOrder[] = [
+  it('week and month stay rolling windows (timezone-independent durations)', () => {
+    const msAgo = (days: number) => new Date(NOW.getTime() - days * 86400000).toISOString();
+
+    expect(orderMatchesDateRange(orderAt('six', msAgo(6)), 'week', NOW)).toBe(true);
+    expect(orderMatchesDateRange(orderAt('eight', msAgo(8)), 'week', NOW)).toBe(false);
+    expect(orderMatchesDateRange(orderAt('twenty_nine', msAgo(29)), 'month', NOW)).toBe(true);
+    expect(orderMatchesDateRange(orderAt('thirty_one', msAgo(31)), 'month', NOW)).toBe(false);
+  });
+
+  it('all (or no range) keeps every order', () => {
+    const rows = [orderAt('old', '2020-01-01T00:00:00Z'), orderAt('new', '2026-10-30T18:15:00Z')];
+    expect(rows.filter((o) => orderMatchesDateRange(o, 'all', NOW))).toHaveLength(2);
+    expect(rows.filter((o) => orderMatchesDateRange(o, undefined, NOW))).toHaveLength(2);
+  });
+});
+
+describe('OrdersPage row filters', () => {
+  const rows = [
     {
       id: 'ord_01',
-      orderNumber: '#BUR-101',
+      shortCode: 'BUR-101',
       customerName: 'Karan Shah',
-      customerPhone: '+919876500001',
+      customerPhone: '+91 98765 00001',
+      branchName: 'Surat Adajan',
+      orderType: 'delivery',
       status: 'pending',
-      fulfillmentType: 'delivery',
-      branchId: 'branch_surat_01',
-      totalAmount: 499,
-      createdAt: 1000,
+      paymentChannel: 'razorpay',
+      paymentMethod: 'razorpay',
+      paymentStatus: 'captured',
     },
     {
       id: 'ord_02',
-      orderNumber: '#BUR-102',
+      shortCode: 'BUR-102',
       customerName: 'Pooja Verma',
-      customerPhone: '+919876500002',
+      customerPhone: '+91 98765 00002',
+      branchName: 'Ahmedabad SG Highway',
+      orderType: 'dine_in',
       status: 'preparing',
-      fulfillmentType: 'dine_in',
-      branchId: 'branch_surat_01',
-      totalAmount: 320,
-      createdAt: 2000,
+      paymentMethod: 'cod',
+      paymentStatus: 'pending',
     },
     {
       id: 'ord_03',
-      orderNumber: '#BUR-103',
+      shortCode: 'BUR-103',
       customerName: 'Rahul Mehta',
-      customerPhone: '+919876500003',
+      customerPhone: '+91 98765 00003',
+      branchName: 'Surat Adajan',
+      orderType: 'takeaway',
       status: 'delivered',
-      fulfillmentType: 'takeaway',
-      branchId: 'branch_surat_01',
-      totalAmount: 250,
-      createdAt: 3000,
+      // Counter UPI: paid walk-in, collected at the till (not a gateway capture).
+      customerId: 'cust_walkin',
+      paymentMethod: 'upi',
+      paymentStatus: 'completed',
     },
     {
       id: 'ord_04',
-      orderNumber: '#BUR-104',
+      shortCode: 'BUR-104',
       customerName: 'Ananya Desai',
-      customerPhone: '+919876500004',
+      customerPhone: '+91 98765 00004',
+      branchName: 'Ahmedabad SG Highway',
+      orderType: 'delivery',
       status: 'cancelled',
-      fulfillmentType: 'delivery',
-      branchId: 'branch_ahmedabad_01',
-      totalAmount: 650,
-      createdAt: 4000,
+      paymentMethod: 'upi',
+      paymentStatus: 'pending',
     },
   ];
 
-  it('filters active orders correctly (pending, preparing, ready, dispatched)', () => {
-    const active = filterPosOrders(mockOrders, { statusTab: 'active' });
-    expect(active).toHaveLength(2);
-    expect(active.map((o) => o.id)).toEqual(['ord_01', 'ord_02']);
-  });
-
-  it('filters by fulfillment type (e.g. delivery only)', () => {
-    const delivery = filterPosOrders(mockOrders, { fulfillmentType: 'delivery' });
-    expect(delivery).toHaveLength(2);
+  it('filters by channel (orderType)', () => {
+    const delivery = filterOrderRows(rows, { channel: 'delivery' });
     expect(delivery.map((o) => o.id)).toEqual(['ord_01', 'ord_04']);
   });
 
-  it('filters by search query matching customer name, phone, or order number', () => {
-    const searchByName = filterPosOrders(mockOrders, { searchQuery: 'Pooja' });
-    expect(searchByName).toHaveLength(1);
-    expect(searchByName[0].id).toBe('ord_02');
-
-    const searchByPhone = filterPosOrders(mockOrders, { searchQuery: '00003' });
-    expect(searchByPhone).toHaveLength(1);
-    expect(searchByPhone[0].id).toBe('ord_03');
-
-    const searchByOrderNum = filterPosOrders(mockOrders, { searchQuery: '#bur-104' });
-    expect(searchByOrderNum).toHaveLength(1);
-    expect(searchByOrderNum[0].id).toBe('ord_04');
+  it('filters by payment stream and groups counter UPI under cash', () => {
+    expect(filterOrderRows(rows, { payment: 'razorpay' }).map((o) => o.id)).toEqual(['ord_01']);
+    expect(filterOrderRows(rows, { payment: 'cash' }).map((o) => o.id)).toEqual([
+      'ord_02',
+      'ord_03',
+    ]);
+    expect(filterOrderRows(rows, { payment: 'unpaid' }).map((o) => o.id)).toEqual(['ord_04']);
   });
 
-  it('filters by branch ID', () => {
-    const suratOrders = filterPosOrders(mockOrders, { branchId: 'branch_surat_01' });
-    expect(suratOrders).toHaveLength(3);
+  it('filters by status', () => {
+    expect(filterOrderRows(rows, { status: 'delivered' }).map((o) => o.id)).toEqual(['ord_03']);
+  });
 
-    const ahmedabadOrders = filterPosOrders(mockOrders, { branchId: 'branch_ahmedabad_01' });
-    expect(ahmedabadOrders).toHaveLength(1);
+  it('searches short code, id, customer name, formatted phone digits and branch', () => {
+    expect(filterOrderRows(rows, { searchQuery: 'bur-102' }).map((o) => o.id)).toEqual(['ord_02']);
+    expect(filterOrderRows(rows, { searchQuery: 'ord_01' }).map((o) => o.id)).toEqual(['ord_01']);
+    expect(filterOrderRows(rows, { searchQuery: 'Pooja' }).map((o) => o.id)).toEqual(['ord_02']);
+    expect(filterOrderRows(rows, { searchQuery: '00003' }).map((o) => o.id)).toEqual(['ord_03']);
+    expect(filterOrderRows(rows, { searchQuery: 'Ahmedabad' }).map((o) => o.id)).toEqual([
+      'ord_02',
+      'ord_04',
+    ]);
+  });
+
+  it('treats "all"/blank filters as no filter', () => {
+    expect(filterOrderRows(rows, {})).toHaveLength(4);
+    expect(
+      filterOrderRows(rows, {
+        channel: 'all',
+        payment: 'all',
+        status: 'all',
+        searchQuery: '   ',
+      }),
+    ).toHaveLength(4);
   });
 });

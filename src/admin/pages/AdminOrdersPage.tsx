@@ -59,7 +59,22 @@ import {
 } from "@/utils/branchScope";
 import { isStaleOrderConflict } from "@/utils/orderConflict";
 import { orderWindowTruncationNotice } from "@/utils/orderWindow";
+import { istDateTimeLabel } from "@/utils/istDay";
 import type { UserRole } from "@/types";
+
+/**
+ * Accept-confirmation label. Accepting moves the order into the kitchen queue,
+ * but a KOT is queued on accept only for cash / pay-at-store (and paid
+ * counter-UPI walk-in) orders — the server's cash-KOT lane. An online prepaid
+ * order gets its ticket from the payment capture, so the button must not
+ * promise a print it will not perform.
+ */
+export function acceptConfirmLabel(
+  order: Pick<RichOrder, "payment"> | null | undefined,
+): "Print & Accept" | "Accept Order" {
+  const method = String(order?.payment?.method ?? "").toLowerCase();
+  return method === "cod" || method === "cash" ? "Print & Accept" : "Accept Order";
+}
 
 /**
  * The server reports a possibly-money-moved refund failure with code
@@ -1285,7 +1300,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                       </span>
                     </div>
                     <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                      PLACED AT: {new Date(selectedOrder.placedAt).toLocaleString()}
+                      PLACED AT: {istDateTimeLabel(selectedOrder.placedAt) ?? "not recorded"}
                     </span>
                   </div>
                 </div>
@@ -1561,7 +1576,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                         <div className="flex justify-between">
                           <span>Settled At:</span>
                           <span className="text-gray-600 dark:text-gray-400">
-                            {new Date(selectedOrder.payment.paidAt).toLocaleString()}
+                            {istDateTimeLabel(selectedOrder.payment.paidAt) ?? "not recorded"}
                           </span>
                         </div>
                       )}
@@ -2065,7 +2080,10 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
           }
           confirmLabel={
             confirmAction.type === "accept"
-              ? "Print & Accept"
+              ? acceptConfirmLabel(
+                  orders.find((o) => o.id === confirmAction.orderId) ??
+                    (selectedOrder?.id === confirmAction.orderId ? selectedOrder : null),
+                )
               : confirmAction.type === "reject"
                 ? "Reject Order"
                 : confirmAction.type === "cancel"

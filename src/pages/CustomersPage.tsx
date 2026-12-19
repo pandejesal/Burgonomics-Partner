@@ -1,6 +1,12 @@
 import React, { useState, useMemo } from 'react';
-import { useCustomers, CUSTOMER_DIRECTORY_CAP } from '@/hooks/useCustomers';
+import {
+  useCustomers,
+  CUSTOMER_DIRECTORY_CAP,
+  CUSTOMER_DIRECTORY_CAP_NOTICE,
+  customerDirectoryIsFiltered,
+} from '@/hooks/useCustomers';
 import { useAuthStore } from '@/stores/authStore';
+import { useAppStore } from '@/stores/appStore';
 import { exportToCsv } from '@/utils/exportCsv';
 import { CustomerTable } from '@/features/customers';
 import { Users, Download, Search, TrendingUp, Sparkles } from 'lucide-react';
@@ -17,12 +23,20 @@ import { Users, Download, Search, TrendingUp, Sparkles } from 'lucide-react';
  */
 export function CustomersPage() {
   const { user } = useAuthStore();
+  const { selectedCity, selectedBranchId } = useAppStore();
   // Loop 40/120: surface query failure loudly — an erroring directory must
   // never render as a confident empty list.
   const { data: rawCustomers = [], isLoading, isError, error, refetch } = useCustomers();
   // KPIs and export are gated on a successful load: a failed/pending read
   // must never render confident zeroes or export an empty directory as truth.
   const directoryReady = !isLoading && !isError;
+  // F9: the "newest 500" wording is only true on the unfiltered brand-wide
+  // path; a filtered/outlet-scoped read caps each query before sorting.
+  const directoryFiltered = customerDirectoryIsFiltered({
+    role: user?.role,
+    selectedCity,
+    selectedBranchId,
+  });
 
   const [searchQuery, setSearchQuery] = useState('');
   const [segmentFilter, setSegmentFilter] = useState<string>('all');
@@ -111,8 +125,9 @@ export function CustomersPage() {
               : 'Customer profiles and spend history across all outlets'}
           </p>
           <p className="text-[11px] text-neutral-500">
-            Showing the {CUSTOMER_DIRECTORY_CAP} most recent customer profiles — older profiles are
-            not listed.
+            {directoryFiltered
+              ? CUSTOMER_DIRECTORY_CAP_NOTICE
+              : `Showing the newest ${CUSTOMER_DIRECTORY_CAP} customer profiles by createdAt — older profiles are not listed.`}
           </p>
         </div>
 

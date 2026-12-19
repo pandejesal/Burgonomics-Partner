@@ -371,6 +371,46 @@ describe('Partner Admin UX Defects 1-6 Suite', () => {
 
       expect(html).toContain('No sales or orders in this date range');
       expect(html).toContain('No product sales in this date range');
+
+      // No counted orders: AOV has no denominator, so the card shows the
+      // no-value dash and never a measured-looking ₹0.
+      const aovCard = html.split('Average Order Value')[1]?.split('No counted orders')[0] ?? '';
+      expect(aovCard).toContain('>—<');
+      expect(aovCard).not.toContain('₹0');
+    });
+
+    it('keeps a real average order value when counted orders exist', () => {
+      analyticsHookMocks.useDashboardSnapshot.mockReturnValue({
+        data: {
+          revenue: { netRevenuePaise: 50000, orderCount: 5, aov: 10000 },
+          topProducts: [],
+        },
+        isLoading: false,
+        isError: false,
+        refetch: vi.fn(),
+      });
+      analyticsHookMocks.useRevenueSeries.mockReturnValue({
+        data: [],
+        isLoading: false,
+        isError: false,
+        refetch: vi.fn(),
+      });
+      analyticsHookMocks.useOrderSeries.mockReturnValue({
+        data: [],
+        isLoading: false,
+        isError: false,
+        refetch: vi.fn(),
+      });
+
+      const html = renderToStaticMarkup(
+        <MemoryRouter>
+          <AdminAnalyticsPage />
+        </MemoryRouter>,
+      );
+
+      const aovCard = html.split('Average Order Value')[1]?.split('Invoiced value')[0] ?? '';
+      expect(aovCard).toContain('₹100');
+      expect(aovCard).not.toContain('>—<');
     });
   });
 

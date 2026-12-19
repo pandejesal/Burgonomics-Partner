@@ -232,12 +232,16 @@ export const LiveOperations: React.FC<{
           colorClass="bg-orange-50 text-[#EF6124] dark:bg-orange-950/20 dark:text-orange-400"
           bounded={!paymentBacklogUnavailable && liveData?.paymentBacklogCapped === true}
         />
+        {/* F10 (W15): the backlog source can fail (gauge renders "—") while the
+            cap flag is inherited from a capped read. A bounded title on an
+            unavailable gauge would claim a lower bound the widget cannot
+            prove, so the mark is gated on the source having answered. */}
         <OperationMetric
           label="Petpooja Pending"
           value={petpoojaPending}
           icon={Radio}
           colorClass="bg-teal-50 text-teal-600 dark:bg-teal-950/20 dark:text-teal-400"
-          bounded={liveData?.petpoojaBacklogCapped === true}
+          bounded={!petpoojaBacklogUnavailable && liveData?.petpoojaBacklogCapped === true}
         />
         {/* F4: a failed refunds read renders "—" (no value at all), so a cap
             inherited from the capped orders read must not label it bounded. */}

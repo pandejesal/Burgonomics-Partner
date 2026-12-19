@@ -48,7 +48,7 @@ describe('unmatchedPetpoojaRowView', () => {
     expect(view.branchId).toBe('br_1');
     expect(view.trusted).toBe(true);
     expect(view.reason).toBe('no local order matched');
-    expect(view.receivedAtLabel).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+    expect(view.receivedAtLabel).toBe('16 Dec 2025, 21:16');
     expect(view.historyCount).toBe(2);
     expect(view.latestHistoryLabel).toBe('status_update · rejected');
     expect(view.reviewedBy).toBeNull();
@@ -75,7 +75,7 @@ describe('unmatchedPetpoojaRowView', () => {
     expect(view.verdict).toBe('reviewed');
     expect(view.reviewedBy).toBe('uid_1');
     expect(view.reviewNote).toBe('handled');
-    expect(view.reviewedAtLabel).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+    expect(view.reviewedAtLabel).toBe('16 Dec 2025, 21:16');
   });
 
   it('keeps legacy/unknown values absent instead of fabricating them', () => {
@@ -166,6 +166,12 @@ describe('unmatchedTimestampMs / unmatchedTimeLabel', () => {
     expect(unmatchedTimestampMs(Number.NaN)).toBeNull();
     expect(unmatchedTimeLabel(undefined)).toBe('Unknown');
     expect(unmatchedTimeLabel('not-a-date')).toBe('Unknown');
+  });
+
+  it('labels evidence on the IST clock, not the device clock (F6)', () => {
+    // 10:00Z is 15:30 IST; 19:00Z is 00:30 IST the next day.
+    expect(unmatchedTimeLabel(Date.UTC(2026, 11, 16, 10, 0))).toBe('16 Dec 2026, 15:30');
+    expect(unmatchedTimeLabel(Date.UTC(2026, 11, 16, 19, 0))).toBe('17 Dec 2026, 00:30');
   });
 });
 

@@ -122,6 +122,29 @@ describe("defect 1 — create-offer validation", () => {
   });
 });
 
+describe("defect 2b — geo copy matches the local-draft data model", () => {
+  it("renders the honest no-geo state, never a fenced claim or an outlet count", async () => {
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <AdminOffersPage />
+        </MemoryRouter>,
+      );
+    });
+    await Promise.resolve();
+
+    const text = (container.textContent ?? "").replace(/\s+/g, " ");
+
+    // MarketingOffer has no geo field and these offers are browser-local
+    // drafts, so the card may not claim geo boundaries or a live outlet count.
+    expect(text).toContain("No geo targeting configured");
+    expect(text).toContain("local drafts");
+    expect(text).not.toContain("Geo-Fenced");
+    expect(text).not.toContain("Geo-boundary targeting active");
+    expect(text).not.toMatch(/1 outlet/);
+  });
+});
+
 describe("defect 2 — icon-only row actions have accessible names", () => {
   it("toggle is a labelled switch reflecting state; delete is labelled with the offer name", async () => {
     await act(async () => {

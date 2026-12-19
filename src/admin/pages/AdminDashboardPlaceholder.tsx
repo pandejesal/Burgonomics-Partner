@@ -166,9 +166,14 @@ export function buildDashboardCsv(input: DashboardCsvInput): string {
     // so no bound direction follows from the cap: mark it not-exact, never ≥.
     input.ordersCapped ? `≥ ${input.revenueTotalPaise}` : input.revenueTotalPaise,
     input.ordersCapped ? `≥ ${input.orderCount}` : input.orderCount,
-    input.ordersCapped
-      ? `${input.aovPaise} (not exact: orders read capped)`
-      : input.aovPaise,
+    // F3 (W15): with no counted orders the AOV ratio has no denominator:
+    // exporting 0 would read as a measured ₹0 ticket. Say it is not
+    // applicable; a capped-but-nonzero read keeps its not-exact marker.
+    input.orderCount === 0
+      ? "not applicable (no counted orders)"
+      : input.ordersCapped
+        ? `${input.aovPaise} (not exact: orders read capped)`
+        : input.aovPaise,
     // No readable customer directory: say so instead of exporting a 0 that
     // reads as a measured count. A capped directory is a lower bound, so the
     // cell is marked rather than presented as an exact total.

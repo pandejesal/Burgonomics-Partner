@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   readDocs: null as null | ((q: any) => Promise<any>),
   readDoc: null as null | ((ref: any) => Promise<any>),
   docsCalls: 0,
+  collectionPaths: [] as string[],
 }));
 
 vi.mock('react', async (original) => ({
@@ -43,11 +44,15 @@ vi.mock('firebase/firestore', async (original) => {
   const actual = await original<typeof import('firebase/firestore')>();
   return {
     ...actual,
-    collection: (_db: unknown, path: string) => ({ path }),
+    collection: (_db: unknown, path: string) => {
+      h.collectionPaths.push(path);
+      return { path };
+    },
     query: (ref: any, ...constraints: any[]) => ({ ref, constraints }),
     where: (field: string, op: string, value: unknown) => ({ kind: 'where', field, op, value }),
     orderBy: (field: string, direction: string) => ({ kind: 'orderBy', field, direction }),
     limit: (count: number) => ({ kind: 'limit', count }),
+    startAfter: (snapshot: any) => ({ kind: 'startAfter', snapshot }),
     doc: (_db: unknown, path: string, id: string) => ({ path: `${path}/${id}`, id }),
     getDoc: (ref: any) => h.readDoc!(ref),
     getDocs: (q: any) => {
@@ -199,6 +204,47 @@ describe('useUsers — permission-denied is an honest empty, other failures surf
       expect(user.name.startsWith('[DEMO]')).toBe(true);
       expect(user.lastActiveAt).toBeUndefined();
     }
+  });
+
+  it('pages the whole staff registry, so a staff row after the first 500 docs still renders', async () => {
+    setDev(false);
+    h.docsCalls = 0;
+    h.collectionPaths.length = 0;
+    // 500 registry rows on page one, the real staff row only on page two:
+    // a single limit(500) window would silently drop it.
+    const firstPage = Array.from({ length: 500 }, (_, index) => ({
+      id: `admin_${String(index).padStart(3, '0')}`,
+      data: { role: 'branch_staff', branchIds: [], cityIds: [] },
+    }));
+    const lastStaff = {
+      id: 'admin_last',
+      data: { role: 'branch_staff', branchIds: ['branch_surat_01'], cityIds: [] },
+    };
+    let call = 0;
+    h.readDocs = async () => {
+      call += 1;
+      return docsSnapshot(call === 1 ? firstPage : [lastStaff]);
+    };
+    h.readDoc = async (ref: { id: string }) => ({
+      exists: () => true,
+      data: () => ({
+        name: `Profile ${ref.id}`,
+        email: `${ref.id}@example.in`,
+        active: true,
+      }),
+    });
+
+    useUsers();
+    const roster = (await h.queryFn!()) as Array<{ id: string; name: string; role: string }>;
+
+    // Page one was exactly full, so a second read was required and made.
+    expect(h.docsCalls).toBe(2);
+    expect(h.collectionPaths).toContain('admins');
+    expect(roster).toHaveLength(501);
+    const last = roster.find((member) => member.id === 'admin_last');
+    expect(last, 'staff after the 500-doc boundary must render').toBeDefined();
+    expect(last!.name).toBe('Profile admin_last');
+    expect(last!.role).toBe('branch_staff');
   });
 });
 
