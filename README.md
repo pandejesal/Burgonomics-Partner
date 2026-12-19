@@ -10,7 +10,7 @@
 The **Burgonomics Partner App** is the central operational command centre for Burgonomics franchise outlets and brand headquarters. It manages the full restaurant operations lifecycle:
 
 - **Live Orders & KOT Stream**: Real-time kitchen order ticketing with preparation stage progression and looping audible alert chimes.
-- **Delivery Queue & Dispatch**: Live delivery address verification, multi-provider courier quotes (Borzo/Shadowfax/Porter), 1-tap rider booking, rebook and cancel, and in-house rider assignment fallback.
+- **Delivery Queue & Dispatch**: Live delivery address verification, multi-provider courier quotes (Borzo/Shadowfax live; Porter retired and opt-in behind `PORTER_ENABLED`), 1-tap rider booking, rebook and cancel, and in-house rider assignment fallback.
 - **3-Tier Support Ticket Escalator**: Direct resolution for customer order complaints with Razorpay full/partial refunds, goodwill coupons, or escalation to Brand Support and Developer diagnostics.
 - **Branch Combo & Offer Creator**: Branch Managers create outlet-specific bundles; Brand Owners and Developers deploy brand-wide promotions.
 - **Role-Based Scoping (RBAC)**: Branch Managers and Kitchen Staff operate strictly within their assigned branch scope, while Brand Owners have global multi-branch oversight and Royalty split visibility.
@@ -50,7 +50,7 @@ burgonomics-partner/
 
 All POS mutations communicate directly with Firebase Cloud Functions v2 in `asia-south1` with automatic Bearer ID token attachment:
 - **`pushOrderToPetpooja`**: Sends KOT order payloads to Petpooja POS API (`/petpooja/pushOrder`).
-- **`bookPorterRider` / `rebookPorterRider`**: Dispatches 3PL courier fleet (`/porter/book`, `/porter/rebook`).
+- **`bookPorterRider` / `rebookPorterRider`** *(dormant)*: Porter 3PL lane (`/porter/book`, `/porter/rebook`). Porter is retired: the adapter refuses (409) unless an operator explicitly re-arms it with `PORTER_ENABLED="true"`.
 - **`verifyDeliveryOtp`**: Verifies customer 4-digit handover code (`/orders/verifyDeliveryOtp`, staff + branch scope).
 - **`manualBranchDispatch`**: In-store rider terminal assignment fallback (`/orders/manualDispatch`, staff + branch scope).
 - **`syncPetpoojaMenu`**: Ingests branch catalog and ingredients (`/petpooja/syncMenu`).
@@ -67,7 +67,7 @@ All POS mutations communicate directly with Firebase Cloud Functions v2 in `asia
 | `brand_owner` | Global (All Outlets) | Full access, royalty split ledger, add branches, brand-wide combos, invite users, set custom claims |
 | `developer` | Global (All Outlets) | System diagnostics, error snapshot inspection, developer alert channels, claims administration |
 | `regional_manager` | Regional (City/Multi-Branch) | Regional sales analytics, franchise lead reviews, multi-outlet operational monitoring |
-| `branch_owner` | Assigned Branches | Live KOT stream, manual Porter dispatch, branch combos, ticket resolution & refund |
+| `branch_owner` | Assigned Branches | Live KOT stream, courier dispatch (Porter retired/opt-in), branch combos, ticket resolution & refund |
 | `branch_staff` | Assigned Branches | Fullscreen KOT prep stream, mark items ready / 86ing stock toggles |
 | `support` | Global Tickets | Tier 2 customer issue mediation & goodwill compensation |
 
@@ -111,7 +111,7 @@ npm run cap:open:android
 Styled according to the **Burgonomics Strict 60-30-10 Design System**:
 - **Canvas (60%)**: `#0A0A0A` Dark Canvas / `#1A1A1A` Card Surfaces
 - **Brand (30%)**: `#0E4825` Forest Green Headers & Action Anchors
-- **Accent (10%)**: `#CC5200` Deep Orange CTAs & Deal Badges
+- **Accent (10%)**: `#C2410C` Deep Orange CTAs & Deal Badges
 - **Text**: `#4ADE80` High-Contrast WCAG AAA Emerald Text on dark surfaces
 
 ---

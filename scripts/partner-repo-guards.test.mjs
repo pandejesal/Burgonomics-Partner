@@ -287,18 +287,16 @@ function stripHtmlComments(html) {
 }
 
 /**
- * The CSP directives of `html` as a name -> sources map.
+ * The CSP directives of one policy string as a name -> sources map.
  *
- * Parses visible markup only (a commented-out meta tag is not a policy), and
- * rejects a repeated directive: a browser ignores every occurrence after the
- * first, so a last-wins Map would validate a policy the browser never applies
- * (W13-R4-F5).
+ * Shared by the index.html meta parser and the cross-repo hosting-header check
+ * (W18-R4-09). Rejects a repeated directive: a browser ignores every occurrence
+ * after the first, so a last-wins Map would validate a policy the browser never
+ * applies (W13-R4-F5).
  */
-function parsePartnerCsp(html) {
-  const match = stripHtmlComments(html).match(/http-equiv="Content-Security-Policy"[\s\S]*?content="([^"]+)"/);
-  assert.ok(match, 'index.html must ship a Content-Security-Policy meta tag');
+function parseCspDirectives(policy) {
   const directives = new Map();
-  for (const part of match[1].split(';')) {
+  for (const part of policy.split(';')) {
     const tokens = part.trim().split(/\s+/).filter(Boolean);
     if (tokens.length === 0) continue;
     assert.ok(
@@ -308,6 +306,50 @@ function parsePartnerCsp(html) {
     directives.set(tokens[0], tokens.slice(1));
   }
   return directives;
+}
+
+/**
+ * Attribute maps (lower-cased names) of every visible `<meta …>` start tag.
+ *
+ * W18-R4-10: the old regex matched the first `http-equiv="Content-Security-Policy"`
+ * and then the next `content` attribute anywhere after it, so a second CSP meta
+ * was invisible and a content-before-http-equiv tag was misread. This scans
+ * every meta tag and each tag's attributes independently, in any order.
+ */
+function metaTags(html) {
+  const tags = [];
+  // Quoted attribute values may contain `>`, so the tag ends at the first
+  // unquoted `>`.
+  for (const tag of stripHtmlComments(html).matchAll(/<meta\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi)) {
+    const attributes = new Map();
+    for (const attribute of tag[1].matchAll(/([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
+      const name = attribute[1].toLowerCase();
+      if (!attributes.has(name)) attributes.set(name, attribute[2] ?? attribute[3] ?? attribute[4] ?? '');
+    }
+    tags.push(attributes);
+  }
+  return tags;
+}
+
+/**
+ * The CSP directives of `html` as a name -> sources map.
+ *
+ * Parses visible markup only (a commented-out meta tag is not a policy), and
+ * requires exactly one CSP meta tag: a browser applies every CSP meta it finds,
+ * so a second one silently narrows the policy this guard validated.
+ */
+function parsePartnerCsp(html) {
+  const policies = metaTags(html).filter(
+    (attributes) => attributes.get('http-equiv')?.trim().toLowerCase() === 'content-security-policy',
+  );
+  assert.equal(
+    policies.length,
+    1,
+    'index.html must ship exactly one Content-Security-Policy meta tag',
+  );
+  const content = policies[0].get('content');
+  assert.ok(content?.trim(), 'the Content-Security-Policy meta tag must carry a content attribute');
+  return parseCspDirectives(content);
 }
 
 /**
@@ -477,6 +519,95 @@ test('the CSP names every reCAPTCHA connect origin the App Check provider needs'
 });
 
 
+// ---------------------------------------------------------------------------
+// W18-R4-09 (2026-12-19): the partner web policy that actually deploys is the
+// INTERSECTION of the root firebase.json partner hosting header and this app's
+// index.html meta CSP. The two live in different repos, so a root header edit
+// could leave the meta stale (or vice versa) and silently break App Check:
+// initAppCheck swallows a reCAPTCHA failure. The header check runs only in the
+// monorepo checkout; a standalone partner clone has no ../firebase.json and
+// skips explicitly.
+// ---------------------------------------------------------------------------
+
+/**
+ * reCAPTCHA v3 origins the partner meta CSP sponsors, by directive. Both the
+ * header and the meta must allow each one for the provider to work.
+ */
+const RECAPTCHA_META_ORIGINS = Object.freeze({
+  'script-src': ['https://www.google.com', 'https://www.gstatic.com'],
+  'frame-src': ['https://www.google.com'],
+  'connect-src': ['https://www.google.com', 'https://*.gstatic.com'],
+});
+
+/** Problems where a header policy lacks a reCAPTCHA origin the meta sponsors (empty = clean). */
+function missingRecaptchaOrigins(header) {
+  const problems = [];
+  for (const [directive, origins] of Object.entries(RECAPTCHA_META_ORIGINS)) {
+    const sources = header.get(directive) ?? [];
+    for (const origin of origins) {
+      if (!sources.includes(origin)) {
+        problems.push(
+          `hosting header ${directive} lacks ${origin}; the deployed policy is header ∩ meta, so reCAPTCHA would be blocked`,
+        );
+      }
+    }
+  }
+  return problems;
+}
+
+/** The parsed CSP header of the root firebase.json partner hosting target. */
+function rootPartnerHostingCsp() {
+  const root = JSON.parse(readFileSync(path.join(APP_ROOT, '..', 'firebase.json'), 'utf8'));
+  const hosting = (root.hosting ?? []).find((entry) => entry.target === 'burgonomics-partner');
+  assert.ok(hosting, 'root firebase.json must keep the burgonomics-partner hosting target');
+  const header = (hosting.headers ?? [])
+    .flatMap((rule) => rule.headers ?? [])
+    .find((entry) => entry.key === 'Content-Security-Policy');
+  assert.ok(header, 'the burgonomics-partner hosting block must set a Content-Security-Policy header');
+  return parseCspDirectives(header.value);
+}
+
+const ROOT_FIREBASE_JSON = path.join(APP_ROOT, '..', 'firebase.json');
+
+test(
+  'the root partner hosting CSP header allows every reCAPTCHA origin the partner meta sponsors',
+  {
+    skip: existsSync(ROOT_FIREBASE_JSON)
+      ? false
+      : 'standalone partner clone: ../firebase.json is not present, so there is no deployed header to compare',
+  },
+  () => {
+    const header = rootPartnerHostingCsp();
+    assert.deepEqual(missingRecaptchaOrigins(header), []);
+
+    // Non-vacuity: the shipped meta really sponsors these origins, so the
+    // header check above cannot pass by comparing empty sets.
+    const meta = parsePartnerCsp(read('index.html'));
+    for (const [directive, origins] of Object.entries(RECAPTCHA_META_ORIGINS)) {
+      for (const origin of origins) {
+        assert.ok(
+          (meta.get(directive) ?? []).includes(origin),
+          `meta ${directive} must sponsor ${origin} for this guard to mean anything`,
+        );
+      }
+    }
+
+    // Negative fixture: dropping any one required origin from the header must fail.
+    for (const [directive, origins] of Object.entries(RECAPTCHA_META_ORIGINS)) {
+      for (const origin of origins) {
+        const without = new Map(header).set(
+          directive,
+          (header.get(directive) ?? []).filter((source) => source !== origin),
+        );
+        assert.ok(
+          missingRecaptchaOrigins(without).length > 0,
+          `dropping ${origin} from the header ${directive} must be detected`,
+        );
+      }
+    }
+  },
+);
+
 test('a CSP that exists only inside an HTML comment is not a policy', () => {
   const html = [
     '<!doctype html><html><head>',
@@ -514,6 +645,36 @@ test('a repeated CSP directive is rejected instead of last-wins', () => {
   // The weaker value comes FIRST: a last-wins parser would keep the strong one
   // and pass, while a browser applies the first and ignores the rest.
   assert.throws(() => parsePartnerCsp(injected), 'a duplicate script-src must fail');
+});
+
+test('a second CSP meta tag is rejected instead of silently intersecting policies', () => {
+  // A browser applies EVERY CSP meta it finds, so a second (stricter) tag can
+  // narrow the reviewed policy without changing the one this guard validates.
+  const shipped = read('index.html');
+  const injected = shipped.replace(
+    '</head>',
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'" />\n  </head>',
+  );
+  assert.notStrictEqual(injected, shipped, 'the fixture must actually inject a second CSP meta');
+  assert.throws(() => parsePartnerCsp(injected), /exactly one/, 'two CSP meta tags must fail');
+});
+
+test('the CSP meta parser reads attributes in any order', () => {
+  // content before http-equiv, single-quoted values: still the same policy.
+  const parsed = parsePartnerCsp(`<meta content="default-src 'self'; object-src 'none'" http-equiv='Content-Security-Policy'>`);
+  assert.deepEqual(
+    [...parsed],
+    [
+      ['default-src', ["'self'"]],
+      ['object-src', ["'none'"]],
+    ],
+  );
+  // A non-CSP meta with a content attribute before the CSP tag must not be read as the policy.
+  const withNeighbour = [
+    '<meta name="description" content="not a policy">',
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'">',
+  ].join('\n');
+  assert.deepEqual([...parsePartnerCsp(withNeighbour)], [['default-src', ["'self'"]]]);
 });
 
 test('host-wildcard detection separates reviewed subdomain wildcards from arbitrary hosts', () => {

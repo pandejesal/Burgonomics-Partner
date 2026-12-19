@@ -11,8 +11,10 @@
  *
  * R4-F2: the old fixture called the staging project `burgonomics-7faa8` a "real
  * project id", so a production bundle could pass the guard while pointed at
- * staging. Production must now name the allowlisted `burgonomics-prod` project
- * (or an explicit Cloud Functions URL on the production host).
+ * staging. Production must now name the allowlisted `burgonomics-prod` project.
+ * An explicit Cloud Functions URL is an ADDITIONAL destination check, never a
+ * substitute for the project id (W11-F2: the project id is always required and
+ * the bundle cannot boot without it).
  *
  * W10-R4-F8: the production functions host accepted any region. It is now
  * pinned to asia-south1 (India-only) and every other region fails closed.
