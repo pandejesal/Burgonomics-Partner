@@ -60,6 +60,17 @@ export function useDialogFocusTrap<T extends HTMLElement>({
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
+      // A nested dialog (confirm, receipt preview) owns focus while it is open.
+      // This trap must not handle keys meant for the layer above it: Tab was
+      // already guarded, and Escape must defer too or one press would close
+      // both the nested dialog and the layer underneath.
+      const activeEl = document.activeElement;
+      const activeDialog =
+        activeEl && typeof (activeEl as Element).closest === 'function'
+          ? (activeEl as Element).closest('[role="dialog"]')
+          : null;
+      if (activeDialog && activeDialog !== node) return;
+
       if (event.key === 'Escape') {
         event.preventDefault();
         onEscapeRef.current?.();
@@ -75,14 +86,6 @@ export function useDialogFocusTrap<T extends HTMLElement>({
       }
       const first = items[0];
       const last = items[items.length - 1];
-      const activeEl = document.activeElement;
-      // A nested dialog (confirm, receipt preview) owns focus while it is open.
-      // This trap must not yank Tab back into the layer underneath it.
-      const activeDialog =
-        activeEl && typeof (activeEl as Element).closest === 'function'
-          ? (activeEl as Element).closest('[role="dialog"]')
-          : null;
-      if (activeDialog && activeDialog !== node) return;
 
       if (!node.contains(activeEl)) {
         event.preventDefault();
@@ -99,6 +102,14 @@ export function useDialogFocusTrap<T extends HTMLElement>({
     document.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('keydown', onKeyDown);
+      // A nested dialog still owns focus: closing this layer must not yank
+      // focus back to a trigger behind the modal that remains open.
+      const activeEl = document.activeElement;
+      const activeDialog =
+        activeEl && typeof (activeEl as Element).closest === 'function'
+          ? (activeEl as Element).closest('[role="dialog"]')
+          : null;
+      if (activeDialog && activeDialog !== node) return;
       previouslyFocused?.focus?.();
     };
   }, [active]);

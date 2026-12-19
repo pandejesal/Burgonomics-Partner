@@ -40,7 +40,7 @@ import {
 import { OPEN_ORDER_PAGE_SIZE, pageWasCapped } from "@/utils/orderWindow";
 import { startOfIstDay } from "@/utils/analyticsMath";
 import type { Order as NormalizedOrder } from "@/types";
-import { outletSelectionIds } from "@/utils/storeBranchRegistry";
+import { outletSelectionIds, deliveryStoreIdsForBranches } from "@/utils/storeBranchRegistry";
 import { PAYMENT_METHOD_LABELS } from "@/utils/paymentMethodFilter";
 import { logger } from "@/core/logging/logger";
 import { orderStatusWriteErrorMessage } from "@/utils/orderErrors";
@@ -790,6 +790,13 @@ export interface TodayCompletedStats {
   paidRevenue: number;
   /** True when the day window filled its page: older today rows may be missing. */
   truncated: boolean;
+  /**
+   * True when this role cannot issue the Delivery alias read and the RESOLVED
+   * scope holds a verified Delivery link, so Delivery tickets are missing from
+   * these figures. Absent means false: the caption must never infer it from
+   * session claims, which lag the registry after a revocation/grant.
+   */
+  deliveryAliasExcluded?: boolean;
 }
 
 type StatsOrderShape = {
@@ -1129,6 +1136,14 @@ export const adminOrdersService = {
       const capped = new Set<string>();
       const dayStartMs = startOfIstDay(new Date()).getTime();
       const dayStart = Timestamp.fromDate(new Date(dayStartMs));
+      // The RESOLVED scope (registry for a regional, session otherwise) decides
+      // which store ids this role could read. Session claims lag the registry
+      // after a revocation/grant, so the caption's exclusion fact comes from
+      // here, never from the login-time branch list.
+      const aliasScope = selection ? outletSelectionIds(selection) : [...scope.branchIds];
+      const deliveryAliasExcluded =
+        !canReadAliasedStoreOrders(user?.role) &&
+        deliveryStoreIdsForBranches(aliasScope).length > 0;
 
       const publish = () => {
         if (!active()) return;
@@ -1144,7 +1159,11 @@ export const adminOrdersService = {
           }
         }
         const summary = summarizeTodayCompleted(rows);
-        onUpdate({ ...summary, truncated: capped.size > 0 });
+        onUpdate({
+          ...summary,
+          truncated: capped.size > 0,
+          ...(deliveryAliasExcluded ? { deliveryAliasExcluded: true } : {}),
+        });
       };
 
       const receive = (key: string) => (snapshot: QuerySnapshot) => {
@@ -1201,7 +1220,6 @@ export const adminOrdersService = {
       // cannot prove brand-wide access, and the page discloses their
       // exclusion instead of presenting the figure as brand-complete.
       if (canReadAliasedStoreOrders(user?.role)) {
-        const aliasScope = selection ? outletSelectionIds(selection) : [...scope.branchIds];
         void fetchAliasedStoreOrders(db, aliasScope, {
           role: user?.role ?? null,
           limit: OPEN_ORDER_PAGE_SIZE,

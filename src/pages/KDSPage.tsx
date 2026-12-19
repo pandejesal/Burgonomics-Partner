@@ -155,6 +155,7 @@ export function KDSPage() {
     scopeBranchIds,
     readsCompleteScope,
     windowTruncationNotice,
+    aliasStoreDegraded,
     audiblePendingCount,
   } = useKDSRealtimeStream();
   // Recall double-fire guard: `bumpOrder` has a ref guard in the hook, but
@@ -1052,6 +1053,28 @@ export function KDSPage() {
             className="w-full rounded-lg border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-[11px] font-bold text-amber-200"
           >
             {windowNotice}
+          </div>
+        )}
+
+        {/* The Delivery alias merge failed: Delivery tickets for linked
+            outlets may be missing while the direct rows stay visible. */}
+        {aliasStoreDegraded && (
+          <div
+            role="note"
+            aria-label="Delivery orders unavailable"
+            className="w-full rounded-lg border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-[11px] font-bold text-amber-200 flex flex-wrap items-center justify-between gap-2"
+          >
+            <span>
+              Delivery orders for linked outlets could not be loaded — Delivery
+              tickets may be missing from this makeline.
+            </span>
+            <button
+              type="button"
+              onClick={refresh}
+              className="px-3 py-1 rounded-lg bg-[#0E4825] text-amber-200 font-bold cursor-pointer"
+            >
+              Retry
+            </button>
           </div>
         )}
       </header>

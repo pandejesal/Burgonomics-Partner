@@ -37,6 +37,8 @@ const h = vi.hoisted(() => ({
   listeners: [] as RecordedListener[],
   cueCalls: [] as Array<[boolean, number]>,
   aliasPages: [] as Array<Array<{ id: string; data: Record<string, unknown> }>>,
+  /** Number of upcoming alias reads that reject (consumed one per read). */
+  aliasErrors: 0,
   ordersValue: null as null | {
     orders: unknown[];
     isLoading: boolean;
@@ -80,7 +82,13 @@ vi.mock('@/config/firebase', () => ({ db: { __mockDb: true } }));
 // provable (a full page then a short one).
 vi.mock('@/utils/orderContract', async (original) => ({
   ...await original<typeof import('@/utils/orderContract')>(),
-  fetchAliasedStoreOrders: async () => h.aliasPages.shift() ?? [],
+  fetchAliasedStoreOrders: async () => {
+    if (h.aliasErrors > 0) {
+      h.aliasErrors -= 1;
+      throw new Error('permission-denied');
+    }
+    return h.aliasPages.shift() ?? [];
+  },
 }));
 vi.mock('@/hooks/useOrders', () => ({ useOrders: () => h.ordersValue }));
 vi.mock('@/utils/kdsAudio', () => ({
@@ -161,6 +169,7 @@ describe('useKDSRealtimeStream — scoped branch chunking', () => {
     h.listeners.length = 0;
     h.cueCalls.length = 0;
     h.aliasPages.length = 0;
+    h.aliasErrors = 0;
     h.ordersValue = {
       orders: [],
       isLoading: false,
@@ -316,6 +325,49 @@ describe('useKDSRealtimeStream — scoped branch chunking', () => {
     expect(branchIdChunkOf(h.listeners[0]).sort()).toEqual(['b00', 'b01', 'b02']);
 
     await deliver(0, [orderDoc('o-a', 'b01')]);
+    expect((latest?.activeOrders ?? []).map((o) => o.id)).toEqual(['o-a']);
+  });
+
+  it('chunked path: a rejected alias merge is disclosed, keeps direct rows, and clears on success', async () => {
+    // >10 assigned branches is the multi-chunk scope (a scoped role owns it;
+    // the alias read is injected as failing here to exercise the merge catch).
+    signInAs({ id: 'owner_1', role: 'branch_owner', branchIds: branchIds23 });
+    await mount();
+
+    // Every chunk snapshot issues one alias read; reject all three so the
+    // degraded state is still true once the full merge publishes.
+    h.aliasErrors = 3;
+    await deliver(0, [orderDoc('o-a', 'b00')]);
+    await deliver(1, [orderDoc('o-b', 'b10')]);
+    await deliver(2, [orderDoc('o-c', 'b20')]);
+
+    expect(latest?.aliasStoreDegraded).toBe(true);
+    // The direct rows are genuine data and must never be dropped by the
+    // failed alias read.
+    expect((latest?.activeOrders ?? []).map((o) => o.id).sort()).toEqual(['o-a', 'o-b', 'o-c']);
+
+    h.aliasPages.push([{ id: 'o-alias', data: orderDoc('o-alias', 'b00').data }]);
+    await deliver(0, [orderDoc('o-a', 'b00')]);
+
+    expect(latest?.aliasStoreDegraded).toBe(false);
+    expect((latest?.activeOrders ?? []).map((o) => o.id)).toContain('o-alias');
+  });
+
+  it('single-listener path: a rejected alias merge is disclosed and clears on the next success', async () => {
+    // Brand reader on one selected outlet: the alias read is genuinely issued
+    // for this role, so its failure is the production-shaped case.
+    signInAs({ id: 'owner_1', role: 'brand_owner', branchIds: [] });
+    useAppStore.setState({ selectedBranchId: 'b00' });
+    await mount();
+
+    h.aliasErrors = 1;
+    await deliver(0, [orderDoc('o-a', 'b00')]);
+
+    expect(latest?.aliasStoreDegraded).toBe(true);
+    expect((latest?.activeOrders ?? []).map((o) => o.id)).toEqual(['o-a']);
+
+    await deliver(0, [orderDoc('o-a', 'b00')]);
+    expect(latest?.aliasStoreDegraded).toBe(false);
     expect((latest?.activeOrders ?? []).map((o) => o.id)).toEqual(['o-a']);
   });
 

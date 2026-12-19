@@ -1363,6 +1363,10 @@ export function useKDSRealtimeStream() {
   // still-open tickets may sit outside the window — tracked per feed so a
   // complete primary page cannot mask a capped Delivery (placedAt) page.
   const [cappedFeeds, setCappedFeeds] = useState<Record<string, boolean>>({});
+  // The Delivery alias merge failed: branch-scoped reads cannot see Delivery
+  // docs (they store store.id), so the makeline may be missing those tickets.
+  // Direct rows stay on screen; this flag stops the board reading as complete.
+  const [aliasStoreDegraded, setAliasStoreDegraded] = useState<boolean>(false);
 
   useEffect(() => {
     // ANY authorisation change (uid, role, resolved branches, selection)
@@ -1395,6 +1399,9 @@ export function useKDSRealtimeStream() {
       setNewOrderAlert(null);
       setNewOrderAlertScope(null);
       setCappedFeeds({});
+      // A degraded alias read belongs to the scope that failed it: the next
+      // scope's first successful merge clears it, but it must not be inherited.
+      setAliasStoreDegraded(false);
       // The age chip is a claim about THIS scope's feed. A timestamp earned by
       // the previous identity/outlet would otherwise keep counting up here and
       // read as fresh data for a scope that has not delivered a snapshot yet.
@@ -1923,6 +1930,7 @@ export function useKDSRealtimeStream() {
                   if (!alive) return;
                   if (!ingestionGate.isCurrent(mergeToken)) return;
                   if (latestAuthScopeKeyRef.current !== mergeScope) return;
+                  setAliasStoreDegraded(false);
                   publishChunkedMerge(aliased);
                 })
                 .catch((err) => {
@@ -1932,6 +1940,7 @@ export function useKDSRealtimeStream() {
                   if (!alive) return;
                   if (!ingestionGate.isCurrent(mergeToken)) return;
                   if (latestAuthScopeKeyRef.current !== mergeScope) return;
+                  setAliasStoreDegraded(true);
                   publishChunkedMerge([], false);
                 });
             },
@@ -2008,6 +2017,7 @@ export function useKDSRealtimeStream() {
           .then((aliased) => {
             if (!ingestionGate.isCurrent(mergeToken)) return;
             if (latestAuthScopeKeyRef.current !== mergeScope) return;
+            setAliasStoreDegraded(false);
             // Contract: a page of exactly `limit` docs is possibly capped,
             // never a complete set. Keep the makeline's window notice on.
             if (pageWasCapped(aliased.length)) {
@@ -2037,6 +2047,7 @@ export function useKDSRealtimeStream() {
             });
             if (!ingestionGate.isCurrent(mergeToken)) return;
             if (latestAuthScopeKeyRef.current !== mergeScope) return;
+            setAliasStoreDegraded(true);
             lastScopedPrimaryDocs = direct;
             lastScopedPrimaryFromCache = snapFromCache;
             ingest(mergeScopedDeliveryPage(direct), "primary", {
@@ -2179,6 +2190,12 @@ export function useKDSRealtimeStream() {
      * known to be complete.
      */
     windowTruncationNotice,
+    /**
+     * The Delivery alias merge failed, so Delivery-shaped tickets for linked
+     * outlets may be missing while direct rows stay on screen. A later
+     * successful merge clears it; the page renders a retryable notice.
+     */
+    aliasStoreDegraded,
   };
 }
 

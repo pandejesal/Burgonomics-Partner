@@ -8,6 +8,7 @@ import React from 'react';
  */
 const h = vi.hoisted(() => ({
   scopeBranchIds: [] as string[],
+  aliasDegraded: false,
 }));
 
 vi.mock('@/stores/authStore', () => ({
@@ -64,6 +65,7 @@ vi.mock('@/features/kds', async () => {
     refresh: vi.fn(),
     lastRefreshAt: Date.now(),
     scopeBranchIds: h.scopeBranchIds,
+    aliasStoreDegraded: h.aliasDegraded,
   }),
   AcousticChimePlayer: () => null,
   KDSAudioUnlockModal: () => null,
@@ -91,5 +93,18 @@ describe('KDSPage header — scope truncation is stated (F6)', () => {
     const html = renderToString(<KDSPage />);
 
     expect(html).not.toContain('first 10 of');
+  });
+
+  it('discloses a failed Delivery alias merge with a Retry beside the window notice', () => {
+    h.scopeBranchIds = ['branch_1'];
+    h.aliasDegraded = true;
+    try {
+      const html = renderToString(<KDSPage />);
+      expect(html).toContain('Delivery orders for linked outlets could not be loaded');
+      expect(html).toMatch(/Delivery\s+tickets may be missing/);
+      expect(html).toContain('Retry');
+    } finally {
+      h.aliasDegraded = false;
+    }
   });
 });

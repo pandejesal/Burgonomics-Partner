@@ -488,6 +488,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     completedCount: number;
     paidRevenue: number;
     truncated: boolean;
+    deliveryAliasExcluded?: boolean;
     filter: string | null;
   } | null>(null);
   // Tagged with the outlet filter it was read under: after a filter change the
@@ -529,14 +530,19 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
   }
 
   // A11Y-08: return focus to the card that opened the drawer once it closes.
+  // A nested overlay (confirm, bulk cancel, thermal preview) may still be open:
+  // the drawer can be force-closed when its row leaves the feed, and restoring
+  // focus to the card behind that modal would steal it from the operator.
   const orderDrawerWasOpenRef = useRef(false);
   useEffect(() => {
     if (orderDrawerWasOpenRef.current && selectedOrder === null) {
-      lastOrderTriggerRef.current?.focus?.();
+      if (!confirmAction && !bulkCancelSelection && !printReceiptData) {
+        lastOrderTriggerRef.current?.focus?.();
+      }
       lastOrderTriggerRef.current = null;
     }
     orderDrawerWasOpenRef.current = selectedOrder !== null;
-  }, [selectedOrder]);
+  }, [selectedOrder, confirmAction, bulkCancelSelection, printReceiptData]);
 
   // Resolve the selected order's outlet restaurant id from the server link.
   // A stale answer for a previously selected order is discarded by keying the
@@ -781,9 +787,18 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
   // selection a brand-wide read already covers every Delivery doc.
   const deliveryAliasScopeIds =
     effectiveStoreFilter !== "all" ? outletSelectionIds(effectiveStoreFilter) : assignedStoreIds;
-  const deliveryAliasExcluded =
+  // A regional scope is resolved from the live `admins/{uid}` registry by the
+  // day listener; session claims (assignedStoreIds) can lag a revocation or a
+  // grant. Once the listener has answered, its exclusion fact is the only
+  // authority. Before that, only a non-regional role may fall back to the
+  // session-derived hint.
+  const sessionDeliveryAliasExcluded =
+    selectedRole !== "regional_manager" &&
     !canReadAliasedStoreOrders(selectedRole) &&
     deliveryStoreIdsForBranches(deliveryAliasScopeIds).length > 0;
+  const deliveryAliasExcluded = visibleTodayStats
+    ? visibleTodayStats.deliveryAliasExcluded === true
+    : sessionDeliveryAliasExcluded;
   const deliveryAliasNotice = deliveryAliasExcluded
     ? " · Delivery-linked orders are not counted for this role"
     : "";

@@ -18,6 +18,7 @@ const h = vi.hoisted(() => {
   const state = {
     states: [] as unknown[],
     stateIndex: 0,
+    role: 'branch_owner',
     assignedStoreIds: ['branch_a', 'branch_b'] as string[],
     storeDirectory: [] as Array<{ id: string; name: string }>,
     updates: vi.fn(),
@@ -26,7 +27,12 @@ const h = vi.hoisted(() => {
     /** Captured (filter, onUpdate, onError) of the day listener. */
     today: null as null | {
       filter: unknown;
-      next: (stats: { completedCount: number; paidRevenue: number; truncated: boolean }) => void;
+      next: (stats: {
+        completedCount: number;
+        paidRevenue: number;
+        truncated: boolean;
+        deliveryAliasExcluded?: boolean;
+      }) => void;
       error: (err: Error) => void;
     },
     todayListener: null as unknown as ReturnType<typeof vi.fn>,
@@ -79,11 +85,11 @@ vi.mock('@/admin/hooks/useAdmin', () => ({
     admin: {
       id: 'u1',
       fullName: 'Owner',
-      role: { name: 'branch_owner', permissions: [] },
+      role: { name: h.role, permissions: [] },
       assignedStoreId: 'branch_a',
     },
     assignedStoreIds: h.assignedStoreIds,
-    role: 'branch_owner',
+    role: h.role,
   }),
 }));
 
@@ -157,6 +163,7 @@ describe('AdminOrdersPage — today KPIs read a day-scoped source (W4-R3-F2)', (
     h.states = [];
     h.stateIndex = 0;
     h.today = null;
+    h.role = 'branch_owner';
     h.assignedStoreIds = ['branch_a', 'branch_b'];
     h.storeDirectory = [];
     vi.clearAllMocks();
@@ -263,6 +270,44 @@ describe('AdminOrdersPage — today KPIs read a day-scoped source (W4-R3-F2)', (
     );
     expect(card(tree, 'Paid Revenue (Placed Today)').props.subtext).toMatch(
       /Delivery-linked orders are not counted/i,
+    );
+  });
+
+  it('regional caption follows the registry-resolved scope, never login-time session claims', () => {
+    h.role = 'regional_manager';
+    // Session claims (login-time branchIds) say there is no linked outlet ...
+    h.assignedStoreIds = ['branch_a'];
+    page();
+    // ... but the day listener resolved a linked outlet from admins/{uid}.
+    h.today!.next({
+      completedCount: 2,
+      paidRevenue: 300,
+      truncated: false,
+      deliveryAliasExcluded: true,
+    });
+    let tree = page();
+    expect(card(tree, 'Completed Orders (Placed Today)').props.subtext).toMatch(
+      /Delivery-linked orders are not counted/i,
+    );
+
+    // The registry later drops the link: the stale session claim must not keep
+    // the exclusion notice on.
+    h.today!.next({ completedCount: 2, paidRevenue: 300, truncated: false });
+    tree = page();
+    expect(card(tree, 'Completed Orders (Placed Today)').props.subtext).not.toMatch(
+      /Delivery-linked/,
+    );
+  });
+
+  it('regional caption does not guess from session claims before the day listener answers', () => {
+    h.role = 'regional_manager';
+    h.assignedStoreIds = ['demo'];
+
+    // Only the live registry may prove a regional link; the session claim is
+    // not an authority for this role.
+    const tree = page();
+    expect(card(tree, 'Completed Orders (Placed Today)').props.subtext).not.toMatch(
+      /Delivery-linked/,
     );
   });
 

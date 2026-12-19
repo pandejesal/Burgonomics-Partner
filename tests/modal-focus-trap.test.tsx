@@ -47,6 +47,7 @@ describe.skipIf(!JSDOM)('useDialogFocusTrap (A11Y-05)', () => {
   let container: HTMLElement;
   let root: { render: (node: unknown) => void; unmount: () => void } | null = null;
   const escapes: number[] = [];
+  const innerEscapes: number[] = [];
 
   beforeAll(async () => {
     const JSDOMClass = JSDOM as unknown as JSDOMCtor;
@@ -80,6 +81,7 @@ describe.skipIf(!JSDOM)('useDialogFocusTrap (A11Y-05)', () => {
     container?.remove();
     root = null;
     escapes.length = 0;
+    innerEscapes.length = 0;
   });
 
   function Dialog({ active }: { active: boolean }) {
@@ -106,6 +108,39 @@ describe.skipIf(!JSDOM)('useDialogFocusTrap (A11Y-05)', () => {
     root = createRoot(container);
     await act(async () => {
       root!.render(<Dialog active={active} />);
+    });
+  }
+
+  function StackedDialog() {
+    const outerRef = useDialogFocusTrap<HTMLDivElement>({
+      active: true,
+      onEscape: () => escapes.push(1),
+    });
+    const innerRef = useDialogFocusTrap<HTMLDivElement>({
+      active: true,
+      onEscape: () => innerEscapes.push(1),
+    });
+    return (
+      <div ref={outerRef} role="dialog" tabIndex={-1} data-testid="outer">
+        <button id="outer-btn" type="button">
+          Outer
+        </button>
+        <div ref={innerRef} role="dialog" tabIndex={-1} data-testid="inner">
+          <button id="inner-btn" type="button">
+            Inner
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  async function mountStacked() {
+    const doc = dom.window.document;
+    container = doc.createElement('div');
+    doc.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(<StackedDialog />);
     });
   }
 
@@ -145,6 +180,18 @@ describe.skipIf(!JSDOM)('useDialogFocusTrap (A11Y-05)', () => {
     await mount(false);
     expect(dom.window.document.activeElement?.id).not.toBe('first-btn');
     press('Escape');
+    expect(escapes.length).toBe(0);
+  });
+
+  it('one Escape closes only the topmost stacked dialog (no stopPropagation needed)', async () => {
+    await mountStacked();
+    // The inner trap opened last and owns focus.
+    expect(dom.window.document.activeElement?.id).toBe('inner-btn');
+
+    press('Escape');
+
+    expect(innerEscapes.length).toBe(1);
+    // The outer trap must defer to the nested dialog instead of closing both.
     expect(escapes.length).toBe(0);
   });
 });

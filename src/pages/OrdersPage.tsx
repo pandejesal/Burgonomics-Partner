@@ -3,6 +3,8 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useOrders, aliasStoreDegradedNotice } from '@/hooks/useOrders';
 import { useAuthStore } from '@/stores/authStore';
 import { canCreateWalkInOrders } from '@/core/auth/routePolicy';
+import { canReadAliasedStoreOrders } from '@/utils/orderContract';
+import { deliveryStoreIdsForBranches } from '@/utils/storeBranchRegistry';
 import { exportToCsv } from '@/utils/exportCsv';
 import {
   OrderFiltersBar,
@@ -74,10 +76,19 @@ export function OrdersPage() {
   const [dispatchingId, setDispatchingId] = useState<string | null>(null);
   const queryClient = useQueryClient();
 
-  const { orders = [], isLoading, error: ordersError, refetch: refetchOrders, windowCapped, aliasStoreDegraded, aliasStoreError } = useOrders({
+  const { orders = [], isLoading, error: ordersError, refetch: refetchOrders, windowCapped, aliasStoreDegraded, aliasStoreError, ordersDataScope } = useOrders({
     status: statusFilter,
     dateRange,
   });
+
+  // Branch-scoped roles cannot issue the store.id-only Delivery alias read
+  // (rules are not filters), so linked Delivery orders never reach this board.
+  // Say so when the resolved scope actually holds a verified link instead of
+  // presenting the direct rows as the complete order set.
+  const deliveryAliasScopeIds = ordersDataScope?.resolvedBranchIds ?? user?.branchIds ?? [];
+  const deliveryAliasExcluded =
+    !canReadAliasedStoreOrders(user?.role) &&
+    deliveryStoreIdsForBranches(deliveryAliasScopeIds).length > 0;
 
   // Filtered orders computation (the predicate lives in orderBoardFilters so
   // the shipped filter is what the suite tests).
@@ -231,6 +242,17 @@ export function OrdersPage() {
             Retry
           </button>
         </div>
+      )}
+
+      {/* Delivery-linked orders are unreadable for this role: say the board is
+          narrowed rather than letting it look complete. */}
+      {deliveryAliasExcluded && (
+        <p
+          role="note"
+          className="rounded-2xl border border-amber-500/40 bg-amber-950/40 px-4 py-2.5 text-[11px] font-semibold text-amber-200"
+        >
+          Delivery-linked orders are not counted for this role.
+        </p>
       )}
 
       {/* Stream error is NOT an empty shift: distinct panel with Retry */}

@@ -118,6 +118,11 @@ function dayBoundOf(constraints: Array<{ field?: string; op?: string; value?: an
   return Number(bound!.value.__timestamp);
 }
 
+/** Let the service's alias promise chain settle (no timers involved). */
+async function flushMicrotasks() {
+  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+}
+
 describe('summarizeTodayCompleted', () => {
   it('counts completed work and sums only Paid completions', () => {
     const summary = summarizeTodayCompleted([
@@ -200,6 +205,104 @@ describe('listenTodayCompletedOrders', () => {
     // A branch cannot prove brand-wide access; the page discloses the
     // Delivery-linked exclusion instead of asking for a denied read.
     expect(getDocs).not.toHaveBeenCalled();
+  });
+
+  it('counts an order once when the branch chunk and the alias page overlap', async () => {
+    auth.user = { id: 'u1', role: 'brand_owner', branchIds: [] };
+    const published: Array<{ completedCount: number; paidRevenue: number; truncated: boolean }> = [];
+    const overlapping = {
+      id: 'ord_dup',
+      data: () => ({
+        branchId: 'demo',
+        store: { id: 'demo' },
+        status: 'delivered',
+        paymentStatus: 'paid',
+        items: [],
+        totals: { grandTotal: 250 },
+        createdAt: Date.now(),
+      }),
+    };
+    vi.mocked(getDocs).mockResolvedValue({ docs: [overlapping] } as never);
+
+    adminOrdersService.listenTodayCompletedOrders('demo', (stats) => published.push(stats), () => {});
+    await flushMicrotasks();
+
+    captured.queries[0].next(snapshot([overlapping]));
+
+    // Same document id from both reads: one order, one revenue line.
+    expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 250, truncated: false });
+  });
+
+  it('excludes an alias doc placed before IST midnight while keeping today rows', async () => {
+    auth.user = { id: 'u1', role: 'brand_owner', branchIds: [] };
+    const published: Array<{ completedCount: number; paidRevenue: number; truncated: boolean }> = [];
+    const aliasDoc = (id: string, createdAt: number, grandTotal: number) => ({
+      id,
+      data: () => ({
+        store: { id: 'demo' },
+        status: 'delivered',
+        paymentStatus: 'paid',
+        items: [],
+        totals: { grandTotal },
+        createdAt,
+      }),
+    });
+    const dayStart = startOfIstDay(new Date()).getTime();
+    vi.mocked(getDocs).mockResolvedValue({
+      docs: [
+        aliasDoc('ord_yesterday', dayStart - 1, 400),
+        aliasDoc('ord_today', dayStart + 60_000, 250),
+      ],
+    } as never);
+
+    adminOrdersService.listenTodayCompletedOrders('demo', (stats) => published.push(stats), () => {});
+    await flushMicrotasks();
+
+    // The chunk queries carry the day bound; the alias read does not, so the
+    // merge must apply it itself or yesterday's money lands under today.
+    expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 250, truncated: false });
+  });
+
+  it('issues the alias read once per scope start and again after the IST midnight rollover', async () => {
+    vi.useFakeTimers();
+    try {
+      // 23:59:59 IST on Dec 19 (18:29:59Z): the rollover timer fires in 2s.
+      vi.setSystemTime(new Date('2026-12-19T18:29:59.000Z'));
+      auth.user = { id: 'u1', role: 'brand_owner', branchIds: [] };
+      vi.mocked(getDocs).mockResolvedValue({ docs: [] } as never);
+      const stop = adminOrdersService.listenTodayCompletedOrders('demo', () => {}, () => {});
+      await flushMicrotasks();
+      expect(getDocs).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(2_000);
+      await flushMicrotasks();
+
+      // A new IST day is a new scope start: the alias page is read again so
+      // the KPI is not stuck on yesterday's set until a manual reload.
+      expect(getDocs).toHaveBeenCalledTimes(2);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a duplicate registry emission of the same scope issues no extra reads', async () => {
+    auth.user = { id: 'reg_1', role: 'regional_manager', branchIds: ['forged'] };
+    vi.mocked(getDocs).mockResolvedValue({ docs: [] } as never);
+    const stop = adminOrdersService.listenTodayCompletedOrders('all', () => {}, () => {});
+
+    const registry = { role: 'regional_manager', branchIds: ['branch_a'] };
+    registryListener().next(registrySnapshot(registry));
+    expect(captured.queries).toHaveLength(1);
+    await flushMicrotasks();
+    // A regional cannot prove brand-wide access: no alias read is ever issued.
+    expect(getDocs).not.toHaveBeenCalled();
+
+    registryListener().next(registrySnapshot(registry));
+    // Same resolved scope: the listeners (and the day window) are not rebuilt.
+    expect(captured.queries).toHaveLength(1);
+    expect(getDocs).not.toHaveBeenCalled();
+    stop();
   });
 
   it('queries only today (IST) for the authorised branch, newest first and bounded', () => {

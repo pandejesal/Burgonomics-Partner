@@ -178,6 +178,16 @@ async function waitForDrawerToClose() {
   }
 }
 
+/** Wait only for the order drawer, leaving a nested preview dialog alone. */
+async function waitForOrderDrawerToClose() {
+  for (let i = 0; i < 80; i += 1) {
+    if (queryByRole(document.body, "dialog", { name: ORDER_ID }) === null) return;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+  }
+}
+
 /** The kanban card for `orderId` — the row that opens the drawer. */
 function card(): HTMLElement {
   const idNode = Array.from(container.querySelectorAll("span")).find(
@@ -273,6 +283,61 @@ describe("A11Y-08: order details slide-over is a labelled modal", () => {
     await waitForDrawerToClose();
     expect(queryByRole(document.body, "dialog")).toBeNull();
     expect(document.activeElement).toBe(row);
+  });
+
+  it("kanban card opens with Space as well as Enter", async () => {
+    await render();
+    const row = card();
+
+    row.focus();
+    await pressOn(row, " ");
+
+    getByRole(document.body, "dialog", { name: ORDER_ID });
+  });
+
+  it("Enter on a nested card action never opens the drawer; the action runs instead", async () => {
+    await render();
+    const row = card();
+    const action = Array.from(row.querySelectorAll("button")).find((button) =>
+      (button.textContent ?? "").includes("Prepare"),
+    );
+    expect(action, "an Accepted order card offers its quick action").toBeTruthy();
+
+    action!.focus();
+    await pressOn(action!, "Enter");
+
+    // The keydown bubbles to the card, but the target/currentTarget guard
+    // leaves the nested button's own activation to it: no drawer.
+    expect(queryByRole(document.body, "dialog")).toBeNull();
+
+    serviceSpy.updateOrderStatus.mockClear();
+    await click(action!);
+    expect(serviceSpy.updateOrderStatus).toHaveBeenCalled();
+  });
+
+  it("a force-closed drawer never steals focus from the open thermal preview", async () => {
+    await render();
+    await click(card());
+    const drawer = getByRole(document.body, "dialog", { name: ORDER_ID });
+    const printButton = Array.from(drawer.querySelectorAll("button")).find((button) =>
+      (button.textContent ?? "").includes("Kitchen KOT"),
+    );
+    expect(printButton, "the drawer must offer the KOT preview").toBeTruthy();
+    printButton!.focus();
+    await click(printButton!);
+    const preview = getByRole(document.body, "dialog", { name: /Thermal ticket preview/i });
+
+    // The row leaves the live feed while the preview is open: A7 #8 forces the
+    // drawer closed, but the nested preview stays and must keep focus.
+    await act(async () => {
+      listeners.next?.([{ ...order, id: "BUR-OTHER" }]);
+    });
+    await flush();
+    await waitForOrderDrawerToClose();
+
+    expect(queryByRole(document.body, "dialog", { name: ORDER_ID })).toBeNull();
+    expect(queryByRole(document.body, "dialog", { name: /Thermal ticket preview/i })).not.toBeNull();
+    expect(preview.contains(document.activeElement)).toBe(true);
   });
 
   it("Escape in a nested confirm closes only the confirm, never the drawer", async () => {
