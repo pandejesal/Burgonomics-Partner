@@ -15,6 +15,7 @@ const { captured, state } = vi.hoisted(() => ({
     orderBranchIds: [] as string[][],
     orderDocs: null as null | Array<{ id: string; data: Record<string, unknown> }>,
     selectedBranchId: undefined as string | undefined,
+    selectedCity: undefined as string | undefined,
   },
 }));
 
@@ -28,7 +29,10 @@ vi.mock('@/stores/authStore', () => ({
   useAuthStore: () => ({ user: { id: 'u1', role: 'brand_owner', branchIds: [] } }),
 }));
 vi.mock('@/stores/appStore', () => ({
-  useAppStore: () => ({ selectedBranchId: state.selectedBranchId, selectedCity: undefined }),
+  useAppStore: () => ({
+    selectedBranchId: state.selectedBranchId,
+    selectedCity: state.selectedCity,
+  }),
 }));
 vi.mock('@/config/firebase', () => ({ db: {} }));
 vi.mock('firebase/firestore', () => ({
@@ -101,6 +105,7 @@ function resetCaptured() {
   state.orderBranchIds = [];
   state.orderDocs = null;
   state.selectedBranchId = undefined;
+  state.selectedCity = undefined;
 }
 
 describe('useAnalytics — brand-wide outlet directory pagination', () => {
@@ -194,5 +199,60 @@ describe('useAnalytics — brand-wide outlet directory pagination', () => {
     expect(result.branchStats.map((entry) => entry.branchName)).not.toContain(
       'Ahmedabad SG Highway Flagship',
     );
+  });
+
+  /**
+   * W20-R3-05: `selectedCity` was destructured and put in the query key but
+   * never applied, so changing city refetched the same brand-wide numbers.
+   * It now narrows the resolved branch set (branch docs carry the city).
+   */
+  it('narrows the outlet read to the selected city', async () => {
+    state.branchPages = [
+      [
+        { id: 'branch_surat', data: () => ({ name: 'Surat', city: 'Surat' }) },
+        { id: 'branch_ahmedabad', data: () => ({ name: 'Ahmedabad', city: 'Ahmedabad' }) },
+      ],
+    ];
+    resetCaptured();
+    state.selectedCity = 'Surat';
+    // The chunk helper is mocked to return both outlets' orders: the scope
+    // filter, not the helper, must drop the non-matching city.
+    state.orderDocs = ['branch_surat', 'branch_ahmedabad'].map((branchId) => ({
+      id: `ord_${branchId}`,
+      data: {
+        branchId,
+        status: 'delivered',
+        paymentChannel: 'razorpay',
+        orderType: 'delivery',
+        deliveryFee: 0,
+        total: 500,
+        items: [{ name: 'Burger', quantity: 1, price: 500 }],
+        createdAt: new Date().toISOString(),
+      },
+    }));
+    useAnalytics('month');
+
+    const result = await run();
+
+    expect(state.orderBranchIds[0]).toEqual(['branch_surat']);
+    expect(result.branchStats.map((entry) => entry.branchId)).toEqual(['branch_surat']);
+  });
+
+  it('returns an explicitly empty report for a city with no outlet instead of reading brand-wide', async () => {
+    state.branchPages = [
+      [{ id: 'branch_ahmedabad', data: () => ({ name: 'Ahmedabad', city: 'Ahmedabad' }) }],
+    ];
+    resetCaptured();
+    state.selectedCity = 'Surat';
+    useAnalytics('month');
+
+    const result = await run();
+
+    // A zero-match city filter must never fall through to the unfiltered
+    // all-outlets read that `branchIds.length === 0` otherwise means.
+    expect(state.orderBranchIds).toHaveLength(0);
+    expect(result.branchStats).toEqual([]);
+    expect(result.totalOrders).toBe(0);
+    expect(result.warnings.join(' ')).toMatch(/Surat/);
   });
 });

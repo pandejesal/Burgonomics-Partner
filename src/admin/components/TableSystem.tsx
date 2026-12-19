@@ -44,6 +44,12 @@ interface ResponsiveTableProps<T> {
    * slice as a total.
    */
   windowTruncated?: boolean;
+  /**
+   * A failed read. When set, the body says the read failed instead of
+   * claiming "No matching records found." Callers must clear stale rows when
+   * a read fails so old data is never shown as the current result.
+   */
+  errorMessage?: string | null;
 }
 
 export function ResponsiveTable<T extends { id: string | number; [key: string]: any }>({
@@ -57,6 +63,7 @@ export function ResponsiveTable<T extends { id: string | number; [key: string]: 
   loadingLabel = "Loading records",
   exportFileName = "export-data",
   windowTruncated = false,
+  errorMessage = null,
 }: ResponsiveTableProps<T>) {
   // States
   const [searchTerm, setSearchTerm] = useState("");
@@ -484,7 +491,15 @@ export function ResponsiveTable<T extends { id: string | number; [key: string]: 
                     }
                     className="p-12 text-center text-xs font-semibold text-gray-400 uppercase tracking-wider"
                   >
-                    No matching records found.
+                    {errorMessage ? (
+                      // A failed read is not an empty result: never let the
+                      // table claim "No matching records found." for it.
+                      <span role="status" className="normal-case tracking-normal text-rose-500">
+                        {errorMessage}
+                      </span>
+                    ) : (
+                      "No matching records found."
+                    )}
                   </td>
                 </tr>
               ) : (

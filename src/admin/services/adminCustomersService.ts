@@ -15,7 +15,12 @@ function customerTimeIso(value: unknown): string {
     return Number.isFinite(ms) ? new Date(ms).toISOString() : "";
   }
   if (typeof value === "number") {
-    return Number.isFinite(value) ? new Date(value).toISOString() : "";
+    if (!Number.isFinite(value)) return "";
+    // A finite epoch can still be outside Date's range (1e20): toISOString
+    // throws a RangeError on an Invalid Date, which would abort the whole
+    // snapshot callback. Validate the constructed date instead.
+    const date = new Date(value);
+    return Number.isFinite(date.getTime()) ? date.toISOString() : "";
   }
   if (value instanceof Date) {
     return Number.isFinite(value.getTime()) ? value.toISOString() : "";
@@ -32,10 +37,14 @@ function customerTimeIso(value: unknown): string {
     }
     if (typeof candidate.toMillis === "function") {
       const ms = candidate.toMillis();
-      if (typeof ms === "number" && Number.isFinite(ms)) return new Date(ms).toISOString();
+      if (typeof ms === "number" && Number.isFinite(ms)) {
+        const date = new Date(ms);
+        if (Number.isFinite(date.getTime())) return date.toISOString();
+      }
     }
     if (typeof candidate.seconds === "number" && Number.isFinite(candidate.seconds)) {
-      return new Date(candidate.seconds * 1000).toISOString();
+      const date = new Date(candidate.seconds * 1000);
+      if (Number.isFinite(date.getTime())) return date.toISOString();
     }
   } catch {
     // Unreadable shape: report unknown instead of failing the snapshot.

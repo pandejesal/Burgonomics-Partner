@@ -91,16 +91,29 @@ export function orderWindowTruncationNotice(
  * terminal statuses, so a busy outlet's older completed/cancelled/refunded
  * tickets can fall outside the page. The table (and its CSV export) must say
  * "partial" instead of presenting the slice as all orders.
+ *
+ * `loaded` is how many matching rows the caller actually holds. The old copy
+ * printed `limit` as if that many records were shown: a capped feed with only
+ * 5 terminal rows announced "the newest 50". The notice now states the LIMIT
+ * ("history is limited to…") and, when given, the real loaded count - it never
+ * claims the limit was shown.
  */
 export function historyWindowTruncationNotice(
   truncated: boolean,
   limit: number,
+  loaded?: number,
 ): string | null {
   if (!truncated) return null;
-  const shown = Number.isFinite(limit) && limit > 0 ? limit : 50;
+  const shown = Number.isFinite(limit) && limit > 0 ? Math.max(1, Math.trunc(limit)) : 50;
+  const loadedCount =
+    typeof loaded === "number" && Number.isFinite(loaded) && loaded >= 0
+      ? Math.floor(loaded)
+      : null;
+  const loadedText = loadedCount === null ? "" : ` (${loadedCount} loaded)`;
   return (
-    `Showing the newest ${shown} matching history records. Older completed, ` +
-    `cancelled or refunded orders are outside this window and are NOT in the ` +
-    `table or its CSV export. Narrow the outlet filter to load older work.`
+    `History is limited to the newest ${shown} matching records per outlet ` +
+    `page${loadedText}. Older completed, cancelled or refunded orders are outside ` +
+    `this window and are NOT in the table or its CSV export. Narrow the outlet ` +
+    `filter to load older work.`
   );
 }

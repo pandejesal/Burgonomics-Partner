@@ -151,10 +151,25 @@ describe('AdminOrdersPage — today KPIs read a day-scoped source (W4-R3-F2)', (
     h.listenLiveOrders.mockReturnValue(() => undefined);
   });
 
+  it('labels the KPI as placed-today, never claiming every completion of the day', () => {
+    page();
+    h.today!.next({ completedCount: 1, paidRevenue: 100, truncated: false });
+
+    const tree = page();
+    const completed = card(tree, 'Completed Orders (Placed Today)');
+    // A ticket placed before IST midnight and completed after it is outside
+    // this createdAt-anchored window: the title must not say "(Today)".
+    expect(completed.props.title).not.toMatch(/\(Today\)/);
+    expect(completed.props.subtext).toMatch(/Placed & completed since 12:00 am IST/);
+    expect(card(tree, 'Paid Revenue (Placed Today)').props.subtext).toMatch(
+      /placed since 12:00 am IST/i,
+    );
+  });
+
   it('does not claim 0 before the day query has answered', () => {
     const tree = page();
-    expect(card(tree, 'Completed Orders (Today)').props.value).toBe('—');
-    expect(card(tree, 'Paid Revenue (Today)').props.value).toBe('—');
+    expect(card(tree, 'Completed Orders (Placed Today)').props.value).toBe('—');
+    expect(card(tree, 'Paid Revenue (Placed Today)').props.value).toBe('—');
   });
 
   it('renders the completed count and paid revenue the day listener publishes', () => {
@@ -166,28 +181,28 @@ describe('AdminOrdersPage — today KPIs read a day-scoped source (W4-R3-F2)', (
     h.today!.next({ completedCount: 7, paidRevenue: 4200, truncated: false });
 
     const tree = page();
-    expect(card(tree, 'Completed Orders (Today)').props.value).toBe(7);
-    expect(card(tree, 'Paid Revenue (Today)').props.value).toBe('₹4,200');
+    expect(card(tree, 'Completed Orders (Placed Today)').props.value).toBe(7);
+    expect(card(tree, 'Paid Revenue (Placed Today)').props.value).toBe('₹4,200');
     // Honest window caption: an IST business day, not "all time".
-    expect(card(tree, 'Completed Orders (Today)').props.subtext).toMatch(/12:00 am IST/);
-    expect(card(tree, 'Paid Revenue (Today)').props.subtext).toMatch(/Completed & paid/i);
+    expect(card(tree, 'Completed Orders (Placed Today)').props.subtext).toMatch(/12:00 am IST/);
+    expect(card(tree, 'Paid Revenue (Placed Today)').props.subtext).toMatch(/Completed & paid/i);
   });
 
   it('updates without a reload when a ticket is completed (live listener pushes)', () => {
     page();
     h.today!.next({ completedCount: 1, paidRevenue: 105, truncated: false });
-    expect(card(page(), 'Completed Orders (Today)').props.value).toBe(1);
+    expect(card(page(), 'Completed Orders (Placed Today)').props.value).toBe(1);
 
     // Same listener instance fires again when the next ticket completes.
     h.today!.next({ completedCount: 2, paidRevenue: 210, truncated: false });
-    expect(card(page(), 'Completed Orders (Today)').props.value).toBe(2);
-    expect(card(page(), 'Paid Revenue (Today)').props.value).toBe('₹210');
+    expect(card(page(), 'Completed Orders (Placed Today)').props.value).toBe(2);
+    expect(card(page(), 'Paid Revenue (Placed Today)').props.value).toBe('₹210');
   });
 
   it('says the window may be incomplete when the day page filled up', () => {
     page();
     h.today!.next({ completedCount: 500, paidRevenue: 90000, truncated: true });
-    expect(card(page(), 'Completed Orders (Today)').props.subtext).toMatch(/may be missing/);
+    expect(card(page(), 'Completed Orders (Placed Today)').props.subtext).toMatch(/may be missing/);
   });
 
   it('reports a failed read as unavailable instead of zero', () => {
@@ -195,8 +210,8 @@ describe('AdminOrdersPage — today KPIs read a day-scoped source (W4-R3-F2)', (
     h.today!.error(new Error('permission-denied'));
 
     const tree = page();
-    expect(card(tree, 'Completed Orders (Today)').props.value).toBe('—');
-    expect(card(tree, 'Completed Orders (Today)').props.subtext).toBe(
+    expect(card(tree, 'Completed Orders (Placed Today)').props.value).toBe('—');
+    expect(card(tree, 'Completed Orders (Placed Today)').props.subtext).toBe(
       "Today's completed orders and revenue could not be read.",
     );
   });
@@ -204,7 +219,7 @@ describe('AdminOrdersPage — today KPIs read a day-scoped source (W4-R3-F2)', (
   it('never shows the previous outlet’s totals under a new outlet filter', () => {
     page();
     h.today!.next({ completedCount: 9, paidRevenue: 900, truncated: false });
-    expect(card(page(), 'Completed Orders (Today)').props.value).toBe(9);
+    expect(card(page(), 'Completed Orders (Placed Today)').props.value).toBe(9);
 
     // Narrow the outlet filter: the old figure belonged to the whole scope.
     const storeSelect = findAll(
@@ -218,9 +233,9 @@ describe('AdminOrdersPage — today KPIs read a day-scoped source (W4-R3-F2)', (
     const tree = page();
     expect(h.today!.filter).toBe('branch_b');
     // The whole-scope figure is hidden until the narrowed read answers.
-    expect(card(tree, 'Completed Orders (Today)').props.value).toBe('—');
+    expect(card(tree, 'Completed Orders (Placed Today)').props.value).toBe('—');
 
     h.today!.next({ completedCount: 2, paidRevenue: 200, truncated: false });
-    expect(card(page(), 'Completed Orders (Today)').props.value).toBe(2);
+    expect(card(page(), 'Completed Orders (Placed Today)').props.value).toBe(2);
   });
 });

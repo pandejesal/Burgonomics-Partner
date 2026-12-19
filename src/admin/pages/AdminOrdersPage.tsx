@@ -378,7 +378,19 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
   // terminal statuses, then capped at HISTORY_PAGE_LIMIT): disclose it
   // separately so the live listener's cap can never stand in for it.
   const [historyTruncated, setHistoryTruncated] = useState(false);
-  const historyNotice = historyWindowTruncationNotice(historyTruncated, HISTORY_PAGE_LIMIT);
+  // A history read is a request, not a stream: while it is in flight the table
+  // owns no rows, and a failed read is an error state with a retry - never an
+  // empty result the table would render as "No matching records found".
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  // The loaded row count travels with the truncation flag: a capped feed can
+  // yield far fewer terminal rows than the limit, and the notice must not
+  // claim the limit was shown.
+  const historyNotice = historyWindowTruncationNotice(
+    historyTruncated,
+    HISTORY_PAGE_LIMIT,
+    orders.length,
+  );
 
   // Confirm actions
   const [confirmAction, setConfirmAction] = useState<{
@@ -437,6 +449,8 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     setStoreRestId(null);
     setRestIdAttempt(0);
     setHistoryTruncated(false);
+    setHistoryLoading(false);
+    setHistoryError(null);
     setTodayStats(null);
     setTodayStatsError(null);
   }, []);
@@ -522,17 +536,29 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     let request = 0;
     const load = () => {
       const issued = ++request;
+      // A new request owns the table: the previous outlet's rows and their
+      // truncation notice must not sit under the new filter while it loads,
+      // and an earlier failure must not outlive its retry.
+      setHistoryError(null);
+      setOrders([]);
+      setHistoryTruncated(false);
+      setHistoryLoading(true);
       adminOrdersService
         .getHistory(boardStoreFilter, HISTORY_PAGE_LIMIT)
         .then((page) => {
           if (active && issued === request) {
             setOrders(page.rows);
             setHistoryTruncated(page.truncated);
+            setHistoryLoading(false);
           }
         })
         .catch((err) => {
           if (active && issued === request) {
-            setStreamError(err?.message || "Order history failed to load — retry.");
+            // The failed read owns nothing: drop any rows and say it failed.
+            setOrders([]);
+            setHistoryTruncated(false);
+            setHistoryLoading(false);
+            setHistoryError(err?.message || "Order history failed to load — retry.");
           }
         });
     };
@@ -556,7 +582,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
         if (!active) return;
         request += 1;
         resetOwnedView();
-        setStreamError(err?.message || "Order access could not be verified — retry.");
+        setHistoryError(err?.message || "Order access could not be verified — retry.");
       },
     );
     return () => {
@@ -986,13 +1012,13 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
           subtext="Cooking / preparing"
         />
         <StatCard
-          title="Completed Orders (Today)"
+          title="Completed Orders (Placed Today)"
           value={todayCompletedValue}
           icon={CheckCircle2}
           subtext={todayStatsCaption}
         />
         <StatCard
-          title="Paid Revenue (Today)"
+          title="Paid Revenue (Placed Today)"
           value={todayRevenueValue}
           icon={ShoppingBag}
           subtext={
@@ -1333,19 +1359,40 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
         </div>
       ) : (
         /* History Search & Database Table View */
-        <ResponsiveTable
-          data={filteredOrders}
-          columns={tableColumns}
-          searchPlaceholder="Search OMS core database by Customer, ID, Phone, Store..."
-          searchFields={["id", "address.contactName", "address.contactPhone", "store.name"]}
-          exportFileName="burgonomics-orders-audit"
-          windowTruncated={historyTruncated}
-          onRowClick={(row) => {
-            // The table path already has focusable triggers (the row's
-            // "Monitor"/details button), so the trap's own restore is correct.
-            lastOrderTriggerRef.current = null;
-            setSelectedOrder(row);
-          }}
+        <>
+          {/* A failed history read is an error, not an empty result: say it
+              above the table and offer the retry that reissues the request. */}
+          {historyError && (
+            <div
+              role="alert"
+              className="flex flex-col gap-2 rounded-2xl border border-rose-500/50 bg-rose-950/60 p-3 text-xs font-bold text-rose-200 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <span>{historyError}</span>
+              <button
+                type="button"
+                onClick={() => setStreamEpoch((epoch) => epoch + 1)}
+                className="self-start rounded-xl border border-rose-300/40 px-3 py-1.5 text-[11px] font-black uppercase tracking-wide hover:bg-rose-900/40 sm:self-auto"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+          <ResponsiveTable
+            data={filteredOrders}
+            columns={tableColumns}
+            searchPlaceholder="Search OMS core database by Customer, ID, Phone, Store..."
+            searchFields={["id", "address.contactName", "address.contactPhone", "store.name"]}
+            exportFileName="burgonomics-orders-audit"
+            windowTruncated={historyTruncated}
+            isLoading={historyLoading}
+            loadingLabel="Loading order history"
+            errorMessage={historyError}
+            onRowClick={(row) => {
+              // The table path already has focusable triggers (the row's
+              // "Monitor"/details button), so the trap's own restore is correct.
+              lastOrderTriggerRef.current = null;
+              setSelectedOrder(row);
+            }}
           bulkActions={[
             {
               label: "Bulk Accept Incoming",
@@ -1394,7 +1441,8 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
               },
             },
           ]}
-        />
+          />
+        </>
       )}
 
       {/* Slide-Over Split Panel Drawer for Detailed Order View */}

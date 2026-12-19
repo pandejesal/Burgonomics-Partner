@@ -172,7 +172,7 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
 
       // Empty, honest result for fail-closed scopes (assigned branches
       // missing) — never unfiltered brand-wide numbers for a scoped role.
-      const emptyResult = (warning: string): AnalyticsResult => {
+      const emptyResult = (warning: string | string[]): AnalyticsResult => {
         return {
           period,
           totalRevenue: 0,
@@ -198,7 +198,7 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
             totalDeliveryTrips: 0,
             avgDeliveryDistanceKm: 0,
           },
-          warnings: [warning],
+          warnings: Array.isArray(warning) ? warning : [warning],
           windowCapped: false,
         };
       };
@@ -319,6 +319,41 @@ export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
         }
       } catch {
         warnings.push('Branch details could not be loaded — outlet labels may be missing.');
+      }
+
+      // The city switcher is a real scope dimension: useOrders and the customer
+      // directory apply it. Analytics resolves a BRANCH set first, so narrow
+      // that set to outlets whose branch document records the selected city.
+      // An empty match is an explicit empty report with a warning - never a
+      // silent fall-through, because `branchIds.length === 0` below means
+      // "read every outlet".
+      const cityFilter = selectedCity && selectedCity !== 'all' ? selectedCity.trim() : '';
+      if (cityFilter) {
+        if (branchIds.length === 0) {
+          return emptyResult([
+            ...warnings,
+            `City filter "${cityFilter}" cannot be applied because no outlets were resolved - analytics are not shown.`,
+          ]);
+        }
+        const wantedCity = cityFilter.toLowerCase();
+        const cityBranchIds = branchIds.filter(
+          (id) => (branchMeta[id]?.city || '').trim().toLowerCase() === wantedCity,
+        );
+        if (cityBranchIds.length === 0) {
+          return emptyResult([
+            ...warnings,
+            `No loaded outlet is recorded in ${cityFilter} - analytics are empty for this selection.`,
+          ]);
+        }
+        const citylessOutlets = branchIds.filter(
+          (id) => !(branchMeta[id]?.city || '').trim(),
+        ).length;
+        if (citylessOutlets > 0) {
+          warnings.push(
+            `${citylessOutlets} outlet${citylessOutlets === 1 ? '' : 's'} with no recorded city ${citylessOutlets === 1 ? 'is' : 'are'} excluded by the ${cityFilter} city filter.`,
+          );
+        }
+        branchIds = cityBranchIds;
       }
 
       // Loop 51/120: no hardcoded fallback outlets — empty scope means

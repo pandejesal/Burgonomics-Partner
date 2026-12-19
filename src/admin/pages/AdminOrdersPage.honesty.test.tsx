@@ -145,6 +145,25 @@ async function render(order: Record<string, unknown>) {
   await flush();
 }
 
+async function renderHistory() {
+  await act(async () => {
+    root.render(
+      React.createElement(
+        MemoryRouter,
+        null,
+        React.createElement(AdminOrdersPage, { defaultTab: "history" }),
+      ),
+    );
+  });
+  await flush();
+}
+
+/** Text of the visible alert region, or "" when none is rendered. */
+function alertText(): string {
+  const alert = document.querySelector('[role="alert"]');
+  return (alert?.textContent ?? "").trim();
+}
+
 async function click(element: Element) {
   await act(async () => {
     element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -254,6 +273,29 @@ describe("AdminOrdersPage drawer — restaurant id states", () => {
     ).toBe(true);
   });
 
+  it("retries the failed outlet link read when retry is clicked", async () => {
+    getStoreLink.mockRejectedValueOnce(new Error("network down"));
+    links.byStore.store_retry = {
+      storeId: "store_retry",
+      branchId: "branch_a",
+      restId: "REST-RETRY",
+    };
+    await render(orderFor("store_retry"));
+    await openDrawer();
+
+    expect(document.body.textContent).toContain("could not check");
+    const retry = [...document.body.querySelectorAll("button")].find(
+      (button) => (button.textContent ?? "").trim() === "retry",
+    );
+    expect(retry, "the failed link read must offer retry").toBeTruthy();
+    await click(retry!);
+
+    expect(getStoreLink).toHaveBeenCalledTimes(2);
+    expect(getStoreLink).toHaveBeenLastCalledWith("store_retry");
+    expect(document.body.textContent).toContain("REST-RETRY");
+    expect(document.body.textContent).not.toContain("could not check");
+  });
+
   it("does not check forever when the order carries no store id", async () => {
     await render(orderFor("", { store: { id: "", name: "" } }));
     await openDrawer();
@@ -297,16 +339,7 @@ describe("AdminOrdersPage drawer and board honesty", () => {
       rows: [orderFor("store_alpha", { fulfillment: "delivery" })],
       truncated: false,
     });
-    await act(async () => {
-      root.render(
-        React.createElement(
-          MemoryRouter,
-          null,
-          React.createElement(AdminOrdersPage, { defaultTab: "history" }),
-        ),
-      );
-    });
-    await flush();
+    await renderHistory();
 
     const text = document.body.textContent ?? "";
     expect(text).not.toContain("Dine-In Client");
@@ -354,24 +387,95 @@ describe("AdminOrdersPage drawer and board honesty", () => {
 });
 
 describe("AdminOrdersPage history window", () => {
-  it("discloses a truncated history window and labels the table partial", async () => {
+  it("discloses a truncated history window with the real loaded count", async () => {
     serviceSpy.getHistory.mockResolvedValueOnce({
       rows: [orderFor("store_alpha")],
       truncated: true,
     });
-    await act(async () => {
-      root.render(
-        React.createElement(
-          MemoryRouter,
-          null,
-          React.createElement(AdminOrdersPage, { defaultTab: "history" }),
-        ),
-      );
-    });
-    await flush();
+    await renderHistory();
 
     const text = document.body.textContent ?? "";
-    expect(text).toContain("Showing the newest 50 matching history records");
+    // One row loaded must never be announced as the newest 50 shown.
+    expect(text).toContain("1 loaded");
+    expect(text).toContain("History is limited to the newest 50");
+    expect(text).not.toMatch(/Showing the newest 50/i);
     expect(text).toContain("partial window");
+  });
+
+  it("never claims the limit was shown when a capped feed yielded 5 rows", async () => {
+    serviceSpy.getHistory.mockResolvedValueOnce({
+      rows: Array.from({ length: 5 }, (_, index) =>
+        orderFor("store_alpha", { id: `BUR-93${String(index).padStart(2, "0")}` }),
+      ),
+      truncated: true,
+    });
+    await renderHistory();
+
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("5 loaded");
+    expect(text).not.toMatch(/Showing the newest 50/i);
+    expect(text).toMatch(/NOT in the table or its CSV export/i);
+  });
+
+  it("renders a failed history read as an alert with retry, never as an empty table", async () => {
+    serviceSpy.getHistory.mockRejectedValueOnce(new Error("permission-denied"));
+    await renderHistory();
+
+    expect(alertText()).toContain("permission-denied");
+    // The failed read owns no rows: it is neither an empty result nor a page.
+    expect(document.body.textContent).not.toContain("No matching records found");
+
+    // Retry reissues the read; a successful answer clears the alert.
+    serviceSpy.getHistory.mockResolvedValueOnce({
+      rows: [orderFor("store_alpha")],
+      truncated: false,
+    });
+    const retry = [...document.body.querySelectorAll("button")].find(
+      (button) => (button.textContent ?? "").trim() === "Retry",
+    );
+    expect(retry, "a failed history read must offer Retry").toBeTruthy();
+    await click(retry!);
+
+    expect(serviceSpy.getHistory).toHaveBeenCalledTimes(2);
+    expect(alertText()).toBe("");
+    expect(document.body.textContent).toContain(ORDER_ID);
+  });
+
+  it("drops the previous outlet's rows when a new history request starts", async () => {
+    serviceSpy.getHistory.mockResolvedValueOnce({
+      rows: [orderFor("store_alpha")],
+      truncated: true,
+    });
+    await renderHistory();
+    expect(document.body.textContent).toContain(ORDER_ID);
+    expect(document.body.textContent).toContain("History is limited");
+
+    let release!: (page: { rows: any[]; truncated: boolean }) => void;
+    serviceSpy.getHistory.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    const storeSelect = [...document.body.querySelectorAll("select")].find((select) =>
+      (select.textContent ?? "").includes("ALL STORES OUTLETS"),
+    );
+    expect(storeSelect, "the history board must offer the outlet filter").toBeTruthy();
+    await act(async () => {
+      storeSelect!.value = "store_alpha";
+      storeSelect!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush(2);
+
+    // The old page's rows and truncation notice must not sit under the new
+    // filter while its read is still in flight.
+    expect(document.body.textContent).not.toContain(ORDER_ID);
+    expect(document.body.textContent).not.toContain("History is limited");
+
+    await act(async () => {
+      release({ rows: [orderFor("store_alpha", { id: "BUR-9202" })], truncated: false });
+    });
+    await flush();
+    expect(document.body.textContent).toContain("BUR-9202");
   });
 });

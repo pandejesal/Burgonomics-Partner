@@ -152,4 +152,61 @@ describe('adminCustomersService.listenLiveCustomers', () => {
     expect(customer.lastOrderDate).toBe('');
     expect(customer.joinedAt).toBe('');
   });
+
+  it('keeps a finite epoch number that is outside Date range from aborting the snapshot', () => {
+    // 1e20 / MAX_VALUE are finite but Invalid Dates: toISOString() throws.
+    const [customer] = listen([
+      {
+        id: 'cust_epoch',
+        data: {
+          name: 'Epoch',
+          lastActiveAt: 1_766_000_000_000,
+          createdAt: Number.MAX_VALUE,
+        },
+      },
+    ]);
+
+    expect(customer.lastOrderDate).toBe(new Date(1_766_000_000_000).toISOString());
+    expect(customer.joinedAt).toBe('');
+  });
+
+  it('reads a Date instance and rejects an invalid one', () => {
+    const [customer] = listen([
+      {
+        id: 'cust_date_instance',
+        data: {
+          name: 'Date instance',
+          lastActiveAt: new Date('2026-05-01T00:00:00.000Z'),
+          createdAt: new Date(Number.NaN),
+        },
+      },
+    ]);
+
+    expect(customer.lastOrderDate).toBe('2026-05-01T00:00:00.000Z');
+    expect(customer.joinedAt).toBe('');
+  });
+
+  it('reads a { toDate } timestamp and rejects an invalid date from it', () => {
+    const [customer] = listen([
+      {
+        id: 'cust_to_date',
+        data: {
+          name: 'ToDate',
+          lastActiveAt: { toDate: () => new Date('2026-06-01T00:00:00.000Z') },
+          createdAt: { toDate: () => new Date('not a date') },
+        },
+      },
+    ]);
+
+    expect(customer.lastOrderDate).toBe('2026-06-01T00:00:00.000Z');
+    expect(customer.joinedAt).toBe('');
+  });
+
+  it('rejects out-of-range seconds instead of throwing', () => {
+    const [customer] = listen([
+      { id: 'cust_huge_seconds', data: { name: 'Huge', lastActiveAt: { seconds: 1e20 } } },
+    ]);
+
+    expect(customer.lastOrderDate).toBe('');
+  });
 });

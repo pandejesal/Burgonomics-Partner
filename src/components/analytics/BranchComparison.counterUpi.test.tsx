@@ -49,4 +49,10 @@ describe('BranchComparison — counter-UPI channel reconciliation', () => {
     expect(html).toContain('Cash: ₹250');
     expect(html).toContain('Channels ₹850 / Net ₹850');
   });
+
+  it('says Not recorded instead of rendering a blank city', () => {
+    const html = render([branch({ city: '' })]);
+
+    expect(html).toContain('Not recorded');
+  });
 });

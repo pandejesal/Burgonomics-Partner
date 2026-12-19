@@ -764,9 +764,15 @@ export interface OrderHistoryWindow {
   truncated: boolean;
 }
 
-/** Today's completed work, as the OMS KPI cards must report it. */
+/**
+ * Today's completed work, as the OMS KPI cards must report it.
+ *
+ * "Today" is the PLACED day (`createdAt >= 00:00 IST`): a ticket placed before
+ * midnight and completed after it is not in this window, so the cards say
+ * "Placed Today" rather than claiming every completion of the day.
+ */
 export interface TodayCompletedStats {
-  /** Orders COMPLETED since 00:00 IST today. */
+  /** Orders placed today (IST) that are COMPLETED. */
   completedCount: number;
   /** Sum of `grandTotal` over those completions whose payment is Paid. */
   paidRevenue: number;
@@ -1028,6 +1034,13 @@ export const adminOrdersService = {
    * business day start 5h30m early. It is a live listener, so finishing an
    * order updates the cards without a reload, and it re-subscribes at the next
    * IST midnight so a wall-mounted board does not keep showing yesterday.
+   *
+   * The anchor is `createdAt` (when the order was PLACED), because that is the
+   * only ordered field with an index alongside `branchId`. A ticket placed
+   * before midnight and completed after it is therefore NOT counted: the
+   * figures are "placed today and completed", and the cards are titled that
+   * way. Counting every completion of the day needs a `completedAt`-ordered
+   * read and a new composite index - an owner decision, not a silent relabel.
    *
    * `where(createdAt >= …) + orderBy(createdAt)` on `branchId in` chunks is the
    * exact shape `fetchOrdersForBranchChunks` (analytics) already reads, so it

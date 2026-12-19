@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   OPEN_ORDER_PAGE_SIZE,
+  historyWindowTruncationNotice,
   orderWindowTruncationNotice,
   orderWindowBranchChunkSize,
   pageWasCapped,
@@ -87,6 +88,43 @@ describe('A7 #2 — the open-ticket window is generous, bounded and explicit', (
     // A 5-code status list would multiply past the cap — the reason this is a
     // larger page rather than a `status.code in [...]` filter today.
     expect(orderWindowBranchChunkSize(10, 5)).toBe(6);
+  });
+});
+
+describe('history window notice — states the limit, never a count it cannot know', () => {
+  it('says nothing when the loaded history is complete', () => {
+    expect(historyWindowTruncationNotice(false, 50, 1)).toBeNull();
+  });
+
+  it('does not claim the limit was shown when a capped feed yielded 5 terminal rows', () => {
+    const notice = historyWindowTruncationNotice(true, 50, 5)!;
+
+    expect(notice).toContain('5 loaded');
+    // The audited copy said "Showing the newest 50 matching history records"
+    // for a page that held 5.
+    expect(notice).not.toMatch(/Showing the newest 50/i);
+    expect(notice).toMatch(/NOT in the table or its CSV export/i);
+  });
+
+  it('discloses the 50-row limit when the page really is full', () => {
+    const notice = historyWindowTruncationNotice(true, 50, 50)!;
+
+    expect(notice).toContain('newest 50');
+    expect(notice).toContain('50 loaded');
+  });
+
+  it('still names the limit when no loaded count is passed', () => {
+    const notice = historyWindowTruncationNotice(true, 50)!;
+
+    expect(notice).toContain('newest 50');
+    expect(notice).not.toContain('loaded');
+  });
+
+  it('falls back to 50 for a nonsense limit and ignores a nonsense loaded count', () => {
+    const notice = historyWindowTruncationNotice(true, Number.NaN, Number.NaN)!;
+
+    expect(notice).toContain('newest 50');
+    expect(notice).not.toContain('loaded');
   });
 });
 
