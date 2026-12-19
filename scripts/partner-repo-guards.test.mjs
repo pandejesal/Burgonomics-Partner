@@ -520,18 +520,33 @@ test('the CSP names every reCAPTCHA connect origin the App Check provider needs'
 
 
 // ---------------------------------------------------------------------------
-// W18-R4-09 (2026-12-19): the partner web policy that actually deploys is the
-// INTERSECTION of the root firebase.json partner hosting header and this app's
-// index.html meta CSP. The two live in different repos, so a root header edit
-// could leave the meta stale (or vice versa) and silently break App Check:
-// initAppCheck swallows a reCAPTCHA failure. The header check runs only in the
-// monorepo checkout; a standalone partner clone has no ../firebase.json and
-// skips explicitly.
+// W18-R4-09 (2026-12-19), narrowed by W19-R4-01: on the web deployment the
+// effective policy is the INTERSECTION of the root firebase.json partner
+// hosting header and this app's index.html meta CSP, so an origin the meta
+// sponsors but the header omits is blocked. This guard asserts ONLY the
+// reCAPTCHA-origin contract: every reCAPTCHA v3 origin the meta sponsors
+// (RECAPTCHA_META_ORIGINS) must also appear in the header. initAppCheck
+// swallows a reCAPTCHA failure, so that contract breaks silently, which is why
+// it is pinned. It is NOT a full header ⊇ meta intersection check.
+//
+// Known reviewed divergences, accepted and deliberately NOT asserted here:
+//   - header img-src lacks blob: (meta has it; object URLs currently feed
+//     download anchors only);
+//   - header frame-src lacks https://accounts.google.com (meta has it; no
+//     Google Identity Services popup code exists);
+//   - header connect-src lacks capacitor://localhost (native-only origin; the
+//     hosting header never applies inside the Capacitor shell).
+// A full intersection check, or widening the root header, is an owner decision
+// for the root repository, not something this partner-repo guard can require.
+// The header check runs only in the monorepo checkout; a standalone partner
+// clone has no ../firebase.json and skips explicitly.
 // ---------------------------------------------------------------------------
 
 /**
  * reCAPTCHA v3 origins the partner meta CSP sponsors, by directive. Both the
- * header and the meta must allow each one for the provider to work.
+ * header and the meta must allow each one for the provider to work. This is the
+ * whole cross-repo contract: other header/meta divergences are recorded in the
+ * block above, not checked.
  */
 const RECAPTCHA_META_ORIGINS = Object.freeze({
   'script-src': ['https://www.google.com', 'https://www.gstatic.com'],
