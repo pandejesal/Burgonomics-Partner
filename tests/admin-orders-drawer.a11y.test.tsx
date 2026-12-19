@@ -124,7 +124,7 @@ async function flush(times = 6) {
   }
 }
 
-async function render() {
+async function render(orderOverride: Record<string, unknown> = order) {
   await act(async () => {
     root.render(
       React.createElement(MemoryRouter, null, React.createElement(AdminOrdersPage, null)),
@@ -133,7 +133,7 @@ async function render() {
   await flush();
   // Deliver one live ticket, then let the board paint the card.
   await act(async () => {
-    listeners.next?.([order]);
+    listeners.next?.([orderOverride]);
   });
   await flush();
 }
@@ -230,5 +230,20 @@ describe("A11Y-08: order details slide-over is a labelled modal", () => {
 
     expect(queryByRole(document.body, "dialog")).toBeNull();
     expect(document.activeElement).toBe(row);
+  });
+
+  it("an undated order says 'not recorded' and never claims elapsed minutes", async () => {
+    // W17-R3-01: the service used to fabricate placedAt "now" for a doc with
+    // no timestamp, so this card read "0m ago" and the drawer printed a time.
+    await render({ ...order, placedAt: undefined });
+
+    expect(container.textContent).toContain("not recorded");
+    expect(container.textContent).not.toContain("0m ago");
+    expect(container.textContent).not.toContain("NaNm ago");
+
+    await click(card());
+
+    getByRole(document.body, "dialog", { name: ORDER_ID });
+    expect(document.body.textContent).toContain("PLACED AT: not recorded");
   });
 });

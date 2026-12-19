@@ -94,6 +94,33 @@ describe('admin order row — ambiguous KOT', () => {
   });
 });
 
+describe('admin order row — undated docs stay undated', () => {
+  /**
+   * W17-R3-01: toRichOrder re-invented `createdAt`/`placedAt` as "now" when a
+   * doc carried neither (Delivery docs may omit createdAt). The board then
+   * claimed 0m elapsed for an old ticket, never marked it late, and the KOT
+   * printed a fresh time. Absence must survive the mapping.
+   */
+  it('maps an order with no timestamps to no readable placedAt (never a fabricated now)', () => {
+    const rich = toRichOrderForTest('ord_undated', { items: [] });
+    expect(rich.placedAt ?? '').toBe('');
+    expect(rich.placedAt ? new Date(rich.placedAt).getTime() : Number.NaN).toBeNaN();
+  });
+
+  it('keeps a dated order timestamp exactly as the doc recorded it', () => {
+    const rich = toRichOrderForTest('ord_dated', rawOrder());
+    expect(rich.placedAt).toBe(new Date(1762099000_000).toISOString());
+  });
+
+  it('does not stamp "now" onto a timeline entry that carried no timestamp', () => {
+    const rich = toRichOrderForTest('ord_undated_timeline', {
+      items: [],
+      timeline: [{ title: 'Placed', actor: 'system' }],
+    });
+    expect(rich.timeline[0]?.timestamp ?? '').toBe('');
+  });
+});
+
 /**
  * The accept button promises a print only where the server's cash-KOT lane
  * actually queues one: cash/pay-at-store AND paid counter-UPI walk-ins

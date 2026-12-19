@@ -3,12 +3,6 @@ import { useAnalytics, type DailyRevenue } from '@/hooks/useAnalytics';
 import { exportToCsv } from '@/utils/exportCsv';
 import { istDayKey } from '@/utils/analyticsMath';
 
-/** Local YYYY-MM-DD for a Date (never UTC-shifted by toISOString). */
-export function toLocalISODate(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
 /**
  * Default report range: the last seven IST calendar days, inclusive of today.
  *

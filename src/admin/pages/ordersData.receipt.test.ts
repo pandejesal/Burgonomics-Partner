@@ -269,3 +269,20 @@ describe("thermal invoice reconciliation", () => {
     expect(receipt).toContain("₹      999.00");
   });
 });
+
+describe("undated order printing", () => {
+  it("prints 'Not recorded' on KOT and invoice instead of the current clock", () => {
+    const undated: RichOrder = { ...paidModifierWithCoupon(), placedAt: undefined };
+
+    const kot = getThermalReceiptText(undated, "KOT", 48);
+    expect(kot).toMatch(/^TIME\s+: Not recorded$/m);
+
+    const invoice = getThermalReceiptText(undated, "INVOICE", 48);
+    expect(invoice).toMatch(/^DATE\s+: Not recorded$/m);
+  });
+
+  it("keeps printing the real placement time when the order has one", () => {
+    const kot = getThermalReceiptText(paidModifierWithCoupon(), "KOT", 48);
+    expect(kot).not.toContain("TIME    : Not recorded");
+  });
+});

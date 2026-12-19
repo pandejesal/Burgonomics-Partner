@@ -1114,10 +1114,17 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                       </div>
                     ) : (
                       colOrders.map((order) => {
-                        const elapsedMins = Math.round(
-                          (Date.now() - new Date(order.placedAt).getTime()) / 60000,
-                        );
+                        const placedAtMs = order.placedAt
+                          ? new Date(order.placedAt).getTime()
+                          : Number.NaN;
+                        // An undated order has no elapsed time: never render
+                        // "NaNm"/"0m ago" from a fabricated epoch, and never
+                        // mark it late off a guess.
+                        const elapsedMins = Number.isFinite(placedAtMs)
+                          ? Math.round((Date.now() - placedAtMs) / 60000)
+                          : null;
                         const isLate =
+                          elapsedMins !== null &&
                           elapsedMins > 25 &&
                           order.orderStatus !== "Completed" &&
                           order.orderStatus !== "Cancelled";
@@ -1154,7 +1161,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                                 <span
                                   className={`text-[10px] font-mono font-bold ${isLate ? "text-red-500" : "text-gray-400"}`}
                                 >
-                                  {elapsedMins}m ago
+                                  {elapsedMins === null ? "not recorded" : `${elapsedMins}m ago`}
                                 </span>
                               </div>
                             </div>

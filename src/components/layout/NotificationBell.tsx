@@ -14,25 +14,41 @@ export function NotificationBell() {
     return null;
   }
 
+  // A degraded count with a zero fallback is UNKNOWN, not "nothing unread":
+  // the all-read 50-row window can hide unread rows outside it. Keep an
+  // amber marker so the bell never reads as fully caught up. A non-degraded
+  // zero is a proven zero and renders nothing.
+  const showUnreadCount = unreadCount > 0;
+  const unreadCountUnavailable = unreadCountDegraded && unreadCount === 0;
+
   return (
     <Link
       to="/notifications"
       className="relative grid h-11 w-11 place-items-center hover:bg-primary/5 rounded-xl transition-colors cursor-pointer"
       title="Notifications"
       aria-label={
-        unreadCount > 0
+        showUnreadCount
           ? `Notifications, ${unreadCount}${unreadCountDegraded ? '+' : ''} unread`
-          : 'Notifications'
+          : unreadCountUnavailable
+            ? 'Notifications, unread count unavailable'
+            : 'Notifications'
       }
     >
       <Bell className="w-5 h-5 text-text-secondary" aria-hidden="true" />
-      {unreadCount > 0 && (
+      {showUnreadCount && (
         <span
           aria-hidden="true"
           className="absolute -top-1 -right-1 min-w-4.5 h-4.5 px-1 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center shadow-xs"
         >
           {unreadCount > 9 ? '9+' : `${unreadCount}${unreadCountDegraded ? '+' : ''}`}
         </span>
+      )}
+      {unreadCountUnavailable && (
+        <span
+          aria-hidden="true"
+          data-testid="notification-unread-unavailable"
+          className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-amber-400 border border-white dark:border-neutral-900 shadow-xs"
+        />
       )}
     </Link>
   );

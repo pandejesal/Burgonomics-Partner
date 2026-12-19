@@ -414,6 +414,20 @@ describe('useNotifications — inbox collection path', () => {
     expect(h.updates.map((e) => e.path[e.path.length - 1]).sort()).toEqual(['n1', 'n3']);
   });
 
+  it('reports a total mark-all failure as nothing marked, never as a partial success', async () => {
+    seedInbox([notificationDoc('n1', false), notificationDoc('n2', false)]);
+    h.deletedIds.add('n1');
+    h.deletedIds.add('n2');
+    const hook = await mount();
+
+    await act(async () => {
+      await expect(hook.markAllAsRead.mutateAsync()).rejects.toThrow(
+        /No notifications could be marked read: 0 of 2/i,
+      );
+    });
+    expect(h.updates).toEqual([]);
+  });
+
   it('cannot report "all read" from an empty top-level collection while the inbox has unread docs', async () => {
     // Top-level `notifications` is deliberately NOT seeded: no writer in the
     // product produces documents there. Only the real inbox has an unread row.

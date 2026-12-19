@@ -156,7 +156,55 @@ describe.each(['iso', 'timestamp'] as const)('bounded recent-order queries (%s)'
     seed('delivered', shape);
     const orders = await adminOrdersService.getHistory(scope === 'global' ? null : 'branch_recent', 100);
     expect(orders.map((o) => o.id)).toContain(newestId);
-    if (scope === 'scoped') expect(orders.map((o) => o.id)).not.toContain('foreign_newest');
+    if (scope === 'scoped') {
+      expect(orders.map((o) => o.id)).not.toContain('foreign_newest');
+      // The one-shot alias read is bounded like the direct pages (W17-R3-05).
+      // The global no-branch read returns from its two ordered pages before
+      // the alias merge, so only the scoped path issues it.
+      expect(
+        vi.mocked(fetchAliasedStoreOrders).mock.calls.at(-1)![2],
+      ).toMatchObject({ limit: OPEN_ORDER_PAGE_SIZE });
+    }
+  });
+
+  it('Control Room live board: alias read is bounded and its cap is disclosed then cleared', async () => {
+    seed('pending', shape);
+    const next = vi.fn();
+    const error = vi.fn();
+    const cleanup = adminOrdersService.listenLiveOrders('branch_recent', next, error);
+
+    await vi.waitFor(() => expect(next).toHaveBeenCalled());
+    // W17-R3-05: this read rides every snapshot; it must carry the same page
+    // bound as the direct feed instead of pulling the whole Delivery history.
+    expect(
+      vi.mocked(fetchAliasedStoreOrders).mock.calls.at(-1)![2],
+    ).toMatchObject({ role: 'branch_owner', limit: OPEN_ORDER_PAGE_SIZE });
+    expect(next.mock.calls.at(-1)![1]).toEqual({ truncated: false });
+
+    const aliasDoc = (id: string) => ({
+      id,
+      data: {
+        branchId: 'branch_recent',
+        status: 'pending',
+        items: [],
+        total: 100,
+        createdAt: new Date(Date.UTC(2026, 9, 24)).toISOString(),
+      },
+    });
+    // A FULL alias page is a disclosed bound, not a complete set.
+    vi.mocked(fetchAliasedStoreOrders).mockImplementation(async () =>
+      Array.from({ length: OPEN_ORDER_PAGE_SIZE }, (_, index) => aliasDoc(`alias_${index}`)),
+    );
+    h.snapshots.at(-1)!.emit();
+    await vi.waitFor(() => expect(next.mock.calls.at(-1)![1]).toEqual({ truncated: true }));
+
+    // A SHORT alias page proves the set fits: the disclosure turns back off.
+    vi.mocked(fetchAliasedStoreOrders).mockImplementation(async () => [aliasDoc('alias_short')]);
+    h.snapshots.at(-1)!.emit();
+    await vi.waitFor(() => expect(next.mock.calls.at(-1)![1]).toEqual({ truncated: false }));
+
+    expect(error).not.toHaveBeenCalled();
+    cleanup();
   });
 
   it.each(['scoped', 'global'])('Control Room live listener includes newest (%s)', async (scope) => {

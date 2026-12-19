@@ -26,9 +26,12 @@ type NotificationTab = 'all' | 'order' | 'ticket' | 'system';
  */
 export function markAllReadOutcomeCopy(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
-  return message.startsWith('Partial failure')
-    ? 'Some notifications may still be unread.'
-    : 'Nothing was marked read.';
+  // "Partial failure: marked 0 of 3 …" is not partial in any useful sense:
+  // nothing was marked. Older hook builds could emit that wording, so the
+  // page treats a zero-marked batch as a total failure either way.
+  const partiallyMarked =
+    message.startsWith('Partial failure') && !/\bmarked 0 of\b/.test(message);
+  return partiallyMarked ? 'Some notifications may still be unread.' : 'Nothing was marked read.';
 }
 
 /**
@@ -67,6 +70,7 @@ export function NotificationsPage() {
     /** Whole-inbox total and cap flag: the list is only a window (F7). */
     inboxTotal,
     inboxCapped,
+    inboxLimit,
     isLoading,
     isReadError,
     readFailCopy,
@@ -97,6 +101,19 @@ export function NotificationsPage() {
   const unreadCount =
     serverUnreadCount ?? notifications.filter((n) => !n.read).length;
 
+  // A 50-row window with the count aggregate failed proves only a LOWER
+  // BOUND: the total is unknown, so neither the All tab nor a cap notice may
+  // present the window as the inbox. A short window still equals the total
+  // (orderBy+limit returns fewer only when there are no more rows).
+  const inboxWindowAtLimit =
+    typeof inboxLimit === 'number' && notifications.length >= inboxLimit;
+  const inboxTotalUnavailable = inboxTotal === undefined && inboxWindowAtLimit;
+  const inboxCountLabel =
+    inboxTotal ?? (inboxWindowAtLimit ? `${notifications.length}+` : notifications.length);
+  // Degraded count with a zero fallback is "unknown", not "nothing unread":
+  // the capped all-read window can hide unread rows outside it.
+  const unreadCountUnavailable = unreadCountDegraded && unreadCount === 0;
+
   return (
     <div className="space-y-6 max-w-4xl mx-auto pb-16 select-none">
       {/* Header */}
@@ -108,6 +125,15 @@ export function NotificationsPage() {
               <span className="text-xs px-2.5 py-0.5 rounded-full bg-accent text-white font-bold">
                 {unreadCount}
                 {unreadCountDegraded ? '+' : ''} New
+              </span>
+            )}
+            {unreadCountUnavailable && (
+              <span
+                role="status"
+                aria-label="Unread count unavailable"
+                className="text-xs px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold"
+              >
+                Unread count unavailable
               </span>
             )}
           </h1>
@@ -187,7 +213,7 @@ export function NotificationsPage() {
               : 'text-neutral-400 hover:text-white'
           }`}
         >
-          All ({inboxTotal ?? notifications.length})
+          All ({inboxCountLabel})
         </button>
 
         <button
@@ -234,13 +260,20 @@ export function NotificationsPage() {
       </div>
 
       {/* F7: the list is a bounded window. The tab shows the server total and
-          this line says so; the window is never presented as the inbox. */}
-      {inboxCapped && (
+          this line says so; the window is never presented as the inbox. When
+          the aggregate failed, a full window is only a lower bound and the
+          notice says the total is unavailable instead of disappearing. */}
+      {inboxCapped ? (
         <p className="text-[11px] text-neutral-500" role="note">
           Showing the newest {notifications.length} of {inboxTotal} notifications. Older
           notifications are not listed.
         </p>
-      )}
+      ) : inboxTotalUnavailable ? (
+        <p className="text-[11px] text-neutral-500" role="note">
+          Showing the newest {notifications.length} notifications. The inbox may hold more
+          — total unavailable.
+        </p>
+      ) : null}
 
       {/* Notification Stream List */}
       {isLoading ? (

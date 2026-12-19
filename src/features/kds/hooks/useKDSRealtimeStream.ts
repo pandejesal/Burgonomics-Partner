@@ -1842,14 +1842,19 @@ export function useKDSRealtimeStream() {
 
       const publishChunkedMerge = (
         aliased: Array<{ id: string; data: Record<string, any> }>,
+        aliasResolved = true,
       ): void => {
         if (!alive) return;
         // A feed that errored in this generation is terminal: a late snapshot
         // or merge must not publish data or advertise recovery (same rule as
         // the single-listener ingest below).
         if (feedFailures.has("primary")) return;
-        if (pageWasCapped(aliased.length)) {
-          aliasPageCapped = true;
+        if (aliasResolved) {
+          // Re-evaluate, never latch: a later SHORT alias page proves the
+          // aliased set fits and clears the notice, exactly like the
+          // single-listener path's noteFeedPage. A FAILED alias read
+          // (`aliasResolved` false) proves nothing, so it keeps the last state.
+          aliasPageCapped = pageWasCapped(aliased.length);
           refreshChunkedCapped();
         }
         const seen = new Set<string>();
@@ -1927,7 +1932,7 @@ export function useKDSRealtimeStream() {
                   if (!alive) return;
                   if (!ingestionGate.isCurrent(mergeToken)) return;
                   if (latestAuthScopeKeyRef.current !== mergeScope) return;
-                  publishChunkedMerge([]);
+                  publishChunkedMerge([], false);
                 });
             },
             (err) => {

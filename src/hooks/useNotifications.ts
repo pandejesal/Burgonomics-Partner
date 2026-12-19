@@ -225,6 +225,16 @@ export function useNotifications() {
       }
 
       if (failedCount > 0) {
+        // A batch where NOTHING was marked read is a total failure, not a
+        // partial one: the old single "Partial failure" sentence for 0 of N
+        // made the page say "Some notifications may still be unread." when
+        // every write had been denied.
+        if (markedCount === 0) {
+          throw new Error(
+            `No notifications could be marked read: 0 of ${docs.length} were marked read; ` +
+              `${failedCount} failed: ${errorText(firstFailure)}`
+          );
+        }
         throw new Error(
           `Partial failure: marked ${markedCount} of ${docs.length} notifications as read; ` +
             `${failedCount} could not be marked read: ${errorText(firstFailure)}`

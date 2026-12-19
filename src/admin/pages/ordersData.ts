@@ -14,8 +14,16 @@ function strOfLineNote(item: { notes?: unknown; specialInstructions?: unknown })
   return typeof value === "string" ? value.trim() : "";
 }
 
-export interface RichOrder extends Omit<Order, "status" | "petpoojaStatus"> {
+export interface RichOrder extends Omit<Order, "status" | "petpoojaStatus" | "placedAt"> {
   // We'll keep our own flexible status for admin state but match features/orders/models
+  /**
+   * Placement time, ABSENT when the source doc carries no readable timestamp
+   * (Delivery docs may omit `createdAt`). The admin mapper used to invent
+   * "now" here, which made an old ticket read 0m old, hid it from the late
+   * detector and printed a fresh time on its KOT. Absence stays absence:
+   * every surface renders "not recorded" instead.
+   */
+  placedAt?: Order["placedAt"];
   customerEmail?: string;
   customerCohort?: string;
   /**
@@ -727,14 +735,17 @@ export function getThermalReceiptText(
     for (const part of wrap(line, indent)) text += part + "\n";
   };
 
-  const nowStr = new Date().toLocaleString();
+  // An undated order has no time to print. The old fallback printed the
+  // current clock, so a KOT/invoice for a doc without `placedAt` claimed a
+  // placement time it never had.
+  const undatedLabel = "Not recorded";
 
   if (type === "KOT") {
     emit(center("KITCHEN ORDER TICKET"));
     emit(`ORDER ID: ${order.id}    (${order.fulfillment.toUpperCase()})`, "         ");
     emit(`KOT NO  : ${order.petpoojaDetails?.kotId || "KOT-PENDING"}`);
     emit(`STORE   : ${order.store.name}`);
-    emit(`TIME    : ${order.placedAt ? new Date(order.placedAt).toLocaleTimeString() : nowStr}`);
+    emit(`TIME    : ${order.placedAt ? new Date(order.placedAt).toLocaleTimeString() : undatedLabel}`);
     emit(doubleLineSeparator);
     emit("QTY   ITEM NAME / MODIFIERS");
     emit(lineSeparator);
@@ -772,7 +783,7 @@ export function getThermalReceiptText(
     emit("GSTIN   : [see outlet board / request tax invoice]");
     emit(lineSeparator);
     emit(`INVOICE : ${order.id}`);
-    emit(`DATE    : ${order.placedAt ? new Date(order.placedAt).toLocaleString() : nowStr}`, "          ");
+    emit(`DATE    : ${order.placedAt ? new Date(order.placedAt).toLocaleString() : undatedLabel}`, "          ");
     emit(`CUST    : ${order.address?.contactName || order.id}`, "          ");
     emit(`PHONE   : ${order.address?.contactPhone || "N/A"}`);
     emit(`TYPE    : ${order.fulfillment.toUpperCase()}`);

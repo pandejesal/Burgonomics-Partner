@@ -134,6 +134,16 @@ function sortMergedDocs(
 }
 
 /**
+ * Ascending placement key for the live board (oldest work first). An order
+ * whose doc carries no timestamp has no placement time: it sorts LAST rather
+ * than as epoch 0, which would put it ahead of every real ticket.
+ */
+function placedAtAscMs(order: RichOrder): number {
+  const ms = orderDocTimeMs({ placedAt: order.placedAt });
+  return ms > 0 ? ms : Number.POSITIVE_INFINITY;
+}
+
+/**
  * Full-refund words the settlement/analytics writers stamp on docs
  * (FULL_REFUND_STATUSES in settlementMath/analyticsMath). The board used to
  * match only the exact top-level "refunded", so a "fully_refunded" (or
@@ -549,7 +559,11 @@ export const toRichOrderForTest: (id: string, raw: Record<string, any>) => RichO
 
 function toRichOrder(id: string, raw: Record<string, any>): RichOrder {
   const o = normalizeOrderDoc(id, raw);
-  const createdAt = isoTime(raw.createdAt ?? raw.placedAt, new Date().toISOString());
+  // Timestamps are carried only when the doc has them. Delivery docs may lack
+  // createdAt; the old `new Date().toISOString()` fallback invented "now", so
+  // an undated ticket read 0m old, escaped the late detector and printed a
+  // fresh time on its KOT. Absence stays absence (empty -> omitted below).
+  const createdAt = isoTime(raw.createdAt ?? raw.placedAt, "");
   const placedAt = isoTime(raw.placedAt ?? raw.createdAt, createdAt);
   const storeId =
     typeof raw.store?.id === "string" && raw.store.id
@@ -599,7 +613,7 @@ function toRichOrder(id: string, raw: Record<string, any>): RichOrder {
     totals: toTotals(o, raw),
     promo: toAppliedPromo(raw),
     payment,
-    placedAt,
+    ...(placedAt ? { placedAt } : {}),
     orderStatus: toRichStatus(o, raw),
     paymentStatus: RICH_PAYMENT_STATUS[payment.status],
     petpoojaStatus: toRichPetpooja(raw),
@@ -689,7 +703,12 @@ async function fetchScopedOrders(
   const aliasScope = selection
     ? [...new Set([selection, branchIdForDeliveryStore(selection)].filter((id): id is string => !!id))]
     : [...scope.branchIds];
-  for (const aliased of await fetchAliasedStoreOrders(db, aliasScope, { role: readRole })) {
+  // Bounded exactly like the direct pages above: the alias read rides the same
+  // page contract, so it must not pull a store's whole Delivery history.
+  for (const aliased of await fetchAliasedStoreOrders(db, aliasScope, {
+    role: readRole,
+    limit: OPEN_ORDER_PAGE_SIZE,
+  })) {
     if (!merged.has(aliased.id)) merged.set(aliased.id, aliased.data);
   }
 
@@ -844,15 +863,25 @@ export const adminOrdersService = {
         void (async () => {
           try {
             const aliasScope = selection ? [selection] : scope.branchIds;
-            const aliased = await fetchAliasedStoreOrders(db, aliasScope, { role: user?.role ?? null });
+            const aliased = await fetchAliasedStoreOrders(db, aliasScope, {
+              role: user?.role ?? null,
+              // Same page contract as the direct feeds: this store-id read
+              // rides every snapshot, so it must be bounded too.
+              limit: OPEN_ORDER_PAGE_SIZE,
+            });
             if (!active() || !ingestionGate.isCurrent(token)) return;
+            // A full alias page is a disclosed bound, not a complete set. The
+            // key is re-evaluated on every resolved page (never latched), so a
+            // later short page turns the disclosure back off.
+            if (pageWasCapped(aliased.length)) cappedKeys.add("alias");
+            else cappedKeys.delete("alias");
             const merged = new Map([...pages.values()].flatMap((p) => [...p.entries()]));
             for (const row of aliased) {
               if (!merged.has(row.id) && rowBelongsToScope(row.data, scope, selection)) merged.set(row.id, row.data);
             }
             const live = sortMergedDocs(merged).map(({ id, data }) => toRichOrder(id, data))
               .filter((order) => LIVE_STATUSES.has(order.orderStatus))
-              .sort((a, b) => orderDocTimeMs({ placedAt: a.placedAt }) - orderDocTimeMs({ placedAt: b.placedAt }));
+              .sort((a, b) => placedAtAscMs(a) - placedAtAscMs(b));
             // A7 #2: the window flag travels WITH the rows, so a truncated board
             // can never be rendered as a complete one.
             onUpdate(live, { truncated: cappedKeys.size > 0 });

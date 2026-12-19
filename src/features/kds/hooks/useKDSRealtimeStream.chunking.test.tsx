@@ -36,6 +36,7 @@ interface RecordedListener {
 const h = vi.hoisted(() => ({
   listeners: [] as RecordedListener[],
   cueCalls: [] as Array<[boolean, number]>,
+  aliasPages: [] as Array<Array<{ id: string; data: Record<string, unknown> }>>,
   ordersValue: null as null | {
     orders: unknown[];
     isLoading: boolean;
@@ -74,6 +75,13 @@ vi.mock('firebase/firestore', () => ({
 }));
 
 vi.mock('@/config/firebase', () => ({ db: { __mockDb: true } }));
+// The alias read is the only external read the chunked path makes besides the
+// chunk listeners; queue its pages per call so the cap re-evaluation is
+// provable (a full page then a short one).
+vi.mock('@/utils/orderContract', async (original) => ({
+  ...await original<typeof import('@/utils/orderContract')>(),
+  fetchAliasedStoreOrders: async () => h.aliasPages.shift() ?? [],
+}));
 vi.mock('@/hooks/useOrders', () => ({ useOrders: () => h.ordersValue }));
 vi.mock('@/utils/kdsAudio', () => ({
   playKDSArrivalCue: (hasNewOrder: boolean, pendingCount: number) => {
@@ -94,6 +102,7 @@ import { QueryClient, QueryClientProvider, notifyManager } from '@tanstack/react
 import { useKDSRealtimeStream } from '@/features/kds/hooks/useKDSRealtimeStream';
 import { useAuthStore } from '@/stores/authStore';
 import { useAppStore } from '@/stores/appStore';
+import { OPEN_ORDER_PAGE_SIZE } from '@/utils/orderWindow';
 import type { User } from '@/types';
 
 type HookResult = ReturnType<typeof useKDSRealtimeStream>;
@@ -151,6 +160,7 @@ describe('useKDSRealtimeStream — scoped branch chunking', () => {
     notifyManager.setNotifyFunction((notify) => act(notify));
     h.listeners.length = 0;
     h.cueCalls.length = 0;
+    h.aliasPages.length = 0;
     h.ordersValue = {
       orders: [],
       isLoading: false,
@@ -246,6 +256,31 @@ describe('useKDSRealtimeStream — scoped branch chunking', () => {
     const trueCues = h.cueCalls.filter(([fired]) => fired);
     expect(trueCues).toHaveLength(1);
     expect((latest?.activeOrders ?? []).filter((o) => o.id === 'o-new')).toHaveLength(1);
+  });
+
+  it('re-evaluates the alias page cap instead of latching it: full page flags the window, a later short page clears it', async () => {
+    signInAs({ id: 'owner_1', role: 'branch_owner', branchIds: branchIds23 });
+    await mount();
+
+    const aliasDoc = (id: string) => ({ id, data: orderDoc(id, 'b00').data });
+    const fullPage = (prefix: string) =>
+      Array.from({ length: OPEN_ORDER_PAGE_SIZE }, (_, index) => aliasDoc(`${prefix}_${index}`));
+
+    // A FULL alias page is a disclosed bound: the makeline notice stays on.
+    h.aliasPages.push(fullPage('alias_full'));
+    await deliver(0, []);
+    expect(latest?.windowCapped).toBe(true);
+
+    // Still full: the notice must stay on.
+    h.aliasPages.push(fullPage('alias_full_again'));
+    await deliver(0, []);
+    expect(latest?.windowCapped).toBe(true);
+
+    // A SHORT alias page proves the aliased set fits: the one-way latch used
+    // to keep the notice on forever after a single busy snapshot.
+    h.aliasPages.push([aliasDoc('alias_short')]);
+    await deliver(0, []);
+    expect(latest?.windowCapped).toBe(false);
   });
 
   it('scope change tears down all chunk listeners and ignores their late callbacks', async () => {
