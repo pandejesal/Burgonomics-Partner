@@ -2441,6 +2441,12 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                 }
               }
             } else if (confirmAction.type === "petpooja") {
+              // Exactly one toast per failed push. A `{ success: false }`
+              // answer is a server refusal already surfaced below with the
+              // outcome's own wording, so the catch must not toast it again.
+              // A thrown error is a transport, timeout or HTTP failure with no
+              // proof of what reached the POS: never claim "nothing was sent".
+              let failureSurfaced = false;
               try {
                 const res = await partnerFunctionsApi.pushOrderToPetpooja(confirmAction.orderId);
                 // `{ success: true }` is not print proof — the server returns it
@@ -2457,7 +2463,8 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                   res
                 );
                 if (!res?.success) {
-                  toast.error(outcome.title);
+                  failureSurfaced = true;
+                  toast.error(outcome.title, { description: outcome.description });
                   throw new Error(outcome.title);
                 }
                 if (outcome.tone === "warning") {
@@ -2486,9 +2493,14 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                   toast.success(outcome.title, { description: outcome.description });
                 }
               } catch (err) {
-                toast.error("Petpooja push failed — nothing was sent.", {
-                  description: err instanceof Error ? err.message : String(err),
-                });
+                if (!failureSurfaced) {
+                  toast.error(
+                    "Petpooja push outcome unknown — check the Petpooja printer before retrying.",
+                    {
+                      description: err instanceof Error ? err.message : String(err),
+                    },
+                  );
+                }
                 throw err;
               }
             }

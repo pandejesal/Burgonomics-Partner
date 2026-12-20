@@ -114,6 +114,7 @@ vi.mock("@/utils/storeBranchRegistry", async (importOriginal) => {
 });
 
 import { AdminOrdersPage } from "./AdminOrdersPage";
+import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
 import { clearStoreLinkCache } from "@/utils/branchScope";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -659,5 +660,60 @@ describe("AdminOrdersPage outlet filter and drawer lifecycle", () => {
 
     await waitForDrawerToClose();
     expect(alertText()).toContain("permission-denied");
+  });
+});
+
+describe("AdminOrdersPage Petpooja push failure toasts", () => {
+  const pushMock = vi.mocked(partnerFunctionsApi.pushOrderToPetpooja);
+
+  function buttonByText(text: string): HTMLButtonElement {
+    const button = [...document.body.querySelectorAll("button")].find(
+      (element) => (element.textContent ?? "").trim() === text,
+    );
+    expect(button, `button "${text}" must render`).toBeTruthy();
+    return button as HTMLButtonElement;
+  }
+
+  async function forcePush() {
+    await render(orderFor("store_alpha"));
+    await openDrawer();
+    await click(buttonByText("Push to POS"));
+    await click(buttonByText("Force Push"));
+    await flush();
+  }
+
+  beforeEach(() => {
+    pushMock.mockReset();
+    toastSpy.error.mockClear();
+    toastSpy.success.mockClear();
+    toastSpy.info.mockClear();
+    toastSpy.warning.mockClear();
+  });
+
+  it("toasts once with an uncertain outcome when the push rejects, never 'nothing was sent'", async () => {
+    pushMock.mockRejectedValueOnce(new Error("timeout after 30s"));
+    await forcePush();
+
+    expect(pushMock).toHaveBeenCalledWith(ORDER_ID);
+    // One failure must surface exactly one toast: the catch owns it here.
+    expect(toastSpy.error).toHaveBeenCalledTimes(1);
+    const title = String(toastSpy.error.mock.calls[0][0]);
+    expect(title).toMatch(/outcome unknown/i);
+    expect(title).toMatch(/check the Petpooja printer/i);
+    expect(title).not.toMatch(/nothing was sent/i);
+  });
+
+  it("toasts once for a { success: false } server refusal instead of twice", async () => {
+    pushMock.mockResolvedValueOnce({ success: false });
+    await forcePush();
+
+    expect(pushMock).toHaveBeenCalledWith(ORDER_ID);
+    // The refusal already carries the server outcome's wording; the catch
+    // must not add a second toast on top of it.
+    expect(toastSpy.error).toHaveBeenCalledTimes(1);
+    const title = String(toastSpy.error.mock.calls[0][0]);
+    expect(title).toContain("Petpooja push NOT confirmed by the server");
+    expect(title).not.toMatch(/nothing was sent/i);
+    expect(toastSpy.success).not.toHaveBeenCalled();
   });
 });
