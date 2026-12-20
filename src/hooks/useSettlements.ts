@@ -38,7 +38,6 @@ export interface UseSettlementsResult {
     reference: string;
     paidOn: string;
     note?: string;
-    additionalPayment?: boolean;
     settledNetPaise?: number;
   }) => Promise<void>;
   isGenerating: boolean;
@@ -61,7 +60,7 @@ export function settlementErrorMessage(err: unknown): string {
       return 'That paid date is not valid (it must be a real date, not in the future).';
     }
     if (err.code === 'SETTLEMENT_ALREADY_PAID') {
-      return 'This statement is already fully paid. Record a further transfer only as an additional payment.';
+      return 'This statement is already fully paid. Nothing more can be recorded until a new version leaves an outstanding balance.';
     }
     if (err.code === 'SETTLEMENT_REGENERATION_PENDING') {
       return 'The month is being corrected after a refund or capture change. Wait for the new version before recording a payment.';
@@ -119,7 +118,6 @@ export function useSettlements(params: UseSettlementsParams): UseSettlementsResu
       reference: string;
       paidOn: string;
       note?: string;
-      additionalPayment?: boolean;
       settledNetPaise?: number;
     }) => partnerFunctionsApi.markSettlementPaid(input),
     onSuccess: () => {

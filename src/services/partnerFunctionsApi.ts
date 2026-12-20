@@ -2261,12 +2261,6 @@ export const partnerFunctionsApi = {
     reference: string;
     paidOn: string;
     note?: string;
-    /**
-     * N1: an already-paid statement refuses a second payment (409
-     * SETTLEMENT_ALREADY_PAID). Set this only when a human has said this IS an
-     * additional payment — a split payout or a top-up.
-     */
-    additionalPayment?: boolean;
     /** The signed net this payment evidences; defaults to the outstanding balance. */
     settledNetPaise?: number;
   }): Promise<{ statement: SettlementStatementRecord; reused: boolean }> {

@@ -372,7 +372,6 @@ export function SettlementsPage({
         reference: trimmed,
         paidOn,
         settledNetPaise,
-        ...(settledNetPaise !== outstanding ? { additionalPayment: true } : {}),
         ...(note.trim() ? { note: note.trim() } : {}),
       });
       toast.success('Payment recorded. No money was moved by this app.');
