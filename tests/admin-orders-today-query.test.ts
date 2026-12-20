@@ -421,6 +421,71 @@ describe('listenTodayCompletedOrders', () => {
     expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 250, truncated: false });
   });
 
+  it('brand-wide: a non-Timestamp createdAt never hides a Delivery doc from the placedAt feed', () => {
+    auth.user = { id: 'u1', role: 'brand_owner', branchIds: [] };
+    const published: Array<{ completedCount: number; paidRevenue: number; truncated: boolean }> = [];
+    adminOrdersService.listenTodayCompletedOrders(null, (stats) => published.push(stats), () => {});
+
+    const dayStart = startOfIstDay(new Date()).getTime();
+    const deliveryDoc = (id: string, createdAt: unknown, grandTotal: number) => ({
+      id,
+      data: () => ({
+        store: { id: 'demo' },
+        status: 'delivered',
+        paymentStatus: 'paid',
+        items: [],
+        totals: { grandTotal },
+        createdAt,
+        placedAt: dayStart + 60_000,
+      }),
+    });
+
+    // The createdAt feed range-serves only Timestamps: null, an ISO string and
+    // a number are all silently dropped there, so the placedAt feed is their
+    // ONLY read and must publish each exactly once.
+    captured.queries[1].next(snapshot([deliveryDoc('ord_null', null, 250)]));
+    expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 250, truncated: false });
+
+    captured.queries[1].next(snapshot([deliveryDoc('ord_iso', '2026-12-19T18:31:00.000Z', 400)]));
+    expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 400, truncated: false });
+
+    captured.queries[1].next(snapshot([deliveryDoc('ord_number', dayStart + 60_000, 100)]));
+    expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 100, truncated: false });
+  });
+
+  it('brand-wide: a Timestamp createdAt keeps the createdAt feed the sole owner', () => {
+    auth.user = { id: 'u1', role: 'brand_owner', branchIds: [] };
+    const published: Array<{ completedCount: number; paidRevenue: number; truncated: boolean }> = [];
+    adminOrdersService.listenTodayCompletedOrders(null, (stats) => published.push(stats), () => {});
+
+    const dayStart = startOfIstDay(new Date()).getTime();
+    const deliveryDoc = (id: string, createdAtMs: number) => ({
+      id,
+      data: () => ({
+        store: { id: 'demo' },
+        status: 'delivered',
+        paymentStatus: 'paid',
+        items: [],
+        totals: { grandTotal: 250 },
+        createdAt: { toMillis: () => createdAtMs },
+        placedAt: dayStart + 120_000,
+      }),
+    });
+
+    // A Timestamp createdAt from YESTERDAY: the createdAt feed does not page
+    // it, and the placedAt feed must not resurrect it as today's order.
+    captured.queries[1].next(snapshot([deliveryDoc('ord_ts_yesterday', dayStart - 1)]));
+    expect(published.at(-1)).toEqual({ completedCount: 0, paidRevenue: 0, truncated: false });
+
+    // Today's Timestamp is owned by the createdAt feed; a duplicate placedAt
+    // delivery of the same id is still one order.
+    const today = deliveryDoc('ord_ts_today', dayStart + 60_000);
+    captured.queries[0].next(snapshot([today]));
+    expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 250, truncated: false });
+    captured.queries[1].next(snapshot([today]));
+    expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 250, truncated: false });
+  });
+
   it('publishes completed count and paid revenue from the snapshot', () => {
     const published: Array<{ completedCount: number; paidRevenue: number; truncated: boolean }> = [];
     adminOrdersService.listenTodayCompletedOrders('all', (stats) => published.push(stats), () => {});

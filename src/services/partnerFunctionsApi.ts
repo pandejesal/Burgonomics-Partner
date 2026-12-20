@@ -2216,8 +2216,9 @@ export const partnerFunctionsApi = {
       const message = orderStatusWriteErrorMessage(error);
       if (error instanceof Error) {
         // Keep the original instance's status/code fields for stale-409 checks.
+        // Never set `cause` to the error itself: that is a cyclic reference no
+        // consumer can serialize or walk, and status/code already live on it.
         error.message = message;
-        (error as Error & { cause?: unknown }).cause = error;
         throw error;
       }
       throw new Error(message);

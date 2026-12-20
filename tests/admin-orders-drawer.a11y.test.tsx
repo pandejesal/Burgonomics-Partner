@@ -124,10 +124,17 @@ async function flush(times = 6) {
   }
 }
 
-async function render(orderOverride: Record<string, unknown> = order) {
+async function render(
+  orderOverride: Record<string, unknown> = order,
+  props: Record<string, unknown> = {},
+) {
   await act(async () => {
     root.render(
-      React.createElement(MemoryRouter, null, React.createElement(AdminOrdersPage, null)),
+      React.createElement(
+        MemoryRouter,
+        null,
+        React.createElement(AdminOrdersPage, props),
+      ),
     );
   });
   await flush();
@@ -420,6 +427,68 @@ describe("A11Y-08: order details slide-over is a labelled modal", () => {
     await press("Escape");
     await flush();
     expect(queryByRole(document.body, "dialog", { name: /Thermal ticket preview/i })).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.id).toBe("admin-orders-heading");
+  });
+
+  it("View First New opener: focus returns to the button after a force-closed drawer and preview close", async () => {
+    await render({ ...order, orderStatus: "New" });
+    const viewFirstNew = Array.from(container.querySelectorAll("button")).find((button) =>
+      (button.textContent ?? "").includes("View First New"),
+    );
+    expect(viewFirstNew, "a New order must raise the alert bar").toBeTruthy();
+    await click(viewFirstNew!);
+    getByRole(document.body, "dialog", { name: ORDER_ID });
+
+    const drawer = getByRole(document.body, "dialog", { name: ORDER_ID });
+    const printButton = Array.from(drawer.querySelectorAll("button")).find((button) =>
+      (button.textContent ?? "").includes("Kitchen KOT"),
+    );
+    expect(printButton, "the drawer must offer the KOT preview").toBeTruthy();
+    printButton!.focus();
+    await click(printButton!);
+    getByRole(document.body, "dialog", { name: /Thermal ticket preview/i });
+
+    // The selected row leaves the feed, but another New order keeps the alert
+    // bar (and the opener button) mounted: the drawer is force-closed.
+    await act(async () => {
+      listeners.next?.([{ ...order, id: "BUR-OTHER", orderStatus: "New" }]);
+    });
+    await flush();
+    await waitForOrderDrawerToClose();
+    expect(queryByRole(document.body, "dialog", { name: /Thermal ticket preview/i })).not.toBeNull();
+
+    // Closing the preview restores focus to the still-connected opener.
+    await press("Escape");
+    await flush();
+    expect(queryByRole(document.body, "dialog", { name: /Thermal ticket preview/i })).toBeNull();
+    expect(document.activeElement).toBe(viewFirstNew);
+  });
+
+  it("defaultOrderId auto-open has no opener: closing the preview lands on the heading, never body", async () => {
+    await render(order, { defaultOrderId: ORDER_ID });
+    getByRole(document.body, "dialog", { name: ORDER_ID });
+
+    const drawer = getByRole(document.body, "dialog", { name: ORDER_ID });
+    const printButton = Array.from(drawer.querySelectorAll("button")).find((button) =>
+      (button.textContent ?? "").includes("Kitchen KOT"),
+    );
+    expect(printButton, "the drawer must offer the KOT preview").toBeTruthy();
+    printButton!.focus();
+    await click(printButton!);
+    getByRole(document.body, "dialog", { name: /Thermal ticket preview/i });
+
+    // Force-close the drawer while the preview stays open.
+    await act(async () => {
+      listeners.next?.([{ ...order, id: "BUR-OTHER" }]);
+    });
+    await flush();
+    await waitForOrderDrawerToClose();
+
+    await press("Escape");
+    await flush();
+    expect(queryByRole(document.body, "dialog", { name: /Thermal ticket preview/i })).toBeNull();
+    // No captured opener at all must still fall back to the board heading.
     expect(document.activeElement).not.toBe(document.body);
     expect(document.activeElement?.id).toBe("admin-orders-heading");
   });

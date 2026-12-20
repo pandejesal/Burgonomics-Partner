@@ -46,4 +46,30 @@ describe('bumpOrderStatus — DELIVERY_OTP_REQUIRED', () => {
       partnerFunctionsApi.bumpOrderStatus({ orderId: 'ord_dl_2', status: 'ready' })
     ).rejects.toThrow(/STALE_ORDER_STATUS/);
   });
+
+  it('keeps status/code on the rethrown error and sets no self-referential cause', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: false,
+        status: 409,
+        json: async () => ({ error: 'DELIVERY_OTP_REQUIRED', code: 'DELIVERY_OTP_REQUIRED' }),
+      }))
+    );
+
+    const thrown = await partnerFunctionsApi
+      .bumpOrderStatus({ orderId: 'ord_dl_3', status: 'delivered' })
+      .then(() => null)
+      .catch((err: unknown) => err);
+
+    expect(thrown).toBeInstanceOf(Error);
+    const err = thrown as Error & { status?: number; code?: string; cause?: unknown };
+    // Message mapping still applies...
+    expect(err.message).toMatch(/4-digit OTP/);
+    // ...and the original instance's verdict fields survive for 409 handling.
+    expect(err.status).toBe(409);
+    expect(err.code).toBe('DELIVERY_OTP_REQUIRED');
+    // `cause = error` made a cycle that cannot be serialized or walked.
+    expect(err.cause).toBeUndefined();
+  });
 });

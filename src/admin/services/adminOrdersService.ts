@@ -1195,11 +1195,24 @@ export const adminOrdersService = {
         snapshot.forEach((d) => {
           const data = d.data() as Record<string, any>;
           // The placedAt feed exists for Delivery docs that carry no
-          // createdAt. A doc that HAS createdAt was already read by the
-          // createdAt feed (same id): skip it here so one order counts once.
-          // The IST-day bound is applied explicitly because the mock/alias
-          // shape may deliver rows the feed's own `where` did not order.
-          if (field === "placedAt" && (data.createdAt !== undefined || orderDocTimeMs(data) < dayStartMs)) return;
+          // Timestamp createdAt. Only a Firestore Timestamp is served by the
+          // createdAt feed's range filter: a null/number/ISO-string createdAt
+          // is silently dropped there, so such a doc is NOT already read and
+          // skipping it here would lose it from both feeds. The IST-day bound
+          // is applied explicitly to placedAt - orderDocTimeMs(data) prefers
+          // createdAt, which would judge the wrong field - because the
+          // mock/alias shape may deliver rows the feed's own `where` did not
+          // order.
+          const createdAt = data.createdAt;
+          const createdAtIsTimestamp =
+            !!createdAt &&
+            typeof (createdAt as { toMillis?: unknown }).toMillis === "function" &&
+            Number.isFinite(orderDocTimeMs({ createdAt }));
+          if (
+            field === "placedAt" &&
+            (createdAtIsTimestamp || orderDocTimeMs({ placedAt: data.placedAt }) < dayStartMs)
+          )
+            return;
           page.set(d.id, data);
         });
         pages.set(key, page);

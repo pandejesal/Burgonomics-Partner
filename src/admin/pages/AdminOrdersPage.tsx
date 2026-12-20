@@ -579,7 +579,10 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     // a no-op that strands the operator at the top of the document, so it
     // takes the same fallback as a detached target.
     if (target?.isConnected && target !== document.body) target.focus?.();
-    else if (target) document.getElementById("admin-orders-heading")?.focus?.();
+    // No opener at all (auto-opened from defaultOrderId, "View First New" before
+    // it captured one) is the same dead end as a detached one: always land on
+    // the board heading instead of leaving focus on <body>.
+    else document.getElementById("admin-orders-heading")?.focus?.();
   }, [selectedOrder, confirmAction, bulkCancelSelection, printReceiptData]);
 
   // Resolve the selected order's outlet restaurant id from the server link.
@@ -1235,7 +1238,10 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
             </div>
             <div className="flex items-center gap-3">
               <button
-                onClick={() => {
+                onClick={(event) => {
+                  // Same opener contract as the kanban card: the deferred focus
+                  // restore needs the element that opened the drawer.
+                  lastOrderTriggerRef.current = event.currentTarget;
                   const firstNew = orders.find((o) => o.orderStatus === "New");
                   if (firstNew) setSelectedOrder(firstNew);
                 }}

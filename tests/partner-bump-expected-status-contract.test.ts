@@ -141,11 +141,12 @@ describe('partnerFunctionsApi.bumpOrderStatus — expectedStatus reaches the wir
     });
   });
 
-  it('keeps the 409 status/code/cause under the mapped staff message', async () => {
+  it('keeps the 409 status/code under the mapped staff message, with no self-referential cause', async () => {
     // The server's stale message carries no "stale"/"conflict" keyword, so a
     // plain Error(mappedMessage) made isStaleOrderConflict() false: the board
     // toasted "order unchanged" instead of refreshing, and the offline outbox
-    // retried a permanently stale row forever.
+    // retried a permanently stale row forever. status/code carry that verdict;
+    // `cause` must NOT be the error itself (a cycle nothing can serialize).
     recordingFetch(
       () =>
         new Response(
@@ -164,7 +165,7 @@ describe('partnerFunctionsApi.bumpOrderStatus — expectedStatus reaches the wir
     expect(rejection).toBeInstanceOf(Error);
     expect((rejection as { status?: unknown }).status).toBe(409);
     expect((rejection as { code?: unknown }).code).toBe('STALE_ORDER_STATUS');
-    expect((rejection as { cause?: unknown }).cause).toBeTruthy();
+    expect((rejection as { cause?: unknown }).cause).toBeUndefined();
     expect(isStaleOrderConflict(rejection)).toBe(true);
   });
 });
