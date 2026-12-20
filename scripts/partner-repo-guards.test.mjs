@@ -883,6 +883,62 @@ test('the README gate block is one command per line', () => {
 });
 
 // ---------------------------------------------------------------------------
+// W35-R4-P3-2 (2026-12-20): README §7's Android release procedure ran
+// `npm run build:mobile`, then a bare `npx cap sync android`. That bypassed the
+// Android preflight that `cap:sync:android` runs (`npm run build:mobile &&
+// npm run preflight:android && npx cap sync android` in package.json). The
+// release section must use the script and never instruct a bare cap sync.
+// Only §7 is judged so README §4's prose warning ("never `npx cap sync` on a
+// stale dist") is not misread as a release instruction.
+// ---------------------------------------------------------------------------
+
+/** Problems with README §7's Android release procedure (empty = clean). */
+function readmeAndroidReleaseProblems(readme) {
+  const problems = [];
+  const start = readme.indexOf('## 7.');
+  if (start === -1) return ['README §7 (native mobile release) section is missing'];
+  const after = readme.slice(start);
+  const nextHeading = after.slice(1).search(/\n##\s+\d+\./);
+  const section = nextHeading === -1 ? after : after.slice(0, nextHeading + 1);
+  if (!/npm run cap:sync:android\b/.test(section)) {
+    problems.push('README §7 must run npm run cap:sync:android (rebuilds the mobile bundle and runs the Android preflight before syncing)');
+  }
+  if (/\bnpx\s+cap\s+sync\s+android\b/.test(section)) {
+    problems.push('README §7 must not instruct a bare npx cap sync android; it bypasses the Android preflight');
+  }
+  if (/npm run build:mobile\b/.test(section)) {
+    problems.push('README §7 must not list a separate npm run build:mobile step; cap:sync:android already rebuilds with the preflight');
+  }
+  return problems;
+}
+
+test('README §7 Android release procedure uses cap:sync:android, never a bare cap sync', () => {
+  const readme = read('README.md');
+  assert.deepEqual(readmeAndroidReleaseProblems(readme), []);
+  // The §4 prose warning is a different section and stays legal.
+  assert.match(readme, /never[\s\S]{0,40}`npx cap sync` on a stale dist/i);
+
+  // Non-vacuity: the old build:mobile + npx cap sync android procedure fails.
+  const stale = [
+    '## 7. 📱 Native Mobile & App Store Release',
+    '- **Android Release AAB**: run `npm run build:mobile`, then `npx cap sync android`, then `cd android` and `./gradlew bundleRelease`.',
+    '## 8. Next',
+  ].join('\n');
+  const staleProblems = readmeAndroidReleaseProblems(stale);
+  assert.ok(staleProblems.some((p) => /cap:sync:android/.test(p)), staleProblems.join('\n'));
+  assert.ok(staleProblems.some((p) => /bare npx cap sync android/.test(p)), staleProblems.join('\n'));
+  assert.ok(staleProblems.some((p) => /build:mobile/.test(p)), staleProblems.join('\n'));
+
+  // A correct section passes, and the commands exist in package.json.
+  const good = [
+    '## 7. 📱 Native Mobile & App Store Release',
+    '- **Android Release AAB**: run `npm run cap:sync:android`, then `cd android`, then `./gradlew bundleRelease`.',
+  ].join('\n');
+  assert.deepEqual(readmeAndroidReleaseProblems(good), []);
+  assert.match(JSON.parse(read('package.json')).scripts['cap:sync:android'], /preflight:android/);
+});
+
+// ---------------------------------------------------------------------------
 // W22-R4-F3 (2026-12-19): the README presented Borzo/Shadowfax as live dispatch
 // partners. Borzo has only been proven on its TEST host, and Shadowfax refuses
 // traffic until a human sets SHADOWFAX_CONTRACT_VERIFIED=true plus a production
