@@ -3,11 +3,15 @@ import { renderToString } from 'react-dom/server';
 import React from 'react';
 
 /**
- * F6 — the KDS reads only the first 10 outlets a scoped role owns (Firestore
- * `in` cap). That truncation used to be silent; the header must say so.
+ * F6/W27-R3 — the KDS header discloses a scope truncation only when the stream
+ * says its read plan is INCOMPLETE (`readsCompleteScope`). The branch `in`
+ * dimension is queried chunk by chunk now, so a >10-outlet scope is complete;
+ * the page must pass the hook's fact through instead of re-deriving it from the
+ * raw outlet count (which produced a false "first 10 of N" notice).
  */
 const h = vi.hoisted(() => ({
   scopeBranchIds: [] as string[],
+  readsCompleteScope: true,
   aliasDegraded: false,
   deliveryAliasExcluded: false,
 }));
@@ -66,6 +70,7 @@ vi.mock('@/features/kds', async () => {
     refresh: vi.fn(),
     lastRefreshAt: Date.now(),
     scopeBranchIds: h.scopeBranchIds,
+    readsCompleteScope: h.readsCompleteScope,
     aliasStoreDegraded: h.aliasDegraded,
     deliveryAliasExcluded: h.deliveryAliasExcluded,
   }),
@@ -81,17 +86,34 @@ vi.mock('@/features/kds', async () => {
 import { KDSPage } from '../src/pages/KDSPage';
 
 describe('KDSPage header — scope truncation is stated (F6)', () => {
-  it('shows the truncation notice when more than 10 outlets are assigned', () => {
+  it('stays silent when the hook reads every assigned chunk (W27-R3)', () => {
     h.scopeBranchIds = Array.from({ length: 12 }, (_, i) => `branch_${i}`);
+    h.readsCompleteScope = true;
     const html = renderToString(<KDSPage />);
 
-    expect(html).toContain('role="note"');
-    expect(html).toContain('first 10 of 12 assigned outlets');
-    expect(html).toMatch(/narrow the outlet filter/i);
+    // The stream fans the branch `in` dimension out in <=10-id chunks, so a
+    // 12-outlet scope is fully queried: the old "first 10 of 12" claim lied.
+    expect(html).not.toContain('first 10 of');
+    expect(html).not.toMatch(/narrow the outlet filter/i);
+  });
+
+  it('still discloses when the hook reports an incomplete read plan', () => {
+    h.scopeBranchIds = Array.from({ length: 12 }, (_, i) => `branch_${i}`);
+    h.readsCompleteScope = false;
+    try {
+      const html = renderToString(<KDSPage />);
+
+      expect(html).toContain('role="note"');
+      expect(html).toContain('first 10 of 12 assigned outlets');
+      expect(html).toMatch(/narrow the outlet filter/i);
+    } finally {
+      h.readsCompleteScope = true;
+    }
   });
 
   it('stays silent when the whole scope fits', () => {
     h.scopeBranchIds = ['branch_1', 'branch_2'];
+    h.readsCompleteScope = true;
     const html = renderToString(<KDSPage />);
 
     expect(html).not.toContain('first 10 of');

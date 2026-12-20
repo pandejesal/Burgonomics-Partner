@@ -242,6 +242,10 @@ describe('useKDSRealtimeStream — scoped branch chunking', () => {
     expect(chunkSizes).toEqual([10, 10, 3]);
     const watched = h.listeners.flatMap(branchIdChunkOf).sort();
     expect(watched).toEqual([...branchIds23].sort());
+    // W27-R3: the whole 23-outlet scope is queried in chunks, so the stream
+    // must report the branch dimension as COMPLETE (the old `regional`-only
+    // answer told every branch role its scope was truncated).
+    expect(latest?.readsCompleteScope).toBe(true);
   });
 
   it('merges chunk snapshots into one deduped makeline only once every chunk delivers', async () => {
@@ -290,6 +294,7 @@ describe('useKDSRealtimeStream — scoped branch chunking', () => {
     h.aliasPages.push(fullPage('alias_full'));
     await deliver(0, []);
     expect(latest?.windowCapped).toBe(true);
+    expect(latest?.windowTruncationNotice).toMatch(/at most 500 orders/);
 
     // Still full: the notice must stay on.
     h.aliasPages.push(fullPage('alias_full_again'));
@@ -301,6 +306,7 @@ describe('useKDSRealtimeStream — scoped branch chunking', () => {
     h.aliasPages.push([aliasDoc('alias_short')]);
     await deliver(0, []);
     expect(latest?.windowCapped).toBe(false);
+    expect(latest?.windowTruncationNotice).toBeNull();
   });
 
   it('scope change tears down all chunk listeners and ignores their late callbacks', async () => {

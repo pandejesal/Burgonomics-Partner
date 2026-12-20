@@ -54,6 +54,7 @@ import { useDialogFocusTrap } from "@/components/ui/useDialogFocusTrap";
 import { useStores } from "@/admin/dashboard/hooks/useDashboardData";
 import { logger } from "@/core/logging/logger";
 import {
+  chunkPlanCoversScope,
   isGlobalRole,
   resolveBoardStoreFilter,
   resolveStoreRestId,
@@ -254,6 +255,18 @@ export function bulkCancelDescription(
   );
 }
 
+/**
+ * The element that opened the order drawer, for the deferred focus restore.
+ * The history table's row callback has no event to read a trigger from, so it
+ * captures whatever is focused at click time. Null outside a DOM (the
+ * node-render test harness): there is no focus to preserve or restore.
+ */
+function captureOrderOpener(): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  const active = document.activeElement;
+  return active instanceof HTMLElement ? active : null;
+}
+
 // Sound Synthesizer Engine using Web Audio API to bypass asset file dependencies.
 // Singleton context: the old code created (and never closed) a new
 // AudioContext per chime — a rush-hour tab leaked dozens of contexts.
@@ -404,11 +417,15 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     [selectedRole, assignedStoreIds, effectiveStoreFilter],
   );
 
-  // F6: the Firestore `in` cap truncates scoped reads to 10 outlets — say so
-  // instead of silently hiding the rest.
-  const scopeNotice = isGlobalRole((selectedRole || undefined) as UserRole | undefined)
-    ? null
-    : scopeTruncationNotice(assignedStoreIds);
+  // F6/W27-R3: the Firestore `in` cap no longer truncates this board's branch
+  // reads — the orders service fans every branch predicate out in <=10-id
+  // chunks (live, history and the today KPI). Gate the notice on that read-plan
+  // fact (the same one the KDS stream reports as `readsCompleteScope`), not on
+  // the role: a branch owner and a regional are equally complete, and only a
+  // genuinely partial plan may claim truncation. The bounded PAGE window is a
+  // different fact and keeps its own notice (`windowNotice`).
+  const scopeReadsComplete = chunkPlanCoversScope(assignedStoreIds);
+  const scopeNotice = scopeReadsComplete ? null : scopeTruncationNotice(assignedStoreIds);
 
   // A7 #2: a capped order window (the feed returned a full page) is disclosed
   // here too — the live board must never look like it lists every open ticket.
@@ -555,10 +572,13 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     pendingOrderFocusRestoreRef.current = false;
     const target = lastOrderTriggerRef.current;
     lastOrderTriggerRef.current = null;
-    if (target?.isConnected) target.focus?.();
-    // The invoking card left the board: land on the stable board heading
-    // instead of letting focus fall to <body>. With no saved target the focus
-    // trap's own restore (the table row's button) is already correct.
+    // The node-render test harness has no DOM: nothing to restore there.
+    if (typeof document === "undefined") return;
+    // A real element wins. <body> is what a plain row click leaves focused and
+    // what a trap restores to when its saved element unmounted: focusing it is
+    // a no-op that strands the operator at the top of the document, so it
+    // takes the same fallback as a detached target.
+    if (target?.isConnected && target !== document.body) target.focus?.();
     else if (target) document.getElementById("admin-orders-heading")?.focus?.();
   }, [selectedOrder, confirmAction, bulkCancelSelection, printReceiptData]);
 
@@ -1079,6 +1099,10 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
           className="flex items-center gap-1.5 border border-gray-100 dark:border-gray-800 hover:bg-gray-50 text-xs font-bold"
           onClick={(e) => {
             e.stopPropagation();
+            // Same opener contract as the kanban card: the deferred focus
+            // restore needs the element that was actually used to open the
+            // drawer, not just the paths that remembered to set it.
+            lastOrderTriggerRef.current = e.currentTarget;
             setSelectedOrder(row);
           }}
         >
@@ -1583,9 +1607,12 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
             loadingLabel="Loading order history"
             errorMessage={historyError}
             onRowClick={(row) => {
-              // The table path already has focusable triggers (the row's
-              // "Monitor"/details button), so the trap's own restore is correct.
-              lastOrderTriggerRef.current = null;
+              // The table row is a drawer entry path too. Remember whatever had
+              // focus (the row's details button, a cell control, or <body> for
+              // a plain mouse click) so the deferred restore below has a
+              // target: a connected one is refocused, and a <body>/detached one
+              // resolves to the board heading instead of dropping focus.
+              lastOrderTriggerRef.current = captureOrderOpener();
               setSelectedOrder(row);
             }}
           bulkActions={[

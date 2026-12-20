@@ -779,9 +779,10 @@ export interface OrderHistoryWindow {
 /**
  * Today's completed work, as the OMS KPI cards must report it.
  *
- * "Today" is the PLACED day (`createdAt >= 00:00 IST`): a ticket placed before
- * midnight and completed after it is not in this window, so the cards say
- * "Placed Today" rather than claiming every completion of the day.
+ * "Today" is the PLACED day (`createdAt >= 00:00 IST`, plus the ordered
+ * `placedAt` schema for Delivery docs that carry no `createdAt`): a ticket
+ * placed before midnight and completed after it is not in this window, so the
+ * cards say "Placed Today" rather than claiming every completion of the day.
  */
 export interface TodayCompletedStats {
   /** Orders placed today (IST) that are COMPLETED. */
@@ -1079,8 +1080,12 @@ export const adminOrdersService = {
    *
    * `where(createdAt >= …) + orderBy(createdAt)` on `branchId in` chunks is the
    * exact shape `fetchOrdersForBranchChunks` (analytics) already reads, so it
-   * needs no new composite index. A Delivery-shaped doc without `createdAt` is
-   * outside this window by definition — the same limitation analytics accepts.
+   * needs no new composite index. Delivery docs can lack `createdAt`, so a
+   * brand-wide read (no branch predicate) also follows the ordered `placedAt`
+   * schema, exactly like the live board and `fetchScopedOrders`: a doc carrying
+   * both fields is read by the createdAt feed and skipped in the placedAt one,
+   * so it still counts once. A Delivery doc with neither field is outside any
+   * ordered window - the same limitation analytics accepts.
    */
   listenTodayCompletedOrders(
     storeId: string | null,
@@ -1182,27 +1187,36 @@ export const adminOrdersService = {
         });
       };
 
-      const receive = (key: string) => (snapshot: QuerySnapshot) => {
+      const receive = (key: string, field: "createdAt" | "placedAt") => (snapshot: QuerySnapshot) => {
         if (!active()) return;
         if (pageWasCapped(snapshot.size)) capped.add(key);
         else capped.delete(key);
         const page = new Map<string, Record<string, any>>();
-        snapshot.forEach((d) => page.set(d.id, d.data() as Record<string, any>));
+        snapshot.forEach((d) => {
+          const data = d.data() as Record<string, any>;
+          // The placedAt feed exists for Delivery docs that carry no
+          // createdAt. A doc that HAS createdAt was already read by the
+          // createdAt feed (same id): skip it here so one order counts once.
+          // The IST-day bound is applied explicitly because the mock/alias
+          // shape may deliver rows the feed's own `where` did not order.
+          if (field === "placedAt" && (data.createdAt !== undefined || orderDocTimeMs(data) < dayStartMs)) return;
+          page.set(d.id, data);
+        });
         pages.set(key, page);
         publish();
       };
 
-      const subscribe = (key: string, predicates: QueryConstraint[]) => {
+      const subscribe = (key: string, field: "createdAt" | "placedAt", predicates: QueryConstraint[]) => {
         if (!active()) return;
         const unsubscribe = onSnapshot(
           query(
             collection(db, "orders"),
             ...predicates,
-            where("createdAt", ">=", dayStart),
-            orderBy("createdAt", "desc"),
+            where(field, ">=", dayStart),
+            orderBy(field, "desc"),
             limit(OPEN_ORDER_PAGE_SIZE),
           ),
-          receive(key),
+          receive(key, field),
           (error) => {
             if (!active()) return;
             // Drop the scope key with the listeners: keeping it made the next
@@ -1221,10 +1235,17 @@ export const adminOrdersService = {
       };
 
       if (scope.global && scope.branchIds.length === 0) {
-        subscribe("all", []);
+        // Delivery docs can lack createdAt: follow both ordered schemas, like
+        // the live board and fetchScopedOrders. With only the createdAt feed a
+        // placedAt-only Delivery ticket never reached today's figures while the
+        // caption (deliveryAliasExcluded is false for a brand reader) implied
+        // the alias read had covered it - and for a global scope that read has
+        // no store ids to select, so it returns nothing.
+        subscribe("createdAt", "createdAt", []);
+        subscribe("placedAt", "placedAt", []);
       } else {
         chunkOrderBranchIds(directQueryBranchIds(scope, selection)).forEach((chunk, index) => {
-          subscribe(`branch:${index}`, [where("branchId", "in", chunk)]);
+          subscribe(`branch:${index}`, "createdAt", [where("branchId", "in", chunk)]);
         });
       }
 

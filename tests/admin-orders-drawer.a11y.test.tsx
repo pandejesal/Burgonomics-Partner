@@ -369,6 +369,61 @@ describe("A11Y-08: order details slide-over is a labelled modal", () => {
     expect(document.activeElement?.id).toBe("admin-orders-heading");
   });
 
+  it("history row opener: a force-closed drawer with the preview open restores to the heading", async () => {
+    // The history table enters the drawer through ResponsiveTable.onRowClick,
+    // which has no event to read a trigger from. The opener is whatever had
+    // focus at click time; here the row's details button, which the reload
+    // below unmounts.
+    serviceSpy.getHistory
+      .mockResolvedValueOnce({ rows: [order], truncated: false } as never)
+      .mockResolvedValueOnce({ rows: [], truncated: false } as never);
+    await render();
+
+    const tab = (label: string) =>
+      Array.from(container.querySelectorAll("button")).find((button) =>
+        (button.textContent ?? "").includes(label),
+      );
+    const historyTab = tab("All Orders / Search");
+    expect(historyTab, "the board must offer the history view").toBeTruthy();
+    await click(historyTab!);
+    await flush();
+
+    const rowButton = container.querySelector(
+      `[aria-label="View details for record ${ORDER_ID}"]`,
+    ) as HTMLElement | null;
+    expect(rowButton, "the history row must render its details trigger").toBeTruthy();
+    rowButton!.focus();
+    await click(rowButton!);
+    getByRole(document.body, "dialog", { name: ORDER_ID });
+
+    const drawer = getByRole(document.body, "dialog", { name: ORDER_ID });
+    const printButton = Array.from(drawer.querySelectorAll("button")).find((button) =>
+      (button.textContent ?? "").includes("Kitchen KOT"),
+    );
+    expect(printButton, "the drawer must offer the KOT preview").toBeTruthy();
+    printButton!.focus();
+    await click(printButton!);
+    getByRole(document.body, "dialog", { name: /Thermal ticket preview/i });
+
+    // A history reload that no longer holds the row force-closes the drawer
+    // (A7 #8) while the nested preview stays open.
+    await click(tab("Live Kanban Board")!);
+    await click(tab("All Orders / Search")!);
+    await flush();
+    await waitForOrderDrawerToClose();
+
+    expect(queryByRole(document.body, "dialog", { name: ORDER_ID })).toBeNull();
+    expect(queryByRole(document.body, "dialog", { name: /Thermal ticket preview/i })).not.toBeNull();
+
+    // Closing the preview must land on the board heading: the recorded opener
+    // unmounted with the row, and <body> is never an acceptable target.
+    await press("Escape");
+    await flush();
+    expect(queryByRole(document.body, "dialog", { name: /Thermal ticket preview/i })).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.id).toBe("admin-orders-heading");
+  });
+
   it("Escape in a nested confirm closes only the confirm, never the drawer", async () => {
     await render();
     await click(card());

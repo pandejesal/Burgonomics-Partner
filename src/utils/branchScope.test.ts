@@ -7,6 +7,7 @@ vi.mock('@/config/firebase', () => ({
 
 import {
   FIRESTORE_IN_LIMIT,
+  chunkPlanCoversScope,
   isScopeTruncated,
   resolveBoardStoreFilter,
   scopeTruncationNotice,
@@ -85,6 +86,20 @@ describe('order read scope', () => {
     const chunks = chunkOrderBranchIds(ids);
     expect(chunks.map((chunk) => chunk.length)).toEqual([10, 10, 3]);
     expect(chunks.flat()).toEqual(ids);
+  });
+
+  it('proves a chunk plan covers the scope, and rejects a partial or over-cap one', () => {
+    const ids = Array.from({ length: 23 }, (_, i) => `branch-${i}`);
+    // The default plan is the actual read: every assigned outlet, all chunks.
+    expect(chunkPlanCoversScope(ids)).toBe(true);
+    expect(chunkPlanCoversScope([])).toBe(true);
+
+    // A dropped chunk leaves outlets unread: the notice must stay honest.
+    expect(chunkPlanCoversScope(ids, chunkOrderBranchIds(ids).slice(0, 2))).toBe(false);
+    // A chunk past the `in` cap is not a query Firestore would accept.
+    expect(chunkPlanCoversScope(ids, [ids.slice(0, 11)])).toBe(false);
+    // Duplicates waste slots but do not hide any outlet.
+    expect(chunkPlanCoversScope(['a', 'a'], [['a']])).toBe(true);
   });
 });
 

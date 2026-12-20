@@ -25,6 +25,7 @@ import {
 import { deliveryStoreIdsForBranches } from "@/utils/storeBranchRegistry";
 import {
   chunkOrderBranchIds,
+  chunkPlanCoversScope,
   isGlobalRole,
   resolveScopedBranchIds,
 } from "@/utils/branchScope";
@@ -537,6 +538,16 @@ export function useKDSRealtimeStream() {
         .sort(),
     [regional, regionalBranchSignature, scopeIdentity, selectedBranchId],
   );
+
+  // F6/W27-R3: the branch `in` dimension is read COMPLETELY on every path.
+  // This hook fans a scoped assignment out with `chunkOrderBranchIds` (see the
+  // chunked read below), and a regional's rows come from `useOrders`, which
+  // chunks the same way. The old `regional`-only answer told every branch role
+  // its scope was truncated even though every chunk was queried. Completeness
+  // is a fact about the read plan, not about the role: derive it from the
+  // chunk plan. The bounded PAGE is a different fact and keeps its own notice
+  // (`windowCapped`).
+  const readsCompleteScope = regional || chunkPlanCoversScope(scopeBranchIds);
 
   // Branch-scoped roles cannot issue the store.id-only Delivery alias read
   // (rules are not filters), so linked Delivery tickets never reach this
@@ -2186,8 +2197,12 @@ export function useKDSRealtimeStream() {
         : lastRefreshAt,
     /** Branch scope this stream reads (F6: render truncation honestly). */
     scopeBranchIds,
-    /** Regional rows come from useOrders, which queries every ≤10-id chunk. */
-    readsCompleteScope: regional,
+    /**
+     * True when every branch in the scope is queried: this hook chunks the
+     * branch `in` dimension and a regional reads through `useOrders`, which
+     * does the same. Derived from the read plan, never from the role.
+     */
+    readsCompleteScope,
     /**
      * A7 #2 / r2: a feed returned a FULL page (or the merged board was sliced
      * to one page), so older tickets may sit outside the window. Boolean DATA —

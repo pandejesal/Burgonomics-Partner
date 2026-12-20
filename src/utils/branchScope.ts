@@ -59,9 +59,10 @@ export function resolveScopedBranchIds(
 }
 
 /**
- * Firestore `in` queries accept at most 10 values: scoped order/ticket
- * views silently read only the first 10 branches. Callers must surface the
- * truncation in the UI (no silent drop) via scopeTruncationNotice().
+ * Firestore `in` queries accept at most 10 values. A reader that chunks with
+ * `chunkOrderBranchIds` covers the whole scope; a caller that still issues a
+ * SINGLE `in` query reads only the first 10 branches and must surface that in
+ * the UI (no silent drop) via scopeTruncationNotice().
  */
 export const FIRESTORE_IN_LIMIT = 10;
 
@@ -213,6 +214,36 @@ export function chunkOrderBranchIds(branchIds: readonly string[]): string[][] {
 }
 
 /**
+ * W27-R3: does a chunked read plan cover the whole branch scope?
+ *
+ * Every scoped orders reader now fans `where('branchId', 'in', …)` out with
+ * `chunkOrderBranchIds` (one query per at most FIRESTORE_IN_LIMIT branches), so
+ * the Firestore `in` cap no longer truncates the branch dimension. UI notices
+ * must be gated on this FACT about the read plan, never on a role list or on
+ * the raw scope size: a role is not a read plan.
+ *
+ * `chunks` is injectable so a test can prove a partial plan (a dropped id or an
+ * over-cap chunk) is detected instead of trusting the default.
+ */
+export function chunkPlanCoversScope(
+  branchIds: readonly string[],
+  chunks: ReadonlyArray<readonly string[]> = chunkOrderBranchIds(branchIds),
+): boolean {
+  // Duplicates in the scope do not truncate anything: coverage is judged over
+  // the unique ids, exactly like the `in` query itself.
+  const expected = new Set(branchIds);
+  const covered = new Set<string>();
+  for (const chunk of chunks) {
+    // An over-cap chunk is not a query Firestore would even accept.
+    if (chunk.length > FIRESTORE_IN_LIMIT) return false;
+    for (const id of chunk) covered.add(id);
+  }
+  if (covered.size !== expected.size) return false;
+  for (const id of expected) if (!covered.has(id)) return false;
+  return true;
+}
+
+/**
  * Data-scope for money/admin `orders` reads (dashboard, payments ledger).
  *
  * - Brand-wide (`global: true`): brand_owner / developer / support. These are
@@ -253,7 +284,7 @@ export function isScopeTruncated(branchIds?: string[] | null): boolean {
   return (branchIds?.length ?? 0) > FIRESTORE_IN_LIMIT;
 }
 
-/** Honest UI copy when scoped reads cover only the first 10 outlets. */
+/** Honest UI copy when a single-query reader covers only the first 10 outlets. */
 export function scopeTruncationNotice(branchIds?: string[] | null): string | null {
   if (!isScopeTruncated(branchIds)) return null;
   return (

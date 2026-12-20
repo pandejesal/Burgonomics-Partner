@@ -327,6 +327,100 @@ describe('listenTodayCompletedOrders', () => {
     expect(captured.unsubscribes).toBe(1);
   });
 
+  it('brand-wide: follows both ordered schemas and counts a placedAt-only Delivery doc', () => {
+    auth.user = { id: 'u1', role: 'brand_owner', branchIds: [] };
+    const published: Array<{ completedCount: number; paidRevenue: number; truncated: boolean }> = [];
+    const stop = adminOrdersService.listenTodayCompletedOrders(null, (stats) => published.push(stats), () => {});
+
+    // createdAt AND placedAt: a Delivery doc without createdAt is invisible to
+    // the createdAt feed, and a global alias read has no store ids to select.
+    expect(captured.queries).toHaveLength(2);
+    const orderedFields = captured.queries.map(
+      (q) => q.constraints.find((c) => c.kind === 'orderBy')?.field,
+    );
+    expect(orderedFields).toEqual(['createdAt', 'placedAt']);
+    const dayStart = startOfIstDay(new Date()).getTime();
+    for (const [index, q] of captured.queries.entries()) {
+      const bound = q.constraints.find((c) => c.op === '>=');
+      expect(bound).toMatchObject({ kind: 'where', field: orderedFields[index], op: '>=' });
+      expect(Number((bound!.value as any).__timestamp)).toBe(dayStart);
+    }
+
+    const placedAtOnly = {
+      id: 'ord_delivery',
+      data: () => ({
+        // Delivery-shaped: store.id only, NO branchId, NO createdAt.
+        store: { id: 'demo' },
+        status: 'delivered',
+        paymentStatus: 'paid',
+        items: [],
+        totals: { grandTotal: 250 },
+        orderType: 'delivery',
+        placedAt: Date.now(),
+      }),
+    };
+    captured.queries[1].next(snapshot([placedAtOnly]));
+    expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 250, truncated: false });
+
+    // A full placedAt page is still a disclosed bound, never completeness.
+    captured.queries[1].next(snapshot([placedAtOnly], 500));
+    expect(published.at(-1)!.truncated).toBe(true);
+
+    // Cleanup retires BOTH schema feeds, not just the createdAt one.
+    stop();
+    expect(captured.unsubscribes).toBe(2);
+  });
+
+  it('brand-wide: a doc carrying both timestamps is counted once across the two feeds', () => {
+    auth.user = { id: 'u1', role: 'brand_owner', branchIds: [] };
+    const published: Array<{ completedCount: number; paidRevenue: number; truncated: boolean }> = [];
+    adminOrdersService.listenTodayCompletedOrders(null, (stats) => published.push(stats), () => {});
+
+    const both = {
+      id: 'ord_both',
+      data: () => ({
+        branchId: 'branch_a',
+        store: { id: 'branch_a' },
+        status: 'delivered',
+        paymentStatus: 'paid',
+        items: [],
+        totals: { grandTotal: 250 },
+        createdAt: Date.now(),
+        placedAt: Date.now(),
+      }),
+    };
+    captured.queries[0].next(snapshot([both]));
+    expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 250, truncated: false });
+
+    // The placedAt feed pages the same document: the createdAt copy owns it.
+    captured.queries[1].next(snapshot([both]));
+    expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 250, truncated: false });
+  });
+
+  it('brand-wide: a placedAt-only Delivery doc from yesterday is outside the IST day', () => {
+    auth.user = { id: 'u1', role: 'brand_owner', branchIds: [] };
+    const published: Array<{ completedCount: number; paidRevenue: number; truncated: boolean }> = [];
+    adminOrdersService.listenTodayCompletedOrders(null, (stats) => published.push(stats), () => {});
+
+    const dayStart = startOfIstDay(new Date()).getTime();
+    const deliveryDoc = (id: string, placedAt: number, grandTotal: number) => ({
+      id,
+      data: () => ({
+        store: { id: 'demo' },
+        status: 'delivered',
+        paymentStatus: 'paid',
+        items: [],
+        totals: { grandTotal },
+        placedAt,
+      }),
+    });
+    captured.queries[1].next(snapshot([deliveryDoc('ord_yesterday', dayStart - 1, 400)]));
+    expect(published.at(-1)).toEqual({ completedCount: 0, paidRevenue: 0, truncated: false });
+
+    captured.queries[1].next(snapshot([deliveryDoc('ord_today', dayStart + 60_000, 250)]));
+    expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 250, truncated: false });
+  });
+
   it('publishes completed count and paid revenue from the snapshot', () => {
     const published: Array<{ completedCount: number; paidRevenue: number; truncated: boolean }> = [];
     adminOrdersService.listenTodayCompletedOrders('all', (stats) => published.push(stats), () => {});
@@ -493,6 +587,33 @@ describe('listenTodayCompletedOrders', () => {
 
       captured.queries[1].next(snapshot([openOrder('ord_today')]));
       expect(published.at(-1)).toEqual({ completedCount: 1, paidRevenue: 250, truncated: false });
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('brand-wide: midnight rollover retires both schema feeds and rebuilds the day window', () => {
+    vi.useFakeTimers();
+    try {
+      // 23:59:59 IST on Dec 19 (18:29:59Z): the rollover timer fires in 2s.
+      vi.setSystemTime(new Date('2026-12-19T18:29:59.000Z'));
+      auth.user = { id: 'u1', role: 'brand_owner', branchIds: [] };
+      const stop = adminOrdersService.listenTodayCompletedOrders(null, () => {}, () => {});
+      expect(captured.queries).toHaveLength(2);
+      const [createdFeed, placedFeed] = captured.queries;
+
+      vi.advanceTimersByTime(2_000);
+
+      // The old day's feeds are torn down and both schemas re-subscribe under
+      // the new IST midnight bound.
+      expect(createdFeed.stopped).toBe(true);
+      expect(placedFeed.stopped).toBe(true);
+      expect(captured.queries).toHaveLength(4);
+      for (const q of captured.queries.slice(2)) {
+        const bound = q.constraints.find((c) => c.op === '>=');
+        expect(Number((bound!.value as any).__timestamp)).toBe(startOfIstDay(new Date()).getTime());
+      }
       stop();
     } finally {
       vi.useRealTimers();

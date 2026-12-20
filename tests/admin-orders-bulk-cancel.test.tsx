@@ -326,11 +326,17 @@ describe('AdminOrdersPage — scope truth (F6/F8)', () => {
     h.listenLiveOrders.mockReturnValue(() => undefined);
   });
 
-  it('renders the truncation notice when the assigned scope exceeds the in cap (F6)', () => {
+  it('does not claim a 10-outlet truncation for a chunked scope, but keeps the page window (F6/W27-R3)', () => {
     h.assignedStoreIds = Array.from({ length: 12 }, (_, i) => `branch_${i}`);
-    const markup = textOf(page('live'));
-    expect(markup).toContain('first 10 of 12 assigned outlets');
-    expect(markup).toMatch(/narrow the outlet filter/i);
+    page('live');
+    // adminOrdersService fans the branch predicate out in <=10-id chunks: all
+    // 12 outlets are read, so the old "first 10 of 12" claim would be false.
+    expect(textOf(page('live'))).not.toContain('first 10 of');
+    expect(textOf(page('live'))).not.toMatch(/narrow the outlet filter to see the rest/i);
+
+    // The bounded PAGE window is a different fact and must still be disclosed.
+    h.listenLiveOrders.mock.calls.at(-1)![1]([], { truncated: true });
+    expect(textOf(page('live'))).toContain('Each outlet feed shows at most 500 orders');
   });
 
   it('reads the full assigned scope and lets the outlet filter narrow within it', () => {
