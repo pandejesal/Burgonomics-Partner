@@ -92,9 +92,20 @@ vi.mock('@/shared/platform/deepLinkRouter', () => ({
 
 const TOKEN_KEY = 'push.deviceToken';
 const PENDING_KEY = 'push.pendingDetach';
+const TOPICS_KEY = 'push.subscribedTopics';
 
 function seedToken(token: string): void {
   hoisted.store.set(TOKEN_KEY, token);
+}
+
+function seedTopics(token: string, topics: string[]): void {
+  hoisted.store.set(TOKEN_KEY, token);
+  hoisted.store.set(TOPICS_KEY, JSON.stringify({ token, topics }));
+}
+
+function topicsRecord(): { token: string; topics: string[] } | undefined {
+  const raw = hoisted.store.get(TOPICS_KEY);
+  return raw ? (JSON.parse(raw) as { token: string; topics: string[] }) : undefined;
 }
 
 function pendingRecord(): { token: string; uid: string | null } | undefined {
@@ -110,6 +121,10 @@ async function freshPushModule(): Promise<
   hoisted.mockUser = null;
   vi.clearAllMocks();
   hoisted.unregisterDeviceToken.mockImplementation(async () => ({ success: true }));
+  hoisted.unsubscribeFromTopics.mockImplementation(async (_token: string, topics: string[]) => ({
+    success: true,
+    unsubscribed: topics,
+  }));
   return import('@/shared/platform/pushNotifications');
 }
 
@@ -192,5 +207,83 @@ describe('pushNotifications — session-end detach', () => {
     expect(replayed).toBe(false);
     expect(hoisted.unregisterDeviceToken).not.toHaveBeenCalled();
     expect(pendingRecord()).toMatchObject({ token: 'tok-1', uid: 'uid-1' });
+  });
+});
+
+describe('pushNotifications — unconfirmed topic release at session end', () => {
+  it('a thrown unsubscribe keeps the token and topics record and queues a detach instead of unregistering', async () => {
+    const push = await freshPushModule();
+    seedTopics('tok-1', ['branch_b1_orders']);
+    hoisted.unsubscribeFromTopics.mockRejectedValueOnce(new Error('network down'));
+
+    const outcome = await push.detachPushSession('uid-1');
+
+    expect(outcome).toBe('retained');
+    // The persisted {token, topics} record is the only retry state.
+    expect(topicsRecord()).toEqual({ token: 'tok-1', topics: ['branch_b1_orders'] });
+    expect(await push.getCachedToken()).toBe('tok-1');
+    // Unregistering now would make /notifications/unsubscribe (ownership-
+    // gated) permanently unable to release the topics.
+    expect(hoisted.unregisterDeviceToken).not.toHaveBeenCalled();
+    expect(pendingRecord()).toMatchObject({ token: 'tok-1', uid: 'uid-1' });
+  });
+
+  it('a soft-failed ({success:false}) unsubscribe keeps the record too', async () => {
+    const push = await freshPushModule();
+    seedTopics('tok-2', ['branch_b1_orders', 'branch_b2_orders']);
+    hoisted.unsubscribeFromTopics.mockResolvedValueOnce({
+      success: false,
+      failures: 2,
+      unsubscribed: ['branch_b1_orders', 'branch_b2_orders'],
+    } as never);
+
+    const outcome = await push.detachPushSession('uid-1');
+
+    expect(outcome).toBe('retained');
+    expect(topicsRecord()).toEqual({
+      token: 'tok-2',
+      topics: ['branch_b1_orders', 'branch_b2_orders'],
+    });
+    expect(hoisted.unregisterDeviceToken).not.toHaveBeenCalled();
+    expect(pendingRecord()).toMatchObject({ token: 'tok-2', uid: 'uid-1' });
+  });
+
+  it('the next authorized launch retries the release before unregistering', async () => {
+    const push = await freshPushModule();
+    seedTopics('tok-1', ['branch_b1_orders']);
+    hoisted.unsubscribeFromTopics.mockRejectedValueOnce(new Error('network down'));
+    await push.detachPushSession('uid-1');
+
+    // Simulate a relaunch: a fresh module instance reads the persisted state.
+    vi.resetModules();
+    const relaunched = await import('@/shared/platform/pushNotifications');
+    const replayed = await relaunched.replayPendingDetach('uid-1');
+
+    expect(replayed).toBe(true);
+    expect(hoisted.unsubscribeFromTopics).toHaveBeenCalledTimes(2);
+    expect(hoisted.unregisterDeviceToken).toHaveBeenCalledTimes(1);
+    const releaseOrder = hoisted.unsubscribeFromTopics.mock.invocationCallOrder[1];
+    const unregisterOrder = hoisted.unregisterDeviceToken.mock.invocationCallOrder[0];
+    expect(releaseOrder).toBeLessThan(unregisterOrder);
+    expect(topicsRecord()).toBeUndefined();
+    expect(pendingRecord()).toBeUndefined();
+    expect(hoisted.store.get(TOKEN_KEY)).toBeUndefined();
+  });
+
+  it('a replay whose release fails again keeps the record for the next attempt', async () => {
+    const push = await freshPushModule();
+    seedTopics('tok-1', ['branch_b1_orders']);
+    hoisted.unsubscribeFromTopics.mockRejectedValueOnce(new Error('network down'));
+    await push.detachPushSession('uid-1');
+
+    vi.resetModules();
+    const relaunched = await import('@/shared/platform/pushNotifications');
+    hoisted.unsubscribeFromTopics.mockRejectedValueOnce(new Error('still down'));
+    const replayed = await relaunched.replayPendingDetach('uid-1');
+
+    expect(replayed).toBe(false);
+    expect(hoisted.unregisterDeviceToken).not.toHaveBeenCalled();
+    expect(topicsRecord()).toEqual({ token: 'tok-1', topics: ['branch_b1_orders'] });
+    expect(pendingRecord()).toMatchObject({ token: 'tok-1', uid: 'uid-1', attempts: 1 });
   });
 });

@@ -419,12 +419,39 @@ async function clearPendingDetach(): Promise<void> {
  * surfaced) before anyone tries to bind it again. Only the recorded owner's
  * session replays it: the server refuses to detach another account's token,
  * so pretending success under a new operator would silently drop the record.
+ *
+ * Topic release is retried FIRST: /notifications/unsubscribe authorizes by
+ * device_tokens ownership, so once the token is unregistered a stale FCM
+ * topic can never be released again. A logout that could not confirm the
+ * release keeps the token and queues this record (see detachPushSession).
  */
 export async function replayPendingDetach(uid?: string | null): Promise<boolean> {
   const pending = await readPendingDetach();
   if (!pending) return false;
   if (pending.uid && uid && pending.uid !== uid) {
     logger.warn('[Push] Pending token detach belongs to another operator; keeping it for their next login');
+    return false;
+  }
+  let topicReleaseUnconfirmed = false;
+  try {
+    // Only when the cached identity is the pending one: the persisted topic
+    // record is keyed by token, and unsubscribeAllTopics clears it when no
+    // token is cached. Another token's topics must never be touched here.
+    if ((await getCachedToken()) === pending.token) {
+      await unsubscribeAllTopics();
+      topicReleaseUnconfirmed = subscribedTopics.length > 0;
+    }
+  } catch (err) {
+    topicReleaseUnconfirmed = true;
+    surfacePushError('pending topic release', err);
+  }
+  if (topicReleaseUnconfirmed) {
+    // The unsubscribe endpoint refuses once the token doc is gone, so keep
+    // the token + topics record and retry the release on the next replay.
+    await queuePendingDetach(pending.token, pending.uid, {
+      queuedAt: pending.queuedAt,
+      attempts: (pending.attempts ?? 0) + 1,
+    });
     return false;
   }
   try {
@@ -441,8 +468,11 @@ export async function replayPendingDetach(uid?: string | null): Promise<boolean>
   }
   await clearPendingDetach();
   // The token identity is gone server-side: drop it locally so this device
-  // never re-registers a dead/foreign token under the next operator.
-  if ((await getCachedToken()) === pending.token) await forgetCachedToken();
+  // never re-registers a dead/foreign token under the next operator. A
+  // surviving topics record is retry state and is never wiped with it.
+  if ((await getCachedToken()) === pending.token && subscribedTopics.length === 0) {
+    await forgetCachedToken();
+  }
   return true;
 }
 
@@ -468,8 +498,9 @@ export type PushSessionEndOutcome = 'no_token' | 'detached' | 'retained';
  *
  * Order matters: release this token's topics first, then detach the token,
  * all while the caller's auth is still usable (the endpoints require it). The
- * cached token is forgotten ONLY after a confirmed detach; a failed detach is
- * persisted for replay on the next launch/login instead. The previous code
+ * cached token is forgotten ONLY after a confirmed detach AND a confirmed
+ * topic release; otherwise a failed detach is persisted for replay on the
+ * next launch/login instead. The previous code
  * cleared the token unconditionally, so it stayed bound to the old uid: the
  * next operator was push-dead (409 on register) while the old one kept
  * receiving this device's pushes.
@@ -484,9 +515,11 @@ export async function detachPushSession(
   try {
     const token = await getCachedToken();
     if (!token) return 'no_token';
+    let unsubscribeFailed = false;
     try {
       await unsubscribeAllTopics();
     } catch (err) {
+      unsubscribeFailed = true;
       surfacePushError('session-end topic unsubscribe', err);
     }
     const uid =
@@ -498,6 +531,17 @@ export async function detachPushSession(
       // authenticated session can release it. Never queue an anonymous
       // detach that would delete the token out from under its next login.
       console.warn('[Push] Session-end token detach deferred: no authenticated uid available');
+      return 'retained';
+    }
+    // A thrown chunk or a soft {success:false} leaves topics in
+    // subscribedTopics (and in the persisted record). The unsubscribe
+    // endpoint authorizes by this token's device_tokens ownership, so
+    // unregistering now would make the release permanently unretryable while
+    // forgetCachedToken() would erase the only retry state. Keep both and
+    // queue the detach: the next authorized launch replays it, releasing the
+    // remaining topics before it unregisters the token.
+    if (unsubscribeFailed || subscribedTopics.length > 0) {
+      await queuePendingDetach(token, uid);
       return 'retained';
     }
     try {
