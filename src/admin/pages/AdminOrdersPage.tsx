@@ -33,6 +33,7 @@ import { StatusBadge } from "../components/Badges";
 import { AdminButton } from "../components/Buttons";
 import { ConfirmDialog } from "../components/Utilities";
 import { motion, AnimatePresence } from "motion/react";
+import { useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { RichOrder, getThermalReceiptText, receiptTxnReference } from "./ordersData";
 import { adminOrdersService } from "../services/adminOrdersService";
@@ -707,14 +708,20 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     };
   }, [viewMode, boardStoreFilter, streamEpoch, ownerKey, hasAdmin, selectedRole, resetOwnedView]);
 
-  // Auto-open specific order if passed as prop
+  // W29: auto-open a specific order at most ONCE per distinct id. `orders` is a
+  // live stream (and a history read), so re-running this on every snapshot
+  // reopened a drawer the operator had just closed. The ref remembers the id
+  // already consumed; a NEW id (route/param change) is still honored. An id
+  // absent from the loaded page stays unconsumed so a late-arriving row can
+  // still satisfy the deep link, and it renders no drawer and no error.
+  const consumedDefaultOrderIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (defaultOrderId) {
-      const found = orders.find((o) => o.id === defaultOrderId);
-      if (found) {
-        setSelectedOrder(found);
-      }
-    }
+    if (!defaultOrderId) return;
+    if (consumedDefaultOrderIdRef.current === defaultOrderId) return;
+    const found = orders.find((o) => o.id === defaultOrderId);
+    if (!found) return;
+    consumedDefaultOrderIdRef.current = defaultOrderId;
+    setSelectedOrder(found);
   }, [defaultOrderId, orders]);
 
   // A7 #8: the open drawer must act on the CURRENT status, not the snapshot it
@@ -2661,3 +2668,14 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     </div>
   );
 };
+
+/**
+ * Route adapter for the `/admin/orders/:orderId` deep link. The board itself
+ * never reads the URL (unit tests render it directly, outside a Router), so
+ * this wrapper is the only consumer of the route param: it feeds the id into
+ * the page's `defaultOrderId` entry, which opens that order exactly once.
+ */
+export function AdminOrderDeepLinkPage() {
+  const { orderId } = useParams<{ orderId?: string }>();
+  return <AdminOrdersPage defaultOrderId={orderId} />;
+}

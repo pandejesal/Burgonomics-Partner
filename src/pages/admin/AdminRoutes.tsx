@@ -17,7 +17,7 @@ import { AdminPortalBootScreen } from "@/components/ui/AdminPortalBootScreen";
 // must render with zero lazy delay). Everything else is route-level
 // code-split via lazyPage below.
 import { AdminDashboardPlaceholder } from "@/admin/pages/AdminDashboardPlaceholder";
-import { AdminOrdersPage } from "@/admin/pages/AdminOrdersPage";
+import { AdminOrdersPage, AdminOrderDeepLinkPage } from "@/admin/pages/AdminOrdersPage";
 import { AdminStoresPage } from "@/admin/pages/AdminStoresPage";
 
 // Heavy recharts pages are code-split so the initial admin bundle stays lean.
@@ -306,7 +306,10 @@ export function AdminRoutes() {
         <Route index element={<AdminDashboardPlaceholder />} />
         <Route path="orders" element={<AdminOrdersPage />} />
         <Route path="orders/live" element={<AdminOrdersPage />} />
-        <Route path="orders/:orderId" element={<AdminOrdersPage />} />
+        {/* `/admin/orders/:orderId` is a real deep link: the adapter reads the
+            param and the board opens that order once (a closed drawer is not
+            reopened by the next live snapshot). */}
+        <Route path="orders/:orderId" element={<AdminOrderDeepLinkPage />} />
         {/* Guest ratings report — staff roles only (the AdminPortalLayout gate
             admits brand_owner / developer / regional_manager). */}
         <Route path="ratings" element={<AdminRatingsPage />} />

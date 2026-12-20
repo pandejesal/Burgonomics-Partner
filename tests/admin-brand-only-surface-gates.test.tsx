@@ -58,7 +58,10 @@ vi.mock('@/admin/theme/ThemeContext', () => ({
 vi.mock('@/admin/pages/AdminDashboardPlaceholder', () => ({
   AdminDashboardPlaceholder: () => <div>Dashboard content</div>,
 }));
-vi.mock('@/admin/pages/AdminOrdersPage', () => ({ AdminOrdersPage: () => null }));
+vi.mock('@/admin/pages/AdminOrdersPage', () => ({
+  AdminOrdersPage: () => null,
+  AdminOrderDeepLinkPage: () => null,
+}));
 // Sentinels are built inside the (hoisted) factories: a top-level helper is
 // in the temporal dead zone when these factories run.
 vi.mock('@/admin/pages/AdminStoresPage', async () => {

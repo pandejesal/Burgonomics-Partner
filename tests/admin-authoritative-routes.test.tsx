@@ -45,7 +45,10 @@ vi.mock('@/admin/theme/ThemeContext', () => ({
 vi.mock('@/admin/pages/AdminDashboardPlaceholder', () => ({
   AdminDashboardPlaceholder: () => null,
 }));
-vi.mock('@/admin/pages/AdminOrdersPage', () => ({ AdminOrdersPage: () => null }));
+vi.mock('@/admin/pages/AdminOrdersPage', () => ({
+  AdminOrdersPage: () => null,
+  AdminOrderDeepLinkPage: () => null,
+}));
 vi.mock('@/admin/pages/AdminStoresPage', () => ({ AdminStoresPage: () => null }));
 vi.mock('@/pages/DeliveryQueuePage', () => ({ DeliveryQueuePage: () => null }));
 
@@ -254,7 +257,7 @@ describe('Other admin routes preserved (R22)', () => {
     for (const pin of [
       '<Route path="orders" element={<AdminOrdersPage />} />',
       '<Route path="orders/live" element={<AdminOrdersPage />} />',
-      '<Route path="orders/:orderId" element={<AdminOrdersPage />} />',
+      '<Route path="orders/:orderId" element={<AdminOrderDeepLinkPage />} />',
       '<Route path="stores" element={<AdminStoresPage />} />',
       '<Route path="payments" element={<AdminPaymentsPage />} />',
       '<Route path="payments/:id" element={<AdminPaymentDetailsPage />} />',

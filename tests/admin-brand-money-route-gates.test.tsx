@@ -48,7 +48,10 @@ vi.mock('@/admin/theme/ThemeContext', () => ({
 vi.mock('@/admin/pages/AdminDashboardPlaceholder', () => ({
   AdminDashboardPlaceholder: () => <div>Dashboard content</div>,
 }));
-vi.mock('@/admin/pages/AdminOrdersPage', () => ({ AdminOrdersPage: () => null }));
+vi.mock('@/admin/pages/AdminOrdersPage', () => ({
+  AdminOrdersPage: () => null,
+  AdminOrderDeepLinkPage: () => null,
+}));
 vi.mock('@/admin/pages/AdminStoresPage', () => ({ AdminStoresPage: () => null }));
 vi.mock('@/pages/DeliveryQueuePage', () => ({ DeliveryQueuePage: () => null }));
 vi.mock('@/admin/pages/AdminRefundsPage', () => ({ default: sentinel('Refunds board') }));
