@@ -1032,8 +1032,11 @@ export function OrderDetailPage() {
         onClose={() => setShowKOTModal(false)}
       />
 
-      {/* Cancellation & Refund Modal */}
+      {/* Cancellation & Refund Modal. Keyed by order id: the dialog stays
+          mounted between routes, and a stale refund choice from the previous
+          order must never carry over (the modal also resets internally). */}
       <OrderCancelRefundModal
+        key={modalOrder.id}
         order={modalOrder}
         isOpen={showCancelModal}
         onClose={() => setShowCancelModal(false)}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, AlertTriangle, RefreshCw, ShieldAlert } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
 import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
@@ -45,6 +45,28 @@ export function OrderCancelRefundModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
+  // This dialog stays mounted while closed (it renders null), so mount-time
+  // initializers would keep order A's reason/notes/refund choice after the
+  // route moves to order B. Reset the per-order form state whenever the
+  // dialog opens or the order identity changes. The submit gate below also
+  // rechecks the capture, so even a pre-effect frame can never request a
+  // refund for an order without a refundable gateway payment.
+  const formSessionRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isOpen) {
+      // Forget the session on close so reopening (even the same order)
+      // starts from defaults instead of a half-edited cancelled form.
+      formSessionRef.current = null;
+      return;
+    }
+    if (formSessionRef.current === order.id) return;
+    formSessionRef.current = order.id;
+    setSelectedReason('CUSTOMER_REQUEST');
+    setCustomNotes('');
+    setShouldRefund(hasRefundableGatewayPayment && canReleaseRefundDirectly);
+    setSubmitError(null);
+  }, [isOpen, order.id, hasRefundableGatewayPayment, canReleaseRefundDirectly]);
+
   // Closing is only safe when no POST is in flight: unmounting mid-request
   // loses the failure (and any refund outcome) after the component is gone.
   const requestClose = () => {
@@ -76,11 +98,13 @@ export function OrderCancelRefundModal({
     setIsSubmitting(true);
     setSubmitError(null);
     try {
-      await onConfirmCancel(
-        selectedReason,
-        customNotes,
-        shouldRefund && canReleaseRefundDirectly
-      );
+      // Recheck the capture at submit time: the checkbox only renders when a
+      // refundable gateway payment exists, but `shouldRefund` can outlive the
+      // order it was initialized from, and a refund must never be requested
+      // for an order with nothing captured to reverse.
+      const refundRequested =
+        shouldRefund && hasRefundableGatewayPayment && canReleaseRefundDirectly;
+      await onConfirmCancel(selectedReason, customNotes, refundRequested);
       onClose();
     } catch (err) {
       console.error('Cancellation failed:', err);
