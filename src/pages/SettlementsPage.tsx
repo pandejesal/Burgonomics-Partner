@@ -98,10 +98,12 @@ export function SettlementsPage({
   const [monthKey, setMonthKey] = useState<string>(initialMonthKey || months[0]?.monthKey || '');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [paidTarget, setPaidTarget] = useState<SettlementStatement | null>(null);
-  // N1: a statement that is already paid refuses a second payment unless the
-  // operator states this is an ADDITIONAL payment. Two UTRs on one statement is
-  // a real accounting event, so the escape hatch exists — but it is a decision,
-  // never a silent double tap.
+  // A statement with a non-zero signed outstanding balance can record another
+  // payment (a part payment, or a top-up after a regeneration/collect-back):
+  // each payment carries its settledNetPaise and the remaining balance stays
+  // visible. Zero outstanding is refused by the server with
+  // SETTLEMENT_ALREADY_PAID, and no "additional payment" flag is sent — the
+  // amount itself is the decision, never a silent double tap.
   const [reference, setReference] = useState('');
   const [paidOn, setPaidOn] = useState(todayIso());
   const [note, setNote] = useState('');
