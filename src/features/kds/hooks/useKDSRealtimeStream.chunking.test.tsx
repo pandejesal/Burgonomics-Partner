@@ -212,6 +212,17 @@ describe('useKDSRealtimeStream — scoped branch chunking', () => {
     });
   }
 
+  /** Re-render the same root after a mocked input changed. */
+  async function rerender() {
+    await act(async () => {
+      root!.render(
+        <QueryClientProvider client={client}>
+          <Harness />
+        </QueryClientProvider>,
+      );
+    });
+  }
+
   async function deliver(index: number, docs: FakeDoc[]) {
     await act(async () => {
       h.listeners[index].onNext({
@@ -377,6 +388,57 @@ describe('useKDSRealtimeStream — scoped branch chunking', () => {
 
     expect(h.listeners).toHaveLength(0);
     expect(latest?.activeOrders ?? []).toHaveLength(0);
+  });
+
+  it('Delivery alias exclusion follows the readable scope, not the role alone', async () => {
+    // A branch_owner on a linked outlet cannot issue the alias read: disclose.
+    signInAs({ id: 'owner_1', role: 'branch_owner', branchIds: ['demo'] });
+    await mount();
+    expect(latest?.deliveryAliasExcluded).toBe(true);
+
+    // An unlinked outlet has nothing to exclude.
+    await act(async () => {
+      signInAs({ id: 'owner_1', role: 'branch_owner', branchIds: ['branch_surat_01'] });
+    });
+    expect(latest?.deliveryAliasExcluded).toBe(false);
+
+    // A brand reader can issue the alias read itself, even on that outlet.
+    await act(async () => {
+      signInAs({ id: 'owner_1', role: 'brand_owner', branchIds: [] });
+      useAppStore.setState({ selectedBranchId: 'demo' });
+    });
+    expect(latest?.deliveryAliasExcluded).toBe(false);
+  });
+
+  it('regional Delivery alias exclusion waits for the registry and clears when it drops the link', async () => {
+    signInAs({ id: 'rm_1', role: 'regional_manager', branchIds: ['demo'] });
+    await mount();
+    // Session claims are not the registry: no verified scope yet, no caption.
+    expect(latest?.deliveryAliasExcluded).toBe(false);
+
+    const regionalValue = (branchIds: string[]) => ({
+      orders: [],
+      isLoading: false,
+      error: null,
+      updateOrderStatus: null,
+      ordersDataScope: {
+        userId: 'rm_1',
+        role: 'regional_manager',
+        resolvedBranchIds: branchIds,
+        selectedBranchId: null,
+      },
+      dataUpdatedAt: 0,
+      refetch: () => {},
+      windowCapped: false,
+    });
+    h.ordersValue = regionalValue(['demo']);
+    await rerender();
+    expect(latest?.deliveryAliasExcluded).toBe(true);
+
+    // Registry revokes the assignment: the caption must clear with it.
+    h.ordersValue = regionalValue([]);
+    await rerender();
+    expect(latest?.deliveryAliasExcluded).toBe(false);
   });
 
   it('regional path is unchanged: the hook starts no listener of its own', async () => {

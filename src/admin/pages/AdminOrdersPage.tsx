@@ -414,6 +414,10 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
   // here too — the live board must never look like it lists every open ticket.
   const [windowTruncated, setWindowTruncated] = useState(false);
   const windowNotice = orderWindowTruncationNotice(windowTruncated);
+  // The Delivery alias read rides the direct snapshots as an ADDITIONAL feed.
+  // Its failure keeps the direct rows live, so it is a disclosure with a retry
+  // (re-subscribe), never a stream disconnect.
+  const [aliasDegraded, setAliasDegraded] = useState(false);
   // History is its own bounded window (newest page per outlet, filtered to
   // terminal statuses, then capped at HISTORY_PAGE_LIMIT): disclose it
   // separately so the live listener's cap can never stand in for it.
@@ -517,6 +521,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     setHistoryTruncated(false);
     setHistoryLoading(false);
     setHistoryError(null);
+    setAliasDegraded(false);
     setTodayStats(null);
     setTodayStatsError(null);
   }, []);
@@ -532,16 +537,29 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
   // A11Y-08: return focus to the card that opened the drawer once it closes.
   // A nested overlay (confirm, bulk cancel, thermal preview) may still be open:
   // the drawer can be force-closed when its row leaves the feed, and restoring
-  // focus to the card behind that modal would steal it from the operator.
+  // focus to the card behind that modal would steal it from the operator. Keep
+  // the target pending until every nested overlay is gone; the row may also
+  // have left the board meanwhile, so fall back to the board heading instead of
+  // dropping focus on <body>.
   const orderDrawerWasOpenRef = useRef(false);
+  const pendingOrderFocusRestoreRef = useRef(false);
   useEffect(() => {
     if (orderDrawerWasOpenRef.current && selectedOrder === null) {
-      if (!confirmAction && !bulkCancelSelection && !printReceiptData) {
-        lastOrderTriggerRef.current?.focus?.();
-      }
-      lastOrderTriggerRef.current = null;
+      pendingOrderFocusRestoreRef.current = true;
     }
     orderDrawerWasOpenRef.current = selectedOrder !== null;
+  }, [selectedOrder]);
+  useEffect(() => {
+    if (!pendingOrderFocusRestoreRef.current) return;
+    if (selectedOrder !== null || confirmAction || bulkCancelSelection || printReceiptData) return;
+    pendingOrderFocusRestoreRef.current = false;
+    const target = lastOrderTriggerRef.current;
+    lastOrderTriggerRef.current = null;
+    if (target?.isConnected) target.focus?.();
+    // The invoking card left the board: land on the stable board heading
+    // instead of letting focus fall to <body>. With no saved target the focus
+    // trap's own restore (the table row's button) is already correct.
+    else if (target) document.getElementById("admin-orders-heading")?.focus?.();
   }, [selectedOrder, confirmAction, bulkCancelSelection, printReceiptData]);
 
   // Resolve the selected order's outlet restaurant id from the server link.
@@ -590,9 +608,13 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
         setStreamError(null);
         setOrders(liveOrders);
         setWindowTruncated(!!window?.truncated);
+        setAliasDegraded(window?.aliasDegraded === true);
       },
       // A stalled stream looks exactly like a quiet kitchen — banner it.
-      (err) => setStreamError(err?.message || "Live order stream disconnected — reload the page."),
+      (err) => {
+        setAliasDegraded(false);
+        setStreamError(err?.message || "Live order stream disconnected — reload the page.");
+      },
     );
 
     return () => unsubscribe();
@@ -1071,6 +1093,8 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     <div className="space-y-6 font-sans">
       <PageHeader
         title="Order Management System (OMS)"
+        titleId="admin-orders-heading"
+        titleTabIndex={-1}
         description="The live operational heart of the kitchens. Confirm, prepare, route, and audit orders in real time."
         breadcrumbs={[{ label: "Operations Control" }, { label: "OMS Core" }]}
       />
@@ -1318,6 +1342,27 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
       {streamError && viewMode === "live" && (
         <div role="alert" className="rounded-2xl border border-rose-500/50 bg-rose-950/60 p-3 text-xs font-bold text-rose-200">
           {streamError}
+        </div>
+      )}
+
+      {/* The Delivery alias read failed but the direct board is still live:
+          non-blocking notice with a retry that re-subscribes (a successful
+          snapshot clears the flag). */}
+      {aliasDegraded && !streamError && viewMode === "live" && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-amber-50 dark:bg-amber-950/20 px-4 py-3 text-xs font-bold text-amber-800 dark:text-amber-200"
+        >
+          <span>
+            Delivery-linked orders could not be loaded — direct orders are still live.
+          </span>
+          <button
+            type="button"
+            onClick={() => setStreamEpoch((epoch) => epoch + 1)}
+            className="shrink-0 rounded-xl border border-amber-500/40 px-3 py-1.5 font-black uppercase tracking-wider hover:bg-amber-100 dark:hover:bg-amber-900/30"
+          >
+            Retry
+          </button>
         </div>
       )}
 

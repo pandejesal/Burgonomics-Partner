@@ -538,6 +538,15 @@ export function useKDSRealtimeStream() {
     [regional, regionalBranchSignature, scopeIdentity, selectedBranchId],
   );
 
+  // Branch-scoped roles cannot issue the store.id-only Delivery alias read
+  // (rules are not filters), so linked Delivery tickets never reach this
+  // makeline. Disclose that gap only once the scope is resolved/verified (a
+  // regional scope comes from the server registry) and actually holds a
+  // verified link; an unresolved registry resolves to [] and stays silent.
+  const deliveryAliasExcluded =
+    !canReadAliasedStoreOrders(scopeRole) &&
+    deliveryStoreIdsForBranches(scopeBranchIds).length > 0;
+
   // Full authorisation identity (uid + role + resolved branches + selection).
   const authScopeKey = useMemo(
     () =>
@@ -2196,6 +2205,12 @@ export function useKDSRealtimeStream() {
      * successful merge clears it; the page renders a retryable notice.
      */
     aliasStoreDegraded,
+    /**
+     * This role cannot issue the Delivery alias read and the RESOLVED scope
+     * holds a verified Delivery link, so linked Delivery tickets are outside
+     * this makeline. False until the scope resolves and whenever no link exists.
+     */
+    deliveryAliasExcluded,
   };
 }
 

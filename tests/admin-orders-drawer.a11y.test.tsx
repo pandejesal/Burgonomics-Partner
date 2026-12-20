@@ -340,6 +340,35 @@ describe("A11Y-08: order details slide-over is a labelled modal", () => {
     expect(preview.contains(document.activeElement)).toBe(true);
   });
 
+  it("restores focus after a force-closed drawer's nested preview closes", async () => {
+    await render();
+    await click(card());
+    const drawer = getByRole(document.body, "dialog", { name: ORDER_ID });
+    const printButton = Array.from(drawer.querySelectorAll("button")).find((button) =>
+      (button.textContent ?? "").includes("Kitchen KOT"),
+    );
+    expect(printButton, "the drawer must offer the KOT preview").toBeTruthy();
+    printButton!.focus();
+    await click(printButton!);
+    getByRole(document.body, "dialog", { name: /Thermal ticket preview/i });
+
+    // The row leaves the live feed while the preview is open: the drawer is
+    // force-closed and the invoking card unmounts, but the preview stays.
+    await act(async () => {
+      listeners.next?.([{ ...order, id: "BUR-OTHER" }]);
+    });
+    await flush();
+    await waitForOrderDrawerToClose();
+
+    // Closing the preview must land focus on the board (its card is gone),
+    // never leave it on <body>.
+    await press("Escape");
+    await flush();
+    expect(queryByRole(document.body, "dialog", { name: /Thermal ticket preview/i })).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.id).toBe("admin-orders-heading");
+  });
+
   it("Escape in a nested confirm closes only the confirm, never the drawer", async () => {
     await render();
     await click(card());
@@ -386,5 +415,39 @@ describe("A11Y-08: order details slide-over is a labelled modal", () => {
     // The drawer underneath stays open, and focus returns to the print button.
     expect(queryByRole(document.body, "dialog", { name: ORDER_ID })).not.toBeNull();
     expect(document.activeElement).toBe(printButton);
+  });
+});
+
+describe("Control Room live board: a degraded Delivery alias read", () => {
+  it("keeps the board, offers a Retry that re-subscribes, and clears on success", async () => {
+    await render();
+    expect(serviceSpy.listenLiveOrders).toHaveBeenCalledTimes(1);
+
+    // The service reports direct rows plus a failed alias read.
+    await act(async () => {
+      listeners.next?.([order], { truncated: false, aliasDegraded: true });
+    });
+    await flush();
+
+    const notice = getByRole(document.body, "status");
+    expect(notice.textContent).toContain("Delivery-linked orders could not be loaded");
+    // Not a stream disconnect: no error banner, and the order card is still up.
+    expect(queryByRole(document.body, "alert")).toBeNull();
+    expect(container.textContent).toContain(ORDER_ID);
+
+    const retry = Array.from(notice.querySelectorAll("button")).find((button) =>
+      (button.textContent ?? "").includes("Retry"),
+    );
+    expect(retry, "the notice must offer a Retry").toBeTruthy();
+    await click(retry!);
+    // Retry bumps the stream epoch, which tears down and re-subscribes.
+    expect(serviceSpy.listenLiveOrders).toHaveBeenCalledTimes(2);
+
+    // A successful snapshot clears the disclosure.
+    await act(async () => {
+      listeners.next?.([order], { truncated: false });
+    });
+    await flush();
+    expect(queryByRole(document.body, "status")).toBeNull();
   });
 });

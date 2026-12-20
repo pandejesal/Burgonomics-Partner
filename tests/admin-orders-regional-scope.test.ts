@@ -29,6 +29,7 @@ const h = vi.hoisted(() => ({
   registryError: null as Error | null,
   authListeners: new Set<(state: any) => void>(),
   queryWait: null as Promise<void> | null,
+  queryError: null as Error | null,
   listeners: [] as Array<{
     kind: 'doc' | 'query';
     target: any;
@@ -113,6 +114,7 @@ vi.mock('firebase/firestore', () => {
     }),
     getDocs: vi.fn(async (target: any) => {
       if (h.queryWait) await h.queryWait;
+      if (h.queryError) throw h.queryError;
       return evaluate(target);
     }),
     onSnapshot: (target: any, optionsOrNext: any, nextOrError: any, maybeError: any) => {
@@ -205,6 +207,7 @@ beforeEach(() => {
   h.registryError = null;
   h.authListeners.clear();
   h.queryWait = null;
+  h.queryError = null;
   h.listeners = [];
   h.branchIdWheres = [];
   h.storeIdWheres = [];
@@ -441,6 +444,42 @@ describe('Control Room live board — orders read policy', () => {
     expect(h.branchIdWheres[0].value).toEqual(['demo']);
     expect(h.storeIdWheres).toHaveLength(1);
     expect(h.storeIdWheres[0].value).toEqual(['demo']);
+    cleanup();
+  });
+
+  it('keeps direct rows when the Delivery alias read fails; only a primary failure clears', async () => {
+    h.user = { id: 'owner_1', role: 'brand_owner', branchIds: [] };
+    h.docs = [historyRow('direct', 'demo', 'pending')];
+    h.queryError = new Error('permission-denied');
+    const next = vi.fn();
+    const error = vi.fn();
+
+    const cleanup = adminOrdersService.listenLiveOrders('demo', next, error);
+    await flush();
+
+    // The alias refusal is an additional-feed gap, not a board disconnect: the
+    // direct rows stay, the gap is disclosed, and onError is never called.
+    expect(lastIds(next)).toEqual(['direct']);
+    expect(next.mock.calls.at(-1)![1]).toEqual({ truncated: false, aliasDegraded: true });
+    expect(error).not.toHaveBeenCalled();
+    const liveListeners = queryListeners();
+    expect(liveListeners).toHaveLength(1);
+
+    // A PRIMARY listener failure is still fatal: clear the board and report it.
+    h.queryError = null;
+    liveListeners[0].error(new Error('primary stream failed'));
+    expect(next).toHaveBeenLastCalledWith([], { truncated: false });
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ message: 'primary stream failed' }));
+
+    // Retry (a fresh subscription) succeeds and clears the disclosure.
+    const retryNext = vi.fn();
+    const retryError = vi.fn();
+    const retryCleanup = adminOrdersService.listenLiveOrders('demo', retryNext, retryError);
+    await flush();
+    expect(lastIds(retryNext)).toEqual(['direct']);
+    expect(retryNext.mock.calls.at(-1)![1]).toEqual({ truncated: false });
+    expect(retryError).not.toHaveBeenCalled();
+    retryCleanup();
     cleanup();
   });
 });

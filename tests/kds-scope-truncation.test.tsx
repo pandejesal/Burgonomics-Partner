@@ -9,6 +9,7 @@ import React from 'react';
 const h = vi.hoisted(() => ({
   scopeBranchIds: [] as string[],
   aliasDegraded: false,
+  deliveryAliasExcluded: false,
 }));
 
 vi.mock('@/stores/authStore', () => ({
@@ -66,6 +67,7 @@ vi.mock('@/features/kds', async () => {
     lastRefreshAt: Date.now(),
     scopeBranchIds: h.scopeBranchIds,
     aliasStoreDegraded: h.aliasDegraded,
+    deliveryAliasExcluded: h.deliveryAliasExcluded,
   }),
   AcousticChimePlayer: () => null,
   KDSAudioUnlockModal: () => null,
@@ -106,5 +108,23 @@ describe('KDSPage header — scope truncation is stated (F6)', () => {
     } finally {
       h.aliasDegraded = false;
     }
+  });
+
+  it('says Delivery-linked tickets are excluded when the role cannot issue the alias read', () => {
+    h.scopeBranchIds = ['demo'];
+    h.deliveryAliasExcluded = true;
+    try {
+      const html = renderToString(<KDSPage />);
+      expect(html).toContain('Delivery-linked orders are not counted for this role');
+    } finally {
+      h.deliveryAliasExcluded = false;
+    }
+  });
+
+  it('stays silent about Delivery-linked tickets when the alias read is available', () => {
+    h.scopeBranchIds = ['demo'];
+    const html = renderToString(<KDSPage />);
+
+    expect(html).not.toContain('Delivery-linked orders are not counted for this role');
   });
 });

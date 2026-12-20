@@ -156,6 +156,7 @@ export function KDSPage() {
     readsCompleteScope,
     windowTruncationNotice,
     aliasStoreDegraded,
+    deliveryAliasExcluded,
     audiblePendingCount,
   } = useKDSRealtimeStream();
   // Recall double-fire guard: `bumpOrder` has a ref guard in the hook, but
@@ -1075,6 +1076,19 @@ export function KDSPage() {
             >
               Retry
             </button>
+          </div>
+        )}
+
+        {/* This role cannot issue the Delivery alias read: a linked outlet's
+            Delivery tickets never reach this makeline, so say it instead of
+            presenting the direct rows as the complete kitchen queue. */}
+        {deliveryAliasExcluded && (
+          <div
+            role="note"
+            aria-label="Delivery-linked orders excluded"
+            className="w-full rounded-lg border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-[11px] font-bold text-amber-200"
+          >
+            Delivery-linked orders are not counted for this role.
           </div>
         )}
       </header>

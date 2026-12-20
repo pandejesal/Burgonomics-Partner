@@ -846,7 +846,10 @@ export const adminOrdersService = {
    */
   listenLiveOrders(
     storeId: string | null,
-    onUpdate: (orders: RichOrder[], window: { truncated: boolean }) => void,
+    onUpdate: (
+      orders: RichOrder[],
+      window: { truncated: boolean; aliasDegraded?: boolean },
+    ) => void,
     onError: (err: Error) => void,
   ) {
     const user = useAuthStore.getState().user;
@@ -917,9 +920,11 @@ export const adminOrdersService = {
         });
         pages.set(key, page);
         void (async () => {
+          let aliasDegraded = false;
+          let aliased: Array<{ id: string; data: Record<string, any> }> = [];
           try {
             const aliasScope = selection ? outletSelectionIds(selection) : scope.branchIds;
-            const aliased = await fetchAliasedStoreOrders(db, aliasScope, {
+            aliased = await fetchAliasedStoreOrders(db, aliasScope, {
               role: user?.role ?? null,
               // Same page contract as the direct feeds: this store-id read
               // rides every snapshot, so it must be bounded too.
@@ -931,19 +936,30 @@ export const adminOrdersService = {
             // later short page turns the disclosure back off.
             if (pageWasCapped(aliased.length)) cappedKeys.add("alias");
             else cappedKeys.delete("alias");
-            const merged = new Map([...pages.values()].flatMap((p) => [...p.entries()]));
-            for (const row of aliased) {
-              if (!merged.has(row.id) && rowBelongsToScope(row.data, scope, selection)) merged.set(row.id, row.data);
-            }
-            const live = sortMergedDocs(merged).map(({ id, data }) => toRichOrder(id, data))
-              .filter((order) => LIVE_STATUSES.has(order.orderStatus))
-              .sort((a, b) => placedAtAscMs(a) - placedAtAscMs(b));
-            // A7 #2: the window flag travels WITH the rows, so a truncated board
-            // can never be rendered as a complete one.
-            onUpdate(live, { truncated: cappedKeys.size > 0 });
-          } catch (error) {
-            if (ingestionGate.isCurrent(token)) fail(error);
+          } catch {
+            // The alias read is an ADDITIONAL feed, not the board: a refusal
+            // (scoped roles are refused by design; rules are not filters) must
+            // not tear down the direct listeners or publish an empty board.
+            // Keep the direct rows and disclose the gap; only a primary
+            // listener failure is fatal.
+            if (!active() || !ingestionGate.isCurrent(token)) return;
+            aliasDegraded = true;
           }
+          const merged = new Map([...pages.values()].flatMap((p) => [...p.entries()]));
+          for (const row of aliased) {
+            if (!merged.has(row.id) && rowBelongsToScope(row.data, scope, selection)) merged.set(row.id, row.data);
+          }
+          const live = sortMergedDocs(merged).map(({ id, data }) => toRichOrder(id, data))
+            .filter((order) => LIVE_STATUSES.has(order.orderStatus))
+            .sort((a, b) => placedAtAscMs(a) - placedAtAscMs(b));
+          // A7 #2: the window flag travels WITH the rows, so a truncated board
+          // can never be rendered as a complete one.
+          onUpdate(
+            live,
+            aliasDegraded
+              ? { truncated: cappedKeys.size > 0, aliasDegraded: true }
+              : { truncated: cappedKeys.size > 0 },
+          );
         })();
       };
       const subscribe = (key: string, field: string, predicates: QueryConstraint[]) => {

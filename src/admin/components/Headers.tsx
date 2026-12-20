@@ -37,6 +37,10 @@ interface PageHeaderProps {
   breadcrumbs?: Breadcrumb[];
   badge?: React.ReactNode;
   actions?: React.ReactNode;
+  /** Optional id for the title heading (programmatic focus target). */
+  titleId?: string;
+  /** Optional tabIndex for the title heading (-1 makes it focusable). */
+  titleTabIndex?: number;
 }
 
 export const PageHeader: React.FC<PageHeaderProps> = ({
@@ -45,6 +49,8 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   breadcrumbs = [],
   badge,
   actions,
+  titleId,
+  titleTabIndex,
 }) => {
   return (
     <div className="flex flex-col gap-4 border-b border-gray-100 dark:border-gray-800/80 pb-6 mb-8">
@@ -83,7 +89,11 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-3 flex-wrap">
-            <h2 className="text-2xl font-black tracking-tight text-gray-900 dark:text-white font-sans">
+            <h2
+              id={titleId}
+              tabIndex={titleTabIndex}
+              className="text-2xl font-black tracking-tight text-gray-900 dark:text-white font-sans"
+            >
               {title}
             </h2>
             {badge}
