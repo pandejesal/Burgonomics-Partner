@@ -9,6 +9,7 @@ import {
   dispatchProviderLabel as providerLabel,
   partnerFunctionsApi,
   type DispatchBookResult,
+  type DispatchCancelResult,
   type DispatchFareConfirm,
   type DispatchManualLane,
   type DispatchQuoteResult,
@@ -438,42 +439,83 @@ export function usePorterLogistics() {
   // Cancel the active dispatch (POST /dispatch/cancel): Porter bookings go
   // through the Porter cancel flow, Borzo/Shadowfax release locally with a
   // dashboard-cancel reminder. Status flips only after the server confirms.
+  //
+  // The remote cancellation and the local 'ready' reset are TWO outcomes.
+  // Once dispatchCancel resolves the courier booking is gone; a rejected
+  // status reset (409 stale, offline, rules…) must never be reported as a
+  // failed cancellation, which would hide a real cancellation and leave the
+  // board showing a dispatched order with no live courier.
   const cancelPorter = useCallback(
     async (orderId: string) => {
+      let res: DispatchCancelResult | undefined;
       try {
-        const res = await partnerFunctionsApi.dispatchCancel({ orderId, staffName });
-        if (updateOrderStatus && typeof updateOrderStatus.mutateAsync === 'function') {
+        res = await partnerFunctionsApi.dispatchCancel({ orderId, staffName });
+      } catch (err) {
+        // No cancellation was confirmed: the booking may still be live, so
+        // this is the only path that may report a cancellation failure.
+        toast.error('Failed to cancel courier booking', {
+          description: err instanceof Error ? err.message : 'Could not reach the dispatcher.',
+        });
+        return;
+      }
+      if (!res) return;
+
+      // The server confirmed the cancellation. Everything below is separate:
+      // the booking is already released even if the status reset fails.
+      setManualLanes((prev) => {
+        const next = { ...prev };
+        delete next[orderId];
+        return next;
+      });
+
+      if (updateOrderStatus && typeof updateOrderStatus.mutateAsync === 'function') {
+        try {
           const expectedStatus = currentStatusOf(orderId);
           await updateOrderStatus.mutateAsync({
             orderId,
             status: 'ready',
             ...(expectedStatus ? { expectedStatus } : {}),
           });
-        }
-        setManualLanes((prev) => {
-          const next = { ...prev };
-          delete next[orderId];
-          return next;
-        });
-        toast.success(
-          `${providerLabel(res.provider)} booking cancelled for order #${orderId.slice(-6).toUpperCase()}`,
-          { description: res.message }
-        );
-        // P1-D: a provider without a cancel API only released the booking
-        // locally. Say so, and point at the confirm step — the queue's own
-        // card is what releases the block.
-        if (res.staffActionRequired) {
-          toast.warning('Confirm the cancellation with the courier', {
-            description: res.staffActionRequired,
+        } catch (err) {
+          // Booking cancelled, status reset rejected. Say exactly that and
+          // refresh the board so the stale dispatched card is replaced by the
+          // server's real status instead of being acted on again.
+          const detail =
+            err instanceof Error && err.message
+              ? err.message
+              : 'Could not reset the order status.';
+          logger.warn('dispatch.cancel_status_reset_failed', err);
+          toast.warning('Courier booking cancelled, but the order status was not reset to Ready', {
+            description: `${detail} The order may still show as dispatched — refresh the board before retrying.`,
           });
+          try {
+            await refetchOrders();
+          } catch (refreshErr) {
+            logger.warn('dispatch.cancel_status_refresh_failed', refreshErr);
+          }
+          if (res.staffActionRequired) {
+            toast.warning('Confirm the cancellation with the courier', {
+              description: res.staffActionRequired,
+            });
+          }
+          return;
         }
-      } catch (err) {
-        toast.error('Failed to cancel courier booking', {
-          description: err instanceof Error ? err.message : 'Could not reach the dispatcher.',
+      }
+
+      toast.success(
+        `${providerLabel(res.provider)} booking cancelled for order #${orderId.slice(-6).toUpperCase()}`,
+        { description: res.message }
+      );
+      // P1-D: a provider without a cancel API only released the booking
+      // locally. Say so, and point at the confirm step — the queue's own
+      // card is what releases the block.
+      if (res.staffActionRequired) {
+        toast.warning('Confirm the cancellation with the courier', {
+          description: res.staffActionRequired,
         });
       }
     },
-    [updateOrderStatus, staffName, currentStatusOf],
+    [updateOrderStatus, staffName, currentStatusOf, refetchOrders],
   );
 
   // P1-D: staff confirm the dashboard cancellation, releasing the block on a
