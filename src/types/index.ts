@@ -19,7 +19,6 @@ export interface User {
   cityIds: string[];
   phone: string;
   avatar?: string;
-  fcmToken?: string;
   createdAt: Timestamp;
 }
 
