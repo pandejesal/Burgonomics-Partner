@@ -51,6 +51,7 @@ function fakeSlipWindow() {
     document: { write: vi.fn(), close: vi.fn() },
     close: vi.fn(),
     focus: vi.fn(),
+    print: vi.fn(),
   };
 }
 

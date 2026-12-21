@@ -583,12 +583,12 @@ describe('listenTodayCompletedOrders', () => {
     // The money figure is not allowed to outlive the scope that produced it.
     expect(captured.unsubscribes).toBe(unsubscribesBefore + 1);
     expect(oldQuery.stopped).toBe(true);
-    expect(published.at(-1)).toEqual({ completedCount: 0, paidRevenue: 0, truncated: false });
+    expect(published.at(-1)).toEqual({ completedCount: 0, paidRevenue: 0, truncated: false, scopeDenied: true });
 
     const afterRevocation = published.length;
     oldQuery.next(snapshot([openOrder('ord_2')]));
     expect(published.length).toBe(afterRevocation);
-    expect(published.at(-1)).toEqual({ completedCount: 0, paidRevenue: 0, truncated: false });
+    expect(published.at(-1)).toEqual({ completedCount: 0, paidRevenue: 0, truncated: false, scopeDenied: true });
     stop();
   });
 

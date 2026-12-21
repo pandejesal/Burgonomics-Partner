@@ -226,7 +226,7 @@ describe('Control Room live board — orders read policy', () => {
     // issued at all. The old code sent `in ['branch_a', 'branch_b']`.
     expect(h.branchIdWheres).toEqual([]);
     expect(queryListeners()).toHaveLength(0);
-    expect(next).toHaveBeenCalledWith([], { truncated: false });
+    expect(next).toHaveBeenCalledWith([], { truncated: false, scopeDenied: true });
     expect(error).not.toHaveBeenCalled();
     cleanup();
   });
@@ -262,7 +262,7 @@ describe('Control Room live board — orders read policy', () => {
 
     expect(queryListeners()).toHaveLength(0);
     expect(h.branchIdWheres).toEqual([]);
-    expect(next).toHaveBeenLastCalledWith([], { truncated: false });
+    expect(next).toHaveBeenLastCalledWith([], { truncated: false, scopeDenied: true });
     expect(error).not.toHaveBeenCalled();
     cleanup();
   });
@@ -340,7 +340,7 @@ describe('Control Room live board — orders read policy', () => {
     emitRegistry({ role: 'regional_manager', branchIds: [] });
     await flush();
     expect(queryListeners()).toHaveLength(0);
-    expect(next).toHaveBeenLastCalledWith([], { truncated: false });
+    expect(next).toHaveBeenLastCalledWith([], { truncated: false, scopeDenied: true });
     cleanup();
   });
 
@@ -364,7 +364,7 @@ describe('Control Room live board — orders read policy', () => {
     await flush();
 
     expect(listeners.every((listener) => listener.stopped)).toBe(true);
-    expect(next).toHaveBeenLastCalledWith([], { truncated: false });
+    expect(next).toHaveBeenLastCalledWith([], { truncated: false, scopeDenied: true });
 
     // A late snapshot from the revoked listener cannot repaint the board.
     listeners[0].next(
