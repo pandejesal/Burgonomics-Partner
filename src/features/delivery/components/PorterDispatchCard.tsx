@@ -46,6 +46,13 @@ interface PorterDispatchCardProps {
   /** True while POST /dispatch/porter-manual is in flight. */
   isPasting?: boolean;
   onFetchQuote: (order: Order) => void;
+  /**
+   * Re-run the automatic quote fetch when this changes (e.g. the branch
+   * directory finished loading its coordinates). The card deliberately ignores
+   * `onFetchQuote` identity, and pickup pins can arrive after mount, so without
+   * an explicit signal the first fetch that ran too early was never retried.
+   */
+  quoteRetryKey?: string | number | boolean | null;
   onDispatchPorter: (order: Order) => void;
   onOpenAssignModal: (order: Order) => void;
   /**
@@ -260,6 +267,7 @@ export function PorterDispatchCard({
   manualLane = null,
   isPasting = false,
   onFetchQuote,
+  quoteRetryKey = null,
   onDispatchPorter,
   onOpenAssignModal,
   allowInHouse = false,
@@ -310,8 +318,9 @@ export function PorterDispatchCard({
     // onFetchQuote is intentionally not a dependency: the hook recreates it on
     // every quote-state change, and chasing that identity would re-run this
     // effect on its own output. The inputs below are the real retry reasons:
-    // a new order, coordinates becoming ready, or leaving a blocked state.
-  }, [order.id, quoteBlocked, quotePickupLat, quotePickupLng, quoteDropLat, quoteDropLng]);
+    // a new order, coordinates becoming ready, leaving a blocked state, or the
+    // branch directory arriving (quoteRetryKey).
+  }, [order.id, quoteBlocked, quotePickupLat, quotePickupLng, quoteDropLat, quoteDropLng, quoteRetryKey]);
 
   const shortCode =
     (order as any).shortCode ||
@@ -330,8 +339,18 @@ export function PorterDispatchCard({
     deliveryStatus === 'rider_cancelled' ||
     deliveryStatus === 'no_riders_available';
 
+  // An in-house terminal assignment is not a live third-party booking —
+  // there is nothing to cancel and nothing being spent to undo. It still means
+  // an owner for the order exists, so it counts as dispatched below: without
+  // that, an in-house rider order fell into the booking branch and offered
+  // "Call Courier" over the branch's own rider (a second-rider risk).
+  const isInHouseTerminal =
+    (order as any).dispatchType === 'manual_branch_terminal' ||
+    deliveryStatus === 'manually_assigned';
+
   const isDispatched =
-    !needsRebook && (order.status === 'out_for_delivery' || hasLiveCourierBooking(order));
+    !needsRebook &&
+    (order.status === 'out_for_delivery' || hasLiveCourierBooking(order) || isInHouseTerminal);
 
   // 8-minute no-acceptance marker written by the server sweep. Only live while
   // the booking is still merely `dispatched` (an accepted rider moves the
@@ -437,10 +456,6 @@ export function PorterDispatchCard({
 
   // An in-house terminal assignment is not a live third-party booking —
   // there is nothing to cancel and nothing being spent to undo.
-  const isInHouseTerminal =
-    (order as any).dispatchType === 'manual_branch_terminal' ||
-    deliveryStatus === 'manually_assigned';
-
   return (
     <div className="p-5 rounded-3xl bg-[#090909] border border-neutral-800 space-y-4 shadow-lg hover:border-neutral-700 transition-colors">
       {/* Card Header: Order #, Status Pill, and Total */}

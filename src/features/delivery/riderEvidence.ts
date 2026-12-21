@@ -17,15 +17,21 @@ import { isDispatchCancelBlocking } from '@/features/delivery/dispatchPendingCan
  * client so the control is hidden instead of dialling a guaranteed 409, and so
  * the queue cannot claim a courier that does not exist.
  *
- * Evidence accepted (exactly the server's list, reading the same stored fields):
+ * Evidence accepted (the server's rider list, reading the same stored fields):
  *   - a live carrier booking: an active deliveryStatus, or dispatchStatus
  *     'dispatched' with a bound provider id, plus a provider + bound provider
  *     order id, and NOT released/staff-cancelled;
  *   - an in-house assignment: dispatchType 'manual_branch_terminal' with an
- *     active deliveryStatus (what /orders/manualDispatch writes);
- *   - an order deliberately parked for a dispatch decision (needsRebook,
- *     needs_review, rider_cancelled, dispatch_failed, manual_pending) — no
- *     handover claim is made there, so the rider guard does not apply.
+ *     active deliveryStatus (what /orders/manualDispatch writes).
+ *
+ * A PARKED order (needsRebook, needs_review, rider_cancelled, dispatch_failed,
+ * manual_pending) is NOT evidence. The server's guard deliberately lets it
+ * through so a parked KDS ticket is not dead-ended (functions orderStatus.ts
+ * isParkedForDispatchDecision), but that is permission to keep working the
+ * order, not proof somebody will carry it. Counting the park as a rider here
+ * re-opened the exact lie the guard exists to stop: the partner page offered
+ * "Advance to Dispatched" and the customer was told the food was on the way
+ * with nobody coming. Parked orders must be rebooked or given a rider first.
  *
  * Fail-closed: anything absent is "no rider". A riderName alone is NOT
  * evidence — provider webhooks and stale docs leave names behind.
@@ -98,8 +104,10 @@ export function hasCourierBooking(order: Order | Record<string, any> | null | un
 /**
  * May this order be marked out for delivery right now?
  *
- * Delivery orders need a rider or a deliberate park; takeaway/dine-in have no
- * courier and are never gated.
+ * Delivery orders need a REAL rider (a live courier booking or an in-house
+ * assignment); takeaway/dine-in have no courier and are never gated. A parked
+ * order is not a rider: the server tolerates the park so the KDS keeps moving,
+ * but the handover control must not claim a rider who does not exist.
  */
 export function canAdvanceToDispatched(
   order: Order | Record<string, any> | null | undefined
@@ -108,9 +116,7 @@ export function canAdvanceToDispatched(
   if (!o) return false;
   const fulfillment = String(o.orderType ?? o.fulfillment ?? 'delivery');
   if (fulfillment !== 'delivery' && fulfillment !== 'deliver') return true;
-  if (hasAssignedRider(o)) return true;
-  if (isParkedForDispatchDecision(o)) return true;
-  return false;
+  return hasAssignedRider(o);
 }
 
 /** Copy telling the operator what to do instead of advancing. */

@@ -179,6 +179,10 @@ export function KDSPage() {
       setIsRecalling(false);
     }
   };
+  // The recall control names the order it will bring back. Every id starts
+  // `ord_17…`, so slicing the head identified nothing; use the same reference
+  // helper as the rest of the app (shortCode, else the identifying id tail).
+  const lastBumpedRef = lastBumpedOrder ? orderRef(lastBumpedOrder) : '';
   // D10 (session 20261129): a kitchen tablet must not sleep mid-service. The
   // wake lock is scoped to this screen and is a no-op where the API is absent.
   useKeepAwake();
@@ -956,9 +960,9 @@ export function KDSPage() {
               onClick={() => void handleRecallLastOrder()}
               disabled={isRecalling}
               aria-busy={isRecalling}
-              aria-label={`Recall order #${lastBumpedOrder?.id.slice(0, 6) || ''} back to Makeline`}
+              aria-label={`Recall order #${lastBumpedRef} back to Makeline`}
               className="min-h-11 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shadow-md transition-all active:scale-95 cursor-pointer animate-bounce whitespace-nowrap disabled:opacity-60 disabled:pointer-events-none disabled:animate-none"
-              title={`Recall #${lastBumpedOrder?.id.slice(0, 6) || ''} back to Makeline`}
+              title={`Recall #${lastBumpedRef} back to Makeline`}
             >
               <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Recall Last KOT</span>

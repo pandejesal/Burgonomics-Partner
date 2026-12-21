@@ -37,6 +37,17 @@ describe('branch selection normalisation', () => {
       'ord_other',
     ]);
   });
+
+  it('clamps a persisted selection that is not in the accessible branch directory', () => {
+    // Stale id (role change / transfer): falls back to the unscoped board
+    // instead of filtering the already scope-clamped feed down to nothing.
+    expect(resolveDeliveryBranchSelection('gone', ['demo'])).toBeNull();
+    expect(resolveDeliveryBranchSelection('demo', ['demo', 'other'])).toBe('demo');
+    expect(resolveDeliveryBranchSelection('all', ['demo'])).toBeNull();
+    // Directory not loaded yet: keep the selection rather than flashing all.
+    expect(resolveDeliveryBranchSelection('gone', [])).toBe('gone');
+    expect(resolveDeliveryBranchSelection('gone', null)).toBe('gone');
+  });
 });
 
 describe('cleanup-required courier cancellations stay in the delivery queue', () => {

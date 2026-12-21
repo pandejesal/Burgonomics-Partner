@@ -1542,13 +1542,19 @@ export const partnerFunctionsApi = {
 
     /**
      * Verifies customer 4-digit handover OTP
+     *
+     * Deliberately NOT retried: the OTP is single-use and the server consumes
+     * it on the first accepted attempt. If that response is lost, a retry
+     * re-submits a consumed code and reports a false failure for a delivery
+     * that actually completed. The operator can re-check the order and re-enter
+     * a fresh OTP if one is really needed.
      */
   async verifyDeliveryOtp(params: {
     orderId: string;
     otp: string;
     staffName?: string;
   }): Promise<{ success: boolean; orderId: string; deliveredAt: string }> {
-    return await apiRequest('/orders/verifyDeliveryOtp', params);
+    return await apiRequest('/orders/verifyDeliveryOtp', params, { retries: 0 });
   },
 
   /**

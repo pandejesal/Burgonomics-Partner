@@ -20,6 +20,7 @@ import {
   canAdvanceToDispatched,
   hasAssignedRider,
   hasLiveCourierBooking,
+  isParkedForDispatchDecision,
 } from '../src/features/delivery/riderEvidence';
 import { OrderStatusStepper } from '../src/features/orders/components/OrderStatusStepper';
 
@@ -101,6 +102,44 @@ describe('a delivery order at Ready with no rider is not "advanceable" to dispat
         readyDeliveryOrder({ dispatchType: 'manual_branch_terminal', deliveryStatus: 'dispatched' })
       )
     ).toBe(true);
+  });
+
+  it('does not treat a parked order as a rider (server tolerates the park, handover still needs one)', () => {
+    // The server's rider guard deliberately lets parked orders through so a
+    // KDS ticket is not dead-ended. The partner handover control must not: a
+    // park is a dispatch decision, not somebody carrying the food.
+    const parkedShapes = [
+      { needsRebook: true },
+      { deliveryStatus: 'rider_cancelled' },
+      { deliveryStatus: 'needs_review' },
+      { dispatchStatus: 'dispatch_failed' },
+      { dispatchStatus: 'manual_pending' },
+    ];
+    for (const shape of parkedShapes) {
+      expect(isParkedForDispatchDecision(shape)).toBe(true);
+      expect(hasAssignedRider(readyDeliveryOrder(shape))).toBe(false);
+      expect(canAdvanceToDispatched(readyDeliveryOrder(shape))).toBe(false);
+    }
+
+    // A parked order that really carries a rider is still advanceable.
+    expect(
+      canAdvanceToDispatched(
+        readyDeliveryOrder({
+          needsRebook: true,
+          dispatchProvider: 'borzo',
+          borzoOrderId: 'BZ-9',
+          deliveryStatus: 'dispatched',
+        })
+      )
+    ).toBe(true);
+  });
+
+  it('hides the advance control for a parked order', () => {
+    const html = renderStepper(
+      readyDeliveryOrder({ needsRebook: true, deliveryStatus: 'rider_cancelled' })
+    );
+    expect(html).not.toMatch(/Advance to Dispatched/i);
+    expect(html).toContain('Book a courier from the Delivery Queue');
   });
 
   it('does not count a released or still-unconfirmed cancellation as a rider', () => {

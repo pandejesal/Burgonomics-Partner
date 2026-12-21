@@ -154,6 +154,28 @@ function str(v: unknown, fallback = ''): string {
 }
 
 /**
+ * Coerce a free-text note field to something JSX can safely render.
+ *
+ * Both apps write notes under several spellings and some docs carry structured
+ * values (arrays from cart options, objects from older writers). A raw object
+ * or array reached the KDS card / order detail / KOT preview and crashed React.
+ * Strings pass through verbatim, arrays are joined from their printable
+ * members, finite numbers are stringified (table numbers are often numeric),
+ * and everything else is dropped rather than rendered as `[object Object]`.
+ */
+export function noteText(v: unknown): string | undefined {
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  if (Array.isArray(v)) {
+    const parts = v
+      .map(noteText)
+      .filter((part): part is string => typeof part === 'string' && part.trim().length > 0);
+    return parts.length > 0 ? parts.join(', ') : undefined;
+  }
+  return undefined;
+}
+
+/**
  * First non-blank string among the candidates, else ''.
  *
  * `??` is wrong for contact fields: a present-but-empty string is "unknown",
@@ -374,7 +396,7 @@ function normalizeItems(raw: unknown): OrderItem[] {
       name: str(it?.name, 'Item'),
       quantity: num(it?.quantity, 1),
       price: num(it?.price ?? it?.unitPrice, 0),
-      specialInstructions: it?.specialInstructions ?? it?.notes,
+      specialInstructions: noteText(it?.specialInstructions ?? it?.notes),
       ...(modifiers ? { modifiers } : {}),
     };
   });
@@ -546,7 +568,7 @@ export function normalizeOrderDoc(id: string, data: Record<string, any>): Order 
       (typeof store.lat === 'number' && typeof store.lng === 'number'
         ? { lat: store.lat, lng: store.lng }
         : undefined),
-    tableNumber: data.tableNumber,
+    tableNumber: noteText(data.tableNumber),
     status,
     ...(reasons.length > 0 ? { quarantineReason: reasons.join('; ') } : {}),
     paymentMethod: paymentMethod as Order['paymentMethod'],
@@ -631,7 +653,7 @@ export function normalizeOrderDoc(id: string, data: Record<string, any>): Order 
     kotPrinted: data.kotPrinted,
     kotPrintedAt: data.kotPrintedAt,
     cancellationReason: data.cancellationReason,
-    specialInstructions: data.specialInstructions ?? data.notes,
+    specialInstructions: noteText(data.specialInstructions ?? data.notes),
     // DEV fixture marker (Runbook §8). Passed through verbatim, never
     // inferred: the server never writes it, and the KDS alarm path excludes
     // flagged rows while still rendering them. A forged flag requires a

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   normalizeOrderDoc,
+  noteText,
   orderDocTimeMs,
   resolveOrderTrackingUrl,
   toDeliveryStatusMeta,
@@ -367,5 +368,61 @@ describe('orderContract — dispatch evidence survives normalization', () => {
     // Absent means the key is not on the object at all, not `undefined` stored
     // under a key (a serialised order would otherwise carry the field).
     expect(Object.prototype.hasOwnProperty.call(order, 'riderCancellationReason')).toBe(false);
+  });
+});
+
+describe('orderContract — malformed notes cannot reach JSX', () => {
+  it('keeps string notes and table numbers verbatim', () => {
+    const order = normalizeOrderDoc('ord_notes_1', {
+      branchId: 'b1',
+      status: 'preparing',
+      tableNumber: 'T-12',
+      specialInstructions: 'Ring the bell',
+      items: [{ itemId: 'a', name: 'Burger', specialInstructions: 'No onion' }],
+    });
+
+    expect(order.specialInstructions).toBe('Ring the bell');
+    expect(order.tableNumber).toBe('T-12');
+    expect(order.items[0].specialInstructions).toBe('No onion');
+  });
+
+  it('joins array notes and drops object notes instead of rendering them raw', () => {
+    const order = normalizeOrderDoc('ord_notes_2', {
+      branchId: 'b1',
+      status: 'preparing',
+      // A numeric table number is a normal legacy shape; JSX needs a string.
+      tableNumber: 7,
+      specialInstructions: { text: 'object note' },
+      items: [
+        { itemId: 'a', name: 'Fries', notes: ['Extra salt', { text: 'x' }, 'No ketchup'] },
+        { itemId: 'b', name: 'Shake', specialInstructions: { evil: true } },
+      ],
+    });
+
+    expect(order.specialInstructions).toBeUndefined();
+    expect(order.tableNumber).toBe('7');
+    expect(order.items[0].specialInstructions).toBe('Extra salt, No ketchup');
+    expect(order.items[1].specialInstructions).toBeUndefined();
+  });
+
+  it('reads notes from either spelling and keeps empty arrays out', () => {
+    const order = normalizeOrderDoc('ord_notes_3', {
+      branchId: 'b1',
+      status: 'preparing',
+      notes: ['Call before delivery', 'Leave at gate'],
+      items: [{ itemId: 'a', name: 'Burger', notes: [] }],
+    });
+
+    expect(order.specialInstructions).toBe('Call before delivery, Leave at gate');
+    expect(order.items[0].specialInstructions).toBeUndefined();
+  });
+
+  it('exports the helper for surfaces that read raw docs', () => {
+    expect(noteText('plain')).toBe('plain');
+    expect(noteText(12)).toBe('12');
+    expect(noteText(['a', 2, { b: 3 }, null])).toBe('a, 2');
+    expect(noteText({})).toBeUndefined();
+    expect(noteText(null)).toBeUndefined();
+    expect(noteText(Number.NaN)).toBeUndefined();
   });
 });

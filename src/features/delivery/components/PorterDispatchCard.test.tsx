@@ -143,6 +143,21 @@ describe('PorterDispatchCard quote expiry', () => {
     await renderCard({ ...props, order: withCoords });
     expect(props.onFetchQuote).toHaveBeenCalledTimes(2);
   });
+
+  it('retries the automatic fetch when the branch directory key changes', async () => {
+    // The pickup pin may only exist on the branch record, which loads after
+    // the card mounts. The retry key is that arrival signal.
+    const props = cardProps({ quoteRetryKey: 'b1:' });
+    await renderCard(props);
+    expect(props.onFetchQuote).toHaveBeenCalledTimes(1);
+
+    // Same key: a re-render must not loop the fetch.
+    await renderCard({ ...props, quoteRetryKey: 'b1:' });
+    expect(props.onFetchQuote).toHaveBeenCalledTimes(1);
+
+    await renderCard({ ...props, quoteRetryKey: 'b1:12.91:77.61' });
+    expect(props.onFetchQuote).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('PorterDispatchCard rider & tracking truth', () => {
@@ -184,6 +199,36 @@ describe('PorterDispatchCard rider & tracking truth', () => {
 
     expect(host.querySelector('a[href="https://evil.example/track"]')).toBeNull();
     expect(host.textContent).not.toContain('Live GPS Tracking');
+  });
+});
+
+describe('PorterDispatchCard in-house terminal assignment', () => {
+  it('treats an in-house rider as the owner: no courier booking action is offered', async () => {
+    const props = cardProps({
+      order: baseOrder({
+        dispatchType: 'manual_branch_terminal',
+        deliveryStatus: 'dispatched',
+        riderName: 'Ramesh',
+        riderPhone: '+91 90000 11111',
+      }),
+    });
+    await renderCard(props);
+
+    expect(host.textContent).toContain('In-house rider assigned from this terminal');
+    // The second-rider defect: a booking CTA over the branch's own rider.
+    expect(buttonByText('Call Courier')).toBeUndefined();
+    expect(buttonByText('No Live Quote')).toBeUndefined();
+    expect(buttonByText('Cancel')).toBeUndefined();
+  });
+
+  it('treats the legacy manually_assigned shape the same way', async () => {
+    const props = cardProps({
+      order: baseOrder({ deliveryStatus: 'manually_assigned', riderName: 'Ramesh' }),
+    });
+    await renderCard(props);
+
+    expect(host.textContent).toContain('In-house rider assigned from this terminal');
+    expect(buttonByText('Call Courier')).toBeUndefined();
   });
 });
 

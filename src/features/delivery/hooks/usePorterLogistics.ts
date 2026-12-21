@@ -123,6 +123,21 @@ export function usePorterLogistics() {
     return orders.filter((o) => isActiveDeliveryOrder(o, selectedBranchId));
   }, [orders, selectedBranchId]);
 
+  // The branch directory this account can read, and a key that changes only
+  // when it (or a pickup pin) actually changes. The queue page clamps a stale
+  // persisted selection against the ids, and hands the key to each dispatch
+  // card as the explicit retry signal for a quote that ran before the
+  // directory loaded.
+  const accessibleBranchIds = useMemo(() => branches.map((b) => b.id), [branches]);
+  const branchDirectoryKey = useMemo(
+    () =>
+      branches
+        .map((b) => `${b.id}:${b.coordinates?.lat ?? ''}:${b.coordinates?.lng ?? ''}`)
+        .sort()
+        .join('|'),
+    [branches],
+  );
+
   // Multi-provider quote (POST /dispatch/quote): pickup comes from the
   // branch record's real coordinates (never fabricated defaults); a missing
   // pin on either end throws client-side and lands in the "quote
@@ -657,6 +672,8 @@ export function usePorterLogistics() {
     isLoading,
     error: ordersError,
     refetch: refetchOrders,
+    accessibleBranchIds,
+    branchDirectoryKey,
     quotes,
     loadingQuotes,
     dispatchingOrderIds,

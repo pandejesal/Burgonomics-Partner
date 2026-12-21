@@ -23,6 +23,8 @@ function fakeWindow(overrides: Record<string, unknown> = {}) {
   const win: any = {
     opener: 'parent',
     close: vi.fn(),
+    focus: vi.fn(),
+    print: vi.fn(),
     document: {
       write: vi.fn(),
       close: vi.fn(),
@@ -65,16 +67,47 @@ describe('A7 #1 — a blocked popup is reported, never a silent no-op', () => {
 
     expect(outcome).toEqual({ started: false, reason: 'write-failed' });
     expect(win.close).toHaveBeenCalled();
+    expect(win.print).not.toHaveBeenCalled();
   });
 
-  it('severs opener manually and writes then closes the document', () => {
+  it('severs opener manually, writes, closes the document and starts the print job', () => {
     const win = fakeWindow();
     const outcome = printSlipDocument({ title: 'KOT', text: 'HELLO' }, vi.fn(() => win) as any);
 
-    expect(outcome.started).toBe(true);
+    expect(outcome).toEqual({ started: true });
     expect(win.opener).toBeNull();
     expect(win.document.write).toHaveBeenCalledTimes(1);
     expect(win.document.close).toHaveBeenCalledTimes(1);
+    // The print request comes from the opener, after the document exists.
+    expect(win.focus).toHaveBeenCalledTimes(1);
+    expect(win.print).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports print-failed when the print request itself throws', () => {
+    const win = fakeWindow({
+      print: vi.fn(() => {
+        throw new Error('print refused');
+      }),
+    });
+    const outcome = printSlipDocument({ title: 'KOT', text: 'HELLO' }, vi.fn(() => win) as any);
+
+    expect(outcome).toEqual({ started: false, reason: 'print-failed' });
+    // The slip is already written: keeping the window lets the operator print
+    // it by hand instead of losing it.
+    expect(win.close).not.toHaveBeenCalled();
+  });
+
+  it('still prints when focus is refused', () => {
+    const win = fakeWindow({
+      focus: vi.fn(() => {
+        throw new Error('focus denied');
+      }),
+    });
+
+    expect(printSlipDocument({ title: 'KOT', text: 'HELLO' }, vi.fn(() => win) as any)).toEqual({
+      started: true,
+    });
+    expect(win.print).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -122,26 +155,25 @@ describe('A7 #4 — the print document contains the slip and nothing else', () =
     expect(escapeSlipHtml('a<b>c')).toBe('a&lt;b&gt;c');
   });
 
-  it('starts the print dialog from inside the document (no window.print() on the app)', () => {
-    expect(buildSlipPrintHtml({ title: 't', text: 'x' })).toContain('window.print()');
-  });
-
   /**
    * r2 finding 2 (MEDIUM): the document called `window.print()` immediately AND
    * again 400 ms later "as a fallback". On a real printer that is two jobs for
-   * one ticket — a duplicated KOT, or a duplicated customer invoice. The
-   * fallback existed because a window whose `load` event had already fired would
-   * never print; the fix is ONE guarded request, not a second unconditional one.
+   * one ticket. That inline script is now gone entirely: the app's CSP
+   * (`script-src` without 'unsafe-inline') is inherited by the popup, so the
+   * script never ran and the print dialog never opened while the helper
+   * reported success. The opener issues exactly ONE print request instead.
    */
-  it('requests the print job EXACTLY once, never a timed second time', () => {
+  it('carries no inline print script (the app CSP would block it)', () => {
     const html = buildSlipPrintHtml({ title: 't', text: 'x' });
-    const printCalls = html.match(/window\.print\(\)/g) ?? [];
-    expect(printCalls).toHaveLength(1);
-    // The unconditional +400 ms retry is the defect itself.
-    expect(html).not.toMatch(/setTimeout\([^)]*window\.print/);
-    // A guard must make a second invocation (load + readyState both firing) a
-    // no-op rather than a second job.
-    expect(html).toMatch(/Printed\s*=\s*true/);
+    expect(html).not.toContain('<script');
+    expect(html).not.toContain('window.print');
+    expect(html).not.toMatch(/setTimeout/);
+  });
+
+  it('requests the print job EXACTLY once from the opener', () => {
+    const win = fakeWindow();
+    printSlipDocument({ title: 't', text: 'x' }, vi.fn(() => win) as any);
+    expect(win.print).toHaveBeenCalledTimes(1);
   });
 });
 

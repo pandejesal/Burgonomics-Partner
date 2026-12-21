@@ -1,7 +1,7 @@
 /**
  * Thermal slip printing — one honest path for every "print" control.
  *
- * Two defects made printing lie in two different ways:
+ * Three defects made printing lie in three different ways:
  *
  * 1. `window.open('', '_blank', 'noopener')` ALWAYS returns `null` (the
  *    `noopener` feature deliberately severs the reference), so "Print Ticket"
@@ -12,6 +12,13 @@
  *    (sidebar, board, other customers' orders): a wasted ticket AND customer
  *    PII on paper. Tailwind `print:hidden` cannot hide siblings that carry no
  *    such class.
+ * 3. The slip document carried an inline `<script>` that called
+ *    `window.print()`. The app's CSP (`script-src` without `'unsafe-inline'`)
+ *    is inherited by the opened document, so the script never ran: the popup
+ *    opened with the slip, no print dialog appeared, and this helper still
+ *    reported `started: true`. The print request is now issued from the opener
+ *    after `document.close()`, and a request that cannot be issued is reported
+ *    as a failure.
  *
  * So every print goes into ITS OWN document that contains the slip and nothing
  * else. The reference is severed manually (`win.opener = null`) instead of
@@ -35,7 +42,7 @@ export interface SlipPrintRequest {
   copies?: number;
 }
 
-export type SlipPrintFailureReason = 'popup-blocked' | 'write-failed';
+export type SlipPrintFailureReason = 'popup-blocked' | 'write-failed' | 'print-failed';
 
 export type SlipPrintOutcome =
   | { started: true }
@@ -60,8 +67,9 @@ function resolvedColumns(columns: number | undefined): number {
 
 /**
  * The complete print document. Contains ONLY the slip: no app shell, no board,
- * no other customer's data — and no HTML injection surface (the text is
- * escaped before it is written).
+ * no other customer's data — no HTML injection surface (the text is escaped
+ * before it is written) and no script (the opener issues the print request,
+ * because an inline script is blocked by the app's CSP).
  */
 export function buildSlipPrintHtml(request: SlipPrintRequest): string {
   const columns = resolvedColumns(request.columns);
@@ -91,24 +99,9 @@ export function buildSlipPrintHtml(request: SlipPrintRequest): string {
     '.slip-last { page-break-after: auto; break-after: auto; }',
     '</style></head><body>',
     slips.join('\n'),
-    // ONE guarded print request. This used to call `window.print()` and then
-    // call it AGAIN at +400 ms "in case the load event already fired" — on a
-    // real printer that is two jobs for one ticket (a duplicated KOT or a
-    // duplicated customer invoice). The guard makes a second invocation (load +
-    // readyState both firing) a no-op instead of a second job, and asking from
-    // an `onload` handler covers the window whose load fired before the script
-    // was parsed without a blind timer retry.
-    '<script>',
-    'var burgonomicsPrinted = false;',
-    'function burgonomicsPrintOnce() {',
-    '  if (burgonomicsPrinted) return;',
-    '  burgonomicsPrinted = true;',
-    '  try { window.focus(); } catch (e) {}',
-    '  window.print();',
-    '}',
-    'window.addEventListener("load", burgonomicsPrintOnce);',
-    'if (document.readyState === "complete") burgonomicsPrintOnce();',
-    '</script>',
+    // No <script> here on purpose: this document inherits the app's CSP
+    // (`script-src` without 'unsafe-inline'), so an inline print trigger is
+    // silently dropped. printSlipDocument starts the job from the opener.
     '</body></html>',
   ].join('\n');
 }
@@ -116,8 +109,9 @@ export function buildSlipPrintHtml(request: SlipPrintRequest): string {
 /**
  * Open the slip document in its own window and start the OS print dialog.
  *
- * Returns an OUTCOME, never a silent no-op: a blocked popup is reported so the
- * caller can toast it. `open` is injectable for tests.
+ * Returns an OUTCOME, never a silent no-op: a blocked popup, a document that
+ * could not be written, and a print request that could not be issued are all
+ * reported so the caller can toast them. `open` is injectable for tests.
  */
 export function printSlipDocument(
   request: SlipPrintRequest,
@@ -142,7 +136,6 @@ export function printSlipDocument(
   try {
     win.document.write(buildSlipPrintHtml(request));
     win.document.close();
-    return { started: true };
   } catch {
     try {
       win.close();
@@ -151,4 +144,20 @@ export function printSlipDocument(
     }
     return { started: false, reason: 'write-failed' };
   }
+
+  // Ask for the print job from the OPENER: this document carries no script
+  // (CSP), and the reference is still ours. Focus best-effort, print honestly.
+  try {
+    win.focus();
+  } catch {
+    /* focus can be refused by the popup policy; print may still work */
+  }
+  try {
+    win.print();
+  } catch {
+    // Keep the window: the slip is written and the operator can still print
+    // it by hand. The caller is told nothing reached the print dialog.
+    return { started: false, reason: 'print-failed' };
+  }
+  return { started: true };
 }

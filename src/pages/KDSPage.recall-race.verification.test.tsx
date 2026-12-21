@@ -161,4 +161,34 @@ describe('KDSPage recall double-fire guard', () => {
     });
     expect(button.disabled).toBe(false);
   });
+
+  it('names the recalled order with its identifying reference, not the shared ord_17 prefix', async () => {
+    streamRef.current = makeStream({
+      canRecall: true,
+      lastBumpedOrder: { id: 'ord_17abcdef' },
+    });
+
+    await mountPage();
+    const button = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Recall Last KOT')
+    ) as HTMLButtonElement;
+
+    expect(button.getAttribute('aria-label')).toContain('#ABCDEF');
+    expect(button.getAttribute('title')).toContain('#ABCDEF');
+    expect(button.getAttribute('aria-label')).not.toContain('ord_17');
+  });
+
+  it('prefers the server shortCode when the order carries one', async () => {
+    streamRef.current = makeStream({
+      canRecall: true,
+      lastBumpedOrder: { id: 'ord_17abcdef', shortCode: 'BG-L29BTJ' },
+    });
+
+    await mountPage();
+    const button = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Recall Last KOT')
+    ) as HTMLButtonElement;
+
+    expect(button.getAttribute('aria-label')).toContain('#BG-L29BTJ');
+  });
 });

@@ -27,11 +27,28 @@ import { appConfig } from '@/core/config/env';
  * Passing `'all'` raw into isActiveDeliveryOrder would require every
  * order's branchId to literally be `'all'` and empty the queue, so —
  * like those readers — treat `'all'` (and empty) as no selection.
+ *
+ * `accessibleBranchIds` is the branch directory this account can actually
+ * read. A persisted selection can outlive access to that outlet (role change,
+ * transfer, another account on the same terminal); the orders feed is already
+ * scope-clamped, so filtering by the stale id can only produce an empty board.
+ * Clamp it to "all" instead. An empty/absent directory means "not loaded yet"
+ * and keeps the selection rather than flashing the unscoped board.
  */
 export function resolveDeliveryBranchSelection(
   selectedBranchId: string | null | undefined,
+  accessibleBranchIds?: readonly string[] | null,
 ): string | null {
-  return selectedBranchId && selectedBranchId !== 'all' ? selectedBranchId : null;
+  const selected = selectedBranchId && selectedBranchId !== 'all' ? selectedBranchId : null;
+  if (!selected) return null;
+  if (
+    accessibleBranchIds &&
+    accessibleBranchIds.length > 0 &&
+    !accessibleBranchIds.includes(selected)
+  ) {
+    return null;
+  }
+  return selected;
 }
 
 export function filterActiveDeliveryOrders(
@@ -140,6 +157,8 @@ export function DeliveryQueuePage() {
     isLoading,
     error: ordersError,
     refetch: refetchOrders,
+    accessibleBranchIds,
+    branchDirectoryKey,
     quotes,
     loadingQuotes,
     dispatchingOrderIds,
@@ -162,11 +181,18 @@ export function DeliveryQueuePage() {
   // usePorterLogistics filters with the raw persisted selection, so derive
   // the queue here from the (already scope-clamped) useOrders feed with
   // 'all' normalised to no selection — otherwise 'all' empties the queue.
+  // The selection is also clamped against the accessible branch directory:
+  // a persisted id for an outlet this account cannot see can never match the
+  // feed and would render an empty board.
   const selectedBranchId = useAppStore((s) => s.selectedBranchId);
+  const effectiveBranchId = useMemo(
+    () => resolveDeliveryBranchSelection(selectedBranchId, accessibleBranchIds),
+    [selectedBranchId, accessibleBranchIds],
+  );
   const { orders: scopedOrders = [] } = useOrders();
   const deliveryOrders = useMemo(
-    () => filterActiveDeliveryOrders(scopedOrders, selectedBranchId),
-    [scopedOrders, selectedBranchId],
+    () => filterActiveDeliveryOrders(scopedOrders, effectiveBranchId),
+    [scopedOrders, effectiveBranchId],
   );
 
   // Feed honesty (F06-06 regression): an errored orders read must surface a
@@ -399,6 +425,7 @@ export function DeliveryQueuePage() {
                   manualLane={manualLanes[order.id]}
                   isPasting={pastingOrderIds[order.id]}
                   onFetchQuote={fetchOrderQuote}
+                  quoteRetryKey={branchDirectoryKey}
                   onDispatchPorter={dispatchPorter}
                   onOpenAssignModal={setAssigningOrder}
                   allowInHouse={INHOUSE_RIDERS_ENABLED}
