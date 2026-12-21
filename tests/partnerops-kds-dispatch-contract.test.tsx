@@ -72,7 +72,10 @@ function renderCard(props: any): any {
   // Hook-free component: a plain call yields the concrete rendered tree with
   // handler props attached (a JSX element's children are undefined until
   // React renders, which tree traversal cannot expand).
-  return (KDSOrderCard as unknown as (props: any) => any)(props);
+  return (KDSOrderCard as unknown as (props: any) => any)({
+    ...props,
+    canWrite: props.canWrite ?? true,
+  });
 }
 
 afterEach(() => {

@@ -210,6 +210,7 @@ describe('UX #14 — one scroller per column, no scroller inside a ticket', () =
         checkedItems={{}}
         onToggleItemCheck={() => {}}
         onBumpOrder={() => {}}
+        canWrite={true}
       />,
     );
 

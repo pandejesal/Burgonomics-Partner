@@ -375,7 +375,7 @@ describe('useKDSRealtimeStream — one arrival cue after an acknowledge', () => 
     expect(createdOscillators).toHaveLength(0);
     const renderBoard = () => renderToStaticMarkup(createElement('div', null,
       createElement(KDSNewOrderAlert, { orderIds: h.result.newOrderIds, totalCount: h.result.newOrderTotal, onDismiss: () => {} }),
-      ...h.result.pendingOrders.map((o: any) => createElement(KDSOrderCard, { key: o.id, order: o, checkedItems: {}, onToggleItemCheck: () => {}, onBumpOrder: () => {} }))));
+      ...h.result.pendingOrders.map((o: any) => createElement(KDSOrderCard, { key: o.id, order: o, checkedItems: {}, onToggleItemCheck: () => {}, onBumpOrder: () => {}, canWrite: true }))));
     expect(renderBoard()).not.toContain('New order received');
     expect(renderBoard()).not.toContain('Accept');
     await h.result.bumpOrder(unpaid.id, 'preparing');
@@ -429,14 +429,24 @@ describe('useKDSRealtimeStream — one arrival cue after an acknowledge', () => 
     expect(createdOscillators).toHaveLength(0);
     expect(h.result.activeOrders.map((o: any) => o.id)).not.toContain('A_LATE');
 
-    // Branch 2's current snapshot: 3 new pending tickets → 2 oscillators (the
-    // alarm's own chime pair) and the loop re-armed.
+    // Branch 2's current snapshot: three pre-existing pending tickets prime
+    // silently after the scope switch (no scope-change re-chime / alarm).
     await emit([
       order('D', 'pending', 'branch_2'),
       order('E', 'pending', 'branch_2'),
       order('F', 'pending', 'branch_2'),
     ]);
+    expect(createdOscillators).toHaveLength(0);
+    expect(isKDSAlarmRepeating()).toBe(false);
 
+    // A genuinely NEW ticket after the switch alarms: the old outlet's
+    // acknowledge latch was cleared at the scope boundary.
+    await emit([
+      order('D', 'pending', 'branch_2'),
+      order('E', 'pending', 'branch_2'),
+      order('F', 'pending', 'branch_2'),
+      order('G', 'pending', 'branch_2'),
+    ]);
     expect(createdOscillators).toHaveLength(2);
     expect(isKDSAlarmRepeating()).toBe(true);
   });

@@ -961,9 +961,13 @@ export function useKDSRealtimeStream() {
   // scope switch and the new scope's first delivery the fence renders an EMPTY
   // frame; priming the chime dedupe on that frame made every pre-existing
   // ticket in the next snapshot look like an arrival (re-chime + alarm).
+  // On a fresh mount (no prior scope stamp) the first settled render may prime
+  // as before so a genuinely new order after an empty settled query still
+  // alerts. After a scope change the stamp names the OLD scope; the fence
+  // renders EMPTY until the new scope's data arrives, so priming must wait.
   const datasetOwnedForAudio = regional
     ? regionalFeedVerified
-    : datasetOwnedByScope;
+    : liveOrdersScope === null || datasetOwnedByScope;
 
   // Filter KDS active orders for current branch. Fail-closed: an order
   // without a branchId is unroutable (normalizeOrderDoc already resolves

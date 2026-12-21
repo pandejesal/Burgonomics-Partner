@@ -779,7 +779,10 @@ describe('useKDSRealtimeStream — real React lifecycle', () => {
 
     expect(latest!.activeOrders.map((o) => o.id)).toContain('B3');
     expect(latest!.activeOrders.every((o) => o.branchId === 'branch_2')).toBe(true);
-    expect((syncKDSAlarmState as any)).toHaveBeenCalledWith(3);
+    // The new scope's pre-existing pending tickets prime silently: the reset
+    // ran above, but the old scope's fenced empty frame must not make these
+    // three look like fresh arrivals and arm the alarm.
+    expect((syncKDSAlarmState as any)).not.toHaveBeenCalledWith(3);
   });
 
   /* ============================================================ SCOPE SAFETY */

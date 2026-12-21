@@ -140,6 +140,7 @@ describe('KDSOrderCard — ambiguous KOT', () => {
         checkedItems={{}}
         onToggleItemCheck={vi.fn()}
         onBumpOrder={vi.fn()}
+        canWrite={true}
       />
     );
 
