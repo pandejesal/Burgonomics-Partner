@@ -1,10 +1,15 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_ENV_MODE,
   REQUIRED_PUBLIC_FIREBASE_KEYS,
+  envFilesForMode,
   formatPreflightReport,
   parsePlatformArgs,
   parsePublicEnv,
+  readPreflightInputs,
   validateMobileConfig,
 } from '../scripts/mobile-config-preflight.mjs';
 
@@ -274,14 +279,18 @@ describe('mobile build preflight', () => {
   });
 
   it('parses explicit platform arguments and reports invalid arguments', () => {
-    expect(parsePlatformArgs([])).toEqual({ platform: 'shared', errors: [] });
-    expect(parsePlatformArgs(['--platform=ios'])).toEqual({ platform: 'ios', errors: [] });
+    expect(parsePlatformArgs([])).toEqual({ platform: 'shared', mode: 'production', errors: [] });
+    expect(parsePlatformArgs(['--platform=ios'])).toEqual({ platform: 'ios', mode: 'production', errors: [] });
     expect(parsePlatformArgs(['--platform', 'android'])).toEqual({
       platform: 'android',
+      mode: 'production',
       errors: [],
     });
+    expect(parsePlatformArgs(['--mode=staging']).mode).toBe('staging');
+    expect(parsePlatformArgs(['--mode', 'staging']).mode).toBe('staging');
     expect(parsePlatformArgs(['--platform=windows']).platform).toBe('windows');
     expect(parsePlatformArgs(['--platform']).errors).not.toEqual([]);
+    expect(parsePlatformArgs(['--mode']).errors).not.toEqual([]);
     expect(parsePlatformArgs(['--host=mac']).errors).not.toEqual([]);
   });
 
@@ -309,5 +318,78 @@ describe('mobile build preflight', () => {
     expect(gradle).toContain("'--platform=android'");
     expect(gradle).toContain('dependsOn verifyMobileFirebaseConfig');
     expect(gradle).toContain("tasks.named('preBuild')");
+  });
+});
+
+describe('mobile preflight env sources', () => {
+  const withTempDir = (run: (dir: string) => void) => {
+    const dir = mkdtempSync(join(tmpdir(), 'mobile-preflight-'));
+    try {
+      run(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it('pins the Vite load order for the default production mode', () => {
+    expect(DEFAULT_ENV_MODE).toBe('production');
+    expect(envFilesForMode()).toEqual([
+      '.env',
+      '.env.local',
+      '.env.production',
+      '.env.production.local',
+    ]);
+    expect(envFilesForMode('staging')).toEqual([
+      '.env',
+      '.env.local',
+      '.env.staging',
+      '.env.staging.local',
+    ]);
+  });
+
+  it('reads .env.production on a fresh release checkout with no .env', () => {
+    withTempDir((dir) => {
+      writeFileSync(join(dir, '.env.production'), 'VITE_FIREBASE_API_KEY=prod-key\n');
+      expect(readPreflightInputs({ root: dir }).envText).toContain(
+        'VITE_FIREBASE_API_KEY=prod-key',
+      );
+    });
+  });
+
+  it('merges env files in Vite order so .env.production wins over .env', () => {
+    withTempDir((dir) => {
+      writeFileSync(
+        join(dir, '.env'),
+        'VITE_FIREBASE_PROJECT_ID=staging-project\nVITE_FCM_ENABLED=false\n',
+      );
+      writeFileSync(join(dir, '.env.production'), 'VITE_FIREBASE_PROJECT_ID=prod-project\n');
+      const parsed = parsePublicEnv(readPreflightInputs({ root: dir }).envText);
+      expect(parsed.VITE_FIREBASE_PROJECT_ID).toBe('prod-project');
+      // Keys absent from .env.production still come from .env, exactly like Vite.
+      expect(parsed.VITE_FCM_ENABLED).toBe('false');
+    });
+  });
+
+  it('staging mode ignores .env.production and reads .env.staging', () => {
+    withTempDir((dir) => {
+      writeFileSync(join(dir, '.env'), 'VITE_FIREBASE_PROJECT_ID=shared-project\n');
+      writeFileSync(join(dir, '.env.production'), 'VITE_FIREBASE_PROJECT_ID=prod-project\n');
+      writeFileSync(join(dir, '.env.staging'), 'VITE_FIREBASE_PROJECT_ID=staging-project\n');
+      const parsed = parsePublicEnv(
+        readPreflightInputs({ root: dir, mode: 'staging' }).envText,
+      );
+      expect(parsed.VITE_FIREBASE_PROJECT_ID).toBe('staging-project');
+    });
+  });
+
+  it('an explicit envPath still reads exactly one file', () => {
+    withTempDir((dir) => {
+      writeFileSync(join(dir, '.env'), 'VITE_FIREBASE_PROJECT_ID=legacy\n');
+      writeFileSync(join(dir, '.env.production'), 'VITE_FIREBASE_PROJECT_ID=prod\n');
+      const parsed = parsePublicEnv(
+        readPreflightInputs({ root: dir, envPath: '.env' }).envText,
+      );
+      expect(parsed.VITE_FIREBASE_PROJECT_ID).toBe('legacy');
+    });
   });
 });

@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { prepareConfig } from './prepare-native-config.mjs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { assertNoStaleLocalEnv, prepareConfig } from './prepare-native-config.mjs';
 test('missing CI environment secret fails without printing values', () => {
   assert.throws(() => prepareConfig({}, 'android'), /MOBILE_PRODUCTION_ENV/);
 });
@@ -79,3 +84,88 @@ test('dotenv syntax refuses newline, interpolation, invalid keys and non-string 
     assert.throws(() => prepareConfig(androidEnv(overrides), 'android'), /unsupported key\/value syntax/);
   }
 });
+
+// ---------------------------------------------------------------------------
+// Stale local env guard + .env ownership: Vite loads .env.production.local and
+// .env.local BEFORE .env.production, and release prep must never clobber a
+// developer's .env. Mirrors the customer app's CLI contract.
+// ---------------------------------------------------------------------------
+
+const CLI = fileURLToPath(new URL('./prepare-native-config.mjs', import.meta.url));
+
+function tempWorkspace(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'partner-prepare-native-config-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'android', 'app'), { recursive: true });
+  return dir;
+}
+
+function runCli(cwd, env) {
+  return spawnSync(process.execPath, [CLI, 'android'], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, ...env },
+  });
+}
+
+test('assertNoStaleLocalEnv refuses exactly the Vite higher-priority files', () => {
+  assert.doesNotThrow(() => assertNoStaleLocalEnv((file) => file === '.env.sweep'));
+  for (const poison of ['.env.local', '.env.production.local']) {
+    assert.throws(
+      () => assertNoStaleLocalEnv((file) => file === poison),
+      new RegExp(poison.replace(/\./g, '\\.')),
+      `${poison} must be refused by name`,
+    );
+  }
+  assert.throws(
+    () => assertNoStaleLocalEnv(() => true),
+    /\.env\.production\.local, \.env\.local/,
+    'both files must be named when both exist',
+  );
+});
+
+test('CLI writes .env.production and the native config, never .env', (t) => {
+  const dir = tempWorkspace(t);
+  const env = androidEnv();
+  const result = runCli(dir, env);
+  assert.equal(result.status, 0, result.stderr);
+  const dotenv = readFileSync(join(dir, '.env.production'), 'utf8');
+  assert.ok(dotenv.includes('VITE_API_BASE="https://api.burgonomics.com"\n'));
+  assert.equal(existsSync(join(dir, '.env')), false, 'a fresh checkout has no .env to write');
+  assert.equal(
+    readFileSync(join(dir, 'android', 'app', 'google-services.json'), 'utf8'),
+    Buffer.from(env.GOOGLE_SERVICES_JSON_BASE64, 'base64').toString('utf8'),
+  );
+  // Only the fact of validation is printed, never a value.
+  for (const value of ['ci-public-key', 'https://api.burgonomics.com']) {
+    assert.ok(!result.stdout.includes(value), `stdout must not echo ${value}`);
+    assert.ok(!result.stderr.includes(value), `stderr must not echo ${value}`);
+  }
+});
+
+test('CLI leaves an existing developer .env byte-for-byte untouched', (t) => {
+  const dir = tempWorkspace(t);
+  const sentinel = 'VITE_FIREBASE_PROJECT_ID=dev-project\nDEV_ONLY=1\n';
+  writeFileSync(join(dir, '.env'), sentinel);
+  const result = runCli(dir, androidEnv());
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(dir, '.env'), 'utf8'), sentinel, '.env belongs to the developer');
+  assert.ok(readFileSync(join(dir, '.env.production'), 'utf8').includes('VITE_APP_ENV="production"'));
+});
+
+for (const poison of ['.env.local', '.env.production.local']) {
+  test(`CLI refuses to write while ${poison} exists, before touching any file`, (t) => {
+    const dir = tempWorkspace(t);
+    const sentinel = `VITE_API_BASE="https://stale.invalid"\nPOISON=${poison}\n`;
+    writeFileSync(join(dir, poison), sentinel);
+    const result = runCli(dir, androidEnv());
+    assert.equal(result.status, 1, 'a stale local env file must fail the CLI closed');
+    assert.match(result.stderr, new RegExp(poison.replace(/\./g, '\\.')));
+    assert.match(result.stderr, /\.env\.local/);
+    assert.match(result.stderr, /\.env\.production\.local/);
+    for (const written of ['.env.production', join('android', 'app', 'google-services.json')]) {
+      assert.equal(existsSync(join(dir, written)), false, `${written} must not be created`);
+    }
+    assert.equal(readFileSync(join(dir, poison), 'utf8'), sentinel, 'the poison stays untouched');
+  });
+}

@@ -38,7 +38,31 @@ export const REQUIRED_PUBLIC_FIREBASE_KEYS = Object.freeze([
 ]);
 
 export const PARTNER_PACKAGE = 'com.burgonomics.partner';
+
+/**
+ * Vite mode a production mobile build runs in (`vite build` defaults to
+ * production; the staging script passes `--mode=staging` explicitly).
+ */
+export const DEFAULT_ENV_MODE = 'production';
+
+/**
+ * A single env file override, kept for callers that read exactly one file.
+ * Prefer `envFilesForMode`: a production build does not read `.env` alone.
+ */
 export const DEFAULT_ENV_PATH = '.env';
+
+/**
+ * Files Vite loads for a build, in load order; for a repeated key the LAST
+ * assignment wins. `.env.production` is written by prepare-native-config.mjs
+ * (it deliberately never overwrites a developer's `.env`), so a preflight that
+ * read `.env` only would fail on a fresh checkout or validate stale values on
+ * a dev box.
+ */
+export function envFilesForMode(mode = DEFAULT_ENV_MODE) {
+  const normalised = String(mode ?? '').trim() || DEFAULT_ENV_MODE;
+  return ['.env', '.env.local', `.env.${normalised}`, `.env.${normalised}.local`];
+}
+
 export const DEFAULT_NATIVE_PATH = 'android/app/google-services.json';
 export const DEFAULT_GRADLE_PATH = 'android/app/build.gradle';
 export const DEFAULT_IOS_PLIST_PATH = 'ios/App/App/GoogleService-Info.plist';
@@ -112,9 +136,10 @@ export function parseGoogleServiceInfoPlist(text) {
   };
 }
 
-/** Supports `--platform=ios` and `--platform ios`; no host-OS inference. */
+/** Supports `--platform=ios`, `--platform ios`, `--mode=staging` and `--mode staging`. */
 export function parsePlatformArgs(argv = []) {
   let platform = DEFAULT_PLATFORM;
+  let mode = DEFAULT_ENV_MODE;
   const errors = [];
   const args = Array.isArray(argv) ? argv : [];
   for (let index = 0; index < args.length; index += 1) {
@@ -129,11 +154,21 @@ export function parsePlatformArgs(argv = []) {
       index += 1;
     } else if (arg.startsWith('--platform=')) {
       platform = arg.slice('--platform='.length);
+    } else if (arg === '--mode') {
+      const value = args[index + 1];
+      if (!value) {
+        errors.push('--mode requires a value');
+        break;
+      }
+      mode = String(value);
+      index += 1;
+    } else if (arg.startsWith('--mode=')) {
+      mode = arg.slice('--mode='.length);
     } else {
       errors.push(`unknown argument: ${arg}`);
     }
   }
-  return { platform, errors };
+  return { platform, mode, errors };
 }
 
 export function validateMobileConfig({
@@ -274,17 +309,27 @@ export function validateMobileConfig({
 
 export function readPreflightInputs({
   root = process.cwd(),
-  envPath = DEFAULT_ENV_PATH,
+  envPath,
+  envPaths,
+  mode = DEFAULT_ENV_MODE,
   nativePath = DEFAULT_NATIVE_PATH,
   gradlePath = DEFAULT_GRADLE_PATH,
   iosPlistPath = DEFAULT_IOS_PLIST_PATH,
 } = {}) {
-  const envFile = resolve(root, envPath);
+  // Vite merges env files with the last value winning per key, so the preflight
+  // must compare the same merged text. A caller that passes an explicit
+  // `envPath`/`envPaths` gets exactly those files.
+  const envFiles = (envPath ? [envPath] : (envPaths ?? envFilesForMode(mode))).map((rel) =>
+    resolve(root, rel),
+  );
   const nativeFile = resolve(root, nativePath);
   const gradleFile = resolve(root, gradlePath);
   const iosPlistFile = resolve(root, iosPlistPath);
   return {
-    envText: existsSync(envFile) ? readFileSync(envFile, 'utf8') : '',
+    envText: envFiles
+      .filter((file) => existsSync(file))
+      .map((file) => readFileSync(file, 'utf8'))
+      .join('\n'),
     nativeText: existsSync(nativeFile) ? readFileSync(nativeFile, 'utf8') : '',
     gradleText: existsSync(gradleFile) ? readFileSync(gradleFile, 'utf8') : '',
     iosPlistText: existsSync(iosPlistFile) ? readFileSync(iosPlistFile, 'utf8') : '',
@@ -340,7 +385,7 @@ if (isEntrypoint) {
     );
     process.exit(1);
   }
-  const { result, report } = runPreflight({ platform: parsed.platform });
+  const { result, report } = runPreflight({ platform: parsed.platform, mode: parsed.mode });
   const stream = result.ok ? process.stdout : process.stderr;
   stream.write(`${report}\n`);
   process.exit(result.ok ? 0 : 1);

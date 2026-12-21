@@ -1,5 +1,24 @@
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+
+/**
+ * Vite loads these BEFORE .env.production/.env, so a stale local file silently
+ * substitutes its old live key/URL after this script's preflight passed.
+ * The CLI refuses to write while one exists instead of trusting that the
+ * operator remembers it (same guard as the customer app, W28-R2-P3-1).
+ */
+export const HIGH_PRIORITY_ENV_FILES = ['.env.production.local', '.env.local'];
+
+export function assertNoStaleLocalEnv(exists = existsSync) {
+  const stale = HIGH_PRIORITY_ENV_FILES.filter((file) => exists(file));
+  if (stale.length > 0) {
+    throw new Error(
+      `Refusing to write native production config: stale local env file(s) present: ${stale.join(', ')}. ` +
+        '.env.production.local and .env.local take precedence over .env.production in Vite, ' +
+        'so their old values would replace the validated ones. Remove or rename them and re-run.',
+    );
+  }
+}
 
 export function prepareConfig(env, platform) {
   if (!['android', 'ios'].includes(platform)) throw new Error('Expected platform android or ios');
@@ -35,9 +54,13 @@ export function prepareConfig(env, platform) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
+    assertNoStaleLocalEnv();
     const result = prepareConfig(process.env, process.argv[2]);
+    // .env.production only: Vite's production build reads it, and a developer's
+    // .env belongs to the developer -- writing production values over it would
+    // destroy a local setup. The native files are build inputs, so they are
+    // always (re)written.
     writeFileSync('.env.production', result.dotenv, { mode: 0o600 });
-    writeFileSync('.env', result.dotenv, { mode: 0o600 });
     writeFileSync(result.nativePath, result.native, { mode: 0o600 });
     console.log('Native production configuration validated (no values logged).');
   } catch (error) { console.error(`::error::${error.message}`); process.exitCode = 1; }
