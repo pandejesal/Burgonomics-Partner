@@ -531,6 +531,25 @@ test('distribution archive step fails hard instead of skipping', (t) => {
   assert.ok(!/if:\s*steps\.preflight\.outputs\.skip/.test(text), 'no conditional skip gating remains');
 });
 
+test('distribution archive step carries only signing/version/consent env, not public build config', () => {
+  const doc = loadYaml(DISTRIBUTION_WORKFLOW);
+  const job = Object.values(doc.jobs || {})[0];
+  const archive = (job.steps || []).find((step) =>
+    String(step.run || '').includes('scripts/archive_ios.py')
+  );
+  assert.ok(archive, 'archive step missing');
+  for (const key of PRODUCTION_CONFIG_SECRET_NAMES) {
+    assert.strictEqual(
+      (archive.env || {})[key],
+      undefined,
+      `archive step must not receive ${key}`
+    );
+  }
+  assert.strictEqual((archive.env || {}).IOS_DISTRIBUTION_OPT_IN, 'true');
+  assert.ok((archive.env || {}).CURRENT_PROJECT_VERSION);
+  assert.ok((archive.env || {}).MARKETING_VERSION);
+});
+
 test('distribution artifact is accurately named with bounded retention', (t) => {
   const doc = loadYaml(DISTRIBUTION_WORKFLOW);
   const job = Object.values(doc.jobs || {})[0];

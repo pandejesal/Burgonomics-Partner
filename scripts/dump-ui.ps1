@@ -20,7 +20,14 @@ if (-not (Test-Path -LiteralPath $adb)) {
 $device = $Device
 $artifactDir = Join-Path -Path $PSScriptRoot -ChildPath "artifacts"
 New-Item -ItemType Directory -Force -Path $artifactDir | Out-Null
+function Invoke-Adb {
+    param([Parameter(ValueFromRemainingArguments = $true)][object[]]$AdbArgs)
+    & $adb @AdbArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "adb failed with exit code ${LASTEXITCODE}: $($AdbArgs -join ' ')"
+    }
+}
 
-& $adb -s $device shell uiautomator dump /sdcard/window_dump.xml
-& $adb -s $device pull /sdcard/window_dump.xml "$artifactDir\window_dump.xml"
+Invoke-Adb -s $device shell uiautomator dump /sdcard/window_dump.xml
+Invoke-Adb -s $device pull /sdcard/window_dump.xml "$artifactDir\window_dump.xml"
 Write-Host "Dump complete!"

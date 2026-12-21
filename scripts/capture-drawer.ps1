@@ -20,14 +20,21 @@ if (-not (Test-Path -LiteralPath $adb)) {
 $device = $Device
 $artifactDir = Join-Path -Path $PSScriptRoot -ChildPath "artifacts"
 New-Item -ItemType Directory -Force -Path $artifactDir | Out-Null
+function Invoke-Adb {
+    param([Parameter(ValueFromRemainingArguments = $true)][object[]]$AdbArgs)
+    & $adb @AdbArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "adb failed with exit code ${LASTEXITCODE}: $($AdbArgs -join ' ')"
+    }
+}
 
-& $adb -s $device shell am start -n com.burgonomics.partner/.MainActivity
+Invoke-Adb -s $device shell am start -n com.burgonomics.partner/.MainActivity
 Start-Sleep -Seconds 2
 
 # Tap hamburger
-& $adb -s $device shell input tap 90 180
+Invoke-Adb -s $device shell input tap 90 180
 Start-Sleep -Seconds 2
 
-& $adb -s $device shell screencap -p /sdcard/drawer.png
-& $adb -s $device pull /sdcard/drawer.png "$artifactDir\screen_drawer_open.png"
+Invoke-Adb -s $device shell screencap -p /sdcard/drawer.png
+Invoke-Adb -s $device pull /sdcard/drawer.png "$artifactDir\screen_drawer_open.png"
 Write-Host "Drawer captured!"

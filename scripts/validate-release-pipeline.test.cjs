@@ -77,6 +77,21 @@ test('verify-release-cert.sh fails closed without a 64-hex pin', () => {
   assert.ok(script.includes('apksigner'), 'apksigner path missing');
 });
 
+test('verify-release-cert.sh hardens version-sorted apksigner, AAB-only keytool and dash-prefixed paths', () => {
+  const code = read('scripts/verify-release-cert.sh')
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*#/.test(line))
+    .join('\n');
+  assert.match(code, /must not start with '-/, 'dash-prefixed artifact paths must be refused');
+  assert.match(code, /sort -V \| tail -n 1/, 'apksigner must be selected by version, newest last');
+  const apkCase = code.slice(code.indexOf('*.apk)'), code.indexOf('*.aab)'));
+  assert.ok(apkCase.includes('find_apksigner'), 'APK branch must use the version-sorted lookup');
+  assert.ok(!/keytool\s+-printcert/.test(apkCase), 'keytool does not verify APK signature schemes; no APK fallback');
+  const aabCase = code.slice(code.indexOf('*.aab)'));
+  assert.match(aabCase, /keytool -printcert -jarfile/, 'the JAR-signed AAB is verified with keytool');
+  assert.match(code, /unsupported release artifact type/, 'an unknown extension must fail closed');
+});
+
 // ---------------------------------------------------------------------------
 // Signed-release gate + supply-chain pins (R4-F1/F4/F10/F11/F20, 2026-12-17).
 // ---------------------------------------------------------------------------
@@ -1702,6 +1717,31 @@ test('the dev-harness PowerShell scripts carry no machine-specific paths or seri
       script.includes('throw "No device selected'),
       `${relative} must fail closed when no device is selected`,
     );
+    // Native adb exit codes must fail the harness instead of printing SUCCESS.
+    assert.ok(
+      script.includes('function Invoke-Adb'),
+      `${relative} must define the Invoke-Adb exit-code wrapper`,
+    );
+    assert.ok(
+      script.includes('if ($LASTEXITCODE -ne 0)'),
+      `${relative} must check $LASTEXITCODE after native adb calls`,
+    );
+    assert.ok(
+      script.includes('throw "adb failed with exit code'),
+      `${relative} must throw with the adb exit code`,
+    );
+    assert.match(
+      script,
+      /function Invoke-Adb \{[\s\S]*?& \$adb @AdbArgs[\s\S]*?if \(\$LASTEXITCODE -ne 0\)/,
+      `${relative} helper must execute adb and inspect $LASTEXITCODE`,
+    );
+    assert.match(
+      script,
+      /Invoke-Adb -s \$device /,
+      `${relative} must route device commands through Invoke-Adb`,
+    );
+    const outsideHelper = script.replace(/function Invoke-Adb \{[\s\S]*?\n\}/, '');
+    assert.ok(!/&\s*\$adb\b/.test(outsideHelper), `${relative} must not bypass the exit-code wrapper`);
   }
   assert.match(
     read('.gitignore'),

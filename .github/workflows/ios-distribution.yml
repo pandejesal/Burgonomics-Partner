@@ -221,8 +221,6 @@ jobs:
           IOS_DISTRIBUTION_OPT_IN: 'true'
           CURRENT_PROJECT_VERSION: ${{ steps.bump-version.outputs.CURRENT_PROJECT_VERSION }}
           MARKETING_VERSION: ${{ steps.bump-version.outputs.MARKETING_VERSION }}
-          MOBILE_PRODUCTION_ENV: ${{ secrets.MOBILE_PRODUCTION_ENV }}
-          GOOGLE_SERVICE_INFO_PLIST_BASE64: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST_BASE64 }}
           ASC_API_KEY_BASE64: ${{ secrets.ASC_API_KEY_BASE64 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
