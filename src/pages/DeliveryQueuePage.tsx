@@ -19,6 +19,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useOrders } from '@/hooks/useOrders';
 import { isActiveDeliveryOrder } from '@/features/delivery/utils/dispatchability';
 import { hasAssignedRider } from '@/features/delivery/riderEvidence';
+import { appConfig } from '@/core/config/env';
 
 /**
  * The branch switcher persists `'all'` for "no outlet selected" (see
@@ -130,10 +131,11 @@ export function orderMatchesDeliverySearch(order: Order, rawQuery: string): bool
 }
 
 export function DeliveryQueuePage() {
-  // Owner operation 2026-11-30: the pilot has no in-house riders. Keep the
-  // component support for branches that later have them, but do not offer the
-  // manual path in the live queue.
-  const INHOUSE_RIDERS_ENABLED = false;
+  // Operator-only in-house rider UI, OFF by default: the pilot has no in-house
+  // riders. Enabling it is configuration (VITE_INHOUSE_RIDERS_ENABLED), not a
+  // code edit. This only gates the manual assignment controls - server-side
+  // dispatch validation still enforces what may actually be assigned.
+  const INHOUSE_RIDERS_ENABLED = appConfig.featureFlags.inHouseRidersEnabled;
   const {
     isLoading,
     error: ordersError,

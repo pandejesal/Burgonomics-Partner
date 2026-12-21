@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appConfig, requireConfiguredEnv } from './env';
+import { appConfig, parseEnabledFlag, requireConfiguredEnv } from './env';
 
 /**
  * Production builds must not guess a backend.
@@ -70,5 +70,32 @@ describe('appConfig wiring', () => {
     // the only acceptable value for both fields — and they must agree.
     expect(appConfig.api.baseUrl).toBe(DEV_FALLBACK);
     expect(appConfig.integrations.paymentsApiBaseUrl).toBe(appConfig.api.baseUrl);
+  });
+});
+
+describe('parseEnabledFlag (opt-in feature flags)', () => {
+  it('is off when unset or empty', () => {
+    expect(parseEnabledFlag(undefined)).toBe(false);
+    expect(parseEnabledFlag(null)).toBe(false);
+    expect(parseEnabledFlag('')).toBe(false);
+    expect(parseEnabledFlag('   ')).toBe(false);
+  });
+
+  it('is off for anything that is not exactly "true"', () => {
+    for (const value of ['false', '1', '0', 'yes', 'on', 'TRUE', 'True', 'truthy']) {
+      expect(parseEnabledFlag(value), `"${value}" must not enable a flag`).toBe(false);
+    }
+  });
+
+  it('is on only for "true" (surrounding whitespace tolerated)', () => {
+    expect(parseEnabledFlag('true')).toBe(true);
+    expect(parseEnabledFlag(' true ')).toBe(true);
+  });
+
+  it('keeps the in-house rider UI off by default in the unit lane', () => {
+    // VITE_INHOUSE_RIDERS_ENABLED is absent from the synthetic test env, so
+    // this pins the default: enabling in-house riders is configuration, and
+    // the unconfigured state must stay off.
+    expect(appConfig.featureFlags.inHouseRidersEnabled).toBe(false);
   });
 });

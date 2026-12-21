@@ -20,6 +20,14 @@ const readPositiveInt = (key: string, fallback: number): number => {
 };
 
 /**
+ * Opt-in feature flags are OFF unless configured exactly "true" (after trim).
+ * Anything else - "1", "yes", "TRUE", a typo - stays off, so a bad value can
+ * never silently enable an operator path.
+ */
+export const parseEnabledFlag = (value: string | undefined | null): boolean =>
+  (value ?? "").trim() === "true";
+
+/**
  * Guards a build-time variable that selects a backend.
  *
  * A production bundle must never guess one: silently falling back to a
@@ -70,6 +78,14 @@ export interface AppConfig {
     orderTracking: boolean;
     referrals: boolean;
     adminOps: boolean;
+    /**
+     * Operator-only in-house rider assignment UI. Default OFF: the pilot has
+     * no in-house riders. Enabling it is configuration
+     * (`VITE_INHOUSE_RIDERS_ENABLED`), not a code edit - and it only reveals
+     * the manual path; server-side dispatch validation still enforces what may
+     * actually be assigned.
+     */
+    inHouseRidersEnabled: boolean;
   };
   analytics: {
     enabled: boolean;
@@ -106,6 +122,7 @@ export const appConfig: AppConfig = {
     orderTracking: true,
     referrals: false,
     adminOps: true,
+    inHouseRidersEnabled: parseEnabledFlag(readEnv("VITE_INHOUSE_RIDERS_ENABLED")),
   },
   analytics: {
     enabled: false,
