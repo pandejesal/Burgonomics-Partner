@@ -234,6 +234,18 @@ export interface Order {
   dispatchProvider?: string;
   dispatchType?: string;
   dispatchOrderId?: string;
+  /**
+   * Server dispatch lifecycle: 'dispatched' | 'dispatch_failed' |
+   * 'manual_pending' (and future values). riderEvidence reads it to prove a
+   * settled booking or a deliberate park; normalization must carry it.
+   */
+  dispatchStatus?: string;
+  /**
+   * Carrier-webhook reason an order was parked for rebook / manual review
+   * ('customer_cancelled', 'returned_to_seller', …). PorterDispatchCard's
+   * manual-review containment keys on it.
+   */
+  rebookTrigger?: string;
   borzoOrderId?: string;
   shadowfaxOrderId?: string;
   dispatchAcceptOverdue?: boolean;

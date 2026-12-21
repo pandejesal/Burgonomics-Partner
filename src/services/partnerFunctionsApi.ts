@@ -96,10 +96,18 @@ export interface DispatchQuoteResult {
   validForSeconds?: number;
 }
 
-/** DR7 fare-confirm gate returned with HTTP 200 from /dispatch/book. */
+/**
+ * DR7 fare-confirm gate returned with HTTP 200 from /dispatch/book or
+ * /dispatch/rebook. Staff must approve `newFare` before anything books.
+ */
 export interface DispatchFareConfirm {
   provider: DispatchProviderId;
-  quotedFare: number;
+  /**
+   * The fare staff last saw. `null` when the server has no recorded baseline
+   * (a rebook with no persisted quote) — the gate then asks staff to approve
+   * the fresh fare outright; callers must not render it as ₹0.
+   */
+  quotedFare: number | null;
   newFare: number;
   delta: number;
   threshold: number;

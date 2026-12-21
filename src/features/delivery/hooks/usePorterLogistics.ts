@@ -189,7 +189,10 @@ export function usePorterLogistics() {
           ...prev,
           [orderId]: {
             provider: res.provider || 'porter',
-            quotedFare: res.quotedFare ?? 0,
+            // The server omits quotedFare when it had no recorded baseline
+            // (plain rebook). Keep that as null so the card says "no previous
+            // fare" instead of inventing a ₹0 one.
+            quotedFare: typeof res.quotedFare === 'number' ? res.quotedFare : null,
             newFare: res.newFare as number,
             delta: res.delta ?? 0,
             threshold: res.threshold ?? 0,
@@ -296,9 +299,16 @@ export function usePorterLogistics() {
 
   // DR7 confirm: re-book at the NEW fare the staff just approved. The
   // pending gate is cleared first so a second drift can set it again.
+  // This is the confirm path for BOTH origins: a gate returned by
+  // /dispatch/rebook is confirmed by re-entering /dispatch/book with
+  // quotedFare + confirmFare (the backend re-runs the same drift check and its
+  // own tests pin this retry), so the rebook guard is not run a second time.
   const confirmFareDispatch = useCallback(
     async (order: Order) => {
       const pending = fareConfirms[order.id];
+      // Nothing pending (already dismissed/submitted): never call the booking
+      // endpoint without the numeric fare staff actually approved.
+      if (!pending) return;
       setFareConfirms((prev) => {
         const next = { ...prev };
         delete next[order.id];
@@ -309,7 +319,7 @@ export function usePorterLogistics() {
         const res = await partnerFunctionsApi.dispatchBook({
           orderId: order.id,
           staffName,
-          quotedFare: pending?.newFare,
+          quotedFare: pending.newFare,
           confirmFare: true,
         });
         await applyDispatchResult(order.id, res);

@@ -39,6 +39,57 @@ describe('branch selection normalisation', () => {
   });
 });
 
+describe('cleanup-required courier cancellations stay in the delivery queue', () => {
+  it('keeps a cancelled order whose remote cancellation is unconfirmed', () => {
+    const cleanup = deliveryOrder({
+      id: 'ord_cleanup',
+      status: 'cancelled',
+      dispatchPendingCancel: {
+        state: 'manual_required',
+        provider: 'borzo',
+        providerOrderId: 'bz_9',
+      },
+    });
+    // Terminal order status must not hide the row: the only confirm-cancel
+    // control lives on this queue's card.
+    expect(filterActiveDeliveryOrders([cleanup])).toEqual([cleanup]);
+  });
+
+  it('keeps every blocking cleanup state (pending / dead_lettered)', () => {
+    for (const state of ['pending', 'dead_lettered'] as const) {
+      const cleanup = deliveryOrder({
+        id: `ord_${state}`,
+        status: 'cancelled',
+        dispatchPendingCancel: { state },
+      });
+      expect(filterActiveDeliveryOrders([cleanup]).map((o) => o.id)).toEqual([`ord_${state}`]);
+    }
+  });
+
+  it('drops fully closed cancelled orders', () => {
+    expect(filterActiveDeliveryOrders([deliveryOrder({ status: 'cancelled' })])).toEqual([]);
+    expect(
+      filterActiveDeliveryOrders([
+        deliveryOrder({
+          status: 'cancelled',
+          dispatchPendingCancel: { state: 'confirmed' },
+        }),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('still honours branch scoping for the cleanup row', () => {
+    const cleanup = deliveryOrder({
+      id: 'ord_cleanup',
+      branchId: 'demo',
+      status: 'cancelled',
+      dispatchPendingCancel: { state: 'pending' },
+    });
+    expect(filterActiveDeliveryOrders([cleanup], 'demo')).toEqual([cleanup]);
+    expect(filterActiveDeliveryOrders([cleanup], 'other')).toEqual([]);
+  });
+});
+
 describe('Prompt 25: Delivery Queue & Porter Courier Dispatch Suite', () => {
   describe('1. Rider Status Pill State Mapping', () => {
     it('maps packed ready orders awaiting courier to amber pulsing badge', () => {

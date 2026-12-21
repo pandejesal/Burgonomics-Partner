@@ -13,6 +13,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Order } from '@/types';
 import { PorterDispatchCard } from './PorterDispatchCard';
 
+vi.mock('@/utils/kdsAudio', () => ({ playKDSChime: vi.fn() }));
+
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 let host: HTMLDivElement;
@@ -182,5 +184,159 @@ describe('PorterDispatchCard rider & tracking truth', () => {
 
     expect(host.querySelector('a[href="https://evil.example/track"]')).toBeNull();
     expect(host.textContent).not.toContain('Live GPS Tracking');
+  });
+});
+
+describe('PorterDispatchCard unconfirmed courier cancellation', () => {
+  it('keeps the confirm-cancel control on a cancelled order', async () => {
+    const props = cardProps({
+      order: baseOrder({
+        status: 'cancelled',
+        dispatchPendingCancel: {
+          state: 'manual_required',
+          provider: 'borzo',
+          providerOrderId: 'bz_9',
+          attempts: 3,
+          staffActionRequired: 'Cancel booking bz_9 in the Borzo dashboard.',
+        },
+      }),
+    });
+    await renderCard(props);
+
+    expect(host.textContent).toContain('Courier not confirmed cancelled');
+    expect(buttonByText('Confirm dashboard cancellation')).not.toBeUndefined();
+    // No replacement booking may be offered while the old rider may be live.
+    expect(buttonByText('Call Borzo')).toBeUndefined();
+  });
+});
+
+describe('PorterDispatchCard DR7 fare-confirm gate', () => {
+  const fareGate = {
+    provider: 'borzo' as const,
+    quotedFare: 100,
+    newFare: 130,
+    delta: 30,
+    threshold: 20,
+  };
+  // The exact state /dispatch/rebook runs in: the rider cancelled, so the
+  // order is parked for a rebook.
+  const rebookOrder = () =>
+    baseOrder({ needsRebook: true, deliveryStatus: 'rider_cancelled' });
+
+  it('shows the fare-confirm dialog for a rebook-origin gate and confirms it', async () => {
+    const onConfirmFare = vi.fn();
+    const props = cardProps({
+      order: rebookOrder(),
+      fareConfirm: fareGate,
+      onRebookPorter: vi.fn(),
+      onConfirmFare,
+    });
+    await renderCard(props);
+
+    expect(host.textContent).toContain('Fare changed');
+    expect(host.textContent).toContain('moved from ₹100 to ₹130');
+    expect(host.textContent).toContain('confirm threshold ₹20');
+
+    const confirm = buttonByText('Book at ₹130');
+    expect(confirm).not.toBeUndefined();
+    await act(async () => confirm!.click());
+    expect(onConfirmFare).toHaveBeenCalledWith(props.order);
+  });
+
+  it('dismisses the rebook-origin gate without booking', async () => {
+    const onDismissFareConfirm = vi.fn();
+    const onConfirmFare = vi.fn();
+    const props = cardProps({
+      order: rebookOrder(),
+      fareConfirm: fareGate,
+      onRebookPorter: vi.fn(),
+      onConfirmFare,
+      onDismissFareConfirm,
+    });
+    await renderCard(props);
+
+    await act(async () => buttonByText('Cancel')!.click());
+    expect(onDismissFareConfirm).toHaveBeenCalledWith(props.order);
+    expect(onConfirmFare).not.toHaveBeenCalled();
+  });
+
+  it('does not invent a ₹0 baseline when the gate carries no old fare', async () => {
+    const props = cardProps({
+      order: rebookOrder(),
+      fareConfirm: { ...fareGate, quotedFare: null, delta: 0 },
+      onRebookPorter: vi.fn(),
+    });
+    await renderCard(props);
+
+    expect(host.textContent).toContain('No previous fare was recorded');
+    expect(host.textContent).not.toContain('moved from');
+    expect(buttonByText('Book at ₹130')).not.toBeUndefined();
+  });
+
+  it('stays hidden while a remote cancellation is unconfirmed', async () => {
+    const props = cardProps({
+      order: baseOrder({
+        needsRebook: true,
+        deliveryStatus: 'rider_cancelled',
+        dispatchPendingCancel: {
+          state: 'manual_required',
+          provider: 'borzo',
+          providerOrderId: 'bz_9',
+          attempts: 3,
+        },
+      }),
+      fareConfirm: fareGate,
+      onRebookPorter: vi.fn(),
+    });
+    await renderCard(props);
+
+    expect(host.textContent).toContain('Courier not confirmed cancelled');
+    expect(host.textContent).not.toContain('Fare changed');
+  });
+
+  it('stays hidden on a manual-review order', async () => {
+    const props = cardProps({
+      order: baseOrder({ deliveryStatus: 'needs_review' }),
+      fareConfirm: fareGate,
+    });
+    await renderCard(props);
+
+    expect(host.textContent).toContain('Flagged for Manual Review');
+    expect(host.textContent).not.toContain('Fare changed');
+  });
+
+  it('stays hidden when a live courier booking exists', async () => {
+    const props = cardProps({
+      order: baseOrder({
+        deliveryStatus: 'driver_allocated',
+        dispatchProvider: 'borzo',
+        borzoOrderId: 'BZ-1',
+      }),
+      fareConfirm: fareGate,
+    });
+    await renderCard(props);
+
+    expect(host.textContent).not.toContain('Fare changed');
+  });
+
+  it('still shows the gate when a rebook-parked order has a stale dispatched status', async () => {
+    // The queue (isDispatchedDeliveryOrder) treats a rebook-parked order as
+    // unassigned "however stale a riderName or out_for_delivery status
+    // lingers" — the card must agree, or the rebook gate dead-ends.
+    const props = cardProps({
+      order: baseOrder({
+        needsRebook: true,
+        status: 'out_for_delivery',
+        deliveryStatus: 'dispatched',
+        dispatchProvider: 'borzo',
+        borzoOrderId: 'BZ-OLD',
+      }),
+      fareConfirm: fareGate,
+      onRebookPorter: vi.fn(),
+    });
+    await renderCard(props);
+
+    expect(host.textContent).toContain('Fare changed');
+    expect(buttonByText('Book at ₹130')).not.toBeUndefined();
   });
 });

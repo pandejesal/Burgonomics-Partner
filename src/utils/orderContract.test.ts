@@ -7,6 +7,7 @@ import {
   toPartnerStatus,
 } from './orderContract';
 import { orderMatchesDateRange } from './orderBoardFilters';
+import { hasLiveCourierBooking, isParkedForDispatchDecision } from '@/features/delivery/riderEvidence';
 
 describe('orderContract — Partner ↔ Delivery interop', () => {
   it('normalizes a delivery-shaped doc to Partner Order', () => {
@@ -317,5 +318,51 @@ describe("orderContract - undated docs stay undated", () => {
     });
     expect(order.createdAt).toBe("2026-09-04T10:00:00.000Z");
     expect(order.updatedAt).toBe("2026-09-04T10:00:00.000Z");
+  });
+});
+
+describe('orderContract — dispatch evidence survives normalization', () => {
+  const base = { items: [], status: 'out_for_delivery' };
+
+  it('carries dispatchStatus, rebookTrigger and riderCancellationReason', () => {
+    const order = normalizeOrderDoc('ord_dispatch_1', {
+      ...base,
+      dispatchStatus: 'manual_pending',
+      rebookTrigger: 'customer_cancelled',
+      riderCancellationReason: 'Driver unassigned the trip',
+    });
+
+    expect(order.dispatchStatus).toBe('manual_pending');
+    expect(order.rebookTrigger).toBe('customer_cancelled');
+    expect(order.riderCancellationReason).toBe('Driver unassigned the trip');
+  });
+
+  it('parks a reloaded manual_pending / dispatch_failed order for a staff decision', () => {
+    for (const dispatchStatus of ['manual_pending', 'dispatch_failed']) {
+      const order = normalizeOrderDoc(`ord_${dispatchStatus}`, {
+        ...base,
+        dispatchStatus,
+      });
+      expect(isParkedForDispatchDecision(order)).toBe(true);
+    }
+  });
+
+  it('keeps a settled booking readable as live courier evidence', () => {
+    // dispatchStatus 'dispatched' + a bound provider id is the only evidence
+    // here (no active deliveryStatus, no dispatchProvider): if normalization
+    // dropped dispatchStatus this order would read as having no rider.
+    const order = normalizeOrderDoc('ord_dispatch_live', {
+      ...base,
+      borzoOrderId: 'bz_123',
+      dispatchStatus: 'dispatched',
+    });
+    expect(hasLiveCourierBooking(order)).toBe(true);
+  });
+
+  it('omits absent dispatch fields instead of inventing them', () => {
+    const order = normalizeOrderDoc('ord_dispatch_none', base);
+    expect(order.dispatchStatus).toBeUndefined();
+    expect(order.rebookTrigger).toBeUndefined();
+    expect(order.riderCancellationReason).toBeUndefined();
   });
 });

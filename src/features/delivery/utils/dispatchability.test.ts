@@ -58,6 +58,21 @@ describe('isActiveDeliveryOrder', () => {
     expect(isActiveDeliveryOrder(order({ status: 'cancelled' }))).toBe(false);
     expect(isActiveDeliveryOrder(order({ status: 'delivered' }))).toBe(false);
   });
+
+  it('keeps a terminal order while a courier cancellation is unconfirmed', () => {
+    // The confirm-cancel control lives on the queue card: a blocking cleanup
+    // record must keep the row visible even after the order went cancelled.
+    expect(
+      isActiveDeliveryOrder(
+        order({ status: 'cancelled', dispatchPendingCancel: { state: 'manual_required' } }),
+      ),
+    ).toBe(true);
+    expect(
+      isActiveDeliveryOrder(
+        order({ status: 'cancelled', dispatchPendingCancel: { state: 'confirmed' } }),
+      ),
+    ).toBe(false);
+  });
 });
 
 describe('isDispatchQuoteExpired', () => {

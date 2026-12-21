@@ -1002,18 +1002,24 @@ export function useKDSRealtimeStream() {
     [displayedOrders, selectedBranchId],
   );
 
+  // `accepted` is the server's alias for a confirmed, just-placed order (the
+  // same alias OrderStatusStepper documents): the kitchen has NOT started prep
+  // yet. It is a NEW ticket, so it belongs in the pending/audible set and must
+  // offer "Accept KOT (Start Prep)" -> preparing. Folding it into preparing
+  // skipped that step, silenced the arrival chime for every paid online order
+  // the server writes as CONFIRMED, and let the card jump straight to ready.
   const pendingOrders = useMemo(
     () =>
       activeOrders.filter(
-        (o) => o.status === "pending" || (o.status as string) === "placed",
+        (o) =>
+          o.status === "pending" ||
+          (o.status as string) === "placed" ||
+          o.status === "accepted",
       ),
     [activeOrders],
   );
   const preparingOrders = useMemo(
-    () =>
-      activeOrders.filter(
-        (o) => o.status === "preparing" || (o.status as string) === "accepted",
-      ),
+    () => activeOrders.filter((o) => o.status === "preparing"),
     [activeOrders],
   );
   const readyOrders = useMemo(

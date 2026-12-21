@@ -320,14 +320,18 @@ export function PorterDispatchCard({
       ? order.id.slice(-6).toUpperCase()
       : 'ORDER');
 
-  const isDispatched = order.status === 'out_for_delivery' || hasLiveCourierBooking(order);
-
   // §4 No-Driver Rebook state (mirrors the pill logic in getRiderStatusMeta).
+  // Computed before isDispatched: a rebook-parked order is NOT with a courier,
+  // however stale an out_for_delivery status or riderName lingers (the queue's
+  // isDispatchedDeliveryOrder applies the same rule).
   const deliveryStatus = (order as any).deliveryStatus || (order as any).delivery?.status;
   const needsRebook =
     (order as any).needsRebook === true ||
     deliveryStatus === 'rider_cancelled' ||
     deliveryStatus === 'no_riders_available';
+
+  const isDispatched =
+    !needsRebook && (order.status === 'out_for_delivery' || hasLiveCourierBooking(order));
 
   // 8-minute no-acceptance marker written by the server sweep. Only live while
   // the booking is still merely `dispatched` (an accepted rider moves the
@@ -818,14 +822,24 @@ export function PorterDispatchCard({
       )}
 
       {/* DR7 fare-change confirm — opens automatically when the server gated
-          the booking; staff must approve the NEW fare before anything books. */}
-      {fareConfirm && !isDispatched && !needsRebook && !manualReview && !cancelBlocked && (
+          the booking; staff must approve the NEW fare before anything books.
+          NOT gated on !needsRebook: /dispatch/rebook returns this gate too
+          (a drifted re-quote), and the rebook alert is exactly the state it
+          arrives in. The confirm re-enters /dispatch/book with the approved
+          fare, where the server re-runs the drift check, so a stale gate can
+          never book an unapproved fare. It stays hidden while a live booking
+          exists or a remote cancellation is unproven. */}
+      {fareConfirm && !isDispatched && !manualReview && !cancelBlocked && (
         <ConfirmDialog
           isOpen={true}
           onClose={() => onDismissFareConfirm?.(order)}
           onConfirm={() => onConfirmFare?.(order)}
           title="Fare changed — confirm?"
-          description={`${dispatchProviderLabel(fareConfirm.provider)}'s live fare moved from ₹${fareConfirm.quotedFare} to ₹${fareConfirm.newFare} (confirm threshold ₹${fareConfirm.threshold}). Confirm to book at the new fare — this action spends money.`}
+          description={
+            fareConfirm.quotedFare == null
+              ? `No previous fare was recorded for this order. ${dispatchProviderLabel(fareConfirm.provider)}'s fresh fare is ₹${fareConfirm.newFare} (confirm threshold ₹${fareConfirm.threshold}). Confirm to book at the new fare — this action spends money.`
+              : `${dispatchProviderLabel(fareConfirm.provider)}'s live fare moved from ₹${fareConfirm.quotedFare} to ₹${fareConfirm.newFare} (confirm threshold ₹${fareConfirm.threshold}). Confirm to book at the new fare — this action spends money.`
+          }
           confirmLabel={`Book at ₹${fareConfirm.newFare}`}
         />
       )}

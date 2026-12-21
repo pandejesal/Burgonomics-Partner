@@ -62,9 +62,15 @@ export function KDSOrderCard({
       ? true
       : order.items.every((_, idx) => !!checkedItems[`${order.id}::${idx}`]);
 
-  // Determine bump action based on current status
-  const isPending = order.status === 'pending' || (order.status as any) === 'placed';
-  const isPreparing = order.status === 'preparing' || order.status === 'accepted';
+  // Determine bump action based on current status. `accepted` is the server's
+  // alias for a confirmed, just-placed order (OrderStatusStepper maps it to
+  // pending too), so it takes the Accept/Start Prep action, never the
+  // ready-marking one.
+  const isPending =
+    order.status === 'pending' ||
+    (order.status as any) === 'placed' ||
+    order.status === 'accepted';
+  const isPreparing = order.status === 'preparing';
   const isReady = order.status === 'ready' || (order.status as any) === 'ready_for_pickup';
 
   // The preparing → ready bump certifies the food is packed: it stays locked

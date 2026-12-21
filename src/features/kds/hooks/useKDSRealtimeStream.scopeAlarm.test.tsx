@@ -108,13 +108,18 @@ function Harness() {
   return null;
 }
 
-function orderDoc(id: string, branchId: string, demo = false): FakeDoc {
+function orderDoc(
+  id: string,
+  branchId: string,
+  demo = false,
+  status: unknown = 'pending',
+): FakeDoc {
   const createdAt = '2026-12-01T08:00:00.000Z';
   return {
     id,
     data: {
       branchId,
-      status: 'pending',
+      status,
       paymentChannel: 'razorpay',
       createdAt,
       updatedAt: createdAt,
@@ -257,6 +262,38 @@ describe('useKDSRealtimeStream — scope change must not re-chime pre-existing t
     expect(latest?.activeOrders.map((o) => o.id)).toContain('o-demo1');
     expect(trueCues()).toHaveLength(cuesBefore);
     expect(h.syncCalls.slice(syncsBefore)).toEqual([4]);
+  });
+
+  it('chimes for a paid online order the server reports as CONFIRMED (accepted alias)', async () => {
+    signInAs({ id: 'owner_1', role: 'branch_owner', branchIds: ['bA'] });
+    await act(async () => {
+      useAppStore.setState({ selectedBranchId: 'bA' });
+    });
+    await mount();
+
+    // Prime with one live pending ticket.
+    await deliver(0, [orderDoc('o-a1', 'bA')]);
+    expect(trueCues()).toHaveLength(0);
+
+    // A paid online order arrives as delivery CONFIRMED, which the contract
+    // normalizes to 'accepted'. It is a NEW ticket: audible, in the pending
+    // column, and NOT already in preparing.
+    await deliver(0, [
+      orderDoc('o-a1', 'bA'),
+      orderDoc('o-a2', 'bA', false, {
+        code: 'CONFIRMED',
+        label: 'Order confirmed',
+        kind: 'upcoming',
+        terminal: false,
+      }),
+    ]);
+    expect(latest?.pendingOrders.map((o) => o.id).sort()).toEqual(['o-a1', 'o-a2']);
+    expect(latest?.preparingOrders.map((o) => o.id)).not.toContain('o-a2');
+    expect(latest?.audiblePendingCount).toBe(2);
+    expect(latest?.newOrderIds).toEqual(['o-a2']);
+    expect(trueCues()).toHaveLength(1);
+    expect(trueCues()[0]).toEqual([true, 2]);
+    expect(h.syncCalls.at(-1)).toBe(2);
   });
 
   it('clears the freshness stamp on a scope switch until the new scope delivers', async () => {

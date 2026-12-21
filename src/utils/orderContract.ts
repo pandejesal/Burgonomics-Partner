@@ -588,6 +588,18 @@ export function normalizeOrderDoc(id: string, data: Record<string, any>): Order 
     ...(typeof data.dispatchOrderId === 'string'
       ? { dispatchOrderId: data.dispatchOrderId }
       : {}),
+    // Dispatch lifecycle truth read by riderEvidence / PorterDispatchCard
+    // (manual_pending and dispatch_failed park the order for a staff decision;
+    // 'dispatched' is the booking-settled half of live-courier evidence).
+    // Dropping it during normalization made a reloaded order look un-dispatched.
+    ...(typeof data.dispatchStatus === 'string'
+      ? { dispatchStatus: data.dispatchStatus }
+      : {}),
+    // Carrier-webhook reason the order was parked for rebook/manual review.
+    ...(typeof data.rebookTrigger === 'string'
+      ? { rebookTrigger: data.rebookTrigger }
+      : {}),
+    riderCancellationReason: data.riderCancellationReason,
     ...(typeof data.borzoOrderId === 'string' ? { borzoOrderId: data.borzoOrderId } : {}),
     ...(typeof data.shadowfaxOrderId === 'string'
       ? { shadowfaxOrderId: data.shadowfaxOrderId }

@@ -1,6 +1,7 @@
 import { orderPaymentChannel } from '@/utils/analyticsMath';
 import type { Order } from '@/types';
 import type { DispatchQuoteResult } from '@/services/partnerFunctionsApi';
+import { isDispatchCancelBlocking } from '@/features/delivery/dispatchPendingCancel';
 
 const ACTIVE_DELIVERY_STATUSES = new Set([
   'ready',
@@ -29,6 +30,14 @@ export function isActiveDeliveryOrder(
 
   const fulfillment = (order as any).fulfillment || order.orderType;
   if (fulfillment !== 'delivery') return false;
+
+  // Cleanup override: a released booking whose REMOTE cancellation is
+  // unproven (dispatchPendingCancel pending/manual_required/dead_lettered)
+  // keeps the order on the board even after its own status went terminal.
+  // The only "Confirm dashboard cancellation" control lives on this queue's
+  // card, so hiding the row stranded a rider who may still be live. Fully
+  // closed orders carry no blocking record and stay filtered as before.
+  if (isDispatchCancelBlocking(order)) return true;
 
   if (orderPaymentChannel(order) === 'unpaid' && order.paymentStatus !== 'completed') {
     return false;
