@@ -4,6 +4,10 @@ import {
   isStalePrivilegedSession,
   type SessionSnapshot,
 } from '@/features/auth/sessionSafety';
+import {
+  ORDER_STATUS_WRITE_ROLES,
+  canWriteOrderStatusRole,
+} from '@/features/orders/orderWriteRoles';
 
 /**
  * Canonical order-CANCELLATION role matrix — single source for the order
@@ -66,12 +70,11 @@ export function canReleaseOrderRefund(
 
 /**
  * The roles the server admits to order-status WRITES
- * (POST /orders/bumpStatus: accept/prepare/ready/dispatch/complete/void).
- * Same server gate as cancellation, so it derives from the one matrix above:
- * regional_manager and support can READ the board but their writes are
- * refused, and a UI that offers them only opens a 403 wall.
+ * (`POST /orders/bumpStatus`: accept/prepare/ready/dispatch/complete/void).
+ * Canonical list lives in the dependency-free `orderWriteRoles` module; this
+ * module re-exports it and adds the stale-session check.
  */
-export const ORDER_STATUS_WRITE_ROLES: readonly UserRole[] = CANCEL_ORDER_ROLES;
+export { ORDER_STATUS_WRITE_ROLES };
 
 /** May this role change an order's status at all? Fails closed, stale sessions denied. */
 export function canWriteOrderStatus(
@@ -80,5 +83,5 @@ export function canWriteOrderStatus(
 ): boolean {
   if (!role) return false;
   if (session && isStalePrivilegedSession(session)) return false;
-  return (ORDER_STATUS_WRITE_ROLES as readonly string[]).includes(role);
+  return canWriteOrderStatusRole(role);
 }

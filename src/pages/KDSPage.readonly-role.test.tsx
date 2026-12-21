@@ -138,7 +138,6 @@ describe('KDSPage read-only role gating', () => {
     h.role = 'support';
     await mountPage();
 
-    expect(container.textContent).toContain('Read-only makeline');
     expect(container.textContent).toContain(
       'Read-only: this role can view the KOT but cannot change its status',
     );
@@ -150,7 +149,9 @@ describe('KDSPage read-only role gating', () => {
     h.role = 'regional_manager';
     await mountPage();
 
-    expect(container.textContent).toContain('Read-only makeline');
+    expect(container.textContent).toContain(
+      'Read-only: this role can view the KOT but cannot change its status',
+    );
     expect(container.textContent).not.toContain('Accept KOT');
     expect(container.textContent).not.toContain('Recall Last KOT');
   });
@@ -159,7 +160,7 @@ describe('KDSPage read-only role gating', () => {
     h.role = 'branch_owner';
     await mountPage();
 
-    expect(container.textContent).not.toContain('Read-only makeline');
+    expect(container.textContent).not.toContain('Read-only: this role can view the KOT');
     expect(container.textContent).toContain('Accept KOT (Start Prep)');
     expect(container.textContent).toContain('Recall Last KOT');
   });

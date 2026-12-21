@@ -10,7 +10,6 @@ import {
   RotateCcw,
   Sparkles,
   AlertTriangle,
-  Lock,
 } from 'lucide-react';
 import { KOTTimerBadge } from './KOTTimerBadge';
 import { DeliveryFeeUnverifiedWarning } from '@/features/orders/components/DeliveryFeeUnverifiedWarning';
@@ -372,9 +371,8 @@ export function KDSOrderCard({
         ) : (
           <p
             role="note"
-            className="min-h-[56px] rounded-xl border border-neutral-800 bg-neutral-900/60 px-3 flex items-center justify-center gap-2 text-center text-[11px] font-bold uppercase tracking-wider text-neutral-400"
+            className="min-h-[56px] flex items-center justify-center text-center text-xs font-bold uppercase text-neutral-400"
           >
-            <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>Read-only: this role can view the KOT but cannot change its status</span>
           </p>
         )}
