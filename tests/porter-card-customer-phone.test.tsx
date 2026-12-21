@@ -96,6 +96,24 @@ describe('8-minute rider-acceptance fallback', () => {
     expect(html).toContain('Rebook best available');
   });
 
+  it('does not offer the fallback once a rider identity is present', () => {
+    const order = {
+      ...rawOrder('', '+919876543210'),
+      dispatchProvider: 'borzo',
+      dispatchOrderId: 'BZ-ACCEPT-3',
+      dispatchStatus: 'dispatched',
+      deliveryStatus: 'dispatched',
+      dispatchAcceptOverdue: true,
+      riderName: 'Accepted Rider',
+      riderPhone: '+919876543210',
+    } as any;
+
+    const html = card(order);
+
+    expect(html).not.toContain('No rider accepted in 8 minutes');
+    expect(html).not.toContain('Rebook via Borzo');
+  });
+
   it('does not offer the fallback for a normal booking', () => {
     const order = {
       ...rawOrder('', '+919876543210'),

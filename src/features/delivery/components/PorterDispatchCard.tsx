@@ -352,13 +352,23 @@ export function PorterDispatchCard({
     !needsRebook &&
     (order.status === 'out_for_delivery' || hasLiveCourierBooking(order) || isInHouseTerminal);
 
+  const hasRiderIdentity =
+    (typeof (order as any).riderName === 'string' && (order as any).riderName.trim() !== '') ||
+    (typeof (order as any).riderPhone === 'string' && (order as any).riderPhone.trim() !== '') ||
+    (typeof (order as any).delivery?.riderName === 'string' &&
+      (order as any).delivery.riderName.trim() !== '') ||
+    (typeof (order as any).delivery?.riderPhone === 'string' &&
+      (order as any).delivery.riderPhone.trim() !== '');
+
   // 8-minute no-acceptance marker written by the server sweep. Only live while
-  // the booking is still merely `dispatched` (an accepted rider moves the
-  // status to driver_allocated/in_transit and the offer disappears).
+  // the booking is still merely `dispatched` with no rider identity: an
+  // accepted rider may arrive while deliveryStatus stays `dispatched`, and
+  // offering cancel/rebook then could cancel a live rider.
   const acceptOverdue =
     (order as any).dispatchAcceptOverdue === true &&
     deliveryStatus === 'dispatched' &&
-    !needsRebook;
+    !needsRebook &&
+    !hasRiderIdentity;
 
   // F6 containment mirrors the pill: customer-cancelled / returned parcels
   // need a staff decision, not an automatic carrier rebook.
