@@ -33,6 +33,8 @@ interface OrderStatusStepperProps {
   onUpdateStatus: (nextStatus: OrderStatus) => Promise<void> | void;
   isSubmitting?: boolean;
   className?: string;
+  /** Read-only roles see the progression but cannot trigger status writes. */
+  readOnly?: boolean;
   /**
    * The order itself, so the dispatch handover can check for a real rider.
    * Optional for backwards compatibility, but WITHOUT it a delivery order is
@@ -74,6 +76,7 @@ export function OrderStatusStepper({
   isSubmitting = false,
   className = '',
   order = null,
+  readOnly = false,
 }: OrderStatusStepperProps) {
   const steps = getSteps(orderType);
   const rawStatus = (currentStatus as string).toLowerCase();
@@ -162,6 +165,7 @@ export function OrderStatusStepper({
           const isPrevious = idx === effectiveIndex - 1;
           const isNext = idx === effectiveIndex + 1;
           const actionable =
+            !readOnly &&
             !isCancelled &&
             !isUnmapped &&
             !isSubmitting &&
@@ -211,9 +215,15 @@ export function OrderStatusStepper({
         })}
       </div>
 
-      {/* Quick Action Progression Controls — withheld entirely for an unmapped
-          status, so neither Rollback nor Advance can act on it. */}
-      {!isCancelled && !isUnmapped && (
+      {/* Quick Action Progression Controls - withheld entirely for an unmapped
+          status, so neither Rollback nor Advance can act on it; read-only roles
+          get the truthful status view without dead-end write controls. */}
+      {!isCancelled && !isUnmapped && readOnly && (
+        <p className="pt-2 border-t border-neutral-800 text-[11px] font-semibold text-neutral-400">
+          Read-only: your role can view this order but cannot change its status.
+        </p>
+      )}
+      {!isCancelled && !isUnmapped && !readOnly && (
         <div className="flex items-center justify-between pt-2 border-t border-neutral-800">
           {prevStatus ? (
             <button

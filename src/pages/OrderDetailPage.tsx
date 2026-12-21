@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/authStore';
-import { canCancelOrder } from '@/features/orders/orderCancelRoles';
+import { canCancelOrder, canWriteOrderStatus } from '@/features/orders/orderCancelRoles';
 import { canRunPetpoojaTestRunner } from '@/features/orders/services/petpoojaTestRunnerService';
 import { canReadBranchSecrets, readBranchSecrets } from '@/utils/branchSecrets';
 import type { OrderStatus } from '@/types';
@@ -754,6 +754,7 @@ export function OrderDetailPage() {
         onUpdateStatus={handleStatusChange}
         isSubmitting={isUpdatingStatus}
         order={order}
+        readOnly={!canWriteOrderStatus(user?.role)}
       />
 
       {/* Main Grid: Order Details & Sidebar */}
