@@ -112,11 +112,14 @@ function inspectCompileJob(jobObject) {
     problems.push(`the fixture step must set ${COMPILE_FLAG}: 'true' so the helper's own guard can pass`);
   }
 
-  const build = runs.find((run) => /npm\s+run\s+build:mobile\b/.test(run));
+  const build = runs.find((run) => /npm\s+run\s+build:mobile(?::staging)?\b/.test(run));
   if (!build) {
     problems.push('android compile job must still build the mobile bundle');
-  } else if (!/--mode\s+staging\b/.test(build)) {
-    problems.push('the android compile job must build the staging mobile bundle (--mode staging), not the production default');
+  } else if (
+    !/npm\s+run\s+build:mobile:staging\b/.test(build) &&
+    !/--mode\s+staging\b/.test(build)
+  ) {
+    problems.push('the android compile job must build the staging mobile bundle (build:mobile:staging or --mode staging), not the production default');
   }
   if (!runs.some((run) => /\bcap\s+sync\s+android\b/.test(run))) {
     problems.push('android compile job must sync Capacitor Android');
@@ -136,7 +139,9 @@ function inspectCompileJob(jobObject) {
 
   // Prep must precede the build: a fixture written after Vite ran is dead weight.
   const prepareIndex = steps(jobObject).findIndex((step) => stepRun(step).includes(COMPILE_HELPER));
-  const buildIndex = steps(jobObject).findIndex((step) => /npm\s+run\s+build:mobile\b/.test(stepRun(step)));
+  const buildIndex = steps(jobObject).findIndex((step) =>
+    /npm\s+run\s+build:mobile(?::staging)?\b/.test(stepRun(step)),
+  );
   if (prepareIndex !== -1 && buildIndex !== -1 && prepareIndex > buildIndex) {
     problems.push('the compile fixture must be written before the mobile build');
   }
