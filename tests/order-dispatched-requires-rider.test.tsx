@@ -121,13 +121,31 @@ describe('a delivery order at Ready with no rider is not "advanceable" to dispat
       expect(canAdvanceToDispatched(readyDeliveryOrder(shape))).toBe(false);
     }
 
-    // A parked order that really carries a rider is still advanceable.
+    // A stale courier binding retained on a parked order is not a live rider:
+    // the server's hasOwnedLiveBooking excludes the same shapes, so the
+    // handover control must not send the customer a rider who was cancelled or
+    // whose booking is waiting for review.
+    const staleBinding = {
+      dispatchProvider: 'borzo',
+      borzoOrderId: 'BZ-9',
+      dispatchStatus: 'dispatched',
+      deliveryStatus: 'dispatched',
+    };
+    for (const shape of [
+      { ...staleBinding, needsRebook: true },
+      { ...staleBinding, deliveryStatus: 'needs_review' },
+    ]) {
+      expect(hasLiveCourierBooking(readyDeliveryOrder(shape))).toBe(false);
+      expect(hasAssignedRider(readyDeliveryOrder(shape))).toBe(false);
+      expect(canAdvanceToDispatched(readyDeliveryOrder(shape))).toBe(false);
+    }
+
+    // An explicit in-house rider is still a real assignment.
     expect(
       canAdvanceToDispatched(
         readyDeliveryOrder({
           needsRebook: true,
-          dispatchProvider: 'borzo',
-          borzoOrderId: 'BZ-9',
+          dispatchType: 'manual_branch_terminal',
           deliveryStatus: 'dispatched',
         })
       )

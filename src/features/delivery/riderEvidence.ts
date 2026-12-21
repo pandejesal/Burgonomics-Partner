@@ -61,8 +61,12 @@ export function hasLiveCourierBooking(order: Order | Record<string, any> | null 
   // but it is not a booking we may dispatch on — the server refuses a
   // replacement too, so this is not "a rider is assigned".
   if (isDispatchCancelBlocking(o)) return false;
+  // A parked order (rebook / review / failed / manual pending) is a command
+  // to replace or inspect the booking, never proof a rider is coming. The
+  // server's hasOwnedLiveBooking excludes the same needs_rebook/needs_review
+  // shapes; mirror that here even when a stale binding is still retained.
+  if (o.needsRebook === true || o.deliveryStatus === 'needs_review') return false;
   if (!(active || settled) && !(boundProviderId && provider)) return false;
-  if (o.needsRebook === true && !active) return false;
   return boundProviderId && (active || settled || !!provider);
 }
 
@@ -116,6 +120,7 @@ export function canAdvanceToDispatched(
   if (!o) return false;
   const fulfillment = String(o.orderType ?? o.fulfillment ?? 'delivery');
   if (fulfillment !== 'delivery' && fulfillment !== 'deliver') return true;
+  if (isParkedForDispatchDecision(o) && !hasInHouseRider(o)) return false;
   return hasAssignedRider(o);
 }
 
