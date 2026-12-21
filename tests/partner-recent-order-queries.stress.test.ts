@@ -409,7 +409,7 @@ describe.each(['iso', 'timestamp'] as const)('bounded recent-order queries (%s)'
       const storeId = kind === 'all' ? 'all' : null;
       const cleanup = adminOrdersService.listenLiveOrders(storeId as any, next, error);
 
-      expect(next).toHaveBeenCalledWith([], { truncated: false });
+      expect(next).toHaveBeenCalledWith([], { truncated: false, scopeDenied: true });
       expect(h.queries).toHaveLength(0);
       expect(error).not.toHaveBeenCalled();
       cleanup();

@@ -38,7 +38,11 @@ const STALE_ORDER_CODES = new Set([
 
 /** Message shapes a stale-precondition/terminal-race rejection uses. */
 const STALE_ORDER_MESSAGE =
-  /conflict|stale|precondition|already (?:moved|updated|changed)|refresh before acting|no longer be changed/i;
+  /conflict|stale|precondition|already (?:moved|updated|changed)|refresh before acting|no longer be changed|\b409\b/i;
+
+/** A refusal code spelled out in the message is never a stale race. */
+const NON_STALE_ORDER_MESSAGE =
+  /DISPATCH_RIDER_REQUIRED|DELIVERY_OTP_REQUIRED|ORDER_NOT_PAID|DISPATCH_CANCEL_UNCONFIRMED|DISPATCH_CLAIM_STALE/i;
 
 export function isStaleOrderConflict(err: unknown): boolean {
   const e = err as
@@ -55,6 +59,7 @@ export function isStaleOrderConflict(err: unknown): boolean {
   const message = String(e?.message ?? "");
   if (NON_STALE_ORDER_CODES.has(code)) return false;
   if (STALE_ORDER_CODES.has(code)) return true;
+  if (NON_STALE_ORDER_MESSAGE.test(message)) return false;
   if (STALE_ORDER_MESSAGE.test(message)) return true;
   return http409 && !code && !message.trim();
 }
