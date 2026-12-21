@@ -137,9 +137,9 @@ const serverClosedPublic = () => ({
   storeStatusUpdatedAt: "2026-11-28T10:00:00.000Z",
 });
 
+// server-owned close markers echoed unchanged; reason/timestamp/private keys
+// remain scrubbed from the public projection.
 const FORBIDDEN_PUBLIC_KEYS = [
-  "storeStatusOverride",
-  "storeStatusSource",
   "storeStatusReason",
   "storeStatusUpdatedAt",
   "acceptingOrdersStatus",
@@ -196,6 +196,9 @@ describe("adminStoresService.updateStore closed-outlet routing", () => {
     // Cached gate evidence stays; a caller's attempted reopen is not authority.
     expect(body.publicDoc.isOpen).toBe(false);
     expect(body.publicDoc.status).toBe("CLOSED");
+    // The fresh server close marker/source are echoed unchanged.
+    expect(body.publicDoc.storeStatusOverride).toBe(true);
+    expect(body.publicDoc.storeStatusSource).toBe("manual");
     // No paired client write at all.
     expect(state.transactions).toBe(0);
     expect(state.writes).toHaveLength(0);
@@ -225,6 +228,10 @@ describe("adminStoresService.updateStore closed-outlet routing", () => {
     const body = api.resolveAdminStoreWrite.mock.calls[0][0];
     expect(body.storeId).toBe("str_branch_closed");
     expect(body.publicDoc.phone).toBe("+919820099999");
+    // The caller's attempted reopen/source is dropped; no fresh marker exists
+    // on this local public doc, so none is invented.
+    expect(body.publicDoc.storeStatusOverride).toBeUndefined();
+    expect(body.publicDoc.storeStatusSource).toBeUndefined();
     expectScrubbed(body.publicDoc);
     expect(state.transactions).toBe(0);
     expect(state.writes).toHaveLength(0);
@@ -503,6 +510,8 @@ describe("adminStoresService.updateStore closed-outlet routing", () => {
     expect(api.resolveAdminStoreWrite).toHaveBeenCalledTimes(1);
     const body = api.resolveAdminStoreWrite.mock.calls[0][0];
     expect(body.publicDoc.name).toBe("Renamed shadowed outlet");
+    expect(body.publicDoc.storeStatusOverride).toBe(true);
+    expect(body.publicDoc.storeStatusSource).toBe("manual");
     expectScrubbed(body.publicDoc);
   });
 });

@@ -122,9 +122,10 @@ const cachedClosed = (
   ...overrides,
 });
 
+// storeStatusOverride/storeStatusSource are server-owned close markers echoed
+// unchanged onto the public projection so rules can pin them across a save.
+// Reason/timestamp and private/legacy fields still must never reach it.
 const FORBIDDEN_PUBLIC_KEYS = [
-  "storeStatusOverride",
-  "storeStatusSource",
   "storeStatusReason",
   "storeStatusUpdatedAt",
   "acceptingOrdersStatus",
@@ -199,6 +200,10 @@ describe("adminStoresService.bulkUpsert closed-outlet partition", () => {
     expect(body.publicDoc.branchId).toBe("br_legacy");
     expect(body.publicDoc.isOpen).toBe(false);
     expect(body.publicDoc.status).toBe("CLOSED");
+    // The fresh server marker/source are echoed; the caller's attempted
+    // reopen/source attempt is not authority and never replaces them.
+    expect(body.publicDoc.storeStatusOverride).toBe(true);
+    expect(body.publicDoc.storeStatusSource).toBe("manual");
     expectScrubbed(body.publicDoc);
 
     expect(state.batches).toBe(1);
