@@ -254,6 +254,32 @@ describe("A) cancellation is refused while a courier booking is live", () => {
     expect(courierCancelBlockReason({ orderStatus: "Ready" })).toBeNull();
   });
 
+  it('allows cancel on parked/dead dispatches despite lingering provider ids', () => {
+    expect(
+      courierCancelBlockReason({
+        orderStatus: "Ready",
+        deliveryStatus: "rider_cancelled",
+        needsRebook: true,
+        dispatchOrderId: "P-DEAD-1",
+        borzoOrderId: "P-DEAD-1",
+      }),
+    ).toBeNull();
+    expect(
+      courierCancelBlockReason({
+        orderStatus: "Ready",
+        deliveryStatus: "needs_review",
+        dispatchOrderId: "P-DEAD-2",
+      }),
+    ).toBeNull();
+    expect(
+      courierCancelBlockReason({
+        orderStatus: "Ready",
+        dispatchStatus: "dispatch_failed",
+        dispatchOrderId: "P-DEAD-3",
+      }),
+    ).toBeNull();
+  });
+
   it("selectBulkCancellable drops orders with a live courier booking", () => {
     const courier = {
       id: "ord_courier",

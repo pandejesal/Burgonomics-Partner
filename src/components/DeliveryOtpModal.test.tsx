@@ -294,6 +294,31 @@ describe('DeliveryOtpModal failure and guard behaviour is preserved', () => {
     expect(container.textContent).toContain('Enter the 4-digit OTP from the customer screen.');
   });
 
+  it('a same-tick Enter + button activation calls the server only once', async () => {
+    const pending = deferred<{ success: boolean; orderId: string; deliveredAt: string }>();
+    verifyDeliveryOtp.mockReturnValue(pending.promise);
+    const { onVerified } = await renderModal();
+    typeOtp('4321');
+    const input = otpInput();
+    const verify = buttonMatching(/Verify & Deliver/i)!;
+    expect(verify).toBeTruthy();
+
+    // Both events in ONE act: React has not committed the busy state yet, so
+    // only the synchronous ref latch can stop the second verification.
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      verify.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(verifyDeliveryOtp).toHaveBeenCalledTimes(1);
+    expect(onVerified).not.toHaveBeenCalled();
+
+    await act(async () => {
+      pending.resolve({ success: true, orderId: ORDER_ID, deliveredAt: 'x' });
+      await pending.promise;
+    });
+    expect(onVerified).toHaveBeenCalledTimes(1);
+  });
+
   it('does not double-verify on repeated taps while the server is pending', async () => {
     const pending = deferred<{ success: boolean; orderId: string; deliveredAt: string }>();
     verifyDeliveryOtp.mockReturnValue(pending.promise);

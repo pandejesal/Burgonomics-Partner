@@ -485,8 +485,16 @@ export function KDSPage() {
    * with the arrival cue.
    */
   const pendingCountForAlarm = audiblePendingCount;
+  // Only a mute -> unmute transition belongs to the page. Count-driven sync is
+  // owned by useKDSRealtimeStream, which primes the seen-set silently on the
+  // first owned snapshot after mount/scope switch; calling sync here on every
+  // count change bypassed that priming and sounded the alarm for pre-existing
+  // tickets in the new scope.
+  const wasMutedRef = useRef(isMuted);
   useEffect(() => {
-    if (!isMuted) syncKDSAlarmState(pendingCountForAlarm);
+    const wasMuted = wasMutedRef.current;
+    wasMutedRef.current = isMuted;
+    if (wasMuted && !isMuted) syncKDSAlarmState(pendingCountForAlarm);
   }, [isMuted, pendingCountForAlarm]);
 
   /**

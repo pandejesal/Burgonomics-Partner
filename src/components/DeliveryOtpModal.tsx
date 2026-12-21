@@ -20,6 +20,10 @@ export function DeliveryOtpModal({
 }: DeliveryOtpModalProps) {
   const [otp, setOtp] = useState('');
   const [busy, setBusy] = useState(false);
+  // Synchronous re-entry latch: React state has not committed between two
+  // same-tick inputs (Enter keydown + button click), so `if (busy)` alone let
+  // a double activation fire two server verifications / onVerified calls.
+  const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   const staffName = useAuthStore((s) => s.user?.name) || 'Branch Staff';
@@ -35,12 +39,14 @@ export function DeliveryOtpModal({
 
   const confirmWithOtp = async () => {
     // Re-entry guard: Enter-key + button double-taps must not fire
-    // verifyDeliveryOtp twice (double server verification).
-    if (busy) return;
+    // verifyDeliveryOtp twice (double server verification). The ref closes
+    // the same-tick window before React commits the busy state.
+    if (busyRef.current) return;
     if (!/^\d{4}$/.test(otp.trim())) {
       setError('Enter the 4-digit OTP from the customer screen.');
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -49,6 +55,7 @@ export function DeliveryOtpModal({
     } catch (err) {
       setError((err as Error).message || 'Could not verify OTP. Check connectivity and retry.');
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };

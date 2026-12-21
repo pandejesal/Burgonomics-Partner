@@ -319,6 +319,31 @@ describe('useKDSRealtimeStream — scope change must not re-chime pre-existing t
     expect(h.syncCalls.at(-1)).toBe(2);
   });
 
+  it('primes the first owned snapshot silently when a cached one-shot query is empty on mount', async () => {
+    // Fresh mount with a settled (empty) one-shot query: the old null-scope
+    // carve-out primed an EMPTY seen-set here, so every pre-existing ticket in
+    // the first stream snapshot was treated as a new arrival (chime + alarm).
+    h.ordersValue = { ...h.ordersValue!, isLoading: false, orders: [] };
+    signInAs({ id: 'owner_1', role: 'branch_owner', branchIds: ['bA'] });
+    await act(async () => {
+      useAppStore.setState({ selectedBranchId: 'bA' });
+    });
+    await mount();
+    expect(h.listeners).toHaveLength(1);
+
+    await deliver(0, [orderDoc('o-a1', 'bA'), orderDoc('o-a2', 'bA')]);
+    expect(trueCues()).toHaveLength(0);
+    expect(h.syncCalls.filter((count) => count > 0)).toHaveLength(0);
+
+    await deliver(0, [
+      orderDoc('o-a1', 'bA'),
+      orderDoc('o-a2', 'bA'),
+      orderDoc('o-a3', 'bA'),
+    ]);
+    expect(trueCues()).toHaveLength(1);
+    expect(trueCues()[0]).toEqual([true, 3]);
+  });
+
   it('clears the freshness stamp on a scope switch until the new scope delivers', async () => {
     signInAs({ id: 'owner_1', role: 'branch_owner', branchIds: ['bA', 'bB'] });
     await act(async () => {

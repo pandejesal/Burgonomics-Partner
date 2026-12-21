@@ -66,6 +66,7 @@ import { orderStatusWriteErrorMessage } from "@/utils/orderErrors";
 import {
   canAdvanceToDispatched,
   hasLiveCourierBooking,
+  isParkedForDispatchDecision,
   NO_RIDER_DISPATCH_COPY,
 } from "@/features/delivery/riderEvidence";
 import { isDispatchCancelBlocking } from "@/features/delivery/dispatchPendingCancel";
@@ -263,12 +264,17 @@ export function courierCancelBlockReason(
       "Settle it in the Delivery Queue before cancelling the order."
     );
   }
+  // A parked/dead dispatch (rider cancelled, review hold, failed/manual lane)
+  // keeps its old provider ids for reconciliation; those stale ids must not
+  // make the OMS refuse to cancel a live order that no longer has a rider.
+  const parkedForDispatch = isParkedForDispatchDecision(o);
   const courierInFlight =
-    o.hasLiveCourierBooking === true ||
-    hasLiveCourierBooking(o) ||
-    o.deliveryStatus === "dispatched" ||
-    o.deliveryStatus === "in_transit" ||
-    Boolean(o.porterOrderId || o.borzoOrderId || o.shadowfaxOrderId || o.dispatchOrderId);
+    !parkedForDispatch &&
+    (o.hasLiveCourierBooking === true ||
+      hasLiveCourierBooking(o) ||
+      o.deliveryStatus === "dispatched" ||
+      o.deliveryStatus === "in_transit" ||
+      Boolean(o.porterOrderId || o.borzoOrderId || o.shadowfaxOrderId || o.dispatchOrderId));
   if (courierInFlight) {
     return (
       "A live courier booking is attached. Cancel the booking in the Delivery " +
@@ -1048,10 +1054,13 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
       // The local state (orders array) will automatically update via the onSnapshot listener if we are in "live" mode.
       // If we are in "history" mode, we might need a manual refresh, but history mode shouldn't typically be used for real-time status transitions.
 
-      // Update selected order view if it is open
-      if (selectedOrder && selectedOrder.id === orderId) {
-        setSelectedOrder((prev) => (prev ? { ...prev, orderStatus: nextStatus } : prev));
-      }
+      // Update selected order view only if this same order is still open.
+      // Re-check inside the updater: the drawer can switch while the write
+      // is in flight, and patching the NEW selection with the old order's
+      // status was a stale-async cross-order corruption.
+      setSelectedOrder((prev) =>
+        prev && prev.id === orderId ? { ...prev, orderStatus: nextStatus } : prev,
+      );
 
       // Audit trail via central logger with a redacted id (full ids link
       // logs to customer PII) — never console.log order identifiers.
@@ -2288,9 +2297,10 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                         theme="admin"
                         onResolve={(params) => partnerFunctionsApi.resolvePetpoojaKot(params)}
                         onResolved={() => {
+                          const resolvedId = selectedOrder.id;
                           setOrders((prev) =>
                             prev.map((o) =>
-                              o.id === selectedOrder.id
+                              o.id === resolvedId
                                 ? {
                                     ...o,
                                     petpoojaKotUnconfirmed: false,
@@ -2304,7 +2314,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                             )
                           );
                           setSelectedOrder((prev) =>
-                            prev
+                            prev && prev.id === resolvedId
                               ? { ...prev, petpoojaKotUnconfirmed: false, petpoojaKotFailed: false }
                               : prev
                           );
@@ -2793,11 +2803,11 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                       o.id === confirmAction.orderId ? { ...o, petpoojaStatus: "Synced" } : o,
                     ),
                   );
-                  if (selectedOrder && selectedOrder.id === confirmAction.orderId) {
-                    setSelectedOrder((prev) =>
-                      prev ? { ...prev, petpoojaStatus: "Synced" } : null,
-                    );
-                  }
+                  setSelectedOrder((prev) =>
+                    prev && prev.id === confirmAction.orderId
+                      ? { ...prev, petpoojaStatus: "Synced" }
+                      : prev,
+                  );
                   toast.success(outcome.title, { description: outcome.description });
                 }
               } catch (err) {

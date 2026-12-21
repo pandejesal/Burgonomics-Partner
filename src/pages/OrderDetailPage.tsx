@@ -48,7 +48,7 @@ import {
 } from '@/utils/orderContract';
 import { PetpoojaKotResolver } from '@/features/orders/components/PetpoojaKotResolver';
 import { RiderTrackingCard } from '@/features/delivery/components/RiderTrackingCard';
-import { hasAssignedRider } from '@/features/delivery/riderEvidence';
+import { hasAssignedRider, isParkedForDispatchDecision } from '@/features/delivery/riderEvidence';
 import { isDispatchQuoteExpired } from '@/features/delivery/utils/dispatchability';
 import { resolveOrderTrackingUrl } from '@/utils/orderContract';
 import { isSafeTrackingUrl } from '@/utils/urlSafety';
@@ -549,16 +549,20 @@ export function OrderDetailPage() {
   // Cancelling while a rider is booked leaves a live paid booking and flips the
   // customer tracker to cancelled mid-delivery. Staff must cancel the courier
   // booking first (Delivery Queue), then cancel the order.
+  // A parked/dead dispatch keeps its old provider ids for reconciliation;
+  // those stale ids must not disable cancellation of an order with no rider.
+  const parkedForDispatch = isParkedForDispatchDecision(order as unknown as Record<string, unknown>);
   const courierInFlight =
-    order.hasLiveCourierBooking === true ||
-    order.deliveryStatus === 'dispatched' ||
-    order.deliveryStatus === 'in_transit' ||
-    Boolean(
-      order.porterOrderId ||
-        order.borzoOrderId ||
-        order.shadowfaxOrderId ||
-        order.dispatchOrderId,
-    );
+    !parkedForDispatch &&
+    (order.hasLiveCourierBooking === true ||
+      order.deliveryStatus === 'dispatched' ||
+      order.deliveryStatus === 'in_transit' ||
+      Boolean(
+        order.porterOrderId ||
+          order.borzoOrderId ||
+          order.shadowfaxOrderId ||
+          order.dispatchOrderId,
+      ));
   const cancelDisabledReason = courierInFlight
     ? 'Cancel the live courier booking in the Delivery Queue before cancelling this order.'
     : null;
