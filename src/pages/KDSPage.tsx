@@ -25,6 +25,7 @@ import {
   subscribeKDSAlarmAcknowledge,
 } from '@/utils/kdsAudio';
 import { isGlobalRole, scopeTruncationNotice } from '@/utils/branchScope';
+import { canWriteOrderStatus } from '@/features/orders/orderCancelRoles';
 import { orderRef } from '@/features/orders/utils/orderRef';
 import {
   deriveKdsColumnState,
@@ -57,6 +58,11 @@ const useSafeLayoutEffect =
 export function KDSPage() {
   const { user } = useAuthStore();
   const { selectedBranchId, setSelectedBranchId } = useAppStore();
+
+  // Same server role matrix as the bump route (POST /orders/bumpStatus):
+  // support and regional_manager may READ this makeline, but their status
+  // writes are refused. Reuse the OMS matrix instead of inventing a KDS list.
+  const canWriteOrders = canWriteOrderStatus(user?.role);
 
   const headerRef = useRef<HTMLElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -652,6 +658,7 @@ export function KDSPage() {
         checkedItems={checkedItems}
         onToggleItemCheck={handleToggleItemCheck}
         onBumpOrder={bumpOrder} isBumping={!!bumpingIds[order.id]}
+        canWrite={canWriteOrders}
         onSlaBreach={handleSlaBreach}
       />
     ));
@@ -954,7 +961,7 @@ export function KDSPage() {
         <div className="flex flex-wrap items-center gap-2">
           {/* Recall Last Bumped Order Button — hidden while loading or on
               stream error so a dead backend never offers a fake undo. */}
-          {canRecall && !isLoading && !streamError && (
+          {canWriteOrders && canRecall && !isLoading && !streamError && (
             <button
               type="button"
               onClick={() => void handleRecallLastOrder()}
@@ -1039,6 +1046,20 @@ export function KDSPage() {
             )}
           </button>
         </div>
+
+        {/* This role can open the makeline but the server refuses its status
+            writes: say so up front instead of leaving cards that look bumpable
+            (the card replaces its bump bar with the same read-only note). */}
+        {!canWriteOrders && (
+          <div
+            role="note"
+            aria-label="Read-only makeline"
+            className="w-full rounded-lg border border-neutral-700 bg-neutral-900/80 px-3 py-2 text-[11px] font-bold text-neutral-300"
+          >
+            Read-only makeline: this role can view orders but cannot accept,
+            prepare, mark ready, hand over or recall them.
+          </div>
+        )}
 
         {/* F6: scoped reads stop at the Firestore `in` cap — never silent. */}
         {scopeNotice && (

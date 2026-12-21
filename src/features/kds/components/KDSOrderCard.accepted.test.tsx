@@ -39,6 +39,7 @@ function renderCard(order: Order, checkedItems: Record<string, boolean> = {}) {
         checkedItems={checkedItems}
         onToggleItemCheck={() => {}}
         onBumpOrder={onBumpOrder}
+        canWrite
       />,
     );
   });

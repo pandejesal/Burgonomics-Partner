@@ -34,6 +34,7 @@ describe('KDSOrderCard item checkbox accessible name', () => {
         checkedItems={checked ? { 'ord_ck_1042::0': true } : {}}
         onToggleItemCheck={() => {}}
         onBumpOrder={() => {}}
+        canWrite
       />
     );
 
@@ -76,6 +77,7 @@ describe('KDSOrderCard gated bump stays focusable with a described reason', () =
         checkedItems={{}}
         onToggleItemCheck={() => {}}
         onBumpOrder={() => {}}
+        canWrite
       />
     );
 
@@ -102,6 +104,7 @@ describe('KDSOrderCard gated bump stays focusable with a described reason', () =
         checkedItems={{ 'ord_ck_1042::0': true, 'ord_ck_1042::1': true }}
         onToggleItemCheck={() => {}}
         onBumpOrder={() => {}}
+        canWrite
       />
     );
     expect(html).not.toContain('aria-describedby');

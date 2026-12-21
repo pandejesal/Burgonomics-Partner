@@ -42,6 +42,7 @@ describe('KDSOrderCard forwards the SLA breach', () => {
           checkedItems={{}}
           onToggleItemCheck={() => {}}
           onBumpOrder={() => {}}
+          canWrite
           onSlaBreach={onSlaBreach}
         />
       );
@@ -63,6 +64,7 @@ describe('KDSOrderCard forwards the SLA breach', () => {
           checkedItems={{}}
           onToggleItemCheck={() => {}}
           onBumpOrder={() => {}}
+          canWrite
           onSlaBreach={onSlaBreach}
         />
       );

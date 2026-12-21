@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Sparkles,
   AlertTriangle,
+  Lock,
 } from 'lucide-react';
 import { KOTTimerBadge } from './KOTTimerBadge';
 import { DeliveryFeeUnverifiedWarning } from '@/features/orders/components/DeliveryFeeUnverifiedWarning';
@@ -30,6 +31,12 @@ interface KDSOrderCardProps {
   checkedItems: Record<string, boolean>;
   onToggleItemCheck: (orderId: string, itemIdx: number) => void;
   onBumpOrder: (orderId: string, targetStatus: OrderStatus) => void;
+  /**
+   * May the signed-in role change order status? Required (no fail-open
+   * default): support and regional_manager can READ the makeline but the
+   * server refuses their bump writes, so the card must not offer one.
+   */
+  canWrite: boolean;
   /** True while this order's bump mutation is in flight (button locks). */
   isBumping?: boolean;
   /** Fired once when this order's SLA timer enters the overdue tier. */
@@ -42,6 +49,7 @@ export function KDSOrderCard({
   checkedItems,
   onToggleItemCheck,
   onBumpOrder,
+  canWrite,
   isBumping = false,
   onSlaBreach,
   className = '',
@@ -87,6 +95,9 @@ export function KDSOrderCard({
   const bumpReasonId = `kds-bump-reason-${order.id}`;
 
   const handleBump = () => {
+    // Read-only roles have no bump bar at all; this guard keeps a programmatic
+    // activation from firing the mutation if one is ever rendered by mistake.
+    if (!canWrite) return;
     // Defense in depth alongside the hook ref guard: programmatic/
     // assistive-tech activation must not double-fire either. The gated
     // (checklist-incomplete) press is a no-op — the button stays focusable
@@ -293,9 +304,14 @@ export function KDSOrderCard({
         )}
       </div>
 
-      {/* 1-Tap Bump Bar Action Button (Minimum 56px height for Palm/Finger Ergonomics) */}
+      {/* 1-Tap Bump Bar Action Button (Minimum 56px height for Palm/Finger Ergonomics).
+          Read-only roles (support / regional_manager) get the same truthful
+          strip instead: the server refuses their status writes, so a button
+          would only open a 403 dead end. */}
       {hasBumpAction && (
       <div className="p-3 bg-neutral-950 border-t border-neutral-800/80">
+        {canWrite ? (
+          <>
         <button
           type="button"
           onClick={handleBump}
@@ -350,6 +366,16 @@ export function KDSOrderCard({
             {bumpGated
               ? 'Check every item line before marking ready'
               : 'This delivery has no rider yet — assign one in the Delivery Queue first'}
+          </p>
+        )}
+          </>
+        ) : (
+          <p
+            role="note"
+            className="min-h-[56px] rounded-xl border border-neutral-800 bg-neutral-900/60 px-3 flex items-center justify-center gap-2 text-center text-[11px] font-bold uppercase tracking-wider text-neutral-400"
+          >
+            <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Read-only: this role can view the KOT but cannot change its status</span>
           </p>
         )}
       </div>

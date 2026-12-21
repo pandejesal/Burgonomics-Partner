@@ -957,6 +957,13 @@ export function useKDSRealtimeStream() {
     : datasetOwnedByScope
       ? liveOrders
       : [];
+  // Does the dataset on screen actually belong to the CURRENT scope? Between a
+  // scope switch and the new scope's first delivery the fence renders an EMPTY
+  // frame; priming the chime dedupe on that frame made every pre-existing
+  // ticket in the next snapshot look like an arrival (re-chime + alarm).
+  const datasetOwnedForAudio = regional
+    ? regionalFeedVerified
+    : datasetOwnedByScope;
 
   // Filter KDS active orders for current branch. Fail-closed: an order
   // without a branchId is unroutable (normalizeOrderDoc already resolves
@@ -1064,6 +1071,11 @@ export function useKDSRealtimeStream() {
     // Demo seeds never sound: arrival detection and the alarm both run on the
     // audible (non-fixture) pending list.
     if (!initialLoadDoneRef.current) {
+      // Never prime on the fenced EMPTY frame rendered between a scope switch
+      // and the new scope's first owned dataset: priming {} there made every
+      // pre-existing ticket in the next snapshot look like an arrival and
+      // re-armed the alarm. Wait for data that actually belongs to this scope.
+      if (!datasetOwnedForAudio) return;
       // Prime the set of known orders on initial load so page refresh doesn't blast chime
       audiblePendingOrders.forEach((o) => seenOrderIdsRef.current.add(o.id));
       initialLoadDoneRef.current = true;
@@ -1120,6 +1132,7 @@ export function useKDSRealtimeStream() {
     scopeUserId,
     regional,
     regionalFeedVerified,
+    datasetOwnedForAudio,
     isLoading,
   ]);
 

@@ -264,6 +264,29 @@ describe('useKDSRealtimeStream — scope change must not re-chime pre-existing t
     expect(h.syncCalls.slice(syncsBefore)).toEqual([4]);
   });
 
+  it('does not prime on the fenced empty frame when the one-shot is already settled', async () => {
+    // Scope switch while the NEW scope's one-shot query is served from cache
+    // (isLoading false): the first frame renders the EMPTY fence, and priming
+    // that empty set made every pre-existing ticket in the next snapshot look
+    // like an arrival (re-chime + 10s alarm).
+    signInAs({ id: 'owner_1', role: 'branch_owner', branchIds: ['bA', 'bB'] });
+    await act(async () => {
+      useAppStore.setState({ selectedBranchId: 'bA' });
+    });
+    await mount();
+    await deliver(0, [orderDoc('o-a1', 'bA')]);
+    expect(trueCues()).toHaveLength(0);
+
+    h.ordersValue = { ...h.ordersValue!, isLoading: false };
+    await act(async () => {
+      useAppStore.setState({ selectedBranchId: 'bB' });
+    });
+
+    await deliver(1, [orderDoc('o-b1', 'bB'), orderDoc('o-b2', 'bB')]);
+    expect(trueCues()).toHaveLength(0);
+    expect(h.syncCalls.filter((count) => count > 0)).toHaveLength(0);
+  });
+
   it('chimes for a paid online order the server reports as CONFIRMED (accepted alias)', async () => {
     signInAs({ id: 'owner_1', role: 'branch_owner', branchIds: ['bA'] });
     await act(async () => {

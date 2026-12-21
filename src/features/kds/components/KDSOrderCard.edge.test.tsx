@@ -21,6 +21,7 @@ const render = (order: Order, checkedItems: Record<string, boolean> = {}) =>
       checkedItems={checkedItems}
       onToggleItemCheck={() => {}}
       onBumpOrder={() => {}}
+      canWrite
     />,
   );
 
