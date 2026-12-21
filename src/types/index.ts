@@ -235,6 +235,13 @@ export interface Order {
   dispatchType?: string;
   dispatchOrderId?: string;
   /**
+   * Provider-cancel proof written by /dispatch/cancel, /dispatch/cancel/confirm
+   * and the dashboard-cancel lane ('manual-required', 'confirmed',
+   * 'confirmed-by-staff'). riderEvidence must see it to stop treating a
+   * released-but-unconfirmed booking as a live rider.
+   */
+  dispatchProviderCancel?: string;
+  /**
    * Server dispatch lifecycle: 'dispatched' | 'dispatch_failed' |
    * 'manual_pending' (and future values). riderEvidence reads it to prove a
    * settled booking or a deliberate park; normalization must carry it.

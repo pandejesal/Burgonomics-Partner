@@ -127,6 +127,32 @@ function render(order: any, props: Record<string, unknown> = {}) {
   );
 }
 
+describe('pending dispatch cancellation stale-record guard', () => {
+  it('ignores a stale pending-cancel record once a different booking is live on the order', () => {
+    const rebooked = blockedOrder({
+      dispatchOrderId: null,
+      borzoOrderId: 'BZ-NEW-9900',
+      deliveryStatus: 'dispatched',
+      needsRebook: false,
+    });
+    expect(readPendingDispatchCancel(rebooked)).toBeNull();
+    expect(isDispatchCancelBlocking(rebooked)).toBe(false);
+
+    // Matching normalized numeric ids (leading zeros) still block.
+    expect(
+      isDispatchCancelBlocking(
+        blockedOrder({
+          dispatchPendingCancel: {
+            ...blockedOrder().dispatchPendingCancel,
+            providerOrderId: '00123123',
+          },
+          borzoOrderId: '123123',
+        })
+      )
+    ).toBe(true);
+  });
+});
+
 describe('pending dispatch cancellation card', () => {
   it('reads the stored record and treats only unconfirmed states as blocking', () => {
     expect(readPendingDispatchCancel(blockedOrder())).toMatchObject({

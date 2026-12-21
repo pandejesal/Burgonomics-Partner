@@ -53,10 +53,52 @@ function numOrZero(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
+function normalizeBookingId(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const s = typeof value === 'string' ? value.trim() : String(value).trim();
+  if (!s) return null;
+  return /^\d+$/.test(s) ? s.replace(/^0+(?=\d)/, '') : s;
+}
+
+/** Current booking candidates this order carries (mirrors server dispatch.cancelPending.ts). */
+function currentBookingCandidates(order: Record<string, unknown>): Array<{
+  provider: string;
+  providerOrderId: unknown;
+}> {
+  const candidates: Array<{ provider: string; providerOrderId: unknown }> = [];
+  const provider = typeof order.dispatchProvider === 'string' ? order.dispatchProvider.trim() : '';
+  const dispatchOrderId = order.dispatchOrderId;
+  if (provider && dispatchOrderId != null && String(dispatchOrderId).trim() !== '') {
+    candidates.push({ provider, providerOrderId: dispatchOrderId });
+  }
+  const aliases: Array<[string, unknown]> = [
+    ['porter', order.porterOrderId],
+    ['borzo', order.borzoOrderId],
+    ['shadowfax', order.shadowfaxOrderId],
+  ];
+  for (const [aliasProvider, aliasId] of aliases) {
+    if (aliasId != null && String(aliasId).trim() !== '') {
+      candidates.push({ provider: aliasProvider, providerOrderId: aliasId });
+    }
+  }
+  return candidates;
+}
+
+function pendingCancelMatchesBooking(
+  record: { provider: string | null; providerOrderId: string | null },
+  provider: string,
+  providerOrderId: unknown,
+): boolean {
+  if ((record.provider || '') !== provider) return false;
+  const expected = normalizeBookingId(record.providerOrderId);
+  const actual = normalizeBookingId(providerOrderId);
+  return !!expected && !!actual && expected === actual;
+}
+
 /** The stored `dispatchPendingCancel`, or null when absent/malformed. */
 export function readPendingDispatchCancel(order: unknown): StoredDispatchPendingCancel | null {
-  const raw = (order as { dispatchPendingCancel?: unknown } | null | undefined)
-    ?.dispatchPendingCancel;
+  const container = order as Record<string, unknown> | null | undefined;
+  const raw = container?.dispatchPendingCancel;
   if (!raw || typeof raw !== 'object') return null;
   const record = raw as Record<string, unknown>;
   const state = record.state;
@@ -71,9 +113,23 @@ export function readPendingDispatchCancel(order: unknown): StoredDispatchPending
     // guessing a block (a wrong block would hide the escape hatch).
     return null;
   }
+  const provider = (record.provider as StoredDispatchPendingCancel['provider']) ?? null;
+  const providerOrderId = strOrNull(record.providerOrderId);
+  // Stale-record ownership guard (mirrors server dispatch.cancelPending.ts
+  // pendingCancelBlocking): if the order is ALREADY live on a different
+  // booking (a rebook landed without rewriting this record), the old record no
+  // longer owns the order. A released order has no current booking here, so it
+  // still blocks exactly as before.
+  const candidates = container ? currentBookingCandidates(container) : [];
+  if (
+    candidates.length > 0 &&
+    !candidates.some((c) => pendingCancelMatchesBooking({ provider, providerOrderId }, c.provider, c.providerOrderId))
+  ) {
+    return null;
+  }
   return {
-    provider: (record.provider as StoredDispatchPendingCancel['provider']) ?? null,
-    providerOrderId: strOrNull(record.providerOrderId),
+    provider,
+    providerOrderId,
     reason: strOrNull(record.reason) ?? '',
     state,
     requestedBy: strOrNull(record.requestedBy),

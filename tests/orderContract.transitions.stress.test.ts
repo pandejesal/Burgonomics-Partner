@@ -37,7 +37,8 @@ describe('canTransitionStatus (additive transition matrix)', () => {
   it('legacy delivery vocabulary still normalizes exactly as before (mapping protected)', () => {
     expect(toPartnerStatus('PICKED_UP')).toBe('delivered');
     expect(toPartnerStatus('READY_TO_SERVE')).toBe('ready');
-    expect(toPartnerStatus('RIDER_CANCELLED')).toBe('out_for_delivery');
+    // Parked for rebook, never "out_for_delivery" (no rider is coming yet).
+    expect(toPartnerStatus('RIDER_CANCELLED')).toBe('ready');
     expect(toPartnerStatus('placed')).toBe('pending');
     expect(toPartnerStatus('ready_for_pickup')).toBe('ready');
   });

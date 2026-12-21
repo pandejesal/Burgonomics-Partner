@@ -233,12 +233,12 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 const PORTER_TIMEOUT_MS = 30_000;
 /**
  * Petpooja catalog pulls (POST /petpooja/syncMenu) page the whole POS menu
- * server-side and routinely outlast the 20s default — a client abort there
- * does not stop the server pull, and the default 1 retry then launches a
- * SECOND concurrent sync. syncPetpoojaMenu therefore runs retries: 0 with
- * this longer ceiling (full-menu pulls at real catalog sizes).
+ * server-side. The deployed `api` function has a hard 60 s timeout
+ * (`functions/src/index.ts` timeoutSeconds: 60); waiting 120 s only left the
+ * UI hanging after the platform had already killed the request. Sync still
+ * runs with retries: 0, and this ceiling matches the server timeout.
  */
-export const PETPOOJA_SYNC_TIMEOUT_MS = 120_000;
+export const PETPOOJA_SYNC_TIMEOUT_MS = 60_000;
 const RETRY_BACKOFF_MS = 500;
 const RETRYABLE_STATUSES = new Set([408, 429, 502, 503, 504]);
 

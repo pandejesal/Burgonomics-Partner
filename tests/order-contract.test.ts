@@ -27,9 +27,22 @@ describe('Order status contract (real orderContract)', () => {
     expect(order.branchId).toBe('branch_surat_01');
   });
 
+  it('carries dispatchProviderCancel through normalization for the rider guard', () => {
+    const order = normalizeOrderDoc('ord_cancel', {
+      customerId: 'c1',
+      branchId: 'branch_surat_01',
+      status: { code: 'OUT_FOR_DELIVERY' },
+      items: [],
+      dispatchProvider: 'borzo',
+      borzoOrderId: 'BZ-1',
+      dispatchProviderCancel: 'manual-required',
+    });
+    expect(order.dispatchProviderCancel).toBe('manual-required');
+  });
+
   it('normalizes legacy lowercase string statuses', () => {
     expect(toPartnerStatus('out_for_delivery')).toBe('out_for_delivery');
-    expect(toPartnerStatus({ code: 'RIDER_CANCELLED' })).toBe('out_for_delivery');
+    expect(toPartnerStatus({ code: 'RIDER_CANCELLED' })).toBe('ready');
     // Undefined/malformed statuses are quarantined fail-closed, never 'pending'
     expect(toPartnerStatus(undefined)).toBe('quarantine');
     expect(toPartnerStatus(null)).toBe('quarantine');

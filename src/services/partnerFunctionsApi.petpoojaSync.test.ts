@@ -25,8 +25,9 @@ describe('partnerFunctionsApi.syncPetpoojaMenu retry/timeout contract', () => {
     vi.unstubAllEnvs();
   });
 
-  it('uses a timeout well above the 20s default', () => {
+  it('matches the deployed api 60s ceiling instead of outwaiting a killed request', () => {
     expect(PETPOOJA_SYNC_TIMEOUT_MS).toBeGreaterThan(30_000);
+    expect(PETPOOJA_SYNC_TIMEOUT_MS).toBeLessThanOrEqual(60_000);
   });
 
   it('does not retry a transient failure (exactly one attempt)', async () => {

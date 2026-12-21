@@ -50,10 +50,12 @@ const DELIVERY_TO_PARTNER: Record<string, OrderStatus> = {
   CANCELLED: 'cancelled',
   // Partner has no failed state; cancelled keeps it out of active buckets.
   FAILED: 'cancelled',
-  // Rider-cancelled orders still need fulfillment (rebook) — they must stay
-  // in the actionable dispatch bucket, NEVER 'pending' (which reads as a
-  // brand-new order). needsRebook + deliveryStatus ride alongside.
-  RIDER_CANCELLED: 'out_for_delivery',
+  // Rider-cancelled orders still need fulfillment (rebook). They are parked,
+  // not out with a rider: map to 'ready' (an actionable kitchen/dispatch state
+  // where the queue's needsRebook/rider guard moves them to Unassigned), never
+  // 'pending' (reads as a brand-new order) or 'out_for_delivery' (a false lie
+  // that a courier is coming while the customer waits for a rebook).
+  RIDER_CANCELLED: 'ready',
   // Legacy lowercase variants already seen in the wild (KDS-tolerated).
   pending: 'pending',
   placed: 'pending',
@@ -609,6 +611,9 @@ export function normalizeOrderDoc(id: string, data: Record<string, any>): Order 
     ...(typeof data.dispatchType === 'string' ? { dispatchType: data.dispatchType } : {}),
     ...(typeof data.dispatchOrderId === 'string'
       ? { dispatchOrderId: data.dispatchOrderId }
+      : {}),
+    ...(typeof data.dispatchProviderCancel === 'string'
+      ? { dispatchProviderCancel: data.dispatchProviderCancel }
       : {}),
     // Dispatch lifecycle truth read by riderEvidence / PorterDispatchCard
     // (manual_pending and dispatch_failed park the order for a staff decision;
