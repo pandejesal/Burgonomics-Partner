@@ -1043,6 +1043,11 @@ test('the gitleaks config extends the default ruleset instead of replacing it', 
 // ---------------------------------------------------------------------------
 
 const GITLEAKS_MIN_VERSION = [8, 25, 0];
+// gitleaks 8.28.0 dropped [[allowlists]] entries carrying |targetRules| when
+// [extend] useDefault = true, which is exactly this config: the full-history
+// scan reported the already-documented public staging values again. 8.29.0
+// restores them, so extending the default ruleset raises the floor.
+const GITLEAKS_EXTEND_MIN_VERSION = [8, 29, 0];
 
 /** Numeric [major, minor, patch] for a bare X.Y.Z string, or null. */
 function parseGitleaksVersion(value) {
@@ -1074,7 +1079,7 @@ function gitleaksVersionProblems(workflowDocs, minimum) {
           continue;
         }
         if (compareVersions(parsed, minimum) < 0) {
-          problems.push(`${label}/${jobName}: GITLEAKS_VERSION ${raw} < ${minimum.join('.')} silently ignores targetRules`);
+          problems.push(`${label}/${jobName}: GITLEAKS_VERSION ${raw} < ${minimum.join('.')} cannot honor the targetRules allowlists`);
         }
         versions.add(raw);
       }
@@ -1092,7 +1097,13 @@ test('gitleaks-action steps pin a gitleaks version that supports targetRules', (
     return;
   }
 
-  const { problems, versions, steps } = gitleaksVersionProblems(allWorkflowDocs(), GITLEAKS_MIN_VERSION);
+  // 8.28.0 drops targetRules allowlists when the default ruleset is extended,
+  // which this config does ([extend] useDefault = true), so the floor moves
+  // from 8.25.0 to 8.29.0.
+  const extendsDefault = /useDefault\s*=\s*true/.test(tables.get('extend') ?? '');
+  const minimum = extendsDefault ? GITLEAKS_EXTEND_MIN_VERSION : GITLEAKS_MIN_VERSION;
+
+  const { problems, versions, steps } = gitleaksVersionProblems(allWorkflowDocs(), minimum);
   assert.deepStrictEqual(problems, [], problems.join('\n'));
   assert.ok(steps >= 2, `expected both gitleaks lanes to be scanned, found ${steps}`);
   assert.strictEqual(versions.length, 1, `every gitleaks lane must pin the same version, got ${versions.join(', ')}`);
@@ -1112,6 +1123,12 @@ test('gitleaks-action steps pin a gitleaks version that supports targetRules', (
   assert.ok(gitleaksVersionProblems(fixture(undefined), GITLEAKS_MIN_VERSION).problems.length > 0, 'a missing pin must fail');
   assert.ok(gitleaksVersionProblems(fixture('8.24.3'), GITLEAKS_MIN_VERSION).problems.length > 0, 'the action default must fail');
   assert.ok(gitleaksVersionProblems(fixture('8.25'), GITLEAKS_MIN_VERSION).problems.length > 0, 'a non-X.Y.Z pin must fail');
+  if (extendsDefault) {
+    assert.ok(
+      gitleaksVersionProblems(fixture('8.28.0'), GITLEAKS_EXTEND_MIN_VERSION).problems.length > 0,
+      '8.28.0 drops targetRules allowlists under extend.useDefault and must fail',
+    );
+  }
   assert.deepStrictEqual(
     gitleaksVersionProblems(fixture(versions[0]), GITLEAKS_MIN_VERSION).problems,
     [],

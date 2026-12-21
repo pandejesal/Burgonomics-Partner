@@ -47,10 +47,12 @@ useDefault = true
 # W14-R4-05 (2026-12-19): the exemptions are scoped with |targetRules| to those
 # two rules instead of silencing EVERY rule for these paths. A private key,
 # Razorpay live key, token or any other credential committed under an exempted
-# path is still reported. |targetRules| requires gitleaks >= v8.25.0, so every
-# workflow that runs gitleaks-action pins GITLEAKS_VERSION=8.28.0 explicitly
-# (W15-R4-01): the action's own default is 8.24.3, which silently ignores
-# targetRules and turns this scoping back into a no-op.
+# path is still reported. |targetRules| requires gitleaks >= v8.25.0, and
+# v8.28.0 drops targetRules allowlists when [extend] useDefault = true (this
+# config), so every workflow that runs gitleaks-action pins
+# GITLEAKS_VERSION=8.30.1 explicitly (W15-R4-01, floor 8.29.0): the action's
+# own default is 8.24.3, which silently ignores targetRules and turns this
+# scoping back into a no-op.
 # scripts/validate-release-pipeline.test.cjs proves the scoping, the version
 # pin and keeps .env.staging to the public values documented in .env.example.
 [[allowlists]]

@@ -163,9 +163,11 @@ jobs:
           # W15-R4-01: .gitleaks.toml scopes its allowlists with |targetRules|,
           # which needs gitleaks >= 8.25. The action's built-in default is
           # 8.24.3, which silently ignores targetRules and makes the scoping a
-          # no-op. Pin explicitly; scripts/validate-release-pipeline.test.cjs
-          # fails if this is missing or below 8.25.
-          GITLEAKS_VERSION: "8.28.0"
+          # no-op. 8.28.0 is not enough either: with [extend] useDefault = true
+          # (this config) it drops targetRules allowlists, so the floor is
+          # 8.29.0. Pin explicitly; scripts/validate-release-pipeline.test.cjs
+          # fails if this is missing or below the minimum.
+          GITLEAKS_VERSION: "8.30.1"
 
   android:
     name: Android debug build
