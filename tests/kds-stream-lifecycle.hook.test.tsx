@@ -781,8 +781,13 @@ describe('useKDSRealtimeStream — real React lifecycle', () => {
     expect(latest!.activeOrders.every((o) => o.branchId === 'branch_2')).toBe(true);
     // The new scope's pre-existing pending tickets prime silently: the reset
     // ran above, but the old scope's fenced empty frame must not make these
-    // three look like fresh arrivals and arm the alarm.
-    expect((syncKDSAlarmState as any)).not.toHaveBeenCalledWith(3);
+    // three look like fresh arrivals. Priming is silent (arms the loop with
+    // { silent: true }) and never calls the audible sync form.
+    const syncCalls = (syncKDSAlarmState as any).mock.calls as Array<
+      [number, { silent?: boolean }?]
+    >;
+    expect(syncCalls.some(([count, opts]) => count === 3 && !opts?.silent)).toBe(false);
+    expect(syncCalls).toContainEqual([3, { silent: true }]);
   });
 
   /* ============================================================ SCOPE SAFETY */

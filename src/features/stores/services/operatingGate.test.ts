@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isStoreClosedByStaff } from './operatingGate';
-import { isClosedByStaffCanonical } from '@/admin/services/adminStoresService';
+import { isClosureInForceCanonical } from '@/admin/services/adminStoresService';
 
 // Source-aware staff-close gates (mirror of the server's isStaffCloseMarker):
 // a petpooja-sourced marker/mirror is POS-owned, not a staff close; a missing
@@ -40,25 +40,49 @@ describe('isStoreClosedByStaff source awareness', () => {
   });
 });
 
-describe('adminStoresService canonical staff-close predicate source awareness', () => {
-  it('ignores petpooja-sourced docs on both sides', () => {
+describe('adminStoresService canonical closure-in-force predicate mirrors resolveStoreWrite', () => {
+  it('treats a petpooja-sourced override or branch close as closure in force', () => {
     expect(
-      isClosedByStaffCanonical(
+      isClosureInForceCanonical(
         { storeStatusOverride: true, storeStatusSource: 'petpooja' },
-        { acceptingOrdersStatus: 'closed', active: false, storeStatusSource: 'petpooja' },
+        { acceptingOrdersStatus: 'open', active: true },
       ),
-    ).toBe(false);
+    ).toBe(true);
+    expect(
+      isClosureInForceCanonical(
+        {},
+        { storeStatusOverride: true, storeStatusSource: 'petpooja' },
+      ),
+    ).toBe(true);
+    expect(
+      isClosureInForceCanonical(
+        {},
+        { acceptingOrdersStatus: 'closed', storeStatusSource: 'petpooja', active: true },
+      ),
+    ).toBe(true);
+    expect(
+      isClosureInForceCanonical(
+        {},
+        { active: false, storeStatusSource: 'petpooja', acceptingOrdersStatus: 'open' },
+      ),
+    ).toBe(true);
   });
 
-  it('honours a manual marker on either doc', () => {
+  it('honours manual/legacy close markers and plain branch mirrors on either side', () => {
     expect(
-      isClosedByStaffCanonical(
+      isClosureInForceCanonical(
         { storeStatusOverride: true, storeStatusSource: 'manual' },
         null,
       ),
     ).toBe(true);
+    expect(isClosureInForceCanonical({}, { active: false })).toBe(true);
+    expect(isClosureInForceCanonical({}, { acceptingOrdersStatus: 'closed' })).toBe(true);
     expect(
-      isClosedByStaffCanonical({}, { active: false }),
-    ).toBe(true);
+      isClosureInForceCanonical(
+        { acceptingOrdersStatus: 'closed', active: false },
+        { acceptingOrdersStatus: 'open', active: true },
+      ),
+    ).toBe(false);
+    expect(isClosureInForceCanonical({}, { acceptingOrdersStatus: 'open', active: true })).toBe(false);
   });
 });

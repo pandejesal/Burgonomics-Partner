@@ -204,6 +204,49 @@ describe("adminStoresService.updateStore closed-outlet routing", () => {
     expect(state.writes).toHaveLength(0);
   });
 
+  it("routes a PETPOOJA-sourced override and branch close through the resolver", async () => {
+    state.docs.set("admin_stores/str_pos_marker", {
+      ...openPublic(),
+      storeStatusOverride: true,
+      storeStatusSource: "petpooja",
+      partnerBranchId: "br_pos_open",
+    });
+    state.docs.set("branches/br_pos_open", {
+      active: true,
+      acceptingOrdersStatus: "open",
+      storeStatusSource: "petpooja",
+    });
+    api.resolveAdminStoreWrite.mockResolvedValueOnce({ ok: true });
+    const markerResult = await adminStoresService.updateStore("str_pos_marker", {
+      name: "Renamed POS marker",
+    } as any);
+    expect(markerResult.success).toBe(true);
+    expect(api.resolveAdminStoreWrite).toHaveBeenCalledTimes(1);
+    expect(state.transactions).toBe(0);
+    expect(state.writes).toHaveLength(0);
+
+    api.resolveAdminStoreWrite.mockReset();
+    api.resolveAdminStoreWrite.mockResolvedValueOnce({ ok: true });
+    state.docs.set("admin_stores/str_pos_branch", {
+      ...openPublic(),
+      partnerBranchId: "br_pos_closed",
+    });
+    state.docs.set("branches/br_pos_closed", {
+      active: true,
+      acceptingOrdersStatus: "closed",
+      storeStatusSource: "petpooja",
+    });
+    const branchResult = await adminStoresService.updateStore("str_pos_branch", {
+      name: "Renamed POS branch close",
+    } as any);
+    expect(branchResult.success).toBe(true);
+    expect(api.resolveAdminStoreWrite).toHaveBeenCalledTimes(1);
+    const body = api.resolveAdminStoreWrite.mock.calls[0][0];
+    expect(body.storeId).toBe("str_pos_branch");
+    expect(state.transactions).toBe(0);
+    expect(state.writes).toHaveLength(0);
+  });
+
   it("routes a locally known-closed branch through the server endpoint", async () => {
     state.docs.set("admin_stores/str_branch_closed", {
       ...openPublic(),

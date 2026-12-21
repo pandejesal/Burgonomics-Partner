@@ -735,6 +735,17 @@ const IOS_SIGNING_KEYS = [
   'IOS_PROFILE_BASE64',
 ];
 
+test('NATIVE-RELEASE does not promise dead push flags control push', () => {
+  const doc = read('NATIVE-RELEASE.md');
+  assert.ok(!/Include intended push flags/i.test(doc), 'dead legacy push flags must not be advertised as controls');
+  assert.match(doc, /VITE_INHOUSE_RIDERS_ENABLED/, 'the real operator feature flag must be named');
+  assert.match(
+    doc,
+    /VITE_FCM_ENABLED and VITE_PUSH_ENABLED are legacy no-code values/i,
+    'legacy no-code push flags must be labelled honestly',
+  );
+});
+
 test('NATIVE-RELEASE says the iOS release lane hard-requires all seven signing secrets', () => {
   const doc = read('NATIVE-RELEASE.md');
   const start = doc.indexOf('## Apple distribution secrets');
@@ -1424,6 +1435,18 @@ test('.env.example describes the fail-closed Petpooja gateway, not a mock', () =
   assert.match(example, /PETPOOJA_WEBHOOK_TOKENS/, 'name the optional restId->token bearer map');
   assert.match(example, /PETPOOJA_ORDER_URL and PETPOOJA_CANCEL_URL/, 'name required live order/cancel URLs');
   assert.ok(!/Optional overrides: PETPOOJA_ORDER_URL/.test(example), 'PETPOOJA_ORDER_URL is required, not optional');
+  // Backend contract: shared webhook secret stays required even when the map is
+  // set; the map is exclusive and accepts the x-petpooja-token header; stock push
+  // is vendor-managed and requires PETPOOJA_STOCK_URL when enabled.
+  assert.match(example, /required non-empty inbound bearer token/i, 'name the still-required shared secret');
+  assert.match(example, /x-petpooja-token/, 'name the accepted inbound token header');
+  assert.match(example, /EXCLUSIVE once/i, 'state that the per-outlet map is exclusive once configured');
+  assert.match(example, /VENDOR-MANAGED/i, 'stock push must be described as vendor-managed');
+  assert.match(example, /PETPOOJA_STOCK_URL/, 'name the stock URL required when stock push is enabled');
+  assert.ok(
+    !/until the real 86ing path is verified/i.test(example),
+    'stale 86ing-path guidance contradicts the vendor-managed stock push contract',
+  );
 
   // Prove it against the gateway: the throw is real and no mock implementation
   // exists in the integration directory.

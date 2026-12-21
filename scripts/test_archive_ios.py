@@ -992,6 +992,28 @@ class VersionOverrideTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             archive_ios.version_overrides({'MARKETING_VERSION': '1.2'})
 
+    def test_non_ascii_unicode_digits_are_refused(self):
+        for bad in ('١٢', '１２'):
+            with self.subTest(build=bad):
+                with self.assertRaises(ValueError):
+                    archive_ios.version_overrides({'CURRENT_PROJECT_VERSION': bad})
+        for bad in ('١.٢.٣', '１.２.３'):
+            with self.subTest(marketing=bad):
+                with self.assertRaises(ValueError):
+                    archive_ios.version_overrides({'MARKETING_VERSION': bad})
+
+    def test_called_process_error_labels_xcodebuild_as_archive_and_security_as_signing(self):
+        self.assertEqual(
+            archive_ios.failure_label(
+                subprocess.CalledProcessError(65, ['xcodebuild', 'archive'])),
+            ('ios-archive', 'CalledProcessError'),
+        )
+        self.assertEqual(
+            archive_ios.failure_label(
+                subprocess.CalledProcessError(65, ['security', 'import', '-P', 'x'])),
+            ('ios-signing', 'CalledProcessError'),
+        )
+
     def test_cli_args_translate_to_env(self):
         env = archive_ios.apply_version_cli_args(
             ['--current-project-version=9', '--marketing-version', '2.0.0'], {})

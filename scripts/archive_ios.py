@@ -30,8 +30,8 @@ SIMULATOR_ONLY_ENV = 'CI_SIMULATOR_ONLY'
 API_KEY_ID_RE = re.compile(r'^[A-Z0-9]{10}$')
 TEAM_ID_RE = re.compile(r'^[A-Z0-9]{10}$')
 UUID_RE = re.compile(r'^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$')
-BUILD_NUMBER_RE = re.compile(r'^\d+$')
-MARKETING_VERSION_RE = re.compile(r'^\d+\.\d+\.\d+$')
+BUILD_NUMBER_RE = re.compile(r'^[0-9]+$')
+MARKETING_VERSION_RE = re.compile(r'^[0-9]+\.[0-9]+\.[0-9]+$')
 
 
 def version_overrides(env):
@@ -418,6 +418,15 @@ def failure_label(error):
             return STAGE_LABELS['consent'], name
         return STAGE_LABELS['signing'], name
     if isinstance(error, subprocess.CalledProcessError):
+        cmd = getattr(error, 'cmd', None)
+        executable = ''
+        if isinstance(cmd, (list, tuple)) and cmd:
+            executable = str(cmd[0])
+        elif isinstance(cmd, str):
+            parts = cmd.split()
+            executable = parts[0] if parts else ''
+        if os.path.basename(executable) == 'xcodebuild':
+            return STAGE_LABELS['archive'], name
         return STAGE_LABELS['signing'], name
     return STAGE_LABELS['archive'], name
 

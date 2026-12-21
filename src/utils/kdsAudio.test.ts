@@ -174,6 +174,15 @@ describe('kdsAudio — two-tone doorbell chime', () => {
     expect(mockCtx.createOscillator).not.toHaveBeenCalled();
   });
 
+  it('silent arm starts the repeat loop without an immediate chime', () => {
+    syncKDSAlarmState(2, { silent: true });
+    expect(mockCtx.createOscillator).not.toHaveBeenCalled();
+    expect(isKDSAlarmRepeating()).toBe(true);
+
+    vi.advanceTimersByTime(10000);
+    expect(mockCtx.createOscillator).toHaveBeenCalledTimes(2);
+  });
+
   it('acknowledgeKDSAlarm silences the loop until the pending count increases', () => {
     syncKDSAlarmState(3);
     expect(isKDSAlarmRepeating()).toBe(true);

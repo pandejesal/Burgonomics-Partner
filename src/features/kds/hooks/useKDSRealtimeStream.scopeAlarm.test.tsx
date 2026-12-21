@@ -36,7 +36,7 @@ interface RecordedListener {
 const h = vi.hoisted(() => ({
   listeners: [] as RecordedListener[],
   cueCalls: [] as Array<[boolean, number]>,
-  syncCalls: [] as number[],
+  syncCalls: [] as Array<[number, { silent?: boolean } | undefined]>,
   audibleSyncCalls: [] as number[],
   ordersValue: null as null | {
     orders: unknown[];
@@ -84,8 +84,10 @@ vi.mock('@/utils/kdsAudio', () => ({
   stopRepeatingKDSAlarm: vi.fn(),
   resetKDSAlarmState: vi.fn(),
   syncKDSAlarmState: (pendingCount: number, options?: { silent?: boolean }) => {
-    h.syncCalls.push(pendingCount);
-    if (!options?.silent) h.audibleSyncCalls.push(pendingCount);
+    h.syncCalls.push([pendingCount, options]);
+    // A zero-count sync only stops the loop; it can never sound. Keep the
+    // audible list strictly for positive counts without { silent: true }.
+    if (!options?.silent && pendingCount > 0) h.audibleSyncCalls.push(pendingCount);
   },
 }));
 vi.mock('@/core/logging/logger', () => ({
@@ -226,6 +228,8 @@ describe('useKDSRealtimeStream — scope change must not re-chime pre-existing t
     await deliver(0, [orderDoc('o-a1', 'bA'), orderDoc('o-a2', 'bA')]);
     expect(latest?.activeOrders.map((o) => o.id).sort()).toEqual(['o-a1', 'o-a2']);
     expect(trueCues()).toHaveLength(0);
+    expect(h.audibleSyncCalls).toHaveLength(0);
+    expect(h.syncCalls).toContainEqual([2, { silent: true }]);
 
     // Scope switch with the one-shot still unsettled (production refetch is
     // in flight): the new generation must not prime on the empty fence frame.
@@ -239,7 +243,8 @@ describe('useKDSRealtimeStream — scope change must not re-chime pre-existing t
     await deliver(1, [orderDoc('o-b1', 'bB'), orderDoc('o-b2', 'bB'), orderDoc('o-b3', 'bB')]);
     expect(latest?.activeOrders.map((o) => o.id).sort()).toEqual(['o-b1', 'o-b2', 'o-b3']);
     expect(trueCues()).toHaveLength(0);
-    expect(h.audibleSyncCalls.filter((count) => count > 0)).toHaveLength(0);
+    expect(h.audibleSyncCalls).toHaveLength(0);
+    expect(h.syncCalls).toContainEqual([3, { silent: true }]);
 
     // A genuinely new 4th order: exactly one arrival cue with the live count.
     await deliver(1, [
@@ -264,7 +269,7 @@ describe('useKDSRealtimeStream — scope change must not re-chime pre-existing t
     ]);
     expect(latest?.activeOrders.map((o) => o.id)).toContain('o-demo1');
     expect(trueCues()).toHaveLength(cuesBefore);
-    expect(h.syncCalls.slice(syncsBefore)).toEqual([4]);
+    expect(h.syncCalls.slice(syncsBefore)).toEqual([[4, undefined]]);
   });
 
   it('does not prime on the fenced empty frame when the one-shot is already settled', async () => {
@@ -287,8 +292,8 @@ describe('useKDSRealtimeStream — scope change must not re-chime pre-existing t
 
     await deliver(1, [orderDoc('o-b1', 'bB'), orderDoc('o-b2', 'bB')]);
     expect(trueCues()).toHaveLength(0);
-    expect(h.audibleSyncCalls.filter((count) => count > 0)).toHaveLength(0);
-    expect(h.syncCalls.at(-1)).toBe(2);
+    expect(h.audibleSyncCalls).toHaveLength(0);
+    expect(h.syncCalls.at(-1)).toEqual([2, { silent: true }]);
   });
 
   it('primes the first owned snapshot silently when a one-shot query is settled empty on mount', async () => {
@@ -302,8 +307,8 @@ describe('useKDSRealtimeStream — scope change must not re-chime pre-existing t
 
     await deliver(0, [orderDoc('o-a1', 'bA'), orderDoc('o-a2', 'bA')]);
     expect(trueCues()).toHaveLength(0);
-    expect(h.audibleSyncCalls.filter((count) => count > 0)).toHaveLength(0);
-    expect(h.syncCalls).toContain(2);
+    expect(h.audibleSyncCalls).toHaveLength(0);
+    expect(h.syncCalls).toContainEqual([2, { silent: true }]);
 
     await deliver(0, [
       orderDoc('o-a1', 'bA'),
@@ -343,7 +348,7 @@ describe('useKDSRealtimeStream — scope change must not re-chime pre-existing t
     expect(latest?.newOrderIds).toEqual(['o-a2']);
     expect(trueCues()).toHaveLength(1);
     expect(trueCues()[0]).toEqual([true, 2]);
-    expect(h.syncCalls.at(-1)).toBe(2);
+    expect(h.syncCalls.at(-1)).toEqual([2, undefined]);
   });
 
   it('clears the freshness stamp on a scope switch until the new scope delivers', async () => {

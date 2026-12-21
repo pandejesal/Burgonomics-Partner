@@ -866,31 +866,27 @@ async function canonicalBranchId(
 }
 
 /**
- * The full CANONICAL staff-close predicate, mirrored from the server resolver.
- * Legacy evidence (`acceptingOrdersStatus: "closed"`, `active === false`) is
- * closure just as `storeStatusOverride` is — the server used to honour only the
- * override, which let a locally closed outlet take the open-client-write path.
+ * Canonical closure-in-force predicate, mirrored from the server resolver
+ * (`resolveStoreWrite`: existingMarker || branchMarker || plainBranchClose).
+ *
+ * Every closure routes through POST /admin/stores/resolveWrite so the server
+ * can clamp `isOpen:false` without promoting a POS/inactive close to a staff
+ * override. A `petpooja`-sourced marker is still a closure in force; it just is
+ * not staff-owned. Legacy mirrors on the existing admin_stores doc are NOT
+ * closure evidence on the server - only `storeStatusOverride` there, plus any
+ * marker/legacy close on the linked branch.
  */
-export function isStaffClosedDoc(doc: Record<string, any> | null | undefined): boolean {
-  if (!doc || typeof doc !== "object") return false;
-  // Source-aware (mirrors the server's isStaffCloseMarker /
-  // resolveStoreWrite staff-marker check): a petpooja-sourced doc is
-  // POS-owned, not a staff close. Missing source stays staff (legacy).
-  if (doc.storeStatusSource === "petpooja") return false;
-  return (
-    doc.storeStatusOverride === true ||
-    doc.acceptingOrdersStatus === "closed" ||
-    doc.active === false
-  );
-}
-
-export function isClosedByStaffCanonical(
-  existing: Record<string, any>,
-  branch: Record<string, any> | null,
+export function isClosureInForceCanonical(
+  existing: Record<string, any> | null | undefined,
+  branch: Record<string, any> | null | undefined,
 ): boolean {
-  if (isStaffClosedDoc(existing)) return true;
-  if (!branch) return false;
-  return isStaffClosedDoc(branch);
+  if (existing?.storeStatusOverride === true) return true;
+  if (!branch || typeof branch !== "object") return false;
+  return (
+    branch.storeStatusOverride === true ||
+    branch.acceptingOrdersStatus === "closed" ||
+    branch.active === false
+  );
 }
 
 /**
@@ -1091,7 +1087,7 @@ export const adminStoresService = {
               branch = (branchSnap.data() ?? {}) as Record<string, any>;
             }
           }
-          closed = isClosedByStaffCanonical(existing, branch);
+          closed = isClosureInForceCanonical(existing, branch);
           if (!closed) {
             const privateSnap = await getDoc(
               doc(db, PRIVATE_STORES_COLLECTION, store.id),
@@ -1274,7 +1270,7 @@ export const adminStoresService = {
       return fail("UPDATE_FAILED", "Failed to update store");
     }
 
-    if (isClosedByStaffCanonical(existing, branch)) {
+    if (isClosureInForceCanonical(existing, branch)) {
       // A branch link is server-owned on this path. The caller may NOT relink
       // or clear it: that would re-point a staff-closed store at a different
       // branch after the server authorised the write. Refuse with zero writes
@@ -1452,7 +1448,7 @@ export const adminStoresService = {
             ? ((branchSnap.data() ?? {}) as Record<string, any>)
             : null;
         }
-        if (isClosedByStaffCanonical(publicRaw, freshBranch)) {
+        if (isClosureInForceCanonical(publicRaw, freshBranch)) {
           throw Object.assign(new Error("store closed by staff"), {
             code: "STORE_CLOSED_BY_STAFF",
           });
