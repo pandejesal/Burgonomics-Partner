@@ -364,5 +364,8 @@ describe('orderContract — dispatch evidence survives normalization', () => {
     expect(order.dispatchStatus).toBeUndefined();
     expect(order.rebookTrigger).toBeUndefined();
     expect(order.riderCancellationReason).toBeUndefined();
+    // Absent means the key is not on the object at all, not `undefined` stored
+    // under a key (a serialised order would otherwise carry the field).
+    expect(Object.prototype.hasOwnProperty.call(order, 'riderCancellationReason')).toBe(false);
   });
 });

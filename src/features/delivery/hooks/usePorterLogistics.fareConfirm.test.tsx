@@ -17,6 +17,7 @@ const api = vi.hoisted(() => ({
   dispatchQuote: vi.fn(),
   dispatchBook: vi.fn(),
   dispatchRebook: vi.fn(),
+  dispatchCancel: vi.fn(),
 }));
 
 vi.mock('@/hooks/useOrders', () => ({
@@ -49,6 +50,7 @@ vi.mock('@/services/partnerFunctionsApi', () => ({
     dispatchQuote: api.dispatchQuote,
     dispatchBook: api.dispatchBook,
     dispatchRebook: api.dispatchRebook,
+    dispatchCancel: api.dispatchCancel,
   },
 }));
 
@@ -88,6 +90,7 @@ beforeEach(async () => {
   api.dispatchQuote.mockReset();
   api.dispatchBook.mockReset();
   api.dispatchRebook.mockReset();
+  api.dispatchCancel.mockReset();
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -203,5 +206,77 @@ describe('usePorterLogistics fare confirm from rebook', () => {
     });
 
     expect(api.dispatchBook).not.toHaveBeenCalled();
+  });
+
+  it('carries a rebook-overdue preferred provider into the confirm tap', async () => {
+    api.dispatchCancel.mockResolvedValue({ success: true });
+    api.dispatchRebook.mockResolvedValue({ ...rebookGate, provider: 'porter' });
+    api.dispatchBook.mockResolvedValue({ provider: 'porter', providerOrderId: 'P-9' });
+
+    await act(async () => {
+      await hook.rebookOverdue(order, 'porter');
+    });
+
+    expect(api.dispatchRebook).toHaveBeenCalledWith({
+      orderId: 'ord_1',
+      staffName: 'Test Staff',
+      preferredProvider: 'porter',
+    });
+    expect(hook.fareConfirms[order.id]?.preferredProvider).toBe('porter');
+
+    await act(async () => {
+      await hook.confirmFareDispatch(order);
+    });
+
+    expect(api.dispatchBook).toHaveBeenCalledWith({
+      orderId: 'ord_1',
+      staffName: 'Test Staff',
+      quotedFare: 130,
+      confirmFare: true,
+      preferredProvider: 'porter',
+    });
+  });
+
+  it('does not invent a preferred provider when the rebook had none', async () => {
+    api.dispatchCancel.mockResolvedValue({ success: true });
+    api.dispatchRebook.mockResolvedValue(rebookGate);
+    api.dispatchBook.mockResolvedValue({ provider: 'borzo', providerOrderId: 'BZ-4' });
+
+    await act(async () => {
+      await hook.rebookOverdue(order);
+    });
+    await act(async () => {
+      await hook.confirmFareDispatch(order);
+    });
+
+    expect(api.dispatchBook).toHaveBeenCalledWith({
+      orderId: 'ord_1',
+      staffName: 'Test Staff',
+      quotedFare: 130,
+      confirmFare: true,
+    });
+  });
+
+  it('clears a pending fare gate when the confirmed dispatch lands in the manual lane', async () => {
+    api.dispatchRebook.mockResolvedValue(rebookGate);
+    api.dispatchBook.mockResolvedValue({
+      manual_action_required: true,
+      instructions: 'Book in the Porter app, then paste the id.',
+      pasteEndpoint: '/dispatch/porter-manual',
+    });
+
+    await act(async () => {
+      await hook.rebookPorter(order);
+    });
+    expect(hook.fareConfirms[order.id]).toBeDefined();
+
+    await act(async () => {
+      await hook.confirmFareDispatch(order);
+    });
+
+    expect(hook.fareConfirms[order.id]).toBeUndefined();
+    expect(hook.manualLanes[order.id]?.instructions).toBe(
+      'Book in the Porter app, then paste the id.'
+    );
   });
 });

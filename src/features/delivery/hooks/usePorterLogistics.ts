@@ -27,6 +27,17 @@ export interface InHouseRiderInfo {
 }
 
 /**
+ * DR7 gate plus the origin's provider preference. A gate opened by
+ * /dispatch/rebook (rebookOverdue with a staff-chosen provider) must carry
+ * that preference into the confirm tap, which re-enters /dispatch/book: the
+ * server would otherwise fall back to cheapest-wins instead of the provider
+ * staff picked. Book-origin gates never set it.
+ */
+type PendingFareConfirm = DispatchFareConfirm & {
+  preferredProvider?: DispatchProviderId;
+};
+
+/**
  * What the queue page may claim about the delivery order feed. React Query
  * keeps `isLoading` true only until the first read settles, so an errored
  * feed is NOT loading — it is an error, and the page must say so instead of
@@ -92,7 +103,7 @@ export function usePorterLogistics() {
   const [rebookingOrderIds, setRebookingOrderIds] = useState<Record<string, boolean>>({});
   // DR7: the server refused to book because the fare drifted past the
   // threshold — stored here so the card can ask staff to confirm the NEW fare.
-  const [fareConfirms, setFareConfirms] = useState<Record<string, DispatchFareConfirm>>({});
+  const [fareConfirms, setFareConfirms] = useState<Record<string, PendingFareConfirm>>({});
   // DR8: Porter has no API key — staff books in the Porter app and pastes
   // the order id back through the manual lane.
   const [manualLanes, setManualLanes] = useState<Record<string, DispatchManualLane>>({});
@@ -173,7 +184,11 @@ export function usePorterLogistics() {
   // 202 in-progress, fare-confirm gate, manual lane, or a real booking.
   // Status flips ONLY after the server confirms a booking (Loop 16/120).
   const applyDispatchResult = useCallback(
-    async (orderId: string, res: DispatchBookResult): Promise<void> => {
+    async (
+      orderId: string,
+      res: DispatchBookResult,
+      originPreferredProvider?: DispatchProviderId
+    ): Promise<void> => {
       const shortCode = `#${orderId.slice(-6).toUpperCase()}`;
 
       // 202 in-flight body — the first tap's claim is still settling.
@@ -197,6 +212,9 @@ export function usePorterLogistics() {
             delta: res.delta ?? 0,
             threshold: res.threshold ?? 0,
             message: res.message,
+            // Only a rebook origin with a staff-chosen provider records one;
+            // book-origin gates stay exactly as before.
+            ...(originPreferredProvider ? { preferredProvider: originPreferredProvider } : {}),
           },
         }));
         toast.warning(`Fare changed to ₹${res.newFare} — confirm to book.`, {
@@ -206,6 +224,14 @@ export function usePorterLogistics() {
       }
 
       if (res.manual_action_required) {
+        // The server resolved this order into the manual lane: the DR7 gate
+        // (if any) is settled, so a stale confirm modal must not survive the
+        // confirm→manual transition.
+        setFareConfirms((prev) => {
+          const next = { ...prev };
+          delete next[orderId];
+          return next;
+        });
         setManualLanes((prev) => ({
           ...prev,
           [orderId]: {
@@ -321,6 +347,9 @@ export function usePorterLogistics() {
           staffName,
           quotedFare: pending.newFare,
           confirmFare: true,
+          // A rebook-origin gate re-enters book with the provider staff chose;
+          // book-origin gates have no preference and send nothing extra.
+          ...(pending.preferredProvider ? { preferredProvider: pending.preferredProvider } : {}),
         });
         await applyDispatchResult(order.id, res);
       } catch (err) {
@@ -608,7 +637,7 @@ export function usePorterLogistics() {
           staffName,
           ...(preferredProvider ? { preferredProvider } : {}),
         });
-        await applyDispatchResult(order.id, res);
+        await applyDispatchResult(order.id, res, preferredProvider);
       } catch (err) {
         const refusal = dispatchRefusalCopy(err);
         toast.error(refusal.title, { description: refusal.description });

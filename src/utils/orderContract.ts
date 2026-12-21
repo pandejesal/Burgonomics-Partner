@@ -599,7 +599,9 @@ export function normalizeOrderDoc(id: string, data: Record<string, any>): Order 
     ...(typeof data.rebookTrigger === 'string'
       ? { rebookTrigger: data.rebookTrigger }
       : {}),
-    riderCancellationReason: data.riderCancellationReason,
+    ...(typeof data.riderCancellationReason === 'string'
+      ? { riderCancellationReason: data.riderCancellationReason }
+      : {}),
     ...(typeof data.borzoOrderId === 'string' ? { borzoOrderId: data.borzoOrderId } : {}),
     ...(typeof data.shadowfaxOrderId === 'string'
       ? { shadowfaxOrderId: data.shadowfaxOrderId }
