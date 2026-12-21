@@ -12,6 +12,12 @@ import tempfile
 
 SIGNING_KEYS = ('ASC_API_KEY_BASE64', 'ASC_KEY_ID', 'ASC_ISSUER_ID', 'APPLE_TEAM_ID',
                 'IOS_CERTIFICATE_BASE64', 'IOS_CERTIFICATE_PASSWORD', 'IOS_PROFILE_BASE64')
+# Step-scoped secrets present on the archive step that native build tools
+# (xcodebuild, security) never need; strip them from every child environment so
+# build phases, Swift plugins or wrapper scripts cannot read them.
+STEP_SCOPED_SECRETS = ('MOBILE_PRODUCTION_ENV', 'GOOGLE_SERVICE_INFO_PLIST_BASE64')
+CHILD_ENV_STRIPPED = SIGNING_KEYS + STEP_SCOPED_SECRETS
+SECURITY_INPUT_MAX_BYTES = 4095
 BUNDLE_ID = 'com.burgonomics.partner'
 KEYCHAIN_FILENAME = 'signing.keychain-db'
 
@@ -155,7 +161,50 @@ def require_profile_uuid(profile):
     return value
 
 
+def child_env(parent=None):
+    """Copy the parent environment minus signing/step-scoped secrets."""
+    env = dict(os.environ if parent is None else parent)
+    for key in CHILD_ENV_STRIPPED:
+        env.pop(key, None)
+    return env
+
+
+def _security_arg(value):
+    """Quote one argument for ``security -i`` and refuse control characters.
+
+    Apple's SecurityTool split_line accepts backslash escapes and single/double
+    quotes, and its interactive reader has a 4096-byte line buffer. Refuse
+    anything that could split the line or overflow the buffer so a secret can
+    never be truncated into a different command.
+    """
+    if not isinstance(value, str) or value == '':
+        raise ValueError('security interactive input refuses empty or non-string arguments')
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in value):
+        raise ValueError('security interactive input refuses control characters')
+    return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+def security_interactive_line(args):
+    """One command line for ``security -q -i`` with no secret in argv."""
+    line = ' '.join(_security_arg(arg) for arg in args) + '\n'
+    if len(line.encode('utf-8')) > SECURITY_INPUT_MAX_BYTES:
+        raise ValueError('security interactive command exceeds input limit; refusing to sign')
+    return line
+
+
+def run_security_stdin(command, *args, **kwargs):
+    """Run a SecurityTool command through stdin so secrets never enter argv."""
+    line = security_interactive_line((command,) + args)
+    return run('security', '-q', '-i', input=line, text=True, **kwargs)
+
+
 def run(*args, **kwargs):
+    # Always pass a copy without step-scoped secrets so native build phases never
+    # inherit credentials; callers may not override this with a raw environment.
+    if 'env' in kwargs:
+        kwargs['env'] = child_env(kwargs['env'])
+    else:
+        kwargs['env'] = child_env()
     return subprocess.run(args, check=True, **kwargs)
 
 
@@ -217,7 +266,8 @@ def _write_owned_file(path, data, register_owner):
 
 def _delete_keychain(keychain):
     result = subprocess.run(['security', 'delete-keychain', keychain], check=False,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            env=child_env())
     # Keychain creation is owned from before the command runs, so any nonzero
     # status is a cleanup failure; the next step still clears any left-over file.
     if result.returncode != 0:
@@ -275,6 +325,9 @@ def _signed_archive(archive):
     # Identifiers are validated before the temporary directory exists, so a
     # hostile value can never reach a filename, keychain path or argv.
     identifiers = validate_signing_identifiers(os.environ)
+    # Validate the certificate password before any native work or tempdir; a
+    # control byte or oversized value must fail before security runs.
+    _security_arg(os.environ.get('IOS_CERTIFICATE_PASSWORD') or '')
     # The temporary directory is created first and torn down inside the same
     # protected region as every other owned resource: on Python the context
     # manager's __exit__ would otherwise run after our finally and could replace
@@ -299,7 +352,8 @@ def _signed_archive(archive):
         profile = root / 'profile.mobileprovision'
         for path, name in [(key, 'ASC_API_KEY_BASE64'), (cert, 'IOS_CERTIFICATE_BASE64'), (profile, 'IOS_PROFILE_BASE64')]:
             path.write_bytes(decode_base64_secret(name)); path.chmod(0o600)
-        data = plistlib.loads(subprocess.check_output(['security', 'cms', '-D', '-i', str(profile)]))
+        data = plistlib.loads(subprocess.check_output(['security', 'cms', '-D', '-i', str(profile)],
+                                                      env=child_env()))
         team = identifiers['team_id']
         entitlements = data.get('Entitlements') or {}
         # The UUID only exists after the decode above: validate it before any
@@ -310,14 +364,15 @@ def _signed_archive(archive):
         installed = pathlib.Path.home() / 'Library/MobileDevice/Provisioning Profiles' / ('review-' + profile_uuid + '.mobileprovision')
         installed.parent.mkdir(parents=True, exist_ok=True)
         password = secrets.token_urlsafe(32)
-        previous = shlex.split(subprocess.check_output(['security', 'list-keychains', '-d', 'user'], text=True))
+        previous = shlex.split(subprocess.check_output(['security', 'list-keychains', '-d', 'user'],
+                                                       text=True, env=child_env()))
         _write_owned_file(installed, profile.read_bytes(), register_owner)
         keychain_attempted = True
-        run('security', 'create-keychain', '-p', password, keychain)
+        run_security_stdin('create-keychain', '-p', password, keychain)
         run('security', 'set-keychain-settings', '-lut', '21600', keychain)
-        run('security', 'unlock-keychain', '-p', password, keychain)
-        run('security', 'import', str(cert), '-P', os.environ['IOS_CERTIFICATE_PASSWORD'], '-A', '-t', 'cert', '-f', 'pkcs12', '-k', keychain, stdout=subprocess.DEVNULL)
-        run('security', 'set-key-partition-list', '-S', 'apple-tool:,apple:,codesign:', '-k', password, keychain, stdout=subprocess.DEVNULL)
+        run_security_stdin('unlock-keychain', '-p', password, keychain)
+        run_security_stdin('import', str(cert), '-P', os.environ['IOS_CERTIFICATE_PASSWORD'], '-A', '-t', 'cert', '-f', 'pkcs12', '-k', keychain, stdout=subprocess.DEVNULL)
+        run_security_stdin('set-key-partition-list', '-S', 'apple-tool:,apple:,codesign:', '-k', password, keychain, stdout=subprocess.DEVNULL)
         search_list_attempted = True
         run('security', 'list-keychains', '-d', 'user', '-s', keychain, *previous)
         auth = ['-allowProvisioningUpdates', '-authenticationKeyPath', str(key), '-authenticationKeyID', identifiers['key_id'], '-authenticationKeyIssuerID', identifiers['issuer_id']]

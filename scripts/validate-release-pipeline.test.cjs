@@ -1302,6 +1302,9 @@ function publicStagingEnvViolations(stagingText, exampleText) {
     if (!PUBLIC_CLIENT_ENV_KEY.test(key)) {
       violations.push(`.env.staging key ${key} is not a public VITE_* client value`);
     }
+    if (key === 'VITE_WORKSPACE_ID' || key === 'VITE_PORTAL_MODE') {
+      violations.push(`.env.staging must not carry dead legacy key ${key}`);
+    }
     for (const [pattern, label] of CREDENTIAL_VALUE_PATTERNS) {
       if (pattern.test(value)) violations.push(`.env.staging value for ${key} looks like ${label}`);
     }
@@ -1352,6 +1355,8 @@ test('.env.staging holds only the public staging web config, never a credential'
       'a JWT',
     ],
     [`${staging}\nVITE_GOOGLE_CLIENT_SECRET=GOCSPX-${'a'.repeat(24)}\n`, 'a Google OAuth client secret'],
+    [`${staging}\nVITE_WORKSPACE_ID=burgonomics\n`, 'a dead legacy workspace key'],
+    [`${staging}\nVITE_PORTAL_MODE=partner\n`, 'a dead legacy portal key'],
   ];
   for (const [fixture, label] of fixtures) {
     assert.ok(
@@ -1396,6 +1401,14 @@ test('.env.example describes the fail-closed Petpooja gateway, not a mock', () =
   assert.ok(!/^VITE_PETPOOJA_ENABLED=false$/m.test(example), 'the example must not ship the throw-at-first-use value');
   assert.match(example, /fail-closed|fail closed/i, 'the example must say a non-true flag fails closed');
   assert.match(example, /Cloud Functions/i, 'the example must name the proxy the flag selects');
+  // Server-side Petpooja requirements must match the backend production contract:
+  // naming only outbound keys teaches operators to deploy a boot-failing env.
+  assert.match(example, /functions\/\.env\.example/, 'point at functions/.env.example as the server env source');
+  assert.match(example, /BURGONOMICS_ENV=production/, 'name the production boot env');
+  assert.match(example, /PETPOOJA_WEBHOOK_SECRET/, 'name the required inbound webhook secret');
+  assert.match(example, /PETPOOJA_WEBHOOK_TOKENS/, 'name the optional restId->token bearer map');
+  assert.match(example, /PETPOOJA_ORDER_URL and PETPOOJA_CANCEL_URL/, 'name required live order/cancel URLs');
+  assert.ok(!/Optional overrides: PETPOOJA_ORDER_URL/.test(example), 'PETPOOJA_ORDER_URL is required, not optional');
 
   // Prove it against the gateway: the throw is real and no mock implementation
   // exists in the integration directory.

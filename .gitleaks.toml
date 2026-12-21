@@ -8,10 +8,10 @@
 # narrows them.
 #
 # `.env.staging` holds public client configuration: the Firebase *web*
-# configuration plus legacy public VITE_* flags (VITE_FCM_*, VITE_PETPOOJA_ENABLED,
-# VITE_WORKSPACE_ID, VITE_PORTAL_MODE). Those values are shipped in every
-# browser bundle by design (apiKey, authDomain, projectId, appId) and are not
-# credentials. The file is tracked deliberately as the `--mode staging` input
+# configuration plus legacy public VITE_* flags (VITE_FCM_ENABLED,
+# VITE_PETPOOJA_ENABLED, VITE_INHOUSE_RIDERS_ENABLED). Those values are shipped
+# in every browser bundle by design (apiKey, authDomain, projectId, appId) and
+# are not credentials. The file is tracked deliberately as the `--mode staging` input
 # (Vite never loads it in production mode; it overrides ambient .env values for
 # the staging build). Production-mode protection is scripts/release-config.ts,
 # which rejects the staging project id and any non-production API destination,

@@ -33,6 +33,33 @@ def profile_plist(bundle=BUNDLE, team=TEAM, push='production', uuid=PROFILE_UUID
     })
 
 
+class SecurityInputTest(unittest.TestCase):
+    """Secrets ride stdin for `security -i`; argv stays free of credentials."""
+
+    def test_child_env_strips_signing_and_step_secrets(self):
+        parent = {key: 'synthetic' for key in archive_ios.CHILD_ENV_STRIPPED}
+        parent['PATH'] = '/usr/bin:/bin'
+        child = archive_ios.child_env(parent)
+        self.assertEqual(child, {'PATH': '/usr/bin:/bin'})
+
+    def test_interactive_line_round_trips_quotes_and_backslashes(self):
+        line = archive_ios.security_interactive_line(
+            ('import', 'a "quoted" value', 'back\\slash', 'plain'))
+        self.assertTrue(line.endswith('\n'))
+        self.assertEqual(
+            split_security_line(line),
+            ['import', 'a "quoted" value', 'back\\slash', 'plain'],
+        )
+
+    def test_interactive_line_refuses_control_characters_and_oversize(self):
+        for bad in ('line1\nline2', 'line1\rline2', 'line1\x00line2', 'tab\there'):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(ValueError, 'control characters'):
+                    archive_ios.security_interactive_line(('import', bad))
+        with self.assertRaisesRegex(ValueError, 'exceeds input limit'):
+            archive_ios.security_interactive_line(('import', 'A' * 4096))
+
+
 def is_search_list_mutation(args):
     return (args[:2] == ('security', 'list-keychains') and '-s' in args
             and any(str(argument).endswith(KEYCHAIN_NAME) for argument in args))
@@ -109,6 +136,49 @@ class SigningModeTest(unittest.TestCase):
         self.assertEqual(signing_mode({'CI_SIMULATOR_ONLY': 'true'}), 'unsigned')
 
 
+def split_security_line(line):
+    """Mirror SecurityTool split_line for the subset the archive script emits."""
+    args = []
+    current = []
+    in_arg = False
+    escaped = False
+    quote = None
+    for char in line.rstrip('\n'):
+        if escaped:
+            current.append(char)
+            escaped = False
+            in_arg = True
+        elif char == '\\':
+            escaped = True
+            in_arg = True
+        elif quote is not None:
+            if char == quote:
+                args.append(''.join(current))
+                current = []
+                in_arg = False
+                quote = None
+            else:
+                current.append(char)
+        elif char in ('"', "'"):
+            quote = char
+            in_arg = True
+        elif char in (' ', '\t'):
+            if in_arg:
+                args.append(''.join(current))
+                current = []
+                in_arg = False
+        else:
+            current.append(char)
+            in_arg = True
+    if escaped:
+        raise AssertionError('dangling escape in security interactive line')
+    if quote is not None:
+        raise AssertionError('unterminated quote in security interactive line')
+    if in_arg:
+        args.append(''.join(current))
+    return args
+
+
 class FakeRunner:
     """Hermetic stand-in for the subprocess module used by archive_ios."""
 
@@ -116,6 +186,7 @@ class FakeRunner:
         self.profile_bytes = profile_plist() if profile_bytes is None else profile_bytes
         self.previous = previous
         self.calls = []
+        self.raw_calls = []
         self.rules = []
         self.DEVNULL = subprocess.DEVNULL
         self.CalledProcessError = subprocess.CalledProcessError
@@ -143,8 +214,20 @@ class FakeRunner:
             return error
         return None
 
+    @staticmethod
+    def interactive_logical(args, kwargs):
+        args = tuple(args)
+        if args[:3] != ('security', '-q', '-i'):
+            return args
+        line = kwargs.get('input')
+        if not isinstance(line, str) or line.count('\n') != 1 or not line.endswith('\n'):
+            raise AssertionError('interactive security input must be exactly one line')
+        return ('security',) + tuple(split_security_line(line))
+
     def check_output(self, args, **kwargs):
-        self.calls.append(tuple(args))
+        args = tuple(args)
+        self.raw_calls.append(('check_output', args, kwargs))
+        self.calls.append(args)
         failure = self._failure(args)
         if failure is not None:
             raise failure
@@ -153,16 +236,19 @@ class FakeRunner:
         return self.previous
 
     def run(self, args, check=True, **kwargs):
-        self.calls.append(tuple(args))
-        failure = self._failure(args)
+        raw = tuple(args)
+        self.raw_calls.append(('run', raw, kwargs))
+        logical = self.interactive_logical(raw, kwargs)
+        self.calls.append(logical)
+        failure = self._failure(logical)
         if isinstance(failure, int):
-            return self.CompletedProcess(args, failure)
+            return self.CompletedProcess(logical, failure)
         if failure is not None:
             raise failure
         # `security create-keychain` produces the artifact our cleanup must own.
-        if args[:2] == ('security', 'create-keychain'):
-            pathlib.Path(args[-1]).write_bytes(b'keychain')
-        return self.CompletedProcess(args, 0)
+        if logical[:2] == ('security', 'create-keychain'):
+            pathlib.Path(logical[-1]).write_bytes(b'keychain')
+        return self.CompletedProcess(logical, 0)
 
 
 class ArchiveIosHarness(unittest.TestCase):
@@ -265,6 +351,50 @@ class SignedArchiveTest(ArchiveIosHarness):
 
         self.assertEqual(len(self.calls(fake, 'security:delete-keychain')), 1)
         self.assertEqual(len(self.restores(fake)), 1)
+
+    def test_signed_archive_keeps_secrets_out_of_argv_and_child_env(self):
+        sentinel = 'PASSWORD-SENTINEL'
+        fake = FakeRunner()
+        env = self.signed_env()
+        env['MOBILE_PRODUCTION_ENV'] = 'synthetic-mobile-env'
+        env['GOOGLE_SERVICE_INFO_PLIST_BASE64'] = 'c3ludGhldGljLXBsaXN0'
+        env['KEEP_ME'] = 'visible'
+        with mock.patch.object(archive_ios.secrets, 'token_urlsafe', lambda size: sentinel):
+            self.run_main(fake, env)
+        credential_keys = ('ASC_API_KEY_BASE64', 'IOS_CERTIFICATE_BASE64',
+                           'IOS_CERTIFICATE_PASSWORD', 'IOS_PROFILE_BASE64',
+                           'MOBILE_PRODUCTION_ENV', 'GOOGLE_SERVICE_INFO_PLIST_BASE64')
+        secret_values = {env[key] for key in credential_keys if env.get(key)} | {sentinel}
+        self.assertTrue(fake.raw_calls)
+        interactive = 0
+        for kind, args, kwargs in fake.raw_calls:
+            for argument in args:
+                for secret in secret_values:
+                    self.assertNotIn(secret, str(argument))
+            child = kwargs.get('env')
+            self.assertIsInstance(child, dict, kind + ' must pass an explicit child env')
+            for key in archive_ios.CHILD_ENV_STRIPPED:
+                self.assertNotIn(key, child)
+            self.assertEqual(child.get('KEEP_ME'), 'visible')
+            self.assertNotIn('NONEXISTENT_KEY', child)
+            if tuple(args) == ('security', '-q', '-i'):
+                interactive += 1
+                self.assertEqual(kind, 'run')
+                self.assertEqual(kwargs.get('text'), True)
+        self.assertEqual(interactive, 4, 'create/unlock/import/set-key-partition must use stdin')
+        logical = [call for call in fake.calls if call[:2] == ('security', 'import')]
+        self.assertEqual(len(logical), 1)
+        self.assertIn(env['IOS_CERTIFICATE_PASSWORD'], logical[0])
+        self.assertEqual(len(self.calls(fake, 'security:create-keychain')), 1)
+        self.assertEqual(len(self.calls(fake, 'security:unlock-keychain')), 1)
+        self.assertEqual(len(self.calls(fake, 'security:set-key-partition-list')), 1)
+
+    def test_certificate_password_control_character_rejected_before_native_work(self):
+        fake = FakeRunner()
+        with self.assertRaisesRegex(ValueError, 'control characters'):
+            self.run_main(fake, self.signed_env(IOS_CERTIFICATE_PASSWORD='line1\nline2'))
+        self.assertEqual(fake.calls, [])
+        self.assertEqual(fake.raw_calls, [])
 
     def test_signed_export_options_keep_partner_identity_and_export_only(self):
         fake = FakeRunner()
