@@ -197,6 +197,35 @@ test('.gitignore ignores agent swarm worktrees and state', () => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// 2026-12-21 security audit: common credential filenames had no ignore rules,
+// so a downloaded .pem/.pfx key, an .npmrc registry token, or a Firebase admin
+// SDK / service-account JSON appeared in `git status` as a commit candidate.
+// ---------------------------------------------------------------------------
+
+test('.gitignore ignores credential key material and service-account files', () => {
+  const patterns = read('.gitignore')
+    .split(/\r?\n/)
+    .map((line) => line.trim());
+  for (const required of [
+    '*.pem',
+    '*.pfx',
+    '.npmrc',
+    '*firebase-adminsdk*.json',
+    '*service[-_]account*.json',
+    '*[Ss]ervice[Aa]ccount*.json',
+  ]) {
+    assert.ok(patterns.includes(required), `.gitignore must ignore ${required} (credential material, never source)`);
+    assert.ok(
+      !patterns.some((pattern) => pattern === `!${required}`),
+      `.gitignore must not re-include ${required}`,
+    );
+  }
+  for (const exception of ['!.env.example', '!.env.staging']) {
+    assert.ok(patterns.includes(exception), `.gitignore must keep ${exception} committable`);
+  }
+});
+
 /**
  * Split a `git ls-files` listing into tracked paths. Pure so the guard's
  * interpretation can be pinned by a fixture without a repository.

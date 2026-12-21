@@ -30,6 +30,14 @@ android/key.properties
 *.mobileprovision
 google-services.json
 GoogleService-Info.plist
+# Credential key material / service-account files (security audit 2026-12-21)
+*.pem
+*.pfx
+.npmrc
+*firebase-adminsdk*.json
+*service[-_]account*.json
+# camelCase / PascalCase / no-separator service-account variants
+*[Ss]ervice[Aa]ccount*.json
 
 # Editor directories and files
 .vscode/*
