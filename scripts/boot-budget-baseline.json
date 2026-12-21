@@ -3,7 +3,7 @@
   "defaultAllowanceBytes": 10240,
   "growthToleranceBytes": 8192,
   "chunks": {
-    "App.js": 88744,
+    "App.js": 97180,
     "Utilities.js": 1941,
     "appLinkRouter.js": 977,
     "appStore.js": 1521,

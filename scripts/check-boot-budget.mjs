@@ -61,8 +61,8 @@
 // each chunk is compressed on its own, as it travels over the wire.
 //
 // Budget: BOOT_GZIP_BUDGET_BYTES = 494,000 B gzip against a committed baseline
-// that sums to 436,819 B gzip. The headroom is therefore 57,181 B: +13.1% over
-// the measured total, or 88.4% of the budget used. The per-chunk ceilings --
+// that sums to 445,255 B gzip. The headroom is therefore 48,745 B: +10.9% over
+// the measured total, or 90.1% of the budget used. The per-chunk ceilings --
 // the numbers that actually catch a step-wise regression -- live in
 // scripts/boot-budget-baseline.json and are the single source for them. This
 // comment deliberately does NOT repeat per-chunk figures: the previous copy
@@ -270,7 +270,7 @@ export function collectBootClosure(manifest, entryFiles) {
 // Per-chunk ceilings
 // ---------------------------------------------------------------------------
 //
-// The total budget leaves +13.1% headroom over the committed baseline sum, so
+// The total budget leaves +10.9% headroom over the committed baseline sum, so
 // a single ~15 kB gzip regression in one chunk passes the total while still
 // costing real pre-paint weight. The
 // baseline file (scripts/boot-budget-baseline.json) pins each boot chunk, and
