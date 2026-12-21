@@ -172,6 +172,7 @@ import {
   adminStoresService,
   toPublicStoreDoc,
   toPrivateStoreDoc,
+  joinAdminStoreDocs,
   PUBLIC_STORE_KEYS,
   PRIVATE_STORE_KEYS,
 } from "../src/admin/services/adminStoresService";
@@ -306,6 +307,37 @@ describe("F17 projections: anonymous document carries discovery only", () => {
     // both stay on the private side of the split.
     expect(pub.richHours).toBeUndefined();
     expect(pub.media).toBeUndefined();
+  });
+
+  it("echoes the server-owned staff-close marker and source unchanged", () => {
+    const pub = toPublicStoreDoc({
+      ...richStore(),
+      storeStatusOverride: true,
+      storeStatusSource: "manual",
+    } as any);
+    expect(pub.storeStatusOverride).toBe(true);
+    expect(pub.storeStatusSource).toBe("manual");
+    // Malformed marker values are dropped, never echoed.
+    const bad = toPublicStoreDoc({
+      ...richStore(),
+      storeStatusOverride: "yes",
+      storeStatusSource: { source: "manual" },
+    } as any);
+    expect(bad).not.toHaveProperty("storeStatusOverride");
+    expect(bad).not.toHaveProperty("storeStatusSource");
+    // The transaction join used before an open-outlet save keeps them too.
+    const joined = joinAdminStoreDocs(
+      "store_join_marker",
+      {
+        branchId: "branch_join",
+        name: "Join outlet",
+        storeStatusOverride: false,
+        storeStatusSource: "manual",
+      },
+      null,
+    );
+    expect(joined.storeStatusOverride).toBe(false);
+    expect(joined.storeStatusSource).toBe("manual");
   });
 
   it("public projection contains NO staff/compliance/personal/webhook/operator field", () => {

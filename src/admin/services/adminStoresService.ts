@@ -95,6 +95,10 @@ export const PUBLIC_STORE_KEYS = [
   "isBusy",
   "isRecentlyOpened",
   "isActive",
+  // Server-owned staff-close marker/source: echoed unchanged on a full
+  // replacement so rules can prove the save did not drop a staff close.
+  "storeStatusOverride",
+  "storeStatusSource",
   "status",
   "supports",
   "etaMinutes",
@@ -503,6 +507,15 @@ export function toPublicStoreDoc(
     "isActive",
   ] as const) {
     if (typeof source[key] === "boolean") out[key] = source[key];
+  }
+  // Server-owned close marker: echo it unchanged so Firestore rules can pin
+  // it across a directory save. The server resolver strips any client-supplied
+  // storeStatus* key and re-stamps closure on the closed-outlet path.
+  if (typeof source.storeStatusOverride === "boolean") {
+    out.storeStatusOverride = source.storeStatusOverride;
+  }
+  if (typeof source.storeStatusSource === "string") {
+    out.storeStatusSource = source.storeStatusSource;
   }
   for (const key of [
     "etaMinutes",
@@ -1175,13 +1188,25 @@ export const adminStoresService = {
           // public replacement cannot destroy them.
           const carry = openLegacyCarryById.get(store.id) ?? {};
           const existingPublic = openExistingById.get(store.id) ?? {};
-          // Snapshot wins where it carries a value; keys it omits (phone,
-          // branch links, storeStatusOverride) keep the fresh public value,
-          // and the legacy private carry (applied last) beats synthesized
+          // Snapshot wins where it carries a value; keys it omits (phone, branch
+          // links, storeStatusOverride) keep the fresh public value, and the
+          // legacy private carry (applied last) beats synthesized
           // staff/documents/richHours defaults. Projections in
           // stageStoreWrite still strip private/server link keys from the
-          // anonymous public document.
+          // anonymous public document. The closure marker/source always echo
+          // the fresh public read (never a stale snapshot), because rules pin
+          // them across the replacement.
           const stagedStore = { ...existingPublic, ...store, ...carry };
+          if (typeof existingPublic.storeStatusOverride === "boolean") {
+            stagedStore.storeStatusOverride = existingPublic.storeStatusOverride;
+          } else {
+            delete stagedStore.storeStatusOverride;
+          }
+          if (typeof existingPublic.storeStatusSource === "string") {
+            stagedStore.storeStatusSource = existingPublic.storeStatusSource;
+          } else {
+            delete stagedStore.storeStatusSource;
+          }
           stageStoreWrite(batch, stagedStore, store.id, {
             omitServerOwnedPrivate: true,
             preserveServerOwnedPrivateKeys: Object.keys(carry).filter((key) =>
@@ -1470,6 +1495,9 @@ export const adminStoresService = {
             // transaction keeps the freshly read live queue/revenue/webhook
             // values even when a whole-record snapshot carries stale ones.
             if (SERVER_OWNED_PRIVATE_KEY_SET.has(key)) continue;
+            // The close marker/source are server-owned; only the fresh
+            // pre-write read may echo them (marker pin in rules).
+            if (key.startsWith("storeStatus")) continue;
             merged[key] = patch[key];
           }
         }

@@ -127,10 +127,11 @@ describe("bulkUpsert preserves fields the list snapshot omits", () => {
     expect(pub.data.name).toBe("Renamed");
     expect(pub.data.phone).toBe("+919820011223");
     expect(pub.data.branchId).toBe("br_legacy");
-    // Server link keys / closure marker never enter the anonymous doc.
+    // Server link keys never enter the anonymous doc; the closure marker is
+    // echoed unchanged from the fresh public read (rules pin it across saves).
     expect("partnerBranchId" in pub.data).toBe(false);
     expect("petpoojaRestId" in pub.data).toBe(false);
-    expect("storeStatusOverride" in pub.data).toBe(false);
+    expect(pub.data.storeStatusOverride).toBe(false);
   });
 
   it("carries legacy roster/documents/richHours when the private raw doc lacks them, despite synthesized snapshot defaults", async () => {
