@@ -62,6 +62,16 @@ import {
   scopeTruncationNotice,
 } from "@/utils/branchScope";
 import { isStaleOrderConflict } from "@/utils/orderConflict";
+import { orderStatusWriteErrorMessage } from "@/utils/orderErrors";
+import {
+  canAdvanceToDispatched,
+  hasLiveCourierBooking,
+  NO_RIDER_DISPATCH_COPY,
+} from "@/features/delivery/riderEvidence";
+import { isDispatchCancelBlocking } from "@/features/delivery/dispatchPendingCancel";
+import { ORDER_SCOPE_DENIED_MESSAGE } from "../services/adminOrdersService";
+import { canWriteOrderStatus } from "@/features/orders/orderCancelRoles";
+import { DeliveryOtpModal } from "@/components/DeliveryOtpModal";
 import { historyWindowTruncationNotice, orderWindowTruncationNotice } from "@/utils/orderWindow";
 import { istDateTimeLabel } from "@/utils/istDay";
 import { outletSelectionMatchesStore, outletSelectionIds, deliveryStoreIdsForBranches } from "@/utils/storeBranchRegistry";
@@ -227,7 +237,49 @@ export async function copyTextWithFeedback(
  */
 export const BULK_CANCEL_LABEL = "Cancel selected — no refund";
 
-/** Orders the bulk cancel may actually touch (terminal states are skipped). */
+/**
+ * Why the OMS must refuse to cancel this order right now, or null when the
+ * cancel may proceed. Mirrors the order-detail guard (OrderDetailPage):
+ *
+ * - a live courier booking means a rider is already driving this order;
+ *   cancelling here would leave them on a cancelled delivery (and the
+ *   customer tracker flips to cancelled mid-journey);
+ * - an unconfirmed remote cancellation (`dispatchPendingCancel`
+ *   pending/manual_required/dead_lettered) means the booking may STILL be
+ *   live, so the order is not free either.
+ *
+ * Both are settled in the Delivery Queue, never by voiding the order first.
+ * Board rows carry the dispatch evidence at runtime
+ * (adminOrdersService.toRichOrder); a row without it simply has no booking.
+ */
+export function courierCancelBlockReason(
+  order: RichOrder | Record<string, any> | null | undefined,
+): string | null {
+  if (!order) return null;
+  const o = order as Record<string, any>;
+  if (isDispatchCancelBlocking(o)) {
+    return (
+      "The courier cancellation for this order is not confirmed yet. " +
+      "Settle it in the Delivery Queue before cancelling the order."
+    );
+  }
+  const courierInFlight =
+    o.hasLiveCourierBooking === true ||
+    hasLiveCourierBooking(o) ||
+    o.deliveryStatus === "dispatched" ||
+    o.deliveryStatus === "in_transit" ||
+    Boolean(o.porterOrderId || o.borzoOrderId || o.shadowfaxOrderId || o.dispatchOrderId);
+  if (courierInFlight) {
+    return (
+      "A live courier booking is attached. Cancel the booking in the Delivery " +
+      "Queue before cancelling this order."
+    );
+  }
+  return null;
+}
+
+/** Orders the bulk cancel may actually touch (terminal states and live courier
+ * bookings are skipped). */
 export function selectBulkCancellable<
   T extends { orderStatus: string; paymentStatus: string },
 >(selected: T[]): T[] {
@@ -236,9 +288,78 @@ export function selectBulkCancellable<
       o.orderStatus !== "Completed" &&
       o.orderStatus !== "Cancelled" &&
       o.orderStatus !== "Refunded" &&
-      o.orderStatus !== "Needs Review",
+      o.orderStatus !== "Needs Review" &&
+      courierCancelBlockReason(o as Record<string, any>) === null,
   );
 }
+
+/**
+ * Semantic tone of a status chip. Chips carry meaning: a settled/neutral state
+ * must not borrow the error colour just because it is not the happy path.
+ */
+export type OrderChipTone = "success" | "warning" | "danger" | "neutral" | "info";
+
+/**
+ * Tone of the OMS Petpooja sync chip. `Bypassed` is a deliberate, recorded
+ * skip of the POS — not a failure; only `Failed` is an error.
+ */
+export function petpoojaStatusTone(status: RichOrder["petpoojaStatus"]): OrderChipTone {
+  switch (status) {
+    case "Synced":
+      return "success";
+    case "Pending":
+    case "Unconfirmed":
+      return "warning";
+    case "Bypassed":
+      return "neutral";
+    case "Failed":
+    default:
+      return "danger";
+  }
+}
+
+/**
+ * Tone of the payment-status chip. `Refunded` is a settled money state
+ * (informational), never the warning/error colour reserved for money still
+ * owed or a failed capture.
+ */
+export function paymentStatusTone(status: RichOrder["paymentStatus"]): OrderChipTone {
+  switch (status) {
+    case "Paid":
+      return "success";
+    case "Pending":
+      return "warning";
+    case "Refunded":
+      return "info";
+    case "Failed":
+    default:
+      return "danger";
+  }
+}
+
+const CHIP_TEXT_TONE: Record<OrderChipTone, string> = {
+  success: "text-emerald-500",
+  warning: "text-amber-500",
+  danger: "text-red-500",
+  neutral: "text-gray-500 dark:text-gray-400",
+  info: "text-blue-600 dark:text-blue-400",
+};
+
+const PAYMENT_CHIP_TONE: Record<OrderChipTone, string> = {
+  success: "bg-emerald-50 text-emerald-600 border-emerald-200/50",
+  warning: "bg-amber-50 text-amber-600 border-amber-200/50",
+  danger: "bg-red-50 text-red-600 border-red-200/50",
+  neutral: "bg-gray-50 text-gray-500 border-gray-200/50",
+  info: "bg-blue-50 text-blue-600 border-blue-200/50",
+};
+
+const PAYMENT_BADGE_TONE: Record<OrderChipTone, string> = {
+  success: "bg-emerald-50 text-emerald-600",
+  warning: "bg-amber-50 text-amber-600",
+  danger: "bg-red-50 text-red-600",
+  neutral: "bg-gray-50 text-gray-500",
+  info: "bg-blue-50 text-blue-600",
+};
 
 /** Confirmation copy for a bulk cancel; states plainly that money stays put. */
 export function bulkCancelDescription(
@@ -473,6 +594,15 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
   // confirmation dialog — with explicit paid-order copy — gates the writes.
   const [bulkCancelSelection, setBulkCancelSelection] = useState<RichOrder[] | null>(null);
 
+  // Delivery completion is a handover, not a bump: the drawer routes delivery
+  // orders through the OTP modal (the server refuses Completed without it).
+  const [otpOrder, setOtpOrder] = useState<RichOrder | null>(null);
+
+  // The regional registry (or the caller's assignment) resolved to NO readable
+  // outlet. That is a denied/unreadable state, not a quiet shift: the board
+  // renders a notice with Retry instead of empty rows.
+  const [scopeDenied, setScopeDenied] = useState(false);
+
   // Printing Receipt Modal state
   const [printReceiptData, setPrintReceiptData] = useState<{
     order: RichOrder;
@@ -491,7 +621,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
   const orderDrawerRef = useDialogFocusTrap<HTMLDivElement>({
     active: selectedOrder !== null,
     onEscape: () => {
-      if (confirmAction || bulkCancelSelection || printReceiptData) return;
+      if (confirmAction || bulkCancelSelection || printReceiptData || otpOrder) return;
       setSelectedOrder(null);
     },
   });
@@ -511,6 +641,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     paidRevenue: number;
     truncated: boolean;
     deliveryAliasExcluded?: boolean;
+    scopeDenied?: boolean;
     filter: string | null;
   } | null>(null);
   // Tagged with the outlet filter it was read under: after a filter change the
@@ -533,6 +664,8 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     setSelectedOrder(null);
     setConfirmAction(null);
     setBulkCancelSelection(null);
+    setOtpOrder(null);
+    setScopeDenied(false);
     setPrintReceiptData(null);
     setStoreRestId(null);
     setRestIdAttempt(0);
@@ -569,7 +702,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
   }, [selectedOrder]);
   useEffect(() => {
     if (!pendingOrderFocusRestoreRef.current) return;
-    if (selectedOrder !== null || confirmAction || bulkCancelSelection || printReceiptData) return;
+    if (selectedOrder !== null || confirmAction || bulkCancelSelection || printReceiptData || otpOrder) return;
     pendingOrderFocusRestoreRef.current = false;
     const target = lastOrderTriggerRef.current;
     lastOrderTriggerRef.current = null;
@@ -584,7 +717,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     // it captured one) is the same dead end as a detached one: always land on
     // the board heading instead of leaving focus on <body>.
     else document.getElementById("admin-orders-heading")?.focus?.();
-  }, [selectedOrder, confirmAction, bulkCancelSelection, printReceiptData]);
+  }, [selectedOrder, confirmAction, bulkCancelSelection, printReceiptData, otpOrder]);
 
   // Resolve the selected order's outlet restaurant id from the server link.
   // A stale answer for a previously selected order is discarded by keying the
@@ -630,6 +763,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
       boardStoreFilter,
       (liveOrders, window) => {
         setStreamError(null);
+        setScopeDenied(window?.scopeDenied === true);
         setOrders(liveOrders);
         setWindowTruncated(!!window?.truncated);
         setAliasDegraded(window?.aliasDegraded === true);
@@ -667,6 +801,9 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
             setOrders(page.rows);
             setHistoryTruncated(page.truncated);
             setHistoryLoading(false);
+            // A denied/unreadable scope is not an empty history: say so and
+            // offer the retry instead of a silent "No matching records".
+            if (page.scopeDenied) setHistoryError(ORDER_SCOPE_DENIED_MESSAGE);
           }
         })
         .catch((err) => {
@@ -808,6 +945,19 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     ? `${admin.fullName} (${selectedRole})`
     : selectedRole || "Staff";
 
+  // Same server role matrix as the bump route: regional managers and support
+  // may READ this board, but their status writes are refused. Offering the
+  // button only opened a guaranteed 403 wall, so the actions are hidden and the
+  // drawer says the access is read-only.
+  const canWriteOrders = canWriteOrderStatus(selectedRole);
+
+  // Dispatch evidence for the open drawer. The row carries it at runtime
+  // (adminOrdersService.toRichOrder); absent fields mean no rider booked.
+  const selectedCanDispatch = selectedOrder
+    ? canAdvanceToDispatched(selectedOrder as unknown as Record<string, any>)
+    : false;
+  const selectedVoidBlockReason = courierCancelBlockReason(selectedOrder);
+
   // W4-R3-F2: before the first snapshot (and after a failed read) there is no
   // figure. "—" is honest; a confident 0 was the bug. A figure read under a
   // different outlet filter is hidden for the same reason.
@@ -819,10 +969,13 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
   const todayWindowNotice = visibleTodayStats?.truncated
     ? " — page filled, some tickets may be missing"
     : "";
-  const todayCompletedValue: string | number = visibleTodayStats
+  // A denied/unreadable scope has NO figure. Rendering its zeroes would claim a
+  // quiet day the board cannot actually see.
+  const todayStatsDenied = visibleTodayStats?.scopeDenied === true;
+  const todayCompletedValue: string | number = visibleTodayStats && !todayStatsDenied
     ? visibleTodayStats.completedCount
     : "—";
-  const todayRevenueValue: string | number = visibleTodayStats
+  const todayRevenueValue: string | number = visibleTodayStats && !todayStatsDenied
     ? `₹${visibleTodayStats.paidRevenue.toLocaleString("en-IN")}`
     : "—";
   // An error tagged to another outlet filter is hidden exactly like a figure
@@ -856,10 +1009,14 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     : "";
   const todayStatsCaption = visibleTodayStatsError
     ? visibleTodayStatsError
-    : `Placed & completed since 12:00 am IST${todayWindowNotice}${deliveryAliasNotice}`;
+    : todayStatsDenied
+      ? "Order access could not be verified for this account"
+      : `Placed & completed since 12:00 am IST${todayWindowNotice}${deliveryAliasNotice}`;
   const todayRevenueCaption = visibleTodayStatsError
     ? "Revenue could not be read"
-    : `Completed & paid, placed since 12:00 am IST${todayWindowNotice}${deliveryAliasNotice}`;
+    : todayStatsDenied
+      ? "Order access could not be verified for this account"
+      : `Completed & paid, placed since 12:00 am IST${todayWindowNotice}${deliveryAliasNotice}`;
 
   // Asynchronous state updating function + audit logging write
   const handleUpdateStatus = async (
@@ -920,7 +1077,11 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
         });
         setStreamEpoch((epoch) => epoch + 1);
       } else {
-        toast.error("Status update failed — order unchanged", { description: message });
+        // A real refusal (no rider, OTP required, unpaid, unconfirmed cancel,
+        // …) is NOT a race: surface what the server actually asked for.
+        toast.error("Status update failed — order unchanged", {
+          description: orderStatusWriteErrorMessage(error) || message,
+        });
       }
       return false;
     }
@@ -1062,11 +1223,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
       cell: (row) => (
         <span
           className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold uppercase border ${
-            row.paymentStatus === "Paid"
-              ? "bg-emerald-50 text-emerald-600 border-emerald-200/50"
-              : row.paymentStatus === "Pending"
-                ? "bg-amber-50 text-amber-600 border-amber-200/50"
-                : "bg-red-50 text-red-600 border-red-200/50"
+            PAYMENT_CHIP_TONE[paymentStatusTone(row.paymentStatus)]
           }`}
         >
           {row.paymentStatus}
@@ -1079,18 +1236,14 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
       cell: (row) => (
         <span
           className={`inline-flex items-center gap-1.5 text-xs font-bold font-mono ${
-            row.petpoojaStatus === "Synced"
-              ? "text-emerald-500"
-              : row.petpoojaStatus === "Pending"
-                ? "text-amber-500"
-                : row.petpoojaStatus === "Unconfirmed"
-                  ? "text-orange-600"
-                  : "text-red-500"
+            CHIP_TEXT_TONE[petpoojaStatusTone(row.petpoojaStatus)]
           }`}
           title={
             row.petpoojaStatus === "Unconfirmed"
               ? "POS unconfirmed: check the printer — the ticket may or may not have printed"
-              : undefined
+              : row.petpoojaStatus === "Bypassed"
+                ? "POS skipped deliberately; the server recorded the bypass"
+                : undefined
           }
         >
           <Sliders size={12} />
@@ -1375,10 +1528,44 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
         </div>
       </div>
 
-      {/* Stream failure banner — a dead listener is not an empty kitchen */}
+      {/* Stream failure banner — a dead listener is not an empty kitchen.
+          Retryable in place for every role: re-subscribe with the same scope
+          instead of forcing a page reload. */}
       {streamError && viewMode === "live" && (
-        <div role="alert" className="rounded-2xl border border-rose-500/50 bg-rose-950/60 p-3 text-xs font-bold text-rose-200">
-          {streamError}
+        <div
+          role="alert"
+          className="flex flex-col gap-2 rounded-2xl border border-rose-500/50 bg-rose-950/60 p-3 text-xs font-bold text-rose-200 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <span>{streamError}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setStreamError(null);
+              setStreamEpoch((epoch) => epoch + 1);
+            }}
+            className="self-start rounded-xl border border-rose-300/40 px-3 py-1.5 text-[11px] font-black uppercase tracking-wide hover:bg-rose-900/40 sm:self-auto"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* An authorised scope that resolves to NO readable outlet (missing or
+          revoked regional registry, empty assignment) is a denied/unreadable
+          state, never a quiet shift: say it and offer the retry. */}
+      {scopeDenied && !streamError && viewMode === "live" && (
+        <div
+          role="alert"
+          className="flex flex-col gap-2 rounded-2xl border border-amber-500/40 bg-amber-50 dark:bg-amber-950/20 px-4 py-3 text-xs font-bold text-amber-800 dark:text-amber-200 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <span>{ORDER_SCOPE_DENIED_MESSAGE}</span>
+          <button
+            type="button"
+            onClick={() => setStreamEpoch((epoch) => epoch + 1)}
+            className="self-start rounded-xl border border-amber-500/40 px-3 py-1.5 font-black uppercase tracking-wider hover:bg-amber-100 dark:hover:bg-amber-900/30 sm:self-auto"
+          >
+            Retry
+          </button>
         </div>
       )}
 
@@ -1542,7 +1729,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                               </span>
 
                               {/* Action shortcut button */}
-                              {order.orderStatus === "New" && (
+                              {canWriteOrders && order.orderStatus === "New" && (
                                 <button
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -1554,7 +1741,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                                   <span>Accept</span>
                                 </button>
                               )}
-                              {order.orderStatus === "Accepted" && (
+                              {canWriteOrders && order.orderStatus === "Accepted" && (
                                 <button
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -1566,7 +1753,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                                   <span>Prepare</span>
                                 </button>
                               )}
-                              {order.orderStatus === "Preparing" && (
+                              {canWriteOrders && order.orderStatus === "Preparing" && (
                                 <button
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -1628,7 +1815,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
               lastOrderTriggerRef.current = captureOrderOpener();
               setSelectedOrder(row);
             }}
-          bulkActions={[
+          bulkActions={canWriteOrders ? [
             {
               label: "Bulk Accept Incoming",
               // W4-R3-F4: the actor is the signed-in operator (the audit trail
@@ -1668,14 +1855,33 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
               variant: "danger",
               onClick: (selected) => {
                 const cancellable = selectBulkCancellable(selected);
+                const blocked = selected.filter(
+                  (o) => courierCancelBlockReason(o as Record<string, any>) !== null,
+                );
                 if (cancellable.length === 0) {
-                  toast.info("Nothing to cancel — selected orders are already settled.");
+                  if (blocked.length > 0) {
+                    toast.error("Nothing cancelled — those orders have live courier bookings", {
+                      description:
+                        "Cancel the courier booking in the Delivery Queue first, then cancel the order.",
+                    });
+                  } else {
+                    toast.info("Nothing to cancel — selected orders are already settled.");
+                  }
                   return;
+                }
+                if (blocked.length > 0) {
+                  toast.info(
+                    `${blocked.length} order${blocked.length === 1 ? "" : "s"} left out of this cancel`,
+                    {
+                      description:
+                        "They have a live (or unconfirmed-cancel) courier booking. Settle it in the Delivery Queue first.",
+                    },
+                  );
                 }
                 setBulkCancelSelection(cancellable);
               },
             },
-          ]}
+          ] : []}
           />
         </>
       )}
@@ -1979,9 +2185,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                       </div>
                       <span
                         className={`px-2 py-0.5 rounded-lg text-[10px] font-black uppercase ${
-                          selectedOrder.paymentStatus === "Paid"
-                            ? "bg-emerald-50 text-emerald-600"
-                            : "bg-amber-50 text-amber-600"
+                          PAYMENT_BADGE_TONE[paymentStatusTone(selectedOrder.paymentStatus)]
                         }`}
                       >
                         {selectedOrder.paymentStatus}
@@ -2017,11 +2221,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                       </span>
                       <span
                         className={`inline-flex items-center gap-1 text-[10px] font-black uppercase ${
-                          selectedOrder.petpoojaStatus === "Synced"
-                            ? "text-emerald-500"
-                            : selectedOrder.petpoojaStatus === "Unconfirmed"
-                              ? "text-orange-600"
-                              : "text-amber-500"
+                          CHIP_TEXT_TONE[petpoojaStatusTone(selectedOrder.petpoojaStatus)]
                         }`}
                         title={
                           selectedOrder.petpoojaKotFailed
@@ -2113,14 +2313,20 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                     )}
 
                     <div className="flex gap-2 border-t border-gray-100 dark:border-gray-800/40 pt-3">
-                      <button
-                        onClick={() =>
-                          setConfirmAction({ type: "petpooja", orderId: selectedOrder.id })
-                        }
-                        className="flex-1 py-2 text-[10px] font-black uppercase rounded-xl border border-orange-200 text-accent dark:text-accent-light hover:bg-orange-50/30 transition-all"
-                      >
-                        Push to POS
-                      </button>
+                      {canWriteOrders ? (
+                        <button
+                          onClick={() =>
+                            setConfirmAction({ type: "petpooja", orderId: selectedOrder.id })
+                          }
+                          className="flex-1 py-2 text-[10px] font-black uppercase rounded-xl border border-orange-200 text-accent dark:text-accent-light hover:bg-orange-50/30 transition-all"
+                        >
+                          Push to POS
+                        </button>
+                      ) : (
+                        <p className="text-[10px] font-bold text-gray-400">
+                          Your role cannot push to the POS (read-only).
+                        </p>
+                      )}
                     </div>
                     {/* F2: POS sync state is server-owned. The old local
                         bypass button flipped a React flag to a fabricated
@@ -2189,8 +2395,19 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
 
               {/* Drawer Footer Actions Control panel */}
               <div className="p-6 border-t border-gray-100 dark:border-gray-800 bg-gray-50/40 dark:bg-gray-900/10 flex flex-wrap gap-3">
+                {/* Status writes are gated by the server role matrix: a
+                    regional/support viewer gets a read-only board, not a wall. */}
+                {!canWriteOrders && (
+                  <p
+                    className="basis-full text-[11px] font-bold text-gray-500 dark:text-gray-400"
+                    role="note"
+                  >
+                    Read-only access: this role can view orders but cannot change their status.
+                  </p>
+                )}
+
                 {/* 1. New -> Accept/Reject */}
-                {selectedOrder.orderStatus === "New" && (
+                {canWriteOrders && selectedOrder.orderStatus === "New" && (
                   <>
                     <button
                       onClick={() =>
@@ -2213,7 +2430,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                 )}
 
                 {/* 2. Accepted -> Start Preparing */}
-                {selectedOrder.orderStatus === "Accepted" && (
+                {canWriteOrders && selectedOrder.orderStatus === "Accepted" && (
                   <button
                     onClick={() => handleUpdateStatus(selectedOrder.id, "Preparing")}
                     className="flex-1 py-3 px-4 bg-accent hover:bg-accent-hover text-white font-black text-xs uppercase tracking-wider rounded-2xl shadow-md transition-all flex items-center justify-center gap-1.5"
@@ -2224,7 +2441,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                 )}
 
                 {/* 3. Preparing -> Mark Ready */}
-                {selectedOrder.orderStatus === "Preparing" && (
+                {canWriteOrders && selectedOrder.orderStatus === "Preparing" && (
                   <button
                     onClick={() => handleUpdateStatus(selectedOrder.id, "Ready")}
                     className="flex-1 py-3 px-4 bg-[#F59E0B] hover:bg-[#da8c0a] text-white font-black text-xs uppercase tracking-wider rounded-2xl shadow-md transition-all flex items-center justify-center gap-1.5"
@@ -2235,16 +2452,33 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                 )}
 
                 {/* 4. Ready -> Complete or Dispatch */}
-                {selectedOrder.orderStatus === "Ready" && (
+                {canWriteOrders && selectedOrder.orderStatus === "Ready" && (
                   <>
                     {selectedOrder.fulfillment === "delivery" ? (
-                      <button
-                        onClick={() => handleUpdateStatus(selectedOrder.id, "Out for Delivery")}
-                        className="flex-1 py-3 px-4 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs uppercase tracking-wider rounded-2xl shadow-md transition-all flex items-center justify-center gap-1.5"
-                      >
-                        <ArrowRight size={14} />
-                        <span>Assign Rider & Dispatch</span>
-                      </button>
+                      <>
+                        <button
+                          onClick={() => handleUpdateStatus(selectedOrder.id, "Out for Delivery")}
+                          // The server refuses this advance with 409
+                          // DISPATCH_RIDER_REQUIRED when no rider exists: gate on
+                          // the same evidence instead of dialling a guaranteed 409.
+                          disabled={!selectedCanDispatch}
+                          title={selectedCanDispatch ? undefined : NO_RIDER_DISPATCH_COPY}
+                          className="flex-1 py-3 px-4 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs uppercase tracking-wider rounded-2xl shadow-md transition-all flex items-center justify-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <ArrowRight size={14} />
+                          {/* Honest label: this advances the status, it does NOT
+                              assign or book a rider. */}
+                          <span>Mark Out for Delivery</span>
+                        </button>
+                        {!selectedCanDispatch && (
+                          <p
+                            className="basis-full text-[11px] font-bold text-amber-700 dark:text-amber-300"
+                            role="note"
+                          >
+                            {NO_RIDER_DISPATCH_COPY}
+                          </p>
+                        )}
+                      </>
                     ) : (
                       <button
                         onClick={() => handleUpdateStatus(selectedOrder.id, "Completed")}
@@ -2257,30 +2491,60 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                   </>
                 )}
 
-                {/* 5. Out for delivery -> Complete */}
-                {selectedOrder.orderStatus === "Out for Delivery" && (
+                {/* 5. Out for delivery -> Complete. A delivery handover needs the
+                    customer's OTP; the server refuses a plain Completed bump. */}
+                {canWriteOrders && selectedOrder.orderStatus === "Out for Delivery" && (
                   <button
-                    onClick={() => handleUpdateStatus(selectedOrder.id, "Completed")}
+                    onClick={() => {
+                      if (selectedOrder.fulfillment === "delivery") {
+                        setOtpOrder(selectedOrder);
+                      } else {
+                        handleUpdateStatus(selectedOrder.id, "Completed");
+                      }
+                    }}
                     className="flex-1 py-3 px-4 bg-primary hover:bg-[#11572c] text-white font-black text-xs uppercase tracking-wider rounded-2xl shadow-md transition-all flex items-center justify-center gap-1.5"
                   >
                     <CheckCircle2 size={14} />
-                    <span>Confirm Rider Delivery</span>
+                    <span>
+                      {selectedOrder.fulfillment === "delivery"
+                        ? "Verify Handover OTP & Deliver"
+                        : "Mark Completed"}
+                    </span>
                   </button>
                 )}
 
                 {/* Standard Cancellation safety-valve for non-settled */}
-                {selectedOrder.orderStatus !== "Completed" &&
+                {canWriteOrders &&
+                  selectedOrder.orderStatus !== "Completed" &&
                   selectedOrder.orderStatus !== "Cancelled" &&
                   selectedOrder.orderStatus !== "Refunded" &&
                   selectedOrder.orderStatus !== "Needs Review" && (
-                    <button
-                      onClick={() =>
-                        setConfirmAction({ type: "cancel", orderId: selectedOrder.id })
-                      }
-                      className="py-3 px-4 bg-red-50 text-red-500 hover:bg-red-100 text-xs font-black uppercase rounded-2xl transition-all"
-                    >
-                      Void Order
-                    </button>
+                    <>
+                      <button
+                        onClick={() => {
+                          // A live courier booking (or an unconfirmed remote
+                          // cancellation) belongs to the Delivery Queue: voiding
+                          // the order here would orphan the rider.
+                          const reason = courierCancelBlockReason(selectedOrder);
+                          if (reason) {
+                            toast.error("Order NOT cancelled", { description: reason });
+                            return;
+                          }
+                          setConfirmAction({ type: "cancel", orderId: selectedOrder.id });
+                        }}
+                        className="py-3 px-4 bg-red-50 text-red-500 hover:bg-red-100 text-xs font-black uppercase rounded-2xl transition-all"
+                      >
+                        Void Order
+                      </button>
+                      {selectedVoidBlockReason && (
+                        <p
+                          className="basis-full text-[11px] font-bold text-rose-600 dark:text-rose-400"
+                          role="note"
+                        >
+                          {selectedVoidBlockReason}
+                        </p>
+                      )}
+                    </>
                   )}
 
                 {/* Refund route for completed orders */}
@@ -2308,8 +2572,31 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
           onClose={() => setBulkCancelSelection(null)}
           onConfirm={async () => {
             const selection = bulkCancelSelection;
+            // The selection was filtered when staged, but the live stream may
+            // have dispatched a courier since: never void an order with a live
+            // booking (or an unconfirmed cancellation) behind it.
+            const blocked = selection.filter(
+              (o) => courierCancelBlockReason(o as Record<string, any>) !== null,
+            );
+            const permitted = selection.filter(
+              (o) => courierCancelBlockReason(o as Record<string, any>) === null,
+            );
+            if (permitted.length === 0) {
+              throw new Error(
+                "No orders were cancelled — every selected order has a live courier booking. Cancel the bookings in the Delivery Queue first.",
+              );
+            }
+            if (blocked.length > 0) {
+              toast.error(
+                `${blocked.length} order${blocked.length === 1 ? "" : "s"} NOT cancelled`,
+                {
+                  description:
+                    "They have a live (or unconfirmed-cancel) courier booking. Settle it in the Delivery Queue first.",
+                },
+              );
+            }
             const results = await Promise.all(
-              selection.map((o) =>
+              permitted.map((o) =>
                 handleUpdateStatus(
                   o.id,
                   "Cancelled",
@@ -2319,7 +2606,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
               ),
             );
             const cancelled = results.filter(Boolean).length;
-            if (cancelled === 0 && selection.length > 0) {
+            if (cancelled === 0 && permitted.length > 0) {
               throw new Error("Bulk cancellation failed — no orders were cancelled.");
             }
             if (cancelled > 0) {
@@ -2375,6 +2662,16 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                 throw new Error("Failed to reject order.");
               }
             } else if (confirmAction.type === "cancel") {
+              const target =
+                orders.find((o) => o.id === confirmAction.orderId) ??
+                (selectedOrder?.id === confirmAction.orderId ? selectedOrder : null);
+              // Defence in depth: the stream may have attached a courier
+              // between opening the dialog and confirming.
+              const reason = courierCancelBlockReason(target);
+              if (reason) {
+                toast.error("Order NOT cancelled", { description: reason });
+                throw new Error(reason);
+              }
               const ok = await handleUpdateStatus(
                 confirmAction.orderId,
                 "Cancelled",
@@ -2455,8 +2752,19 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                 const subject =
                   orders.find((o) => o.id === confirmAction.orderId) ??
                   (selectedOrder?.id === confirmAction.orderId ? selectedOrder : null);
+                // The already-registered POS order id is what tells a deduped
+                // `{ success: true }` apart from a fresh push. It lives on the
+                // order row (and may ride the response later), so it must be
+                // preserved on the subject handed to the describer.
+                const responsePosOrderId =
+                  res && typeof res === "object" &&
+                  typeof (res as unknown as { petpoojaOrderId?: unknown }).petpoojaOrderId === "string"
+                    ? (res as unknown as { petpoojaOrderId: string }).petpoojaOrderId
+                    : undefined;
+                const posOrderId = subject?.petpoojaDetails?.posOrderId ?? responsePosOrderId;
                 const outcome = describePetpoojaSyncOutcome(
                   {
+                    ...(posOrderId ? { petpoojaOrderId: posOrderId } : {}),
                     petpoojaStatus: subject?.petpoojaKotUnconfirmed ? "accepted_unconfirmed" : undefined,
                     ...(subject?.petpoojaKotUnconfirmed ? { petpoojaAcceptedUnrecorded: true } : {}),
                   },
@@ -2546,6 +2854,21 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                     ? "Refund Money"
                     : "Force Push"
           }
+        />
+      )}
+
+      {/* Handover OTP — the only path to DELIVERED for a delivery order. The
+          server verifies the code and flips the status; the board's listener
+          then shows the completed row. */}
+      {otpOrder && (
+        <DeliveryOtpModal
+          orderId={otpOrder.id}
+          customerName={otpOrder.address?.contactName}
+          onVerified={() => {
+            setOtpOrder(null);
+            toast.success("Handover verified — order delivered.");
+          }}
+          onClose={() => setOtpOrder(null)}
         />
       )}
 

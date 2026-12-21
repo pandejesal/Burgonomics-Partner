@@ -558,6 +558,29 @@ function toDeliveryPartner(raw: Record<string, any>): RichOrder["deliveryPartner
 }
 
 /**
+ * Courier/dispatch facts the OMS action guards need. `RichOrder` models the
+ * board's display facts; these server-written fields decide whether a
+ * cancellation would orphan a live booking, whether an out-for-delivery
+ * advance actually has a rider, and whether a handover needs the OTP flow.
+ * They ride on the same rows without widening the display contract.
+ */
+export interface OrderDispatchEvidence {
+  deliveryStatus?: string;
+  dispatchStatus?: string;
+  dispatchProvider?: string;
+  dispatchOrderId?: string;
+  porterOrderId?: string;
+  borzoOrderId?: string;
+  shadowfaxOrderId?: string;
+  needsRebook?: boolean;
+  dispatchPendingCancel?: unknown;
+  hasLiveCourierBooking?: boolean;
+}
+
+/** A board row as it is actually returned: the display model plus courier evidence. */
+export type RichOrderWithDispatchEvidence = RichOrder & OrderDispatchEvidence;
+
+/**
  * Normalized contract order → admin RichOrder.
  *
  * Every required field of the contract is mapped explicitly from the doc (or a
@@ -571,7 +594,10 @@ function toDeliveryPartner(raw: Record<string, any>): RichOrder["deliveryPartner
  * Exported for the KOT-state contract test: the mapping is the thing under
  * test, and going through the live service would need Firestore.
  */
-export const toRichOrderForTest: (id: string, raw: Record<string, any>) => RichOrder = toRichOrder;
+export const toRichOrderForTest: (
+  id: string,
+  raw: Record<string, any>,
+) => RichOrderWithDispatchEvidence = toRichOrder;
 
 function toRichOrder(id: string, raw: Record<string, any>): RichOrder {
   const o = normalizeOrderDoc(id, raw);
@@ -619,7 +645,7 @@ function toRichOrder(id: string, raw: Record<string, any>): RichOrder {
   const estimatedAt = estimatedAtRaw ? isoTime(estimatedAtRaw, "") : "";
   const completedAt = completedAtRaw ? isoTime(completedAtRaw, "") : "";
 
-  return {
+  const rich: RichOrder = {
     id,
     shortCode: toShortCode(raw, id),
     fulfillment: toFulfillment(o),
@@ -673,6 +699,23 @@ function toRichOrder(id: string, raw: Record<string, any>): RichOrder {
     ...(petpoojaDetails ? { petpoojaDetails } : {}),
     ...(deliveryPartner ? { deliveryPartner } : {}),
   };
+  // Courier/dispatch evidence the action guards read (see OrderDispatchEvidence).
+  // Absent fields stay absent: a missing booking id must never become "".
+  const dispatchEvidence: OrderDispatchEvidence = {
+    ...(o.deliveryStatus ? { deliveryStatus: String(o.deliveryStatus) } : {}),
+    ...(o.dispatchStatus ? { dispatchStatus: String(o.dispatchStatus) } : {}),
+    ...(o.dispatchProvider ? { dispatchProvider: String(o.dispatchProvider) } : {}),
+    ...(o.dispatchOrderId ? { dispatchOrderId: String(o.dispatchOrderId) } : {}),
+    ...(o.porterOrderId ? { porterOrderId: String(o.porterOrderId) } : {}),
+    ...(o.borzoOrderId ? { borzoOrderId: String(o.borzoOrderId) } : {}),
+    ...(o.shadowfaxOrderId ? { shadowfaxOrderId: String(o.shadowfaxOrderId) } : {}),
+    ...(o.needsRebook === true ? { needsRebook: true } : {}),
+    ...(o.dispatchPendingCancel ? { dispatchPendingCancel: o.dispatchPendingCancel } : {}),
+    ...(typeof o.hasLiveCourierBooking === 'boolean'
+      ? { hasLiveCourierBooking: o.hasLiveCourierBooking }
+      : {}),
+  };
+  return Object.assign(rich, dispatchEvidence);
 }
 
 /**
@@ -765,15 +808,26 @@ const HISTORY_STATUSES: ReadonlySet<RichOrder["orderStatus"]> = new Set([
 ]);
 
 /**
+ * The caller's authoritative read scope resolved to NO readable outlet (a
+ * regional registry that is missing/revoked, or an empty assignment). This is
+ * an unreadable/denied state, never an empty board: callers must render it as a
+ * notice with Retry, not as a quiet shift with zero rows and ₹0.
+ */
+export const ORDER_SCOPE_DENIED_MESSAGE =
+  "Order access could not be verified for this account — no outlet is assigned (or the regional assignment was revoked). Retry, or ask an administrator to restore an outlet assignment.";
+
+/**
  * One bounded history page. `rows` is the newest slice; `truncated` means an
  * older terminal order exists outside it (the status filter filled the
  * caller's limit, or an outlet's feed page hit `OPEN_ORDER_PAGE_SIZE`). The
  * table and its CSV export must disclose a truncated window instead of
- * presenting the slice as every order.
+ * presenting the slice as every order. `scopeDenied` says the read never had
+ * an authorised outlet to ask about: render a denied notice, not an empty table.
  */
 export interface OrderHistoryWindow {
   rows: RichOrder[];
   truncated: boolean;
+  scopeDenied?: boolean;
 }
 
 /**
@@ -798,6 +852,12 @@ export interface TodayCompletedStats {
    * session claims, which lag the registry after a revocation/grant.
    */
   deliveryAliasExcluded?: boolean;
+  /**
+   * True when the resolved scope is DENIED/unreadable (see
+   * ORDER_SCOPE_DENIED_MESSAGE). The zeroes above are then "no figure", not a
+   * quiet day: the cards must not present them as a confident 0/₹0.
+   */
+  scopeDenied?: boolean;
 }
 
 type StatsOrderShape = {
@@ -849,7 +909,7 @@ export const adminOrdersService = {
     storeId: string | null,
     onUpdate: (
       orders: RichOrder[],
-      window: { truncated: boolean; aliasDegraded?: boolean },
+      window: { truncated: boolean; aliasDegraded?: boolean; scopeDenied?: boolean },
     ) => void,
     onError: (err: Error) => void,
   ) {
@@ -894,7 +954,14 @@ export const adminOrdersService = {
       const replacing = scopeKey !== null;
       scopeKey = nextKey;
       clearListeners();
-      if (replacing || !scopeIsAuthorised(scope)) onUpdate([], { truncated: false });
+      // An unauthorised scope (missing/revoked regional registry, empty
+      // assignment) is published as DENIED, not as an empty board: the page
+      // must say it cannot read rather than show a quiet shift.
+      if (!scopeIsAuthorised(scope)) {
+        onUpdate([], { truncated: false, scopeDenied: true });
+      } else if (replacing) {
+        onUpdate([], { truncated: false });
+      }
       if (!scopeIsAuthorised(scope)) return;
       const generation = revision;
       const pages = new Map<string, Map<string, Record<string, any>>>();
@@ -1119,6 +1186,9 @@ export const adminOrdersService = {
     };
     const publishZero = () =>
       onUpdate({ completedCount: 0, paidRevenue: 0, truncated: false });
+    // Denied scope: the zeroes are "no figure", not a quiet day.
+    const publishDenied = () =>
+      onUpdate({ completedCount: 0, paidRevenue: 0, truncated: false, scopeDenied: true });
     const retire = () => {
       cancelled = true;
       clearListeners();
@@ -1149,8 +1219,11 @@ export const adminOrdersService = {
       // says zero (no orders remain readable), a grant starts from zero until
       // its own snapshots land. The old read-once registry kept counting
       // Completed orders and Paid revenue after a revocation until midnight.
-      if (replacing || !scopeIsAuthorised(scope)) publishZero();
-      if (!scopeIsAuthorised(scope)) return;
+      if (!scopeIsAuthorised(scope)) {
+        publishDenied();
+        return;
+      }
+      if (replacing) publishZero();
       const generation = revision;
       const active = () => current() && generation === revision;
       const pages = new Map<string, Map<string, Record<string, any>>>();
@@ -1389,7 +1462,12 @@ export const adminOrdersService = {
     try {
       const registry = user?.role === "regional_manager" && user.id ? await readRegionalRegistry(user.id) : null;
       const scope = resolveAdminOrderReadScope(user, selection, registry);
-      if (retired || !scopeIsAuthorised(scope)) return { rows: [], truncated: false };
+      if (retired) return { rows: [], truncated: false };
+      if (!scopeIsAuthorised(scope)) {
+        // A denied/unreadable scope is NOT an empty history: the caller must
+        // render a notice with retry instead of "No matching records found".
+        return { rows: [], truncated: false, scopeDenied: true };
+      }
       const { docs, truncated: feedTruncated } = await fetchScopedOrders(scope, selection, user?.role ?? null);
       if (retired || orderSessionKey(useAuthStore.getState().user) !== sessionKey) {
         return { rows: [], truncated: false };

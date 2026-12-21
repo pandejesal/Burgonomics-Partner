@@ -24,6 +24,7 @@ import { chunkOrderBranchIds, isGlobalRole, resolveOrderReadScope, resolveScoped
 import { OPEN_ORDER_PAGE_SIZE, pageWasCapped } from '@/utils/orderWindow';
 import { branchIdForDeliveryStore } from '@/utils/storeBranchRegistry';
 import { orderMatchesDateRange } from '@/utils/orderBoardFilters';
+import { isStaleOrderConflict } from '@/utils/orderConflict';
 
 /**
  * Demo seeds are DEV-only (Runbook §8). Production shows real orders or an
@@ -308,17 +309,17 @@ export function asOrderStatusBumpError(error: unknown): OrderStatusBumpError {
   });
 }
 
-/** True when a bump failed because the shown status was stale (server 409 or
- * a stale/conflict/expected-status code — also matched in the message, since
- * an upstream plain-Error rethrow may have dropped the structured fields). */
+/**
+ * True when a bump failed because the shown status was stale (another terminal
+ * moved the order). Delegates to the ONE classifier in
+ * `@/utils/orderConflict`: a 409 alone is not proof, because the server also
+ * answers 409 for real refusals (DISPATCH_RIDER_REQUIRED, DELIVERY_OTP_REQUIRED,
+ * ORDER_NOT_PAID, …) that a refresh can never fix.
+ *
+ * Kept as the hook's exported name so existing importers/tests keep working.
+ */
 export function isStaleStatusConflict(error: unknown): boolean {
-  const rec = (error && typeof error === 'object' ? error : {}) as {
-    message?: unknown; status?: unknown; code?: unknown;
-  };
-  if (rec.status === 409) return true;
-  const text = `${typeof rec.code === 'string' ? rec.code : ''} ${
-    error instanceof Error ? error.message : typeof rec.message === 'string' ? rec.message : ''}`;
-  return /(stale|conflict|expected[_ ]?status)/i.test(text);
+  return isStaleOrderConflict(error);
 }
 
 export interface OrdersBoardCompleteness {

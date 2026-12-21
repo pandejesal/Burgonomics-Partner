@@ -63,3 +63,22 @@ export function canReleaseOrderRefund(
   if (session && isStalePrivilegedSession(session)) return false;
   return (REFUND_RELEASE_ROLES as readonly string[]).includes(role);
 }
+
+/**
+ * The roles the server admits to order-status WRITES
+ * (POST /orders/bumpStatus: accept/prepare/ready/dispatch/complete/void).
+ * Same server gate as cancellation, so it derives from the one matrix above:
+ * regional_manager and support can READ the board but their writes are
+ * refused, and a UI that offers them only opens a 403 wall.
+ */
+export const ORDER_STATUS_WRITE_ROLES: readonly UserRole[] = CANCEL_ORDER_ROLES;
+
+/** May this role change an order's status at all? Fails closed, stale sessions denied. */
+export function canWriteOrderStatus(
+  role: string | null | undefined,
+  session?: SessionSnapshot,
+): boolean {
+  if (!role) return false;
+  if (session && isStalePrivilegedSession(session)) return false;
+  return (ORDER_STATUS_WRITE_ROLES as readonly string[]).includes(role);
+}
