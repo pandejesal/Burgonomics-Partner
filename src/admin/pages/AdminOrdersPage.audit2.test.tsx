@@ -278,6 +278,17 @@ describe("A) cancellation is refused while a courier booking is live", () => {
         dispatchOrderId: "P-DEAD-3",
       }),
     ).toBeNull();
+    // A parked flag never hides a live in-house rider (manual assignment does
+    // not clear dispatchStatus, so manual_pending/dispatch_failed can linger).
+    expect(
+      courierCancelBlockReason({
+        orderStatus: "Ready",
+        dispatchType: "manual_branch_terminal",
+        deliveryStatus: "in_transit",
+        dispatchStatus: "manual_pending",
+        needsRebook: true,
+      }),
+    ).toMatch(/live courier booking/);
   });
 
   it("selectBulkCancellable drops orders with a live courier booking", () => {

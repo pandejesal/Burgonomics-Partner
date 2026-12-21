@@ -65,8 +65,7 @@ import { isStaleOrderConflict } from "@/utils/orderConflict";
 import { orderStatusWriteErrorMessage } from "@/utils/orderErrors";
 import {
   canAdvanceToDispatched,
-  hasLiveCourierBooking,
-  isParkedForDispatchDecision,
+  hasBlockingRiderForCancel,
   NO_RIDER_DISPATCH_COPY,
 } from "@/features/delivery/riderEvidence";
 import { isDispatchCancelBlocking } from "@/features/delivery/dispatchPendingCancel";
@@ -267,15 +266,8 @@ export function courierCancelBlockReason(
   // A parked/dead dispatch (rider cancelled, review hold, failed/manual lane)
   // keeps its old provider ids for reconciliation; those stale ids must not
   // make the OMS refuse to cancel a live order that no longer has a rider.
-  const parkedForDispatch = isParkedForDispatchDecision(o);
-  const courierInFlight =
-    !parkedForDispatch &&
-    (o.hasLiveCourierBooking === true ||
-      hasLiveCourierBooking(o) ||
-      o.deliveryStatus === "dispatched" ||
-      o.deliveryStatus === "in_transit" ||
-      Boolean(o.porterOrderId || o.borzoOrderId || o.shadowfaxOrderId || o.dispatchOrderId));
-  if (courierInFlight) {
+  // An explicit in-house rider still blocks even if a park flag lingers.
+  if (hasBlockingRiderForCancel(o)) {
     return (
       "A live courier booking is attached. Cancel the booking in the Delivery " +
       "Queue before cancelling this order."

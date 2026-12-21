@@ -19,6 +19,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   canAdvanceToDispatched,
   hasAssignedRider,
+  hasBlockingRiderForCancel,
   hasLiveCourierBooking,
   isParkedForDispatchDecision,
 } from '../src/features/delivery/riderEvidence';
@@ -192,6 +193,27 @@ describe('a delivery order at Ready with no rider is not "advanceable" to dispat
     for (const orderType of ['takeaway', 'dinein'] as const) {
       expect(canAdvanceToDispatched(readyDeliveryOrder({ orderType }))).toBe(true);
     }
+  });
+
+  it('blocks cancel for a live in-house rider even when a park flag lingers, but not for parked courier ids', () => {
+    expect(
+      hasBlockingRiderForCancel({
+        dispatchType: 'manual_branch_terminal',
+        deliveryStatus: 'in_transit',
+        dispatchStatus: 'manual_pending',
+        needsRebook: true,
+      })
+    ).toBe(true);
+    expect(
+      hasBlockingRiderForCancel({
+        deliveryStatus: 'rider_cancelled',
+        needsRebook: true,
+        dispatchOrderId: 'P-DEAD-1',
+        borzoOrderId: 'P-DEAD-1',
+      })
+    ).toBe(false);
+    expect(hasBlockingRiderForCancel({ deliveryStatus: 'dispatched' })).toBe(true);
+    expect(hasBlockingRiderForCancel(null)).toBe(false);
   });
 
   it('hides the advance control and says what to do instead', () => {

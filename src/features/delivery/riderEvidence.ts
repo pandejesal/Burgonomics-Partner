@@ -95,6 +95,31 @@ export function isParkedForDispatchDecision(
   );
 }
 
+/**
+ * True when cancelling the order must wait for the Delivery Queue: a live
+ * courier booking or an explicit in-house rider still owns fulfillment.
+ *
+ * A parked/dead dispatch keeps stale provider ids for reconciliation and must
+ * not block cancellation, but an in-house rider (manual_branch_terminal with
+ * an active deliveryStatus) stays a live assignment even when a park flag like
+ * manual_pending/dispatch_failed lingers alongside it.
+ */
+export function hasBlockingRiderForCancel(
+  order: Order | Record<string, any> | null | undefined
+): boolean {
+  const o = order as Record<string, any> | null | undefined;
+  if (!o) return false;
+  if (hasInHouseRider(o)) return true;
+  if (isParkedForDispatchDecision(o)) return false;
+  return (
+    o.hasLiveCourierBooking === true ||
+    hasLiveCourierBooking(o) ||
+    o.deliveryStatus === 'dispatched' ||
+    o.deliveryStatus === 'in_transit' ||
+    Boolean(o.porterOrderId || o.borzoOrderId || o.shadowfaxOrderId || o.dispatchOrderId)
+  );
+}
+
 /** True when a real rider (courier booking or in-house) is assigned. */
 export function hasAssignedRider(order: Order | Record<string, any> | null | undefined): boolean {
   return hasLiveCourierBooking(order) || hasInHouseRider(order);

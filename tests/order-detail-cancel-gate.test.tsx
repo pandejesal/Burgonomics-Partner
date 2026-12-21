@@ -164,6 +164,26 @@ describe('OrderDetailPage Cancel / Refund affordance matches the modal gate', ()
     }
   });
 
+  it('blocks cancel while an in-house rider is live even if a stale park flag lingers', async () => {
+    const previous = h.order;
+    h.order = {
+      ...h.order,
+      dispatchType: 'manual_branch_terminal',
+      deliveryStatus: 'in_transit',
+      dispatchStatus: 'manual_pending',
+      needsRebook: true,
+      dispatchOrderId: 'P-INHOUSE-1',
+    };
+    try {
+      const button = await mount('branch_owner');
+      expect(button).not.toBeNull();
+      expect(button!.disabled).toBe(true);
+      expect(container!.textContent).toMatch(/live courier booking/i);
+    } finally {
+      h.order = previous;
+    }
+  });
+
   it('opens the cancellation dialog from the button for an accepted role', async () => {
     const button = await mount('branch_owner');
     expect(button).not.toBeNull();
