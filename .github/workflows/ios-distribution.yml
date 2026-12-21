@@ -81,6 +81,7 @@ jobs:
     concurrency:
       group: ios-release
       cancel-in-progress: false
+      queue: max
     steps:
       # FIRST step, before checkout/install/native: a strict, no-secrets approval
       # check. GitHub's `==` is loose and case-insensitive, so the YAML `if:` above

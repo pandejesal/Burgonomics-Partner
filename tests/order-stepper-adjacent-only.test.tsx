@@ -128,6 +128,24 @@ describe('order stepper circles act only on adjacent steps (E2)', () => {
     expect(html).toContain('Status unavailable');
   });
 
+  it('readOnly hides every write control and keeps every circle disabled', () => {
+    const html = renderToStaticMarkup(
+      <OrderStatusStepper
+        currentStatus="preparing"
+        orderType="delivery"
+        order={LIVE_COURIER}
+        onUpdateStatus={() => {}}
+        readOnly
+      />,
+    );
+    const c = circles(html);
+    expect(c).toHaveLength(5);
+    expect(c.every((x) => x.disabled)).toBe(true);
+    expect(html).not.toContain('Rollback');
+    expect(html).not.toMatch(/Advance to/i);
+    expect(html).toContain('Read-only');
+  });
+
   it('accepted (server alias of confirmed) behaves like pending: next step enabled', () => {
     const alias = render({ currentStatus: 'accepted', orderType: 'takeaway' });
     const pending = render({ currentStatus: 'pending', orderType: 'takeaway' });

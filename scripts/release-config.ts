@@ -45,7 +45,11 @@ function isProductionFunctionsUrl(value: string): boolean {
   if (isPlaceholder(value)) return false;
   try {
     const url = new URL(value.trim());
-    return url.protocol === "https:" && url.hostname === PRODUCTION_FUNCTIONS_HOSTNAME;
+    return (
+      url.protocol === "https:" &&
+      url.hostname === PRODUCTION_FUNCTIONS_HOSTNAME &&
+      (url.port === "" || url.port === "443")
+    );
   } catch {
     return false;
   }

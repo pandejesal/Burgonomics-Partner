@@ -906,8 +906,9 @@ export function OrderDetailPage() {
               </div>
             )}
 
-            {/* Porter Delivery Dispatch Section */}
-            {isDelivery && (
+            {/* Porter Delivery Dispatch Section - only roles the server admits
+                to /dispatch/quote|book may spend money on a rider. */}
+            {isDelivery && canWriteOrderStatus(user?.role) && (
               <div className="pt-3 border-t border-neutral-800 space-y-2">
                 {/* Courier Quote: server-authoritative multi-provider quote.
                     The client-side Porter rate card (fabricated ₹40 + ₹10/km)

@@ -69,7 +69,7 @@ jobs:
           CI_SIMULATOR_ONLY: 'true'
           MOBILE_STAGING_ENV: ${{ secrets.MOBILE_STAGING_ENV }}
           STAGING_GOOGLE_SERVICE_INFO_PLIST_BASE64: ${{ secrets.STAGING_GOOGLE_SERVICE_INFO_PLIST_BASE64 }}
-      - run: npm run build:mobile -- --mode staging
+      - run: npm run build:mobile:staging
       - run: npx cap sync ios
       - run: node scripts/configure-ios-firebase.mjs
       - run: xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -destination "generic/platform=iOS Simulator" -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build

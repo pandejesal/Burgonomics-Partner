@@ -2574,18 +2574,45 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
           onClose={() => setBulkCancelSelection(null)}
           onConfirm={async () => {
             const selection = bulkCancelSelection;
-            // The selection was filtered when staged, but the live stream may
-            // have dispatched a courier since: never void an order with a live
-            // booking (or an unconfirmed cancellation) behind it.
-            const blocked = selection.filter(
+            // The selection was staged from an older snapshot. Resolve each
+            // order from the current read (live stream state, or a fresh
+            // history read) so a courier booked after staging is honoured.
+            let freshRows: RichOrder[];
+            try {
+              if (viewMode === "live") {
+                freshRows = orders;
+              } else {
+                const page = await adminOrdersService.getHistory(
+                  boardStoreFilter,
+                  HISTORY_PAGE_LIMIT,
+                );
+                freshRows = page.rows;
+              }
+            } catch {
+              throw new Error(
+                "Could not re-check the selected orders for live courier bookings - nothing was cancelled.",
+              );
+            }
+            const resolvedRows = selection.map(
+              (staged) => freshRows.find((row) => row.id === staged.id) ?? null,
+            );
+            const missing = resolvedRows.filter((row) => row === null).length;
+            const currentRows = resolvedRows.filter(
+              (row): row is RichOrder => row !== null,
+            );
+            const blocked = currentRows.filter(
               (o) => courierCancelBlockReason(o as Record<string, any>) !== null,
             );
-            const permitted = selection.filter(
+            const permitted = currentRows.filter(
               (o) => courierCancelBlockReason(o as Record<string, any>) === null,
             );
-            if (permitted.length === 0) {
-              throw new Error(
-                "No orders were cancelled — every selected order has a live courier booking. Cancel the bookings in the Delivery Queue first.",
+            if (missing > 0) {
+              toast.error(
+                `${missing} order${missing === 1 ? "" : "s"} NOT cancelled`,
+                {
+                  description:
+                    "No longer present in the current order read. Refresh the board before retrying.",
+                },
               );
             }
             if (blocked.length > 0) {
@@ -2595,6 +2622,13 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                   description:
                     "They have a live (or unconfirmed-cancel) courier booking. Settle it in the Delivery Queue first.",
                 },
+              );
+            }
+            if (permitted.length === 0) {
+              throw new Error(
+                blocked.length > 0
+                  ? "No orders were cancelled - every selected order has a live courier booking. Cancel the bookings in the Delivery Queue first."
+                  : "No orders were cancelled - the selected orders are no longer present in the current order read.",
               );
             }
             const results = await Promise.all(

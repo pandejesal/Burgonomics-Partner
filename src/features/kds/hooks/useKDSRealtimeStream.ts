@@ -960,15 +960,11 @@ export function useKDSRealtimeStream() {
   // Does the dataset on screen actually belong to the CURRENT scope? Between a
   // scope switch and the new scope's first delivery the fence renders an EMPTY
   // frame; priming the chime dedupe on that frame made every pre-existing
-  // ticket in the next snapshot look like an arrival (re-chime + alarm).
-  // On a fresh mount (no prior scope stamp) the first settled render retains
-  // prior priming/arrival behavior so a genuinely new order after an empty
-  // settled query still alerts. After a scope change the stamp names the OLD
-  // scope; the fence renders EMPTY until the new scope's data arrives, so
-  // priming must wait.
-  const datasetOwnedForAudio = regional
-    ? regionalFeedVerified
-    : liveOrdersScope === null || datasetOwnedByScope;
+  // ticket in the next snapshot look like an arrival (re-chime + alarm). Wait
+  // for data stamped with this scope - including on a fresh mount with a
+  // cached/settled empty one-shot query - then prime that first owned snapshot
+  // silently and arm the repeat loop without an immediate cue.
+  const datasetOwnedForAudio = regional ? regionalFeedVerified : datasetOwnedByScope;
 
   // Filter KDS active orders for current branch. Fail-closed: an order
   // without a branchId is unroutable (normalizeOrderDoc already resolves
@@ -1084,6 +1080,9 @@ export function useKDSRealtimeStream() {
       // Prime the set of known orders on initial load so page refresh doesn't blast chime
       audiblePendingOrders.forEach((o) => seenOrderIdsRef.current.add(o.id));
       initialLoadDoneRef.current = true;
+      // Arm the repeating loop for these pre-existing pending tickets without
+      // an immediate arrival cue (the kitchen did not just receive them).
+      syncKDSAlarmState(audiblePendingOrders.length, { silent: true });
       return;
     }
 

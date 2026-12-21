@@ -37,6 +37,7 @@ const h = vi.hoisted(() => ({
   listeners: [] as RecordedListener[],
   cueCalls: [] as Array<[boolean, number]>,
   syncCalls: [] as number[],
+  audibleSyncCalls: [] as number[],
   ordersValue: null as null | {
     orders: unknown[];
     isLoading: boolean;
@@ -82,8 +83,9 @@ vi.mock('@/utils/kdsAudio', () => ({
   },
   stopRepeatingKDSAlarm: vi.fn(),
   resetKDSAlarmState: vi.fn(),
-  syncKDSAlarmState: (pendingCount: number) => {
+  syncKDSAlarmState: (pendingCount: number, options?: { silent?: boolean }) => {
     h.syncCalls.push(pendingCount);
+    if (!options?.silent) h.audibleSyncCalls.push(pendingCount);
   },
 }));
 vi.mock('@/core/logging/logger', () => ({
@@ -156,6 +158,7 @@ describe('useKDSRealtimeStream — scope change must not re-chime pre-existing t
     h.listeners.length = 0;
     h.cueCalls.length = 0;
     h.syncCalls.length = 0;
+    h.audibleSyncCalls.length = 0;
     // The one-shot query is still in flight: the audio arm must wait for
     // real data (stream snapshot or settled query), never prime on an empty
     // mount, so snapshot A is the priming dataset — not a "new arrival".
@@ -236,7 +239,7 @@ describe('useKDSRealtimeStream — scope change must not re-chime pre-existing t
     await deliver(1, [orderDoc('o-b1', 'bB'), orderDoc('o-b2', 'bB'), orderDoc('o-b3', 'bB')]);
     expect(latest?.activeOrders.map((o) => o.id).sort()).toEqual(['o-b1', 'o-b2', 'o-b3']);
     expect(trueCues()).toHaveLength(0);
-    expect(h.syncCalls.filter((count) => count > 0)).toHaveLength(0);
+    expect(h.audibleSyncCalls.filter((count) => count > 0)).toHaveLength(0);
 
     // A genuinely new 4th order: exactly one arrival cue with the live count.
     await deliver(1, [
@@ -284,7 +287,31 @@ describe('useKDSRealtimeStream — scope change must not re-chime pre-existing t
 
     await deliver(1, [orderDoc('o-b1', 'bB'), orderDoc('o-b2', 'bB')]);
     expect(trueCues()).toHaveLength(0);
-    expect(h.syncCalls.filter((count) => count > 0)).toHaveLength(0);
+    expect(h.audibleSyncCalls.filter((count) => count > 0)).toHaveLength(0);
+    expect(h.syncCalls.at(-1)).toBe(2);
+  });
+
+  it('primes the first owned snapshot silently when a one-shot query is settled empty on mount', async () => {
+    h.ordersValue = { ...h.ordersValue!, isLoading: false, orders: [] };
+    signInAs({ id: 'owner_1', role: 'branch_owner', branchIds: ['bA'] });
+    await act(async () => {
+      useAppStore.setState({ selectedBranchId: 'bA' });
+    });
+    await mount();
+    expect(h.listeners).toHaveLength(1);
+
+    await deliver(0, [orderDoc('o-a1', 'bA'), orderDoc('o-a2', 'bA')]);
+    expect(trueCues()).toHaveLength(0);
+    expect(h.audibleSyncCalls.filter((count) => count > 0)).toHaveLength(0);
+    expect(h.syncCalls).toContain(2);
+
+    await deliver(0, [
+      orderDoc('o-a1', 'bA'),
+      orderDoc('o-a2', 'bA'),
+      orderDoc('o-a3', 'bA'),
+    ]);
+    expect(trueCues()).toHaveLength(1);
+    expect(trueCues()[0]).toEqual([true, 3]);
   });
 
   it('chimes for a paid online order the server reports as CONFIRMED (accepted alias)', async () => {

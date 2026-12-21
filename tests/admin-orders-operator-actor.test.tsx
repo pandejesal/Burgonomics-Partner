@@ -231,6 +231,10 @@ describe('AdminOrdersPage — bulk accept names the operator and reports one res
       page(),
       (el) => el.props?.confirmLabel === 'Cancel orders — no refund',
     )[0];
+    h.getHistory.mockResolvedValueOnce({
+      rows: [order({ id: 'ord_paid', orderStatus: 'New' })],
+      truncated: false,
+    });
     await dialog.props.onConfirm();
 
     expect(h.updates).toHaveBeenCalledWith(

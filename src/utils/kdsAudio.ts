@@ -309,7 +309,10 @@ function scheduleChime(ctx: AudioContext, gainMultiplier?: number): void {
  * A staff acknowledge (see acknowledgeKDSAlarm) silences the loop until the
  * pending count rises above the acknowledged level (i.e. new orders arrive).
  */
-export function syncKDSAlarmState(pendingCount: number): void {
+export function syncKDSAlarmState(
+  pendingCount: number,
+  options?: { silent?: boolean },
+): void {
   // Keep the latest backend truth so the alarm loop follows Firestore, not a
   // standalone front-end clock.
   currentPendingCount = pendingCount;
@@ -332,14 +335,18 @@ export function syncKDSAlarmState(pendingCount: number): void {
       stopRepeatingKDSAlarm();
       return;
     }
-    // New orders arrived — clear the acknowledge and resume alarming.
+    // New orders arrived - clear the acknowledge and resume alarming.
     setAcknowledgedPendingCount(null);
   }
 
-  // If not already looping, play immediately and start interval
+  // If not already looping, play immediately and start interval. A silent
+  // arm (initial priming / scope switch) starts the loop without the arrival
+  // cue so pre-existing tickets still get the repeating reminder.
   if (!repeatIntervalId) {
-    playKDSChime();
-    void triggerKDSHaptic();
+    if (!options?.silent) {
+      playKDSChime();
+      void triggerKDSHaptic();
+    }
     startRepeatingAlarmLoop();
   }
 }

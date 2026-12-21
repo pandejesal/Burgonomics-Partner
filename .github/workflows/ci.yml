@@ -209,7 +209,7 @@ jobs:
           CI_ANDROID_COMPILE_ONLY: 'true'
       # --mode staging: CI compile check only. A production-mode mobile build
       # without release values is not what this lane is meant to prove.
-      - run: npm run build:mobile -- --mode staging
+      - run: npm run build:mobile:staging
       - run: npx cap sync android
       - name: Make Gradle wrapper executable (fresh checkout may lack +x)
         run: chmod +x gradlew
@@ -258,7 +258,7 @@ jobs:
         run: node scripts/prepare-simulator-config.mjs
         env:
           CI_SIMULATOR_ONLY: 'true'
-      - run: npm run build:mobile -- --mode staging
+      - run: npm run build:mobile:staging
       - run: npx cap sync ios
       - run: node scripts/configure-ios-firebase.mjs
       - run: xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -destination "generic/platform=iOS Simulator" -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build
@@ -298,6 +298,7 @@ jobs:
     concurrency:
       group: android-release
       cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

@@ -209,6 +209,11 @@ describe('AdminOrdersPage — bulk cancel is honest and gated (F1)', () => {
     expect(dialog.props.description).toMatch(/money is NOT moved/i);
     expect(dialog.props.isDestructive).toBe(true);
 
+    // Re-check resolves the fresh history row for the staged order.
+    h.getHistory.mockResolvedValueOnce({
+      rows: [order({ id: 'ord_paid', orderStatus: 'New', paymentStatus: 'Paid' })],
+      truncated: false,
+    });
     await dialog.props.onConfirm();
 
     // Only the cancellable order was written; still no refund call.
@@ -227,6 +232,35 @@ describe('AdminOrdersPage — bulk cancel is honest and gated (F1)', () => {
     expect(h.toastSuccess).toHaveBeenCalledWith(
       '1 order cancelled — no refund was issued.',
     );
+  });
+
+  it('refuses an order whose history row gained a live courier after staging', async () => {
+    const view = page();
+    const table = findTable(view);
+    const cancel = table.props.bulkActions.find(
+      (action: { label: string }) => action.label === BULK_CANCEL_LABEL,
+    );
+    cancel.onClick([order({ id: 'ord_paid', orderStatus: 'New', paymentStatus: 'Paid' })]);
+
+    const dialog = findAll(
+      page(),
+      (el) => el.props?.confirmLabel === 'Cancel orders — no refund',
+    )[0];
+    h.getHistory.mockResolvedValueOnce({
+      rows: [
+        order({
+          id: 'ord_paid',
+          orderStatus: 'New',
+          paymentStatus: 'Paid',
+          dispatchOrderId: 'P-LIVE-1',
+          deliveryStatus: 'dispatched',
+        }),
+      ],
+      truncated: false,
+    });
+    await expect(dialog.props.onConfirm()).rejects.toThrow(/live courier booking/i);
+    expect(h.updates).not.toHaveBeenCalled();
+    expect(h.releaseRefund).not.toHaveBeenCalled();
   });
 
   it('does nothing (and says so) when every selected order is already settled', () => {
