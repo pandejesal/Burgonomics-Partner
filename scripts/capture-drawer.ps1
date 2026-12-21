@@ -21,10 +21,9 @@ $device = $Device
 $artifactDir = Join-Path -Path $PSScriptRoot -ChildPath "artifacts"
 New-Item -ItemType Directory -Force -Path $artifactDir | Out-Null
 function Invoke-Adb {
-    param([Parameter(ValueFromRemainingArguments = $true)][object[]]$AdbArgs)
-    & $adb @AdbArgs
+    & $adb @args
     if ($LASTEXITCODE -ne 0) {
-        throw "adb failed with exit code ${LASTEXITCODE}: $($AdbArgs -join ' ')"
+        throw "adb failed with exit code ${LASTEXITCODE}: $($args -join ' ')"
     }
 }
 

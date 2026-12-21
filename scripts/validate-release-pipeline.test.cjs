@@ -1755,7 +1755,7 @@ test('the dev-harness PowerShell scripts carry no machine-specific paths or seri
     );
     assert.match(
       script,
-      /function Invoke-Adb \{[\s\S]*?& \$adb @AdbArgs[\s\S]*?if \(\$LASTEXITCODE -ne 0\)/,
+      /function Invoke-Adb \{[\s\S]*?& \$adb @args[\s\S]*?if \(\$LASTEXITCODE -ne 0\)/,
       `${relative} helper must execute adb and inspect $LASTEXITCODE`,
     );
     assert.match(
