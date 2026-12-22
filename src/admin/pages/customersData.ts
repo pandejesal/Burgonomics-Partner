@@ -1,6 +1,7 @@
 import { toast } from "sonner";
 import { demoFixturesAllowed } from "../demoSurface";
 import { createLocalRecordId } from "./localRecordId";
+import { registerUserDataResetter } from "@/core/session/userDataResetRegistry";
 
 export interface AddressSnapshot {
   id: string;
@@ -163,6 +164,21 @@ class CustomerDataStorage {
     if (typeof window !== "undefined") {
       localStorage.setItem("burg_crm_customers", JSON.stringify(this.customers));
       localStorage.setItem("burg_crm_segments", JSON.stringify(this.segments));
+    }
+  }
+
+  private removeStoredData() {
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.removeItem("burg_crm_customers");
+      } catch {
+        /* restricted storage — in-memory arrays below are still cleared */
+      }
+      try {
+        localStorage.removeItem("burg_crm_segments");
+      } catch {
+        /* restricted storage */
+      }
     }
   }
 
@@ -389,6 +405,20 @@ class CustomerDataStorage {
     this.notify();
     return true;
   }
+
+  /**
+   * Drop every in-memory record on sign-out/account switch so the next
+   * operator can neither view nor re-persist the previous operator's CRM data.
+   * Notifies subscribers without calling saveToStorage, so resetting after the
+   * localStorage purge cannot recreate empty keys that read as persisted cache.
+   */
+  reset() {
+    this.customers = [];
+    this.segments = [];
+    this.removeStoredData();
+    this.listeners.forEach((listener) => listener());
+  }
 }
 
 export const customerStorage = new CustomerDataStorage();
+registerUserDataResetter(() => customerStorage.reset());

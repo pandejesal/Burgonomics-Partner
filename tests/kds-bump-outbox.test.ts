@@ -78,9 +78,26 @@ describe('F4 — KDS offline bump outbox TTL + shape validation', () => {
     };
     try {
       const queue = [bump()];
-      writePendingKdsBumps(queue);
+      expect(writePendingKdsBumps(queue)).toBe(true);
       const raw = (globalThis as any).window.localStorage.getItem('kds-pending-bumps:v1');
       expect(readPendingKdsBumps(raw, NOW).fresh).toEqual(queue);
+    } finally {
+      delete (globalThis as unknown as Record<string, unknown>).window;
+    }
+  });
+
+  it('reports a failed storage write instead of pretending the bump was queued', () => {
+    (globalThis as unknown as Record<string, unknown>).window = {
+      localStorage: {
+        getItem: () => null,
+        setItem: () => {
+          throw new Error('QuotaExceededError: storage full');
+        },
+        removeItem: () => undefined,
+      },
+    };
+    try {
+      expect(writePendingKdsBumps([bump()])).toBe(false);
     } finally {
       delete (globalThis as unknown as Record<string, unknown>).window;
     }

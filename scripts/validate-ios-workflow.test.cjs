@@ -514,6 +514,17 @@ test('distribution gate: workflow file encodes the same conjuncts', (t) => {
       );
       continue;
     }
+    // 2026-12-22: the post-export IPA verifier needs only APPLE_TEAM_ID to
+    // compare the signed entitlements/profile against the expected identity.
+    if (/Verify exported IPA/.test(String(step.name || ''))) {
+      assert.deepStrictEqual(
+        Object.keys(env),
+        ['APPLE_TEAM_ID'],
+        'the IPA verify step may hold only APPLE_TEAM_ID'
+      );
+      assert.strictEqual(env.APPLE_TEAM_ID, '${{ secrets.APPLE_TEAM_ID }}');
+      continue;
+    }
     assert.match(
       String(step.name || ''),
       /Require signing material|Archive and export signed IPA/,
@@ -558,7 +569,11 @@ test('distribution artifact is accurately named with bounded retention', (t) => 
   for (const upload of uploads) {
     const withBlock = upload.with || {};
     assert.ok(withBlock['retention-days'], 'retention must be bounded');
-    assert.match(String(withBlock.path || ''), /\.ipa$|ipa\//, 'only the IPA path may be uploaded here');
+    assert.strictEqual(
+      String(withBlock.path || ''),
+      'build/ipa/App.ipa',
+      'upload-artifact must reference the exact verified IPA path, not a glob'
+    );
     assert.ok(!/store|publish|submit/i.test(String(withBlock.name || '')), 'artifact name must not imply store submission');
   }
   // Store tooling is forbidden everywhere EXCEPT the gated TestFlight step
@@ -882,14 +897,47 @@ test("distribution: TestFlight upload is opt-in, gated and cleans up its key", (
   // It uploads the IPA the archive step exported - after the archive ran.
   const archiveIdx = job.steps.findIndex((s) => (s.run || "").includes("archive_ios.py"));
   assert.ok(job.steps.indexOf(step) > archiveIdx, "upload must run after the archive step");
+  assert.ok(
+    job.steps.indexOf(step) > job.steps.findIndex((s) => (s.run || "").includes("verify_ios_ipa.py")),
+    "upload must run after IPA verification"
+  );
   assert.ok(step.run.includes("xcrun altool --upload-app --type ios"));
   assert.ok(step.run.includes('"${#ipas[@]}" -ne 1'), "must refuse zero or several IPAs");
+  assert.ok(
+    step.run.includes('--file "build/ipa/App.ipa"'),
+    "TestFlight must upload the exact verified IPA path"
+  );
+  assert.ok(
+    step.run.includes('"${ipas[0]}" != "build/ipa/App.ipa"'),
+    "TestFlight must reject an unexpected IPA filename"
+  );
 
   // The key is removed on exit, success or failure.
   assert.ok(/trap 'rm -rf "\$keys_dir"' EXIT/.test(step.run), "key directory must be trapped for removal");
 
   // Only the App Store Connect key is exposed to this step.
   assert.deepEqual(Object.keys(step.env).sort(), ["ASC_API_KEY_BASE64", "ASC_ISSUER_ID", "ASC_KEY_ID"]);
+});
+
+test("distribution verifies the exported IPA before artifact and TestFlight uploads", () => {
+  const doc = loadYaml(DISTRIBUTION_WORKFLOW);
+  const job = Object.values(doc.jobs || {})[0];
+  const steps = job.steps || [];
+  const archiveIndex = steps.findIndex((s) => String(s.run || "").includes("archive_ios.py"));
+  const verifyIndex = steps.findIndex((s) => String(s.run || "").includes("verify_ios_ipa.py"));
+  const uploadIndex = steps.findIndex((s) => String(s.uses || "").includes("upload-artifact"));
+  const testflightIndex = steps.findIndex((s) => /TestFlight/.test(String(s.name || "")));
+  assert.ok(archiveIndex !== -1, "archive step missing");
+  assert.ok(verifyIndex > archiveIndex, "verify step must run after archive");
+  assert.ok(uploadIndex > verifyIndex, "verify step must run before artifact upload");
+  assert.ok(testflightIndex > verifyIndex, "verify step must run before TestFlight upload");
+  const verify = steps[verifyIndex];
+  assert.match(String(verify.run || ""), /--ipa build\/ipa\/App\.ipa\b/);
+  assert.match(String(verify.run || ""), /--bundle-id com\.burgonomics\.partner\b/);
+  assert.deepEqual(Object.keys(verify.env || {}), ["APPLE_TEAM_ID"]);
+  assert.equal((verify.env || {}).APPLE_TEAM_ID, "${{ secrets.APPLE_TEAM_ID }}");
+  assert.ok(fs.existsSync(path.join(PARTNER_ROOT, "scripts", "verify_ios_ipa.py")));
+  assert.ok(fs.existsSync(path.join(PARTNER_ROOT, "scripts", "test_verify_ios_ipa.py")));
 });
 
 // ---------------------------------------------------------------------------
@@ -999,11 +1047,13 @@ test('signed release lanes serialize with cancel-in-progress false (F8)', () => 
   const distJob = Object.values(distribution.jobs || {})[0];
   assert.strictEqual(distJob.concurrency && distJob.concurrency.group, 'ios-release', 'iOS release concurrency group missing');
   assert.strictEqual(distJob.concurrency['cancel-in-progress'], false, 'iOS release must never cancel a signing run');
+  assert.strictEqual(distJob.concurrency.queue, 'max', 'iOS release must queue with queue: max');
 
   const ci = loadYaml(WORKFLOW);
   const release = ci.jobs['release-aab'];
   assert.strictEqual(release.concurrency && release.concurrency.group, 'android-release', 'Android release concurrency group missing');
   assert.strictEqual(release.concurrency['cancel-in-progress'], false, 'Android release must never cancel a signing run');
+  assert.strictEqual(release.concurrency.queue, 'max', 'Android release must queue with queue: max');
   // Concurrency is job-scoped: a workflow-level group would serialize every CI
   // run (including ordinary PR checks) behind one lane.
   assert.strictEqual(ci.concurrency, undefined, 'ci.yml must not serialize the whole workflow');

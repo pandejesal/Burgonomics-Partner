@@ -1,5 +1,6 @@
 // Comprehensive High-Fidelity Payment Data Center for BURGONOMICS Admin Portal
 import { toast } from "sonner";
+import { registerUserDataResetter } from "@/core/session/userDataResetRegistry";
 // `generateSecureId` was only used by the removed demo refund mutators.
 
 export interface TransactionDetails {
@@ -920,12 +921,18 @@ const INITIAL_DUPLICATES: DuplicateAttempt[] = import.meta.env.DEV ? [
   },
 ] : [];
 
+// Deep-clone the DEV seed arrays so per-operator mutations (resolveDuplicate)
+// cannot corrupt the seed used by reset() on sign-out/account switch.
+function cloneSeed<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
 // Persistent state class in-memory
 class PaymentDataStorage {
-  private txns = [...INITIAL_TRANSACTIONS];
-  private refunds = [...INITIAL_REFUNDS];
-  private discrepancies = [...INITIAL_DISCREPANCIES];
-  private duplicates = [...INITIAL_DUPLICATES];
+  private txns = cloneSeed(INITIAL_TRANSACTIONS);
+  private refunds = cloneSeed(INITIAL_REFUNDS);
+  private discrepancies = cloneSeed(INITIAL_DISCREPANCIES);
+  private duplicates = cloneSeed(INITIAL_DUPLICATES);
   private listeners: Array<() => void> = [];
 
   private notify() {
@@ -997,8 +1004,22 @@ class PaymentDataStorage {
     this.notify();
     return true;
   }
+
+  /**
+   * Return the in-memory ledger to its initial state on sign-out/account
+   * switch so one operator's local duplicate resolutions do not carry over to
+   * the next operator on a shared terminal.
+   */
+  reset() {
+    this.txns = cloneSeed(INITIAL_TRANSACTIONS);
+    this.refunds = cloneSeed(INITIAL_REFUNDS);
+    this.discrepancies = cloneSeed(INITIAL_DISCREPANCIES);
+    this.duplicates = cloneSeed(INITIAL_DUPLICATES);
+    this.notify();
+  }
 }
 
 export const paymentStorage = new PaymentDataStorage();
+registerUserDataResetter(() => paymentStorage.reset());
 export type { TransactionDetails as PaymentTransaction };
 export type { RefundDetails as RefundTransaction };

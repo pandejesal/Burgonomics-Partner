@@ -19,6 +19,13 @@
  * so a store/storage failure can never block the fail-closed sign-out.
  */
 
+import {
+  PETPOOJA_OUTBOX_STORAGE_KEY,
+  POS_SYNC_PENDING_KEY_PREFIX,
+  storageKeysWithPrefixes,
+} from '@/core/session/userDataStorageKeys';
+import { runUserDataResetters } from '@/core/session/userDataResetRegistry';
+
 export interface SessionSnapshot {
   readonly user?: { readonly role?: string | null } | null;
   readonly firebaseUser?: unknown | null;
@@ -29,13 +36,22 @@ export interface SessionSnapshot {
 const APP_STORAGE_KEY = 'burgonomics-partner-app-storage';
 /** authStore's cached-profile key — stale identity must not survive. */
 const CACHED_PROFILE_KEY = 'burg.partner.auth.cachedProfile';
-/** Order-bearing localStorage caches (KDS pending bumps/checklist). */
-const ORDER_CACHE_KEYS = ['kds-pending-bumps:v1', 'kds-checklist:v1'] as const;
+/** Order-bearing localStorage caches (KDS pending bumps/checklist + outbox). */
+const ORDER_CACHE_KEYS = [
+  'kds-pending-bumps:v1',
+  'kds-checklist:v1',
+  PETPOOJA_OUTBOX_STORAGE_KEY,
+] as const;
 
 const SESSION_SCOPED_STORAGE_KEYS: readonly string[] = [
   APP_STORAGE_KEY,
   CACHED_PROFILE_KEY,
   ...ORDER_CACHE_KEYS,
+];
+
+/** Dynamic per-outlet POS sync-pending ledgers (`...posSyncPending.<branchId>`). */
+const SESSION_SCOPED_STORAGE_PREFIXES: readonly string[] = [
+  POS_SYNC_PENDING_KEY_PREFIX,
 ];
 
 /**
@@ -53,9 +69,17 @@ export function isStalePrivilegedSession(snapshot: SessionSnapshot | null | unde
 
 function removeSessionStorageKeys(): void {
   if (typeof window === 'undefined') return;
-  for (const key of SESSION_SCOPED_STORAGE_KEYS) {
+  let storage: Storage;
+  try {
+    storage = window.localStorage;
+  } catch {
+    return;
+  }
+  if (!storage) return;
+  const prefixedKeys = storageKeysWithPrefixes(storage, SESSION_SCOPED_STORAGE_PREFIXES);
+  for (const key of [...SESSION_SCOPED_STORAGE_KEYS, ...prefixedKeys]) {
     try {
-      window.localStorage.removeItem(key);
+      storage.removeItem(key);
     } catch {
       /* restricted storage — the in-memory reset below still applies */
     }
@@ -70,6 +94,11 @@ function removeSessionStorageKeys(): void {
  * outlet.
  */
 export async function clearSessionScopedState(): Promise<void> {
+  try {
+    runUserDataResetters();
+  } catch {
+    /* reset hook unavailable — storage purge below still applies */
+  }
   removeSessionStorageKeys();
   try {
     const { useAppStore } = await import('@/stores/appStore');

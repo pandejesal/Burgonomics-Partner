@@ -53,6 +53,7 @@ const EVENT_IDS = [
   'dashboardService.scope_resolve_failed',
   'dashboardService.reconciliation_unavailable',
   'kds.bump_queued_offline',
+  'kds.bump_queue_failed',
   'kds.bump_conflict',
   'kds.bump_failed',
   'kds.recall_failed',

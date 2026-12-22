@@ -1,5 +1,6 @@
 import { toast } from "sonner";
 import { createLocalRecordId } from "./localRecordId";
+import { registerUserDataResetter } from "@/core/session/userDataResetRegistry";
 
 export interface MarketingCampaign {
   id: string;
@@ -280,6 +281,25 @@ class MarketingDataStorage {
     }
   }
 
+  private removeStoredData() {
+    if (typeof window === "undefined") return;
+    const keys = [
+      "burg_mkt_campaigns",
+      "burg_mkt_templates",
+      "burg_mkt_offers",
+      "burg_mkt_automations",
+      "burg_mkt_history",
+      "burg_mkt_push_logs",
+    ];
+    for (const key of keys) {
+      try {
+        localStorage.removeItem(key);
+      } catch {
+        /* restricted storage — in-memory arrays below are still cleared */
+      }
+    }
+  }
+
   subscribe(listener: () => void) {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -496,6 +516,24 @@ class MarketingDataStorage {
     this.notify();
     return true;
   }
+
+  /**
+   * Drop every in-memory marketing record on sign-out/account switch so the
+   * next operator can neither view nor re-persist the previous operator's
+   * campaigns/offers/templates. Notifies subscribers without calling
+   * saveToStorage (which would recreate storage keys the purge just removed).
+   */
+  reset() {
+    this.campaigns = [];
+    this.templates = [];
+    this.offers = [];
+    this.automations = [];
+    this.history = [];
+    this.pushLogs = [];
+    this.removeStoredData();
+    this.listeners.forEach((listener) => listener());
+  }
 }
 
 export const marketingStorage = new MarketingDataStorage();
+registerUserDataResetter(() => marketingStorage.reset());

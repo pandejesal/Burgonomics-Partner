@@ -1,54 +1,44 @@
 import { queryClient } from '@/App';
 import { resetKDSAlarmState } from '@/utils/kdsAudio';
+import {
+  USER_DATA_LOCALSTORAGE_KEYS,
+  USER_DATA_LOCALSTORAGE_PREFIXES,
+  storageKeysWithPrefixes,
+} from './userDataStorageKeys';
+import { runUserDataResetters } from './userDataResetRegistry';
 
-/**
- * All user-data localStorage keys used by the partner app.
- * Keep in sync with any new localStorage keys that store user-specific data.
- * Infrastructure keys (auth persistence, theme) are NOT cleared — they are
- * device-level preferences that should survive sign-out.
- */
-export const USER_DATA_LOCALSTORAGE_KEYS = [
-  // CRM (customersData.ts)
-  'burg_crm_customers',
-  'burg_crm_segments',
-
-  // Marketing (marketingData.ts)
-  'burg_mkt_campaigns',
-  'burg_mkt_templates',
-  'burg_mkt_offers',
-  'burg_mkt_automations',
-  'burg_mkt_history',
-  'burg_mkt_push_logs',
-
-  // KDS (KDSPage.tsx, useKDSRealtimeStream.ts)
-  'kds-pending-bumps:v1',
-  'kds-checklist:v1',
-  'kds-audio-intro-seen:v1',
-
-  // Printer settings (ThermalPrinterSettings.tsx)
-  'burgonomics_printer_config',
-
-  // Admin theme (ThemeContext.tsx) — device preference, NOT cleared
-  // KDS audio mute (kdsAudio.ts) — device preference, NOT cleared
-
-  // Any future user-data keys should be added here
-] as const;
+export {
+  USER_DATA_LOCALSTORAGE_KEYS,
+  USER_DATA_LOCALSTORAGE_PREFIXES,
+} from './userDataStorageKeys';
 
 /**
  * True when user-data caches are still on disk. A reloaded terminal has an
  * empty in-memory store, so the auth listener cannot infer a previous operator
  * from memory alone; this lets the null transition purge a dormant session's
  * caches without wiping an untouched terminal.
+ *
+ * Exact keys plus dynamic prefixed families (Petpooja outbox, per-outlet POS
+ * sync-pending ledgers) both count: they carry customer/order data and must
+ * trigger the same dormant-session purge.
  */
 export function hasPersistedUserCaches(): boolean {
   if (typeof window === "undefined") return false;
-  return USER_DATA_LOCALSTORAGE_KEYS.some((key) => {
-    try {
-      return localStorage.getItem(key) !== null;
-    } catch {
-      return false;
-    }
-  });
+  try {
+    const storage = window.localStorage;
+    if (!storage) return false;
+    const hasExactKey = USER_DATA_LOCALSTORAGE_KEYS.some((key) => {
+      try {
+        return storage.getItem(key) !== null;
+      } catch {
+        return false;
+      }
+    });
+    if (hasExactKey) return true;
+    return storageKeysWithPrefixes(storage, USER_DATA_LOCALSTORAGE_PREFIXES).length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -65,9 +55,34 @@ export function clearAppCaches(): void {
     console.warn('[clearAppCaches] queryClient.clear() failed:', e);
   }
 
-  // 2. localStorage user-data keys
+  // 2. In-memory admin storage singletons (registered by loaded admin chunks)
+  //    Clear memory before touching storage so a mounted subscriber cannot
+  //    re-persist the previous operator's records after the purge below.
+  try {
+    runUserDataResetters();
+  } catch (e) {
+    console.warn('[clearAppCaches] runUserDataResetters() failed:', e);
+  }
+
+  // 3. localStorage user-data keys (fixed keys + dynamic per-outlet families)
   if (typeof window !== 'undefined') {
+    let storage: Storage | null = null;
+    try {
+      storage = window.localStorage;
+    } catch (e) {
+      console.warn('[clearAppCaches] localStorage unreadable:', e);
+    }
     for (const key of USER_DATA_LOCALSTORAGE_KEYS) {
+      try {
+        localStorage.removeItem(key);
+      } catch (e) {
+        console.warn(`[clearAppCaches] localStorage.removeItem("${key}") failed:`, e);
+      }
+    }
+    const prefixedKeys = storage
+      ? storageKeysWithPrefixes(storage, USER_DATA_LOCALSTORAGE_PREFIXES)
+      : [];
+    for (const key of prefixedKeys) {
       try {
         localStorage.removeItem(key);
       } catch (e) {
@@ -76,10 +91,10 @@ export function clearAppCaches(): void {
     }
   }
 
-  // 3. KDS in-memory pending bumps are cleared by the hook's own cleanup
+  // 4. KDS in-memory pending bumps are cleared by the hook's own cleanup
   //    when the component unmounts (useKDSRealtimeStream returns unsubscribe)
 
-  // 4. KDS alarm scope (module state)
+  // 5. KDS alarm scope (module state)
   try {
     resetKDSAlarmState();
   } catch (e) {

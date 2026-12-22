@@ -812,3 +812,117 @@ describe('stock mode pulls real stock data, never a health ping', () => {
     expect(rep.updated).toBe(0);
   });
 });
+
+describe('O4 — replay merges into the current outbox instead of overwriting concurrent enqueues', () => {
+  beforeEach(() => {
+    try {
+      localStorage.clear();
+    } catch {
+      // non-DOM env — in-memory outbox
+    }
+  });
+
+  it('keeps a KOT enqueued during an acknowledged replay', async () => {
+    const { order, store } = createValidOrderAndStore();
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl: failingFetch,
+      outboxKey: 'test.outbox.replay-concurrent-ack',
+      breakerThreshold: 100,
+    });
+    const first = await gw.pushOrder('ord_before', order, store);
+    expect(first.acknowledged).toBe(false);
+    expect((await gw.getQueues()).waitingJobsCount).toBe(1);
+
+    let started!: () => void;
+    let release!: () => void;
+    const replayStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const allowReplay = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let fetchCalls = 0;
+    const concurrentFetch = (async (_url: any, init?: RequestInit) => {
+      fetchCalls += 1;
+      const body = JSON.parse(String(init?.body)) as { orderId?: string };
+      if (body.orderId === 'ord_during') {
+        throw new Error('proxy down for the concurrent order');
+      }
+      started();
+      await allowReplay;
+      return new Response(JSON.stringify({ success: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+    (gw as unknown as { fetchImpl: typeof fetch }).fetchImpl = concurrentFetch;
+
+    const replayPromise = gw.replayWebhook('any');
+    await replayStarted;
+
+    // A new KOT is queued while the replay POST for ord_before is in flight.
+    const during = await gw.pushOrder('ord_during', { ...order, id: 'ord_during' }, store);
+    expect(during.acknowledged).toBe(false);
+    expect(
+      (await gw.getQueues()).jobs.map((job) => job.payload.orderId).sort(),
+    ).toEqual(['ord_before', 'ord_during']);
+
+    release();
+    const replay = await replayPromise;
+
+    expect(replay).toEqual({ acknowledged: true, replayed: 1, remaining: 1 });
+    const queues = await gw.getQueues();
+    expect(queues.jobs.map((job) => job.payload.orderId)).toEqual(['ord_during']);
+    expect(fetchCalls).toBe(2);
+  });
+
+  it('keeps a KOT enqueued during a failed replay alongside the updated failed row', async () => {
+    const { order, store } = createValidOrderAndStore();
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl: failingFetch,
+      outboxKey: 'test.outbox.replay-concurrent-fail',
+      breakerThreshold: 100,
+    });
+    await gw.pushOrder('ord_before', order, store);
+
+    let started!: () => void;
+    let release!: () => void;
+    const replayStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const allowReplay = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const concurrentFetch = (async (_url: any, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { orderId?: string };
+      if (body.orderId === 'ord_during') {
+        throw new Error('proxy down for the concurrent order');
+      }
+      started();
+      await allowReplay;
+      throw new Error('replay network failure');
+    }) as typeof fetch;
+    (gw as unknown as { fetchImpl: typeof fetch }).fetchImpl = concurrentFetch;
+
+    const replayPromise = gw.replayWebhook('any');
+    await replayStarted;
+    const during = await gw.pushOrder('ord_during', { ...order, id: 'ord_during' }, store);
+    expect(during.acknowledged).toBe(false);
+
+    release();
+    const replay = await replayPromise;
+
+    expect(replay.acknowledged).toBe(false);
+    expect(replay.replayed).toBe(0);
+    expect(replay.remaining).toBe(2);
+    const queues = await gw.getQueues();
+    const byOrder = new Map(queues.jobs.map((job) => [job.payload.orderId, job]));
+    expect(byOrder.has('ord_before')).toBe(true);
+    expect(byOrder.has('ord_during')).toBe(true);
+    expect(byOrder.get('ord_before')?.attempts).toBe(1);
+    expect(byOrder.get('ord_before')?.errorMessage).toContain('replay network failure');
+    expect(byOrder.get('ord_during')?.attempts).toBe(0);
+  });
+});

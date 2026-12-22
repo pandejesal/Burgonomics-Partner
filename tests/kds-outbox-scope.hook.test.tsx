@@ -914,4 +914,43 @@ describe('useKDSRealtimeStream — outbox replay ownership', () => {
     expect(afterSecondAck.some((entry) => entry.orderId === 'A2')).toBe(false);
     expect(h.bumpCalls.filter((call) => call.orderId === 'A1')).toHaveLength(1);
   });
+
+  it('O6: an offline bump whose storage write fails is reported NOT queued', async () => {
+    h.orders = [boardOrder('Q1', 'branch_1')];
+    await mount();
+    await deliver([boardOrder('Q1', 'branch_1')]);
+    // Positive premise: the ticket is on the board and bumpable.
+    expect(latest!.activeOrders.some((o) => o.id === 'Q1')).toBe(true);
+
+    setOnline(false);
+    h.bumpMode = 'reject';
+    h.toastError.mockClear();
+    h.toastSuccess.mockClear();
+
+    const originalSetItem = Storage.prototype.setItem;
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, 'setItem')
+      .mockImplementation(function (this: Storage, key: string, value: string) {
+        if (key === KEY) throw new Error('QuotaExceededError: storage full');
+        return originalSetItem.call(this, key, value);
+      });
+    try {
+      await act(async () => {
+        await latest!.bumpOrder('Q1', 'preparing');
+        await flush();
+      });
+    } finally {
+      setItemSpy.mockRestore();
+    }
+
+    // The mutation was attempted, failed offline, and its queue write threw.
+    expect(h.bumpCalls).toHaveLength(1);
+    expect(readQueue()).toEqual([]);
+    expect(window.localStorage.getItem(KEY)).toBeNull();
+
+    const messages = h.toastError.mock.calls.map((call) => String(call[0]));
+    expect(messages.some((message) => /not queued/i.test(message))).toBe(true);
+    expect(messages.some((message) => /bump queued/i.test(message))).toBe(false);
+    expect(h.toastSuccess).not.toHaveBeenCalled();
+  });
 });

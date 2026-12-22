@@ -200,8 +200,13 @@ function inspectReleaseJob(jobObject) {
   const concurrency = jobObject.concurrency;
   if (!concurrency || concurrency.group !== 'android-release') {
     problems.push("release-aab must declare concurrency group 'android-release' so two signed runs cannot race");
-  } else if (concurrency['cancel-in-progress'] !== false) {
-    problems.push('release-aab concurrency must set cancel-in-progress: false (never kill a signing run)');
+  } else {
+    if (concurrency['cancel-in-progress'] !== false) {
+      problems.push('release-aab concurrency must set cancel-in-progress: false (never kill a signing run)');
+    }
+    if (concurrency.queue !== 'max') {
+      problems.push('release-aab concurrency must set queue: max so a second dispatch queues instead of dropping');
+    }
   }
   if (jobObject['timeout-minutes'] !== 45) {
     problems.push('release-aab must keep a 45m timeout');
@@ -237,6 +242,42 @@ function inspectReleaseJob(jobObject) {
     // must fail before the signed build, not after it.
     for (const name of ['RELEASE_STORE_PASSWORD', 'RELEASE_KEY_PASSWORD', 'RELEASE_KEY_ALIAS', 'RELEASE_CERT_SHA256']) {
       if (!body.includes(name)) problems.push(`fail-closed preflight no longer checks ${name}`);
+    }
+  }
+  // Artifact upload must name the exact verified release AAB (no *.aab glob),
+  // keep if-no-files-found: error and bounded retention matching the other lanes.
+  const expectedAab = 'android/app/build/outputs/bundle/release/app-release.aab';
+  const uploadIndex = steps(jobObject).findIndex((step) =>
+    String(step.uses || '').startsWith('actions/upload-artifact')
+  );
+  const uploadSteps = steps(jobObject).filter((step) =>
+    String(step.uses || '').startsWith('actions/upload-artifact')
+  );
+  if (uploadSteps.length !== 1) {
+    problems.push(`release-aab must declare exactly one upload-artifact step, found ${uploadSteps.length}`);
+  } else {
+    const withBlock = uploadSteps[0].with && typeof uploadSteps[0].with === 'object' ? uploadSteps[0].with : {};
+    if (withBlock.path !== expectedAab) {
+      problems.push(`release-aab upload-artifact must use the exact verified release AAB path ${expectedAab}, got ${JSON.stringify(withBlock.path)}`);
+    }
+    if (withBlock['if-no-files-found'] !== 'error') {
+      problems.push('release-aab upload-artifact must keep if-no-files-found: error');
+    }
+    if (withBlock['retention-days'] !== 14) {
+      problems.push('release-aab upload-artifact must set retention-days: 14 (match the other lanes)');
+    }
+  }
+  const verifyIndex = steps(jobObject).findIndex((step) =>
+    /\bbash\s+scripts\/verify-release-cert\.sh\s+/.test(stepRun(step))
+  );
+  if (verifyIndex === -1) {
+    problems.push('release-aab must verify the release certificate before upload');
+  } else {
+    if (!stepRun(steps(jobObject)[verifyIndex]).includes(expectedAab)) {
+      problems.push('release-aab certificate verification must target the exact release AAB path');
+    }
+    if (uploadIndex !== -1 && verifyIndex > uploadIndex) {
+      problems.push('release-aab certificate verification must precede the artifact upload');
     }
   }
   return problems;
@@ -467,7 +508,7 @@ const RELEASE_GATE = [
 const cleanReleaseFixture = () => ({
   if: RELEASE_GATE,
   environment: 'android-release',
-  concurrency: { group: 'android-release', 'cancel-in-progress': false },
+  concurrency: { group: 'android-release', 'cancel-in-progress': false, queue: 'max' },
   'timeout-minutes': 45,
   steps: [
     {
@@ -486,6 +527,7 @@ const cleanReleaseFixture = () => ({
     { name: 'Fail closed if release secrets missing', run: 'test -n "$RELEASE_STORE_PASSWORD"\ntest -n "$RELEASE_KEY_PASSWORD"\ntest -n "$RELEASE_KEY_ALIAS"\ntest -n "$RELEASE_CERT_SHA256"' },
     { run: './gradlew bundleRelease --stacktrace', env: { RELEASE_CERT_SHA256: '${{ secrets.RELEASE_CERT_SHA256 }}' } },
     { run: 'bash scripts/verify-release-cert.sh android/app/build/outputs/bundle/release/app-release.aab' },
+    { uses: 'actions/upload-artifact@v4', with: { name: 'partner-release-aab', path: 'android/app/build/outputs/bundle/release/app-release.aab', 'if-no-files-found': 'error', 'retention-days': 14 } },
   ],
 });
 
@@ -503,13 +545,48 @@ test('release guard: every missing gate conjunct closes, like the iOS truth tabl
     'no named environment': { environment: undefined },
     'wrong environment': { environment: 'production' },
     'no concurrency': { concurrency: undefined },
-    'cancel-in-progress true': { concurrency: { group: 'android-release', 'cancel-in-progress': true } },
-    'wrong concurrency group': { concurrency: { group: 'ci', 'cancel-in-progress': false } },
+    'cancel-in-progress true': { concurrency: { group: 'android-release', 'cancel-in-progress': true, queue: 'max' } },
+    'queue dropped': { concurrency: { group: 'android-release', 'cancel-in-progress': false } },
+    'wrong concurrency group': { concurrency: { group: 'ci', 'cancel-in-progress': false, queue: 'max' } },
   };
   for (const [label, override] of Object.entries(mutations)) {
     const problems = inspectReleaseJob({ ...cleanReleaseFixture(), ...override }).join('\n');
     assert.ok(problems.length > 0, `release guard must reject: ${label}`);
   }
+  const queueProblems = inspectReleaseJob({
+    ...cleanReleaseFixture(),
+    concurrency: { group: 'android-release', 'cancel-in-progress': false },
+  }).join('\n');
+  assert.match(queueProblems, /queue: max/);
+});
+
+test('release guard: upload uses the exact verified AAB path with 14-day retention', () => {
+  assert.deepStrictEqual(inspectReleaseJob(cleanReleaseFixture()), []);
+
+  const glob = cleanReleaseFixture();
+  const globUpload = glob.steps.find((step) => String(step.uses || '').startsWith('actions/upload-artifact'));
+  globUpload.with.path = 'android/app/build/outputs/bundle/release/*.aab';
+  assert.match(inspectReleaseJob(glob).join('\n'), /exact verified release AAB path/);
+
+  const noRetention = cleanReleaseFixture();
+  delete noRetention.steps.find((step) =>
+    String(step.uses || '').startsWith('actions/upload-artifact')
+  ).with['retention-days'];
+  assert.match(inspectReleaseJob(noRetention).join('\n'), /retention-days: 14/);
+
+  const verifyGlob = cleanReleaseFixture();
+  verifyGlob.steps.find((step) => /\bbash\s+scripts\/verify-release-cert\.sh\s+/.test(stepRun(step))).run =
+    'bash scripts/verify-release-cert.sh android/app/build/outputs/bundle/release/*.aab';
+  assert.match(inspectReleaseJob(verifyGlob).join('\n'), /certificate verification must target the exact release AAB path/);
+
+  const uploadFirst = cleanReleaseFixture();
+  const uploadStep = uploadFirst.steps.pop();
+  uploadFirst.steps.splice(
+    uploadFirst.steps.findIndex((step) => /\bbash\s+scripts\/verify-release-cert\.sh\s+/.test(stepRun(step))),
+    0,
+    uploadStep
+  );
+  assert.match(inspectReleaseJob(uploadFirst).join('\n'), /certificate verification must precede the artifact upload/);
 });
 
 test('release guard: the strict approval preflight is required and ordered first', () => {

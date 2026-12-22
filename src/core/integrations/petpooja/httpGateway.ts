@@ -1266,12 +1266,27 @@ export class HttpPetpoojaGateway implements PetpoojaGateway {
         });
       }
     }
-    // Preserve the outbox's original order; out-of-scope entries are carried
-    // through untouched and cleared entries disappear.
-    const remaining = entries.flatMap((entry) => {
-      if (!inScope(entry)) return [entry];
+    // Merge the replay results into the CURRENT outbox, not the pre-await
+    // snapshot: a KOT enqueued while a replay POST was in flight (e.g. an
+    // offline bump during reconnect) lives only in the latest storage value,
+    // and writing the stale snapshot's `remaining` deleted it. Only entry ids
+    // this pass handled are retired/updated; every other current entry is
+    // carried through untouched, and an entry cleared during the replay is
+    // never resurrected.
+    const handledIds = new Set(targeted.map((entry) => entry.id));
+    const latest = this.readOutbox();
+    const remaining = latest.flatMap((entry) => {
+      if (!handledIds.has(entry.id)) return [entry];
       const replacement = replaced.get(entry.id);
-      return replacement ? [replacement] : [];
+      if (!replacement) return []; // acknowledged in this pass
+      return [
+        {
+          ...entry,
+          attempts: replacement.attempts,
+          lastError: replacement.lastError,
+          lastAttemptAt: replacement.lastAttemptAt,
+        },
+      ];
     });
     this.writeOutbox(remaining);
     return {

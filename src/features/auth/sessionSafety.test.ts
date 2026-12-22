@@ -11,6 +11,7 @@ import {
   failClosedStaleSession,
   isStalePrivilegedSession,
 } from './sessionSafety';
+import { registerUserDataResetter } from '@/core/session/userDataResetRegistry';
 import {
   CANCEL_ORDER_ROLES,
   REFUND_RELEASE_ROLES,
@@ -77,6 +78,11 @@ describe('stale sessions fail closed', () => {
   it('forces sign-out and wipes outlet/order state for a stale session', async () => {
     window.localStorage.setItem('burgonomics-partner-app-storage', '{"state":{"selectedBranchId":"b1"}}');
     window.localStorage.setItem('kds-pending-bumps:v1', '[]');
+    window.localStorage.setItem('burgonomics.petpooja.outbox.v1', '[{"orderId":"ord_1"}]');
+    window.localStorage.setItem(
+      'burgonomics.partner.posSyncPending.branch_1',
+      '[{"productId":"prod_1"}]',
+    );
     window.localStorage.setItem('burg.partner.auth.cachedProfile', '{}');
     const signOut = vi.fn().mockResolvedValue(undefined);
 
@@ -93,6 +99,10 @@ describe('stale sessions fail closed', () => {
     });
     expect(window.localStorage.getItem('burg.partner.auth.cachedProfile')).toBeNull();
     expect(window.localStorage.getItem('kds-pending-bumps:v1')).toBeNull();
+    expect(window.localStorage.getItem('burgonomics.petpooja.outbox.v1')).toBeNull();
+    expect(
+      window.localStorage.getItem('burgonomics.partner.posSyncPending.branch_1'),
+    ).toBeNull();
   });
 });
 
@@ -100,6 +110,11 @@ describe('clearSessionScopedState', () => {
   it('clears outlet selection and cached order/profile storage', async () => {
     window.localStorage.setItem('burgonomics-partner-app-storage', '{"state":{"selectedBranchId":"b9"}}');
     window.localStorage.setItem('kds-checklist:v1', '{}');
+    window.localStorage.setItem('burgonomics.petpooja.outbox.v1', '[{"orderId":"ord_9"}]');
+    window.localStorage.setItem(
+      'burgonomics.partner.posSyncPending.branch_9',
+      '[{"productId":"prod_9"}]',
+    );
     window.localStorage.setItem('burg.partner.auth.cachedProfile', '{}');
 
     await clearSessionScopedState();
@@ -110,5 +125,20 @@ describe('clearSessionScopedState', () => {
     });
     expect(window.localStorage.getItem('burg.partner.auth.cachedProfile')).toBeNull();
     expect(window.localStorage.getItem('kds-checklist:v1')).toBeNull();
+    expect(window.localStorage.getItem('burgonomics.petpooja.outbox.v1')).toBeNull();
+    expect(
+      window.localStorage.getItem('burgonomics.partner.posSyncPending.branch_9'),
+    ).toBeNull();
+  });
+
+  it('runs registered in-memory storage resetters during session teardown', async () => {
+    const reset = vi.fn();
+    const unregister = registerUserDataResetter(reset);
+    try {
+      await clearSessionScopedState();
+      expect(reset).toHaveBeenCalledTimes(1);
+    } finally {
+      unregister();
+    }
   });
 });

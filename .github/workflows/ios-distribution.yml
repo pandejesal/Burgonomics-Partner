@@ -229,11 +229,16 @@ jobs:
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
           IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
 
+      - name: Verify exported IPA signature, entitlements and provisioning
+        run: python3 scripts/verify_ios_ipa.py --ipa build/ipa/App.ipa --bundle-id com.burgonomics.partner
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          # Accurate: a CI artifact holding the exported IPA. No store submission.
+          # Accurate: a CI artifact holding the verified exported IPA. No store submission.
           name: partner-signed-ios-ipa
-          path: build/ipa/*.ipa
+          path: build/ipa/App.ipa
           if-no-files-found: error
           retention-days: 14
 
@@ -258,6 +263,10 @@ jobs:
             echo "Expected exactly one exported IPA, found ${#ipas[@]}" >&2
             exit 1
           fi
+          if [ "${ipas[0]}" != "build/ipa/App.ipa" ]; then
+            echo "Expected the verified IPA at build/ipa/App.ipa, found ${ipas[0]}" >&2
+            exit 1
+          fi
           keys_dir="$PWD/private_keys"
           trap 'rm -rf "$keys_dir"' EXIT
           # Set the private mask BEFORE creating the directory so the directory
@@ -265,5 +274,5 @@ jobs:
           umask 077
           mkdir -p "$keys_dir"
           printf '%s' "$ASC_API_KEY_BASE64" | base64 -d > "$keys_dir/AuthKey_${ASC_KEY_ID}.p8"
-          xcrun altool --upload-app --type ios --file "${ipas[0]}" \
+          xcrun altool --upload-app --type ios --file "build/ipa/App.ipa" \
             --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"

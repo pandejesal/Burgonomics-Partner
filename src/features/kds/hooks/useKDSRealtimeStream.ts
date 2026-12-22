@@ -132,11 +132,13 @@ export function readPendingKdsBumps(
   return { fresh, stale };
 }
 
-export function writePendingKdsBumps(queue: PendingKdsBump[]): void {
+export function writePendingKdsBumps(queue: PendingKdsBump[]): boolean {
   try {
     window.localStorage.setItem(PENDING_BUMPS_KEY, JSON.stringify(queue));
+    return true;
   } catch {
-    /* storage unavailable — ephemeral queue only */
+    /* storage unavailable/quota — caller must not claim the bump is queued */
+    return false;
   }
 }
 
@@ -757,11 +759,8 @@ export function useKDSRealtimeStream() {
     });
     if (index < 0) return;
     const next = [...parsed.slice(0, index), ...parsed.slice(index + 1)];
-    try {
-      window.localStorage.setItem(PENDING_BUMPS_KEY, JSON.stringify(next));
-    } catch {
-      /* storage unavailable — the row stays for a later attempt */
-    }
+    // Best-effort: if storage refuses the write the row stays for a later attempt.
+    writePendingKdsBumps(next);
   };
 
   useEffect(() => {
@@ -796,11 +795,18 @@ export function useKDSRealtimeStream() {
     if (stale.length > 0) {
       // Existing TTL policy: expired rows are dropped, loudly, once. Only the
       // expired rows are removed — every still-fresh row (owned, foreign or
-      // legacy) is written back untouched.
-      writePendingKdsBumps(fresh);
-      toast.error(`${stale.length} offline bump(s) expired — discarded`, {
-        description: `Queued bumps older than ${Math.round(KDS_BUMP_TTL_MS / 60000)} minutes are never replayed. Re-bump the order if it still needs to move.`,
-      });
+      // legacy) is written back untouched. Only claim they were discarded if
+      // the write actually persisted.
+      if (writePendingKdsBumps(fresh)) {
+        toast.error(`${stale.length} offline bump(s) expired — discarded`, {
+          description: `Queued bumps older than ${Math.round(KDS_BUMP_TTL_MS / 60000)} minutes are never replayed. Re-bump the order if it still needs to move.`,
+        });
+      } else {
+        toast.error(`${stale.length} offline bump(s) expired — could not be cleared`, {
+          description:
+            "Device storage is unavailable, so the expired rows remain on disk; they will still not be replayed.",
+        });
+      }
     }
 
     // Fail closed, never guess: only rows stamped with THIS scope are replayed.
@@ -1234,9 +1240,13 @@ export function useKDSRealtimeStream() {
           (typeof navigator !== "undefined" && navigator.onLine === false) ||
           /offline|network|failed to fetch|firestore/i.test(err?.message || "");
         if (offline) {
-          const { fresh } = readPendingKdsBumps(
-            window.localStorage.getItem(PENDING_BUMPS_KEY),
-          );
+          let raw: string | null = null;
+          try {
+            raw = window.localStorage.getItem(PENDING_BUMPS_KEY);
+          } catch {
+            raw = null;
+          }
+          const { fresh } = readPendingKdsBumps(raw);
           // Dedup only against a row THIS scope owns. A foreign or unscoped row
           // for the same order must never block this operator's legitimate
           // enqueue (and must not be overwritten either).
@@ -1252,7 +1262,17 @@ export function useKDSRealtimeStream() {
               // Producer scope, captured at tap time — never the live ref.
               scopeKey: callScope,
             });
-            writePendingKdsBumps(fresh);
+            if (!writePendingKdsBumps(fresh)) {
+              // Storage is full/blocked: the bump was NOT persisted, so never
+              // tell the operator it is queued or arm a drain for a row that
+              // does not exist. The bumping guard is released in `finally`.
+              logger.warn("kds.bump_queue_failed", { orderId });
+              toast.error("Offline — bump not queued", {
+                description:
+                  "This device could not save the bump (storage unavailable or full). Retry when you are back online.",
+              });
+              return;
+            }
           }
           logger.warn("kds.bump_queued_offline", { orderId });
           // Enqueueing changes no drain dependency, so without this the queued

@@ -17,8 +17,10 @@ vi.mock('@/App', () => ({
 
 import {
   clearAppCaches,
+  hasPersistedUserCaches,
   USER_DATA_LOCALSTORAGE_KEYS,
 } from '../src/core/session/clearAppCaches';
+import { registerUserDataResetter } from '../src/core/session/userDataResetRegistry';
 import {
   __resetKDSAudioStateForTests,
   acknowledgeKDSAlarm,
@@ -232,5 +234,67 @@ describe('clearAppCaches — KDS signout cache wipe and device mute preservation
 
     syncKDSAlarmState(3);
     expect(isKDSAlarmRepeating()).toBe(true);
+  });
+
+  it('purges the Petpooja outbox and dynamic posSyncPending ledgers and detects them as persisted caches', () => {
+    const outboxKey = 'burgonomics.petpooja.outbox.v1';
+    const ledgerA = 'burgonomics.partner.posSyncPending.branch_1';
+    const ledgerB = 'burgonomics.partner.posSyncPending.branch_2';
+    localStorageMock.setItem(
+      outboxKey,
+      JSON.stringify([
+        {
+          id: 'ob_1',
+          orderId: 'ord_pii',
+          payload: { OrderInfo: { Customer: { phone: '+919876543210' } } },
+        },
+      ]),
+    );
+    localStorageMock.setItem(ledgerA, JSON.stringify([{ productId: 'p1' }]));
+    localStorageMock.setItem(ledgerB, '[]');
+    localStorageMock.setItem(KDS_MUTE_KEY, 'true');
+
+    // Either family alone must count as persisted user state.
+    expect(hasPersistedUserCaches()).toBe(true);
+    clearAppCaches();
+    expect(localStorageMock.getItem(outboxKey)).toBeNull();
+    expect(localStorageMock.getItem(ledgerA)).toBeNull();
+    expect(localStorageMock.getItem(ledgerB)).toBeNull();
+    expect(localStorageMock.getItem(KDS_MUTE_KEY)).toBe('true');
+    expect(hasPersistedUserCaches()).toBe(false);
+
+    localStorageMock.setItem(outboxKey, '[]');
+    expect(hasPersistedUserCaches()).toBe(true);
+    clearAppCaches();
+    expect(hasPersistedUserCaches()).toBe(false);
+
+    localStorageMock.setItem(ledgerA, '[]');
+    expect(hasPersistedUserCaches()).toBe(true);
+    clearAppCaches();
+    expect(localStorageMock.getItem(ledgerA)).toBeNull();
+    expect(hasPersistedUserCaches()).toBe(false);
+  });
+
+  it('invokes registered in-memory storage reset hooks even when one throws', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const okReset = vi.fn();
+    const unregisterFailing = registerUserDataResetter(() => {
+      throw new Error('reset failed');
+    });
+    const unregisterOk = registerUserDataResetter(okReset);
+    try {
+      localStorageMock.setItem('burg_crm_customers', '[{"id":"cust_old"}]');
+      localStorageMock.setItem('burgonomics.petpooja.outbox.v1', '[]');
+
+      expect(() => clearAppCaches()).not.toThrow();
+
+      expect(okReset).toHaveBeenCalledTimes(1);
+      expect(localStorageMock.getItem('burg_crm_customers')).toBeNull();
+      expect(localStorageMock.getItem('burgonomics.petpooja.outbox.v1')).toBeNull();
+    } finally {
+      unregisterFailing();
+      unregisterOk();
+      warn.mockRestore();
+    }
   });
 });
