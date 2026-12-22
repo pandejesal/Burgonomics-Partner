@@ -315,6 +315,7 @@ const EXPECTED_CSP = Object.freeze({
     'https://*.razorpay.com',
     'https://apis.google.com',
     'https://www.google.com',
+    'https://recaptcha.google.com',
     'https://www.gstatic.com',
   ],
   'frame-src': [
@@ -324,6 +325,7 @@ const EXPECTED_CSP = Object.freeze({
     'https://*.firebaseapp.com',
     'https://accounts.google.com',
     'https://www.google.com',
+    'https://recaptcha.google.com',
   ],
   'style-src': ["'self'", "'unsafe-inline'"],
   'font-src': ["'self'"],
@@ -614,8 +616,9 @@ test('the CSP names every reCAPTCHA connect origin the App Check provider needs'
 // both live policies, so it cannot drift unnoticed:
 //   - default-src: capacitor://localhost (native shell origin);
 //   - script-src: the Razorpay checkout hosts and apis.google.com;
-//   - frame-src: the Razorpay checkout hosts, *.firebaseapp.com and
-//     accounts.google.com (no Google Identity Services popup code exists);
+//   - frame-src: the Razorpay checkout hosts and accounts.google.com (no
+//     Google Identity Services popup code exists). *.firebaseapp.com is in
+//     BOTH policies because web getAuth() initialises through that iframe.
 //   - img-src: blob: (object URLs currently feed download anchors only);
 //   - connect-src: capacitor://localhost (native-only), the two explicit
 //     Cloud Functions hosts (the header sponsors https://*.cloudfunctions.net
@@ -634,8 +637,8 @@ test('the CSP names every reCAPTCHA connect origin the App Check provider needs'
  * divergences are pinned separately in KNOWN_META_ONLY_CSP_SOURCES above.
  */
 const RECAPTCHA_META_ORIGINS = Object.freeze({
-  'script-src': ['https://www.google.com', 'https://www.gstatic.com'],
-  'frame-src': ['https://www.google.com'],
+  'script-src': ['https://www.google.com', 'https://www.gstatic.com', 'https://recaptcha.google.com'],
+  'frame-src': ['https://www.google.com', 'https://recaptcha.google.com'],
   'connect-src': ['https://www.google.com', 'https://*.gstatic.com'],
 });
 
@@ -679,7 +682,6 @@ const KNOWN_META_ONLY_CSP_SOURCES = Object.freeze({
   'default-src': ['capacitor://localhost'],
   'script-src': ['https://*.razorpay.com', 'https://apis.google.com', 'https://checkout.razorpay.com'],
   'frame-src': [
-    'https://*.firebaseapp.com',
     'https://*.razorpay.com',
     'https://accounts.google.com',
     'https://checkout.razorpay.com',
