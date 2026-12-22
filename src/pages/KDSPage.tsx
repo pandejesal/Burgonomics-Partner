@@ -1028,16 +1028,18 @@ export function KDSPage() {
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => setIs86DrawerOpen(true)}
-            aria-label="Open 86 and stock quick toggle"
-            className="min-h-11 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-950/40 border border-rose-500/40 text-rose-300 hover:bg-rose-900/50 font-bold text-xs transition-colors cursor-pointer whitespace-nowrap"
-            title="1-Tap 86 Quick Toggle"
-          >
-            <Ban className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>86 / Stock</span>
-          </button>
+          {canWriteOrders && (
+            <button
+              type="button"
+              onClick={() => setIs86DrawerOpen(true)}
+              aria-label="Open 86 and stock quick toggle"
+              className="min-h-11 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-950/40 border border-rose-500/40 text-rose-300 hover:bg-rose-900/50 font-bold text-xs transition-colors cursor-pointer whitespace-nowrap"
+              title="1-Tap 86 Quick Toggle"
+            >
+              <Ban className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>86 / Stock</span>
+            </button>
+          )}
 
           {/* Fullscreen Toggle */}
           <button
@@ -1279,7 +1281,7 @@ export function KDSPage() {
       </main>
 
       <KDSQuick86Drawer
-        isOpen={is86DrawerOpen}
+        isOpen={is86DrawerOpen && canWriteOrders}
         onClose={() => setIs86DrawerOpen(false)}
         branchId={drawerBranchId}
         branchName={drawerBranchName}
@@ -1288,6 +1290,7 @@ export function KDSPage() {
           void refetchBranchDirectory();
         }}
         isGlobalRole={isGlobalRole(user?.role)}
+        canEdit={canWriteOrders}
         branchOptions={
           showOutletPicker
             ? outletOptions.map((option) => ({

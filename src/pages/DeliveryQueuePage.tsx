@@ -16,9 +16,11 @@ import {
 } from 'lucide-react';
 import type { Order } from '@/types';
 import { useAppStore } from '@/stores/appStore';
+import { useAuthStore } from '@/stores/authStore';
 import { useOrders } from '@/hooks/useOrders';
 import { isActiveDeliveryOrder } from '@/features/delivery/utils/dispatchability';
 import { hasAssignedRider } from '@/features/delivery/riderEvidence';
+import { canWriteOrderStatusRole } from '@/features/orders/orderWriteRoles';
 import { appConfig } from '@/core/config/env';
 
 /**
@@ -153,6 +155,13 @@ export function DeliveryQueuePage() {
   // code edit. This only gates the manual assignment controls - server-side
   // dispatch validation still enforces what may actually be assigned.
   const INHOUSE_RIDERS_ENABLED = appConfig.featureFlags.inHouseRidersEnabled;
+  // Server /dispatch/* routes admit brand_owner/developer/branch_owner/
+  // branch_staff only (same order-write role matrix). support,
+  // regional_manager and customer may view the queue but must not be offered
+  // dispatch/cancel/rebook controls the server will refuse.
+  const role = useAuthStore((s) => s.user?.role);
+  const canWriteDispatch = canWriteOrderStatusRole(role);
+  const noop = () => undefined;
   const {
     isLoading,
     error: ordersError,
@@ -426,18 +435,22 @@ export function DeliveryQueuePage() {
                   isPasting={pastingOrderIds[order.id]}
                   onFetchQuote={fetchOrderQuote}
                   quoteRetryKey={branchDirectoryKey}
-                  onDispatchPorter={dispatchPorter}
-                  onOpenAssignModal={setAssigningOrder}
-                  allowInHouse={INHOUSE_RIDERS_ENABLED}
-                  onCancelPorter={cancelPorter}
-                  onRebookPorter={rebookPorter}
-                onRebookOverdue={rebookOverdue}
-                  onConfirmFare={confirmFareDispatch}
+                  readOnly={!canWriteDispatch}
+                  onDispatchPorter={canWriteDispatch ? dispatchPorter : noop}
+                  onOpenAssignModal={canWriteDispatch ? setAssigningOrder : noop}
+                  allowInHouse={INHOUSE_RIDERS_ENABLED && canWriteDispatch}
+                  onCancelPorter={canWriteDispatch ? cancelPorter : noop}
+                  onRebookPorter={canWriteDispatch ? rebookPorter : noop}
+                onRebookOverdue={canWriteDispatch ? rebookOverdue : noop}
+                  onConfirmFare={canWriteDispatch ? confirmFareDispatch : noop}
                   onDismissFareConfirm={(o) => dismissFareConfirm(o.id)}
-                  onPastePorter={(o, porterOrderId, trackingUrl) =>
-                    savePorterManual(o.id, porterOrderId, trackingUrl)
+                  onPastePorter={
+                    canWriteDispatch
+                      ? (o, porterOrderId, trackingUrl) =>
+                          savePorterManual(o.id, porterOrderId, trackingUrl)
+                      : noop
                   }
-                  onConfirmDashboardCancel={confirmDashboardCancel}
+                  onConfirmDashboardCancel={canWriteDispatch ? confirmDashboardCancel : noop}
                 />
               ))}
             </div>
@@ -457,8 +470,9 @@ export function DeliveryQueuePage() {
         </>
       )}
 
-      {/* In-House Rider Assignment Modal (only where riders exist) */}
-      {INHOUSE_RIDERS_ENABLED && (
+      {/* In-House Rider Assignment Modal (only where riders exist and the role
+          may write dispatch) */}
+      {INHOUSE_RIDERS_ENABLED && canWriteDispatch && (
         <RiderAssignmentModal
           order={assigningOrder}
           isOpen={!!assigningOrder}

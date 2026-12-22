@@ -72,6 +72,12 @@ interface PorterDispatchCardProps {
   onPastePorter?: (order: Order, porterOrderId: string, trackingUrl?: string) => void;
   /** P1-D: staff confirm a dashboard cancellation, releasing the block. */
   onConfirmDashboardCancel?: (order: Order, note?: string) => void | Promise<unknown>;
+  /**
+   * Read-only role (support / regional_manager / customer): the server refuses
+   * dispatch writes for them, so hide every dispatch, rebook, cancel and
+   * manual-booking control instead of offering dead buttons.
+   */
+  readOnly?: boolean;
 }
 
 export function getRiderStatusMeta(order: Order): {
@@ -278,6 +284,7 @@ export function PorterDispatchCard({
   onDismissFareConfirm,
   onPastePorter,
   onConfirmDashboardCancel,
+  readOnly = false,
 }: PorterDispatchCardProps) {
   // Loop 11: dispatch books a real paid courier — require explicit confirm
   // (every other money path already confirms). Fare shown before commit.
@@ -574,6 +581,18 @@ export function PorterDispatchCard({
         </div>
       )}
 
+      {/* Read-only role notice: the server refuses dispatch writes for this
+          role, so no booking/cancel/rebook controls render below. */}
+      {readOnly && (
+        <p
+          role="note"
+          className="rounded-xl border border-neutral-800 bg-neutral-950/60 p-3 text-[11px] font-bold text-neutral-400 leading-relaxed"
+        >
+          Read-only: your role can view delivery status but cannot dispatch, rebook, or
+          cancel couriers.
+        </p>
+      )}
+
       {/* F6 manual-review containment: customer-cancelled / returned parcels
           need a STAFF decision — no auto rebook, no refund, no redelivery. */}
       {manualReview && (
@@ -634,18 +653,20 @@ export function PorterDispatchCard({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setConfirmDashboardCancel(true)}
-              className="flex-1 min-w-[12rem] py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-[0.98] cursor-pointer min-h-[44px]"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>Confirm dashboard cancellation</span>
-            </button>
-          </div>
+          {!readOnly && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDashboardCancel(true)}
+                className="flex-1 min-w-[12rem] py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-[0.98] cursor-pointer min-h-[44px]"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Confirm dashboard cancellation</span>
+              </button>
+            </div>
+          )}
 
-          {confirmDashboardCancel && (
+          {!readOnly && confirmDashboardCancel && (
             <div className="p-3 rounded-xl bg-neutral-950 border border-amber-700/60 space-y-2">
               <p className="text-[11px] text-amber-100/85 leading-relaxed">
                 Only confirm once {providerShortName(pendingCancel.provider)} shows booking{' '}
@@ -723,34 +744,36 @@ export function PorterDispatchCard({
               </p>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={isRebooking}
-              onClick={() =>
-                onRebookOverdue?.(
-                  order,
-                  ((order as any).dispatchProvider || 'porter') as DispatchProviderId,
-                )
-              }
-              className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50"
-            >
-              <RotateCcw className={`w-3.5 h-3.5 ${isRebooking ? 'animate-spin' : ''}`} />
-              <span>
-                {isRebooking
-                  ? 'Rebooking...'
-                  : `Rebook via ${providerDashboardName((order as any).dispatchProvider || 'porter')}`}
-              </span>
-            </button>
-            <button
-              type="button"
-              disabled={isRebooking}
-              onClick={() => onRebookOverdue?.(order)}
-              className="min-h-[44px] py-2.5 px-3.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-amber-700/60 text-amber-200 font-bold text-xs transition-colors cursor-pointer disabled:opacity-50"
-            >
-              Rebook best available
-            </button>
-          </div>
+          {!readOnly && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={isRebooking}
+                onClick={() =>
+                  onRebookOverdue?.(
+                    order,
+                    ((order as any).dispatchProvider || 'porter') as DispatchProviderId,
+                  )
+                }
+                className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50"
+              >
+                <RotateCcw className={`w-3.5 h-3.5 ${isRebooking ? 'animate-spin' : ''}`} />
+                <span>
+                  {isRebooking
+                    ? 'Rebooking...'
+                    : `Rebook via ${providerDashboardName((order as any).dispatchProvider || 'porter')}`}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={isRebooking}
+                onClick={() => onRebookOverdue?.(order)}
+                className="min-h-[44px] py-2.5 px-3.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-amber-700/60 text-amber-200 font-bold text-xs transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Rebook best available
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -771,36 +794,38 @@ export function PorterDispatchCard({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {/* 1-Click Rebook (delivery_porter.md §4) — re-requests a new Porter rider */}
-            <button
-              type="button"
-              disabled={isRebooking}
-              onClick={() => onRebookPorter?.(order)}
-              className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50 min-h-[44px]"
-            >
-              <RotateCcw className={`w-3.5 h-3.5 ${isRebooking ? 'animate-spin' : ''}`} />
-              <span>{isRebooking ? 'Booking New Rider...' : '1-Click Rebook'}</span>
-            </button>
-
-            {/* Fallback: Switch to In-House Delivery (only where riders exist) */}
-            {allowInHouse && (
+          {!readOnly && (
+            <div className="flex items-center gap-2">
+              {/* 1-Click Rebook (delivery_porter.md §4) — re-requests a new Porter rider */}
               <button
                 type="button"
-                onClick={() => onOpenAssignModal(order)}
-                className="py-2.5 px-3.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-emerald-700/60 text-emerald-300 hover:text-emerald-200 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-                title="Assign In-House Store Rider"
+                disabled={isRebooking}
+                onClick={() => onRebookPorter?.(order)}
+                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50 min-h-[44px]"
               >
-                <UserCheck className="w-3.5 h-3.5" />
-                <span>Switch to In-House Delivery</span>
+                <RotateCcw className={`w-3.5 h-3.5 ${isRebooking ? 'animate-spin' : ''}`} />
+                <span>{isRebooking ? 'Booking New Rider...' : '1-Click Rebook'}</span>
               </button>
-            )}
-          </div>
+
+              {/* Fallback: Switch to In-House Delivery (only where riders exist) */}
+              {allowInHouse && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAssignModal(order)}
+                  className="py-2.5 px-3.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-emerald-700/60 text-emerald-300 hover:text-emerald-200 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                  title="Assign In-House Store Rider"
+                >
+                  <UserCheck className="w-3.5 h-3.5" />
+                  <span>Switch to In-House Delivery</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
       {/* DR8 manual lane — Porter booked in the app, paste the ids back */}
-      {manualLane && !isDispatched && !needsRebook && !manualReview && !cancelBlocked && (
+      {manualLane && !isDispatched && !needsRebook && !manualReview && !cancelBlocked && !readOnly && (
         <div className="p-4 rounded-2xl bg-amber-950/30 border border-amber-700/60 space-y-2.5">
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
@@ -854,7 +879,7 @@ export function PorterDispatchCard({
           fare, where the server re-runs the drift check, so a stale gate can
           never book an unapproved fare. It stays hidden while a live booking
           exists or a remote cancellation is unproven. */}
-      {fareConfirm && !isDispatched && !manualReview && !cancelBlocked && (
+      {fareConfirm && !isDispatched && !manualReview && !cancelBlocked && !readOnly && (
         <ConfirmDialog
           isOpen={true}
           onClose={() => onDismissFareConfirm?.(order)}
@@ -922,9 +947,10 @@ export function PorterDispatchCard({
       )}
 
       {/* Action Triggers (hidden while the §4 rebook or manual-review alert
-          card is active, and while a released booking's cancellation is
-          unconfirmed — booking anything then is the two-riders defect). */}
-      {!needsRebook && !manualReview && !cancelBlocked && (
+          card is active, while a released booking's cancellation is
+          unconfirmed — booking anything then is the two-riders defect — and
+          for read-only roles the server refuses). */}
+      {!readOnly && !needsRebook && !manualReview && !cancelBlocked && (
       <div className="flex items-center gap-2 pt-1">
         {!isDispatched ? (
           <>

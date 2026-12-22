@@ -59,6 +59,11 @@ vi.mock('@/stores/appStore', () => ({
     selector({ selectedBranchId: null }),
 }));
 
+vi.mock('@/stores/authStore', () => ({
+  useAuthStore: (selector: (state: unknown) => unknown) =>
+    selector({ user: { name: 'Test Owner', role: 'brand_owner' } }),
+}));
+
 vi.mock('@/hooks/useOrders', () => ({
   useOrders: () => ({
     orders: [

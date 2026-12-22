@@ -18,6 +18,7 @@ import {
 import { toast } from 'sonner';
 import { logger } from '@/core/logging/logger';
 import { isActiveDeliveryOrder, isDispatchQuoteExpired } from '@/features/delivery/utils/dispatchability';
+import { canWriteOrderStatusRole } from '@/features/orders/orderWriteRoles';
 import type { Order } from '@/types';
 
 export interface InHouseRiderInfo {
@@ -96,6 +97,16 @@ export function usePorterLogistics() {
   } = useOrders();
   const { branches = [] } = useBranches();
   const staffName = useAuthStore((s) => s.user?.name || s.user?.email) || 'Branch Staff';
+  // Same server role matrix as the /dispatch/* routes: support,
+  // regional_manager and customer may read the queue but the server refuses
+  // their dispatch writes. Fail closed in the hook as well as the UI.
+  const role = useAuthStore((s) => s.user?.role);
+  const canWriteDispatch = canWriteOrderStatusRole(role);
+  const denyDispatchWrite = useCallback(() => {
+    toast.error('Your role cannot dispatch or cancel couriers.', {
+      description: 'Ask a brand owner, developer, branch owner, or branch staff to manage dispatch.',
+    });
+  }, []);
 
   const [quotes, setQuotes] = useState<Record<string, DispatchQuoteResult>>({});
   const [loadingQuotes, setLoadingQuotes] = useState<Record<string, boolean>>({});
@@ -298,6 +309,10 @@ export function usePorterLogistics() {
   // and may come back with needsFareConfirm instead of a booking.
   const dispatchPorter = useCallback(
     async (order: Order) => {
+      if (!canWriteDispatch) {
+        denyDispatchWrite();
+        return;
+      }
       const q = quotes[order.id];
       // A quote is a timed offer. The card disables booking once it expires,
       // but the click can land after that moment (or another tab refreshed
@@ -335,7 +350,7 @@ export function usePorterLogistics() {
         setDispatchingOrderIds((prev) => ({ ...prev, [order.id]: false }));
       }
     },
-    [quotes, staffName, applyDispatchResult, fetchOrderQuote],
+    [quotes, staffName, applyDispatchResult, fetchOrderQuote, canWriteDispatch, denyDispatchWrite],
   );
 
   // DR7 confirm: re-book at the NEW fare the staff just approved. The
@@ -346,6 +361,10 @@ export function usePorterLogistics() {
   // own tests pin this retry), so the rebook guard is not run a second time.
   const confirmFareDispatch = useCallback(
     async (order: Order) => {
+      if (!canWriteDispatch) {
+        denyDispatchWrite();
+        return;
+      }
       const pending = fareConfirms[order.id];
       // Nothing pending (already dismissed/submitted): never call the booking
       // endpoint without the numeric fare staff actually approved.
@@ -375,7 +394,7 @@ export function usePorterLogistics() {
         setDispatchingOrderIds((prev) => ({ ...prev, [order.id]: false }));
       }
     },
-    [fareConfirms, staffName, applyDispatchResult],
+    [fareConfirms, staffName, applyDispatchResult, canWriteDispatch, denyDispatchWrite],
   );
 
   // Staff declined the fare change — drop the gate; a fresh dispatch
@@ -392,6 +411,10 @@ export function usePorterLogistics() {
   // API. Server validates the id + tracking URL and binds both order maps.
   const savePorterManual = useCallback(
     async (orderId: string, porterOrderId: string, trackingUrl?: string) => {
+      if (!canWriteDispatch) {
+        denyDispatchWrite();
+        throw new Error('Your role cannot manage courier dispatch.');
+      }
       const pid = porterOrderId.trim();
       if (!pid) {
         toast.error('Porter order id is required.');
@@ -433,7 +456,7 @@ export function usePorterLogistics() {
         });
       }
     },
-    [staffName],
+    [staffName, canWriteDispatch, denyDispatchWrite],
   );
 
   // Assign In-House Rider. Persists rider identity server-side via
@@ -449,6 +472,10 @@ export function usePorterLogistics() {
   // (a UI check cannot atomically stop a concurrent courier booking) is a
   // separate Main-owned packet — reported honestly here.
   const assignInHouseRider = useCallback(async (orderId: string, rider: InHouseRiderInfo) => {
+    if (!canWriteDispatch) {
+      denyDispatchWrite();
+      throw new Error('Your role cannot assign riders.');
+    }
     const existing = orders.find((o) => o.id === orderId) as any;
     const deliveryStatus = existing?.deliveryStatus as string | undefined;
     // A riderName left on the doc by a CANCELLED courier (rider_cancelled /
@@ -488,7 +515,7 @@ export function usePorterLogistics() {
       // as a confirmed rider who does not exist on the order.
       throw err;
     }
-  }, [orders, staffName]);
+  }, [orders, staffName, canWriteDispatch, denyDispatchWrite]);
 
   // Cancel the active dispatch (POST /dispatch/cancel): Porter bookings go
   // through the Porter cancel flow, Borzo/Shadowfax release locally with a
@@ -501,6 +528,10 @@ export function usePorterLogistics() {
   // board showing a dispatched order with no live courier.
   const cancelPorter = useCallback(
     async (orderId: string) => {
+      if (!canWriteDispatch) {
+        denyDispatchWrite();
+        return;
+      }
       let res: DispatchCancelResult | undefined;
       try {
         res = await partnerFunctionsApi.dispatchCancel({ orderId, staffName });
@@ -569,7 +600,7 @@ export function usePorterLogistics() {
         });
       }
     },
-    [updateOrderStatus, staffName, currentStatusOf, refetchOrders],
+    [updateOrderStatus, staffName, currentStatusOf, refetchOrders, canWriteDispatch, denyDispatchWrite],
   );
 
   // P1-D: staff confirm the dashboard cancellation, releasing the block on a
@@ -577,6 +608,10 @@ export function usePorterLogistics() {
   // the optional dashboard reference) on the order.
   const confirmDashboardCancel = useCallback(
     async (order: Order, note?: string) => {
+      if (!canWriteDispatch) {
+        denyDispatchWrite();
+        throw new Error('Your role cannot confirm dispatch cancellations.');
+      }
       try {
         const res = await partnerFunctionsApi.dispatchConfirmCancel({
           orderId: order.id,
@@ -597,7 +632,7 @@ export function usePorterLogistics() {
         throw err;
       }
     },
-    [staffName],
+    [staffName, canWriteDispatch, denyDispatchWrite],
   );
 
   // Rebook (delivery_porter.md §4) — POST /dispatch/rebook re-enters the
@@ -607,6 +642,10 @@ export function usePorterLogistics() {
   // (booking / fare confirm / manual lane).
   const rebookPorter = useCallback(
     async (order: Order) => {
+      if (!canWriteDispatch) {
+        denyDispatchWrite();
+        return;
+      }
       setRebookingOrderIds((prev) => ({ ...prev, [order.id]: true }));
       try {
         const res = await partnerFunctionsApi.dispatchRebook({
@@ -625,7 +664,7 @@ export function usePorterLogistics() {
         });
       }
     },
-    [staffName, applyDispatchResult],
+    [staffName, applyDispatchResult, canWriteDispatch, denyDispatchWrite],
   );
 
   // 8-minute no-acceptance: cancel the overdue booking, then rebook with the
@@ -635,6 +674,10 @@ export function usePorterLogistics() {
   // must never cause.
   const rebookOverdue = useCallback(
     async (order: Order, preferredProvider?: DispatchProviderId) => {
+      if (!canWriteDispatch) {
+        denyDispatchWrite();
+        return;
+      }
       setRebookingOrderIds((prev) => ({ ...prev, [order.id]: true }));
       try {
         const cancel = await partnerFunctionsApi.dispatchCancel({
@@ -664,10 +707,11 @@ export function usePorterLogistics() {
         });
       }
     },
-    [staffName, applyDispatchResult],
+    [staffName, applyDispatchResult, canWriteDispatch, denyDispatchWrite],
   );
 
   return {
+    canWriteDispatch,
     deliveryOrders: activeDeliveryOrders,
     isLoading,
     error: ordersError,

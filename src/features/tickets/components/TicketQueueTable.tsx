@@ -37,6 +37,10 @@ interface TicketQueueTableProps {
   onOpenResolveModal: (ticket: Ticket) => void;
   onQuickEscalate: (ticket: Ticket) => void;
   onClearFilters?: () => void;
+  /** Server role matrix: resolve/resolveNote roles (default allows existing standalone callers). */
+  canResolve?: boolean;
+  /** Server role matrix: escalate roles (also admits branch_staff). */
+  canEscalate?: boolean;
 }
 
 /**
@@ -67,6 +71,8 @@ export function TicketQueueTable({
   onOpenResolveModal,
   onQuickEscalate,
   onClearFilters,
+  canResolve = true,
+  canEscalate = true,
 }: TicketQueueTableProps) {
   if (isLoading) {
     return (
@@ -263,24 +269,28 @@ export function TicketQueueTable({
                   {/* Actions */}
                   <td className="py-3 px-4 text-right">
                     <div className="flex items-center justify-end gap-1.5">
-                      {!isResolved && (
+                      {!isResolved && (canResolve || canEscalate) && (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => onOpenResolveModal(t)}
-                            className="px-2.5 py-1 rounded-xl bg-[#0E4825] hover:bg-[#135d30] border border-emerald-500/40 text-emerald-300 text-[11px] font-bold transition-colors cursor-pointer"
-                          >
-                            Resolve
-                          </button>
+                          {canResolve && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenResolveModal(t)}
+                              className="px-2.5 py-1 rounded-xl bg-[#0E4825] hover:bg-[#135d30] border border-emerald-500/40 text-emerald-300 text-[11px] font-bold transition-colors cursor-pointer"
+                            >
+                              Resolve
+                            </button>
+                          )}
 
-                          <button
-                            type="button"
-                            onClick={() => onQuickEscalate(t)}
-                            className="px-2 py-1 rounded-xl bg-amber-950/80 hover:bg-amber-900 border border-amber-500/40 text-amber-300 text-[11px] font-bold transition-colors cursor-pointer"
-                            title="Escalate Tier Level"
-                          >
-                            Escalate
-                          </button>
+                          {canEscalate && (
+                            <button
+                              type="button"
+                              onClick={() => onQuickEscalate(t)}
+                              className="px-2 py-1 rounded-xl bg-amber-950/80 hover:bg-amber-900 border border-amber-500/40 text-amber-300 text-[11px] font-bold transition-colors cursor-pointer"
+                              title="Escalate Tier Level"
+                            >
+                              Escalate
+                            </button>
+                          )}
                         </>
                       )}
 

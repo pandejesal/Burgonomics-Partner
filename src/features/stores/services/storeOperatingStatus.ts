@@ -124,6 +124,8 @@ export async function refreshBranchCache(): Promise<void> {
 export type BranchOperatingSettings = Record<string, unknown> & {
   acceptingOrdersStatus?: AcceptingOrdersStatusValue;
   active?: boolean;
+  storeStatusOverride?: boolean;
+  storeStatusSource?: string;
 };
 
 export type AcceptingOrdersStatusValue = 'open' | 'busy' | 'closed';
@@ -136,6 +138,11 @@ export interface OperatingStatusSplit {
 }
 
 function currentOperatingStatus(current: BranchOperatingSettings): AcceptingOrdersStatusValue {
+  // A staff close marker (override / legacy closed mirror / inactive, unless
+  // POS-owned) outranks a stale `acceptingOrdersStatus: 'open'` — the same
+  // effective state BranchSettingsModal shows. Without this a reopen from a
+  // stale-open branch computed "no change" and never called the server gate.
+  if (isStoreClosedByStaff(current)) return 'closed';
   const flagged = current?.acceptingOrdersStatus;
   if (flagged === 'open' || flagged === 'busy' || flagged === 'closed') return flagged;
   return current?.active === false ? 'closed' : 'open';

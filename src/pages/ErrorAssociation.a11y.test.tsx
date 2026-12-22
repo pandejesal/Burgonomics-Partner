@@ -28,7 +28,7 @@ vi.mock('@/hooks/useTicket', () => ({
   }),
 }));
 vi.mock('@/stores/authStore', () => ({
-  useAuthStore: () => ({ user: { name: 'Staff', role: 'branch_staff' } }),
+  useAuthStore: () => ({ user: { name: 'Staff', role: 'branch_owner' } }),
 }));
 vi.mock('@/hooks/useRefundableBalance', () => ({
   useRefundableBalance: () => ({ balance: null, isLoading: false }),

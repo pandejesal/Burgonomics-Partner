@@ -44,6 +44,13 @@ export interface KDSQuick86DrawerProps {
    * account" is never the right advice for them.
    */
   isGlobalRole?: boolean;
+  /**
+   * May this session write stock/86 changes? Products rules allow
+   * brand_owner/developer/branch_owner/branch_staff only; read-only roles must
+   * not trigger a write. Defaults to true for standalone callers; the KDS page
+   * passes the canonical order-write role predicate.
+   */
+  canEdit?: boolean;
 }
 
 /**
@@ -86,6 +93,7 @@ export function KDSQuick86Drawer({
   branchDirectoryState = 'ok',
   onRetryBranchDirectory,
   isGlobalRole = false,
+  canEdit = true,
 }: KDSQuick86DrawerProps) {
   const [query, setQuery] = useState('');
   const online = useOnlineStatus();
@@ -134,6 +142,8 @@ export function KDSQuick86Drawer({
     typeof rawToggle === 'function' ? false : (rawToggle.isPending ?? false);
 
   const handleToggle = (item: MenuItem) => {
+    // Role gate: products rules refuse support/regional_manager writes.
+    if (!canEdit) return;
     // Fail closed: without one definite outlet the write would land on the
     // wrong branch's product doc (and 86 that outlet's POS SKU).
     if (unscopedOutlet) return;
@@ -207,6 +217,18 @@ export function KDSQuick86Drawer({
 
         {/* A7 #5: refusing to write is the honest state. The old drawer wrote
             to the session's first branch while the board showed another one. */}
+        {/* Role gate: read-only roles may view the drawer but must not trigger
+            stock/86 writes the products rules will refuse. */}
+        {!canEdit && (
+          <div
+            role="note"
+            className="mx-4 mt-3 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-[11px] font-bold text-rose-200"
+          >
+            Read-only: your role cannot change stock or 86 items. Ask a brand
+            owner, developer, branch owner, or branch staff to update availability.
+          </div>
+        )}
+
         {!online && (
           <div
             role="alert"
@@ -338,7 +360,7 @@ export function KDSQuick86Drawer({
                     <button
                       type="button"
                       data-testid={`86-toggle-${item.id}`}
-                      disabled={isToggling || unscopedOutlet || !online}
+                      disabled={isToggling || unscopedOutlet || !online || !canEdit}
                       onClick={() => handleToggle(item)}
                       aria-pressed={!inStock}
                       aria-label={`${item.name} is ${inStock ? 'in stock' : '86 sold out'} — tap to mark ${inStock ? 'out of stock' : 'back in stock'}`}

@@ -12,6 +12,7 @@ import {
   annotateBranchSaveError,
 } from '@/features/stores/services/storeOperatingStatus';
 import { isStoreClosedByStaff } from '@/features/stores/services/operatingGate';
+import { canEditBranchOutlet } from '@/features/branches/branchEditRoles';
 import { FranchiseLeadsPipeline } from '@/components/stores/FranchiseLeadsPipeline';
 import {
   Plus,
@@ -100,9 +101,6 @@ export function BranchesPage() {
     return <Navigate to="/dashboard" replace />;
   }
 
-  const isGlobalRole =
-    user?.role === 'brand_owner' || user?.role === 'developer' || user?.role === 'support';
-
   // `branches` create is brand-only (`allow create: if isBrandOwner()` =
   // brand_owner + developer). support and regional_manager reach this page but
   // must not be offered an onboarding form that can only end in a rules
@@ -115,11 +113,13 @@ export function BranchesPage() {
   const canSeeFranchiseLeads = canReadFranchiseLeads(user?.role);
   const showFranchiseTab = canSeeFranchiseLeads && activeTab === 'franchise_leads';
 
-  const canEditBranch = (branchId: string) => {
-    if (isGlobalRole) return true;
-    if (user?.role === 'branch_owner' && user.branchIds?.includes(branchId)) return true;
-    return false;
-  };
+  // Edit/config/operating-status controls mirror the server gate
+  // (POST /stores/setOperatingStatus: brand_owner/developer/branch_owner/
+  // branch_staff) and the branch_owner own-outlet scope. support and
+  // regional_manager can READ /branches but the server refuses their writes,
+  // so they must not get Config / Go Offline / Go Live controls.
+  const canEditBranch = (branchId: string) =>
+    canEditBranchOutlet(user?.role, branchId, user?.branchIds);
 
   const filteredBranches = branches.filter((b) => {
     if (activeTab === 'active') return isActiveBranch(b);
@@ -147,6 +147,9 @@ export function BranchesPage() {
   };
 
   const handleSaveBranchSettings = async (branchId: string, settings: Partial<Branch>) => {
+    if (!canEditBranch(branchId)) {
+      throw new Error('Your role cannot edit this outlet.');
+    }
     // Rule C (fix wave 2026-11-20): this modal's name/phone/hours save also
     // carried `acceptingOrdersStatus`, so a "close" here wrote a branch flag no
     // ordering path reads. Split it: an open/closed CHANGE goes to the server
@@ -199,6 +202,10 @@ export function BranchesPage() {
    * NOTHING is claimed to have changed.
    */
   const handleToggleBranchOperatingStatus = async (branch: Branch) => {
+    if (!canEditBranch(branch.id)) {
+      toast.error(`Your role cannot change ${branch.name}. The outlet status is unchanged.`);
+      return;
+    }
     // r3 A5: derive from the EFFECTIVE status. A stale card showing "open"
     // while a staff override is in force is still closed — the action must not
     // silently request a reopen.
@@ -591,7 +598,7 @@ export function BranchesPage() {
           branch={editingBranch}
           onSave={handleSaveBranchSettings}
           loading={updateBranchSettings.isPending}
-          readOnly={user?.role === 'support' || user?.role === 'regional_manager'}
+          readOnly={!canEditBranch(editingBranch.id)}
         />
       )}
 

@@ -26,12 +26,15 @@ import {
   isTerminalTicketStatus,
 } from "@/utils/ticketContract";
 import { filterTicketQueue } from "@/utils/ticketQueue";
+import { canEscalateTicketRole, canResolveTicketRole } from "@/features/tickets/ticketRoles";
 import { toast } from "sonner";
 
 export function TicketsPage({
   initialTickets,
 }: { initialTickets?: Ticket[] } = {}) {
   const { user } = useAuthStore();
+  const canResolveTicket = canResolveTicketRole(user?.role);
+  const canEscalateTicket = canEscalateTicketRole(user?.role);
   const [activeTierTab, setActiveTierTab] = useState<
     "all" | "L1_STORE" | "L2_REGIONAL" | "L3_EXECUTIVE" | "resolved"
   >("all");
@@ -78,6 +81,10 @@ export function TicketsPage({
   };
 
   const handleQuickEscalate = async (ticket: Ticket) => {
+    if (!canEscalateTicket) {
+      toast.error("Your role cannot escalate tickets.");
+      return;
+    }
     const isClosed = ticket.status === "resolved" || ticket.status === "closed";
     if (isClosed) {
       toast.error("Cannot escalate a resolved or closed ticket.");
@@ -128,6 +135,10 @@ export function TicketsPage({
   };
 
   const handleConfirmResolution = async (payload: TicketResolutionPayload) => {
+    if (!canResolveTicket) {
+      toast.error("Your role cannot resolve tickets.");
+      throw new Error("Your role cannot resolve tickets.");
+    }
     // Loop 33/120: money-affecting resolutions MUST execute server-side. The
     // old path wrote status text directly while crediting/refunding nothing.
     // Mirror TicketDetailPage: server resolveTicket first, loud failure leaves
@@ -349,6 +360,8 @@ export function TicketsPage({
         onRetry={() => hookResult.refetch?.()}
         onOpenResolveModal={setResolvingTicket}
         onQuickEscalate={handleQuickEscalate}
+        canResolve={canResolveTicket}
+        canEscalate={canEscalateTicket}
         onClearFilters={() => {
           setActiveTierTab("all");
           setCategoryFilter("all");
@@ -357,12 +370,14 @@ export function TicketsPage({
       />
 
       {/* Resolve Ticket Modal */}
-      <TicketResolutionModal
-        ticket={resolvingTicket}
-        isOpen={!!resolvingTicket}
-        onClose={() => setResolvingTicket(null)}
-        onConfirmResolution={handleConfirmResolution}
-      />
+      {canResolveTicket && (
+        <TicketResolutionModal
+          ticket={resolvingTicket}
+          isOpen={!!resolvingTicket}
+          onClose={() => setResolvingTicket(null)}
+          onConfirmResolution={handleConfirmResolution}
+        />
+      )}
 
       {/* Internal Raise Ticket Modal */}
       {showRaiseModal && (

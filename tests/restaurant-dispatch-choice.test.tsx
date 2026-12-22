@@ -126,8 +126,8 @@ vi.mock('@/stores/appStore', () => ({
 }));
 
 vi.mock('@/stores/authStore', () => ({
-  useAuthStore: (sel: (s: { user: { name: string } | null }) => unknown) =>
-    sel({ user: { name: 'Staff Op' } }),
+  useAuthStore: (sel: (s: { user: { name: string; role: string } | null }) => unknown) =>
+    sel({ user: { name: 'Staff Op', role: 'branch_staff' } }),
 }));
 
 vi.mock('sonner', () => ({

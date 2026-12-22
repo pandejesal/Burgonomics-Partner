@@ -35,7 +35,7 @@ vi.mock('@/hooks/useBranches', () => ({
 vi.mock('@/stores/appStore', () => ({ useAppStore: () => ({ selectedBranchId: null }) }));
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: (selector: (state: unknown) => unknown) =>
-    selector({ user: { name: 'Test Staff' } }),
+    selector({ user: { name: 'Test Staff', role: 'branch_staff' } }),
 }));
 vi.mock('@/services/porterDelivery', () => ({ manualBranchDispatch: vi.fn() }));
 vi.mock('sonner', () => ({

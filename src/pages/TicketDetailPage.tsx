@@ -17,6 +17,10 @@ import {
 import { TicketEvidence } from '@/components/tickets/TicketEvidence';
 import { istDateTimeLabel } from '@/utils/istDay';
 import {
+  canEscalateTicketRole,
+  canResolveTicketRole,
+} from '@/features/tickets/ticketRoles';
+import {
   ArrowLeft,
   ShieldAlert,
   Clock,
@@ -277,6 +281,26 @@ export function TicketDetailPage() {
   // Diagnostics (raw error stacks, payload copy) are a developer/brand-owner
   // tool — fail-closed: any other or missing role is denied.
   const canViewDiagnostics = user?.role === 'developer' || user?.role === 'brand_owner';
+  // Mirror the server ticket route role matrices: resolve/resolveNote and
+  // escalate are distinct gates (branch_staff may escalate only;
+  // regional_manager may do neither). Only offer the tabs this role may call.
+  const canResolveTicket = canResolveTicketRole(user?.role);
+  const canEscalateTicket = canEscalateTicketRole(user?.role);
+  const visibleResolutionTabs = (
+    [
+      { key: 'refund', label: 'Refund & Settle', icon: DollarSign },
+      { key: 'goodwill', label: 'Goodwill Voucher', icon: Gift },
+      { key: 'escalate_brand', label: 'Escalate to Brand (Tier 2)', icon: Building },
+      { key: 'escalate_dev', label: 'Escalate to Dev (Tier 3)', icon: Cpu },
+      { key: 'standard', label: 'Standard Resolve', icon: CheckCircle2 },
+    ] as const
+  ).filter(({ key }) => {
+    const isEscalation = key === 'escalate_brand' || key === 'escalate_dev';
+    return isEscalation ? canEscalateTicket : canResolveTicket;
+  });
+  const currentActionTab = visibleResolutionTabs.some((tab) => tab.key === activeActionTab)
+    ? activeActionTab
+    : (visibleResolutionTabs[0]?.key ?? null);
 
   const handleCopyPayload = async () => {
     const payload = JSON.stringify(
@@ -308,7 +332,7 @@ export function TicketDetailPage() {
   // Partial-refund validation lives in utils/refundValidation (unit-tested):
   // invalid input blocks execution with an inline error — never a fake refund.
   const partialRefundError: string | null =
-    activeActionTab === 'refund' && refundType === 'partial'
+    currentActionTab === 'refund' && refundType === 'partial'
       ? validatePartialRefundAmount(refundAmountInput, refundable.balance)
       : null;
   const fullyRefunded = refundable.balance !== null && refundable.balance.remainingPaise <= 0;
@@ -321,6 +345,23 @@ export function TicketDetailPage() {
   const handleExecuteAction = async () => {
     setSuccessMessage('');
     setActionError('');
+    if (currentActionTab === null) return;
+    if (
+      (currentActionTab === 'refund' ||
+        currentActionTab === 'goodwill' ||
+        currentActionTab === 'standard') &&
+      !canResolveTicket
+    ) {
+      setActionError('Your role cannot resolve tickets.');
+      return;
+    }
+    if (
+      (currentActionTab === 'escalate_brand' || currentActionTab === 'escalate_dev') &&
+      !canEscalateTicket
+    ) {
+      setActionError('Your role cannot escalate tickets.');
+      return;
+    }
     // Server requires non-empty notes; never send a blank resolution.
     const notes = resolutionNotes.trim() || 'Approved by operator';
     const refreshTicket = async () => {
@@ -331,7 +372,7 @@ export function TicketDetailPage() {
     // Loop 3: money-affecting actions resolve SERVER-side (POST
     // /tickets/resolve runs autoRefund / loyalty ledger). A direct Firestore
     // status flip moves no money — success is claimed only on server proof.
-    if (activeActionTab === 'refund') {
+    if (currentActionTab === 'refund') {
       if (partialRefundError) return;
       if (fullyRefunded) {
         setActionError('This order is already fully refunded — nothing left to refund.');
@@ -363,7 +404,7 @@ export function TicketDetailPage() {
         setIsResolving(false);
       }
       return;
-    } else if (activeActionTab === 'goodwill') {
+    } else if (currentActionTab === 'goodwill') {
       setIsResolving(true);
       try {
         // Loyalty retirement (owner decision 2026-11-20): the coin-credit
@@ -394,7 +435,7 @@ export function TicketDetailPage() {
       // POST /tickets/resolveNote (staff-only, timeline-appended).
       setIsResolving(true);
       try {
-        if (activeActionTab === 'escalate_brand') {
+        if (currentActionTab === 'escalate_brand') {
           if (!canEscalateToBrand) {
             throw new Error(
               'This ticket is already at or above Tier 2 (or its tier is unknown) — escalation was not sent.'
@@ -407,7 +448,7 @@ export function TicketDetailPage() {
           });
           await refreshTicket();
           setSuccessMessage('Escalated to Tier 2 (Brand Support) — the ticket timeline is updated.');
-        } else if (activeActionTab === 'escalate_dev') {
+        } else if (currentActionTab === 'escalate_dev') {
           if (!canEscalateToDeveloper) {
             throw new Error(
               'This ticket is already at Tier 3 (or its tier is unknown) — escalation was not sent.'
@@ -703,8 +744,19 @@ export function TicketDetailPage() {
           </div>
         )}
 
+        {/* Read-only role: the server refuses this role's ticket writes, so say
+            so instead of offering resolution/escalation controls. */}
+        {!isResolved && currentActionTab === null && (
+          <div
+            role="note"
+            className="bg-bg border border-border rounded-2xl p-4 text-xs font-bold text-amber-200"
+          >
+            Read-only: your role can view this ticket but cannot resolve, refund, or escalate it.
+          </div>
+        )}
+
         {/* Unified 5-Tab Action Panel (Active if not resolved or for updates) */}
-        {!isResolved && (
+        {!isResolved && currentActionTab !== null && (
           <div className="bg-bg border border-border rounded-2xl p-5 space-y-4">
             <h3 className="text-xs font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-2">
               <Zap className="w-4 h-4 text-accent-light" />
@@ -713,15 +765,7 @@ export function TicketDetailPage() {
 
             {/* Action Tabs */}
             <div className="flex flex-wrap gap-2">
-              {(
-                [
-                  { key: 'refund', label: 'Refund & Settle', icon: DollarSign },
-                  { key: 'goodwill', label: 'Goodwill Voucher', icon: Gift },
-                  { key: 'escalate_brand', label: 'Escalate to Brand (Tier 2)', icon: Building },
-                  { key: 'escalate_dev', label: 'Escalate to Dev (Tier 3)', icon: Cpu },
-                  { key: 'standard', label: 'Standard Resolve', icon: CheckCircle2 },
-                ] as const
-              ).map(({ key, label }) => {
+              {visibleResolutionTabs.map(({ key, label }) => {
                 const isEscalationTab = key === 'escalate_brand' || key === 'escalate_dev';
                 const isDisabled = isEscalationTab && escalationAvailability[key] === false;
                 return (
@@ -735,12 +779,12 @@ export function TicketDetailPage() {
                         : undefined
                     }
                     aria-disabled={isDisabled}
-                    aria-pressed={activeActionTab === key}
-                    aria-selected={activeActionTab === key}
+                    aria-pressed={currentActionTab === key}
+                    aria-selected={currentActionTab === key}
                     className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
                       isDisabled
                         ? 'bg-surface text-zinc-600 border border-border cursor-not-allowed opacity-60'
-                        : activeActionTab === key
+                        : currentActionTab === key
                           ? 'bg-accent text-white shadow-sm cursor-pointer'
                           : 'bg-surface text-zinc-400 hover:text-white border border-border cursor-pointer'
                     }`}
@@ -752,7 +796,7 @@ export function TicketDetailPage() {
             </div>
 
             {/* Tab 1: Refund & Settle */}
-            {activeActionTab === 'refund' && (
+            {currentActionTab === 'refund' && (
               <div className="bg-[#112415] p-4 rounded-xl border border-border space-y-3">
                 <div className="flex items-center gap-3 text-xs">
                   <label
@@ -839,7 +883,7 @@ export function TicketDetailPage() {
             {/* Tab 2: Goodwill Voucher — the coin-credit option is retired
                 (loyalty is off and the server refuses the retired coin
                 action). */}
-            {activeActionTab === 'goodwill' && (
+            {currentActionTab === 'goodwill' && (
               <div className="bg-[#112415] p-4 rounded-xl border border-border space-y-3">
                 <p className="text-[11px] text-zinc-400">
                   Goodwill is recorded as a coupon REQUEST on the ticket. No voucher is minted automatically.
@@ -848,7 +892,7 @@ export function TicketDetailPage() {
             )}
 
             {/* Tab 3: Escalate to Brand Support */}
-            {activeActionTab === 'escalate_brand' && (
+            {currentActionTab === 'escalate_brand' && (
               <div className="bg-[#112415] p-4 rounded-xl border border-border text-xs text-purple-300 space-y-1">
                 <span className="font-bold">Franchise & Policy Escalation:</span>
                 <p className="text-[11px] text-zinc-400">
@@ -858,7 +902,7 @@ export function TicketDetailPage() {
             )}
 
             {/* Tab 4: Escalate to Dev Team */}
-            {activeActionTab === 'escalate_dev' && (
+            {currentActionTab === 'escalate_dev' && (
               <div className="bg-[#112415] p-4 rounded-xl border border-border text-xs text-rose-300 space-y-1">
                 <span className="font-bold">P0 Bug Escalation:</span>
                 <p className="text-[11px] text-zinc-400">
@@ -888,11 +932,11 @@ export function TicketDetailPage() {
             >
               {isResolving ? 'Processing Server Action…' : (
                 <>
-                  {activeActionTab === 'refund' && 'Execute Refund & Resolve'}
-                  {activeActionTab === 'goodwill' && 'Issue Goodwill & Resolve'}
-                  {activeActionTab === 'escalate_brand' && 'Confirm Escalation to Brand Support'}
-                  {activeActionTab === 'escalate_dev' && 'Dispatch P0 Snapshot to Developer Team'}
-                  {activeActionTab === 'standard' && 'Confirm Resolution'}
+                  {currentActionTab === 'refund' && 'Execute Refund & Resolve'}
+                  {currentActionTab === 'goodwill' && 'Issue Goodwill & Resolve'}
+                  {currentActionTab === 'escalate_brand' && 'Confirm Escalation to Brand Support'}
+                  {currentActionTab === 'escalate_dev' && 'Dispatch P0 Snapshot to Developer Team'}
+                  {currentActionTab === 'standard' && 'Confirm Resolution'}
                 </>
               )}
             </button>
