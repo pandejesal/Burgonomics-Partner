@@ -221,4 +221,64 @@ describe("bulkUpsert preserves fields the list snapshot omits", () => {
     expect(privateWrite("str_d")!.data.staff).toEqual(newStaff);
     expect(privateWrite("str_d")!.data.richHours.monday).toEqual({ open: "08:00", close: "20:00" });
   });
+
+  it("pins the server-owned isOpen gate to the fresh read against stale snapshots both ways", async () => {
+    // str_e: Petpooja reopened it (fresh isOpen true) after this page loaded a
+    // closed snapshot. An unrelated directory save (busy toggle) must not
+    // overwrite the live gate with the stale false.
+    state.docs.set("admin_stores/str_e", {
+      name: "Outlet E",
+      address: "Adajan Gam, Surat",
+      city: "Surat",
+      branchId: "br_e",
+      partnerBranchId: "br_e",
+      isOpen: true,
+      isBusy: false,
+      storeStatusOverride: false,
+      storeStatusSource: "petpooja",
+    });
+    // str_f: the fresh gate is closed (no staff marker). A stale snapshot
+    // claiming open must not reopen it through the directory save.
+    state.docs.set("admin_stores/str_f", {
+      name: "Outlet F",
+      address: "Adajan Gam, Surat",
+      city: "Surat",
+      branchId: "br_f",
+      partnerBranchId: "br_f",
+      isOpen: false,
+      isBusy: false,
+      storeStatusOverride: false,
+      storeStatusSource: "petpooja",
+    });
+
+    const result = await adminStoresService.bulkUpsert([
+      {
+        id: "str_e",
+        name: "Outlet E renamed",
+        address: "Adajan Gam, Surat",
+        city: "Surat",
+        isOpen: false,
+        isBusy: true,
+        storeStatusOverride: false,
+      },
+      {
+        id: "str_f",
+        name: "Outlet F renamed",
+        address: "Adajan Gam, Surat",
+        city: "Surat",
+        isOpen: true,
+        isBusy: true,
+        storeStatusOverride: false,
+      },
+    ] as any);
+
+    expect(result.success).toBe(true);
+    const pubE = publicWrite("str_e")!;
+    expect(pubE.data.name).toBe("Outlet E renamed");
+    expect(pubE.data.isBusy).toBe(true);
+    expect(pubE.data.isOpen).toBe(true);
+    const pubF = publicWrite("str_f")!;
+    expect(pubF.data.name).toBe("Outlet F renamed");
+    expect(pubF.data.isOpen).toBe(false);
+  });
 });

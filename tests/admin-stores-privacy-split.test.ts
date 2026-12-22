@@ -641,7 +641,7 @@ describe("F17 updateStore: joined read, legacy PII carried privately", () => {
       todayRevenue: 100,
     });
 
-    const res = await adminStoresService.updateStore("str_alpha", { isOpen: false });
+    const res = await adminStoresService.updateStore("str_alpha", { isBusy: true, isOpen: false });
     expect(res.success).toBe(true);
     // F17 review round 2: the partial update is ONE transaction, not a batch.
     expect(sdk.state.transactions).toBe(1);
@@ -650,7 +650,10 @@ describe("F17 updateStore: joined read, legacy PII carried privately", () => {
     const pub = publicWrites()[0];
     expect(pub.id).toBe("str_alpha");
     expect(pub.options?.merge).toBeFalsy();
-    expect(pub.data.isOpen).toBe(false);
+    expect(pub.data.isBusy).toBe(true);
+    // isOpen is the server-owned ordering gate: a directory patch never writes
+    // it, and a legacy doc without a fresh gate gets none invented.
+    expect(pub.data.isOpen).toBeUndefined();
     // The legacy PII is GONE from the anonymous document...
     expect(pub.data.staff).toBeUndefined();
     expect(pub.data.email).toBeUndefined();
@@ -699,7 +702,7 @@ describe("F17 updateStore: joined read, legacy PII carried privately", () => {
       staff: richStore().staff,
     });
     sdk.state.docs.set("admin_stores_private/str_alpha", { staff: [] });
-    await adminStoresService.updateStore("str_alpha", { isOpen: true });
+    await adminStoresService.updateStore("str_alpha", { isBusy: true });
     expect(privateWrites()[0].data.staff).toEqual([]);
   });
 
@@ -711,7 +714,7 @@ describe("F17 updateStore: joined read, legacy PII carried privately", () => {
       lng: 72.793,
     });
     sdk.state.privateReadError = new Error("Missing or insufficient permissions.");
-    const res = await adminStoresService.updateStore("str_alpha", { isOpen: true });
+    const res = await adminStoresService.updateStore("str_alpha", { isBusy: true });
     expect(res.success).toBe(false);
     if (res.success) return;
     expect(res.error.code).toBe("PRIVATE_JOIN_FAILED");
@@ -721,7 +724,7 @@ describe("F17 updateStore: joined read, legacy PII carried privately", () => {
   });
 
   it("reports a missing store instead of silently creating a shell", async () => {
-    const res = await adminStoresService.updateStore("str_missing", { isOpen: true });
+    const res = await adminStoresService.updateStore("str_missing", { isBusy: true });
     expect(res.success).toBe(false);
     if (res.success) return;
     expect(res.error.code).toBe("STORE_NOT_FOUND");

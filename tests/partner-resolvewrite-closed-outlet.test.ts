@@ -312,6 +312,40 @@ describe("adminStoresService.updateStore closed-outlet routing", () => {
     expect(privateWrite.data.email).toBe("new.manager@example.test");
   });
 
+  it("keeps the fresh isOpen gate on an open outlet while applying ordinary patches", async () => {
+    state.docs.set("admin_stores/str_open", openPublic());
+    state.docs.set("admin_stores_private/str_open", { email: "manager@example.test" });
+
+    const result = await adminStoresService.updateStore("str_open", {
+      name: "Open Renamed",
+      isOpen: false,
+      isBusy: true,
+    } as any);
+
+    expect(result.success).toBe(true);
+    expect(state.transactions).toBe(1);
+    const [publicWrite] = state.writes;
+    expect(publicWrite.collection).toBe("admin_stores");
+    expect(publicWrite.data.name).toBe("Open Renamed");
+    expect(publicWrite.data.isBusy).toBe(true);
+    // Server-owned customer gate: a stale/direct patch cannot close it.
+    expect(publicWrite.data.isOpen).toBe(true);
+  });
+
+  it("keeps a fresh closed isOpen on an open-classified outlet against a stale reopen patch", async () => {
+    state.docs.set("admin_stores/str_open", { ...openPublic(), isOpen: false });
+
+    const result = await adminStoresService.updateStore("str_open", {
+      name: "Still closed",
+      isOpen: true,
+    } as any);
+
+    expect(result.success).toBe(true);
+    const [publicWrite] = state.writes;
+    expect(publicWrite.data.name).toBe("Still closed");
+    expect(publicWrite.data.isOpen).toBe(false);
+  });
+
   it("surfaces a server failure cleanly with no local mutation", async () => {
     state.docs.set("admin_stores/str_closed", serverClosedPublic());
     api.resolveAdminStoreWrite.mockRejectedValueOnce(

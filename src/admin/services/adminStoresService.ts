@@ -1071,12 +1071,16 @@ export const adminStoresService = {
     // (phone, branch links, storeStatus*) survive the full replacement
     // instead of being deleted by it.
     const openExistingById = new Map<string, Record<string, any>>();
+    // Existing open documents only: a new outlet keeps the form's birth
+    // gate; an existing outlet's live `isOpen` is server-owned (see below).
+    const openExistingIds = new Set<string>();
     try {
       for (const store of stores) {
         let closed = false;
         if (store && typeof store.id === "string" && store.id) {
           const cachedSnap = await getDoc(doc(db, STORES_COLLECTION, store.id));
-          const existing = cachedSnap.exists()
+          const existed = cachedSnap.exists();
+          const existing = existed
             ? ((cachedSnap.data() ?? {}) as Record<string, any>)
             : {};
           const branchId = await canonicalBranchId(store.id, existing);
@@ -1096,6 +1100,7 @@ export const adminStoresService = {
               ? ((privateSnap.data() ?? {}) as Record<string, any>)
               : null;
             openExistingById.set(store.id, existing);
+            if (existed) openExistingIds.add(store.id);
             const carry: Record<string, any> = {};
             for (const [key, value] of Object.entries(
               missingLegacyPrivateDoc(existing, privateRaw),
@@ -1192,7 +1197,7 @@ export const adminStoresService = {
           // anonymous public document. The closure marker/source always echo
           // the fresh public read (never a stale snapshot), because rules pin
           // them across the replacement.
-          const stagedStore = { ...existingPublic, ...store, ...carry };
+          const stagedStore: Record<string, any> = { ...existingPublic, ...store, ...carry };
           if (typeof existingPublic.storeStatusOverride === "boolean") {
             stagedStore.storeStatusOverride = existingPublic.storeStatusOverride;
           } else {
@@ -1202,6 +1207,19 @@ export const adminStoresService = {
             stagedStore.storeStatusSource = existingPublic.storeStatusSource;
           } else {
             delete stagedStore.storeStatusSource;
+          }
+          // The customer ordering gate `isOpen` is server-owned (the open/close
+          // controls POST /stores/setOperatingStatus). A stale page-load
+          // snapshot must never flip the fresh gate back on an existing outlet
+          // during an unrelated save (e.g. busy toggle or staff edit): pin it
+          // to the fresh read, like the close marker above. New outlets keep
+          // the form's birth value because they have no fresh gate yet.
+          if (openExistingIds.has(store.id)) {
+            if (typeof existingPublic.isOpen === "boolean") {
+              stagedStore.isOpen = existingPublic.isOpen;
+            } else {
+              delete stagedStore.isOpen;
+            }
           }
           stageStoreWrite(batch, stagedStore, store.id, {
             omitServerOwnedPrivate: true,
@@ -1494,6 +1512,10 @@ export const adminStoresService = {
             // The close marker/source are server-owned; only the fresh
             // pre-write read may echo them (marker pin in rules).
             if (key.startsWith("storeStatus")) continue;
+            // The customer ordering gate is server-owned too: open/close goes
+            // through POST /stores/setOperatingStatus, never a directory patch
+            // (a stale snapshot or direct isOpen patch must not move the gate).
+            if (key === "isOpen") continue;
             merged[key] = patch[key];
           }
         }
