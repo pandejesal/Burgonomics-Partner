@@ -896,7 +896,7 @@ export function useKDSRealtimeStream() {
       return false;
     }
     if (!Array.isArray(parsed)) return false;
-    const index = parsed.findIndex((candidate) => {
+    const exactIndex = parsed.findIndex((candidate) => {
       if (!candidate || typeof candidate !== "object") return false;
       const row = candidate as PendingKdsBump;
       return (
@@ -907,6 +907,22 @@ export function useKDSRealtimeStream() {
         row.scopeKey === acked.scopeKey
       );
     });
+    // A mid-flight repeat tap refreshes the same-target row's queuedAt/
+    // expectedStatus, so the exact tuple can vanish while that intent is still
+    // queued. One same-target owned row is the same intent; retiring it keeps
+    // an ack from leaving a redundant row that will only 409 on the next drain.
+    const index =
+      exactIndex >= 0
+        ? exactIndex
+        : parsed.findIndex((candidate) => {
+            if (!candidate || typeof candidate !== "object") return false;
+            const row = candidate as PendingKdsBump;
+            return (
+              row.orderId === acked.orderId &&
+              row.targetStatus === acked.targetStatus &&
+              row.scopeKey === acked.scopeKey
+            );
+          });
     if (index < 0) return true;
     const next = [...parsed.slice(0, index), ...parsed.slice(index + 1)];
     return writePendingKdsBumps(next);
@@ -947,7 +963,11 @@ export function useKDSRealtimeStream() {
       // legacy) is written back untouched. Only claim they were discarded if
       // the write actually persisted.
       if (writePendingKdsBumps(fresh)) {
-        toast.error(`${stale.length} offline bump(s) expired — discarded`, {
+        // The expired rows left storage; drop any quarantine keys they held so
+        // an aged-out row cannot leak a stale set entry for the session.
+        for (const row of stale)
+          kdsQuarantinedBumps.delete(pendingKdsBumpKey(row));
+        toast.error(`${stale.length} offline bump(s) expired - discarded`, {
           description: `Queued bumps older than ${Math.round(KDS_BUMP_TTL_MS / 60000)} minutes are never replayed. Re-bump the order if it still needs to move.`,
         });
       } else {
@@ -981,10 +1001,10 @@ export function useKDSRealtimeStream() {
     if (unowned.length > 0 && unownedNoticeRef.current !== drainScope) {
       unownedNoticeRef.current = drainScope;
       toast.error(
-        `${unowned.length} queued bump(s) belong to another sign-in`,
+        `${unowned.length} queued bump(s) are outside this session's scope`,
         {
           description:
-            "They are kept, not replayed, because this session cannot prove which operator queued them.",
+            "They are kept, not replayed, because this session cannot prove they belong to its current account and outlet authorisation scope.",
         },
       );
     }
@@ -1460,10 +1480,10 @@ export function useKDSRealtimeStream() {
               orderId,
             });
             toast.warning(
-              "Bump already handled - device storage cleanup pending",
+              "Bump already queued - device storage cleanup pending",
               {
                 description:
-                  "This exact bump was already handled earlier, but this device could not clear its queued copy. Free device storage, then tap again or reconnect to retry cleanup. No second bump was queued.",
+                  "A queued copy of this bump is still on this device because storage could not clear it. Free device storage, then tap again or reconnect to retry cleanup. No duplicate bump was queued.",
               },
             );
             // The retire-only retry runs on every drain trigger; ask for one
