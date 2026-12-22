@@ -2,13 +2,13 @@
  * Partner Cloud Functions API Gateway
  * Authoritative HTTP client connecting Partner POS directly to Firebase Cloud Functions v2.
  */
-import { auth } from '@/config/firebase';
-import { requireConfiguredEnv } from '@/core/config/env';
-import { orderStatusWriteErrorMessage } from '@/utils/orderErrors';
-import { validateRefundRequestId } from '@/utils/refundRequestIdentity';
+import { auth } from "@/config/firebase";
+import { requireConfiguredEnv } from "@/core/config/env";
+import { orderStatusWriteErrorMessage } from "@/utils/orderErrors";
+import { validateRefundRequestId } from "@/utils/refundRequestIdentity";
 // Type-only: the stored statement shape lives with the settlements feature, so
 // the API layer and the screen can never drift apart. No runtime import cycle.
-import type { SettlementStatement } from '@/features/settlements';
+import type { SettlementStatement } from "@/features/settlements";
 
 export interface ApiRequestOptions {
   /** Timeout in ms (default 20 000 for general, 30 000 for porter book/rebook). */
@@ -22,17 +22,22 @@ export interface ApiRequestOptions {
    * instead of parsing JSON. Used by the settlement CSV download, whose 200
    * body is a text/csv attachment — parsing it as JSON would fail on a success.
    */
-  responseFormat?: 'json' | 'text';
+  responseFormat?: "json" | "text";
 }
 
 export interface CaptureRecoveryIssue {
   id: string;
   orderId: string;
   paymentId: string;
-  status: 'open' | 'conflict' | 'resolved';
+  status: "open" | "conflict" | "resolved";
   providerStatus?: string;
   createdMonthKey?: string;
-  conflict?: { manualMonthKey: string; webhookMonthKey: string; manualAtMs: number; webhookAtMs: number };
+  conflict?: {
+    manualMonthKey: string;
+    webhookMonthKey: string;
+    manualAtMs: number;
+    webhookAtMs: number;
+  };
   pendingRegeneration?: { months: string[] };
 }
 
@@ -44,23 +49,23 @@ export interface ApiOptions {
 
 // ── Multi-provider dispatch (delivery_routing.md DR1–DR11) ──────────────────
 
-export type DispatchProviderId = 'borzo' | 'shadowfax' | 'porter';
+export type DispatchProviderId = "borzo" | "shadowfax" | "porter";
 
 /** Display label for a dispatch provider id (unknown ids read as "Courier"). */
 export function dispatchProviderLabel(provider?: string | null): string {
-  return provider === 'borzo'
-    ? 'Borzo'
-    : provider === 'shadowfax'
-      ? 'Shadowfax'
-      : provider === 'porter'
-        ? 'Porter'
-        : 'Courier';
+  return provider === "borzo"
+    ? "Borzo"
+    : provider === "shadowfax"
+      ? "Shadowfax"
+      : provider === "porter"
+        ? "Porter"
+        : "Courier";
 }
 
 /** One provider's quote verdict — never silently dropped (DR2/DR3). */
 export interface DispatchProviderOutcome {
   provider: DispatchProviderId;
-  outcome: 'ok' | 'not_serviced' | 'transient_failure';
+  outcome: "ok" | "not_serviced" | "transient_failure";
   fare?: number;
   distanceKm?: number;
   pickupEtaMinutes?: number;
@@ -176,7 +181,7 @@ export interface DispatchManualBookingResult {
 }
 
 /** The two truths a staff member can assert about an ambiguous KOT print. */
-export type PetpoojaKotResolution = 'printed' | 'retry';
+export type PetpoojaKotResolution = "printed" | "retry";
 
 /**
  * POST /petpooja/resolveKot 200 body (orderPush.ts:1234-1241).
@@ -190,7 +195,7 @@ export interface ResolvePetpoojaKotResult {
   reused?: boolean;
 }
 
-/** POST /dispatch/cancel 200 body. */export interface DispatchCancelResult {
+/** POST /dispatch/cancel 200 body. */ export interface DispatchCancelResult {
   success?: boolean;
   orderId?: string;
   provider?: DispatchProviderId | null;
@@ -211,7 +216,7 @@ export interface PendingDispatchCancelSummary {
   provider: DispatchProviderId | null;
   providerOrderId: string | null;
   reason: string;
-  state: 'pending' | 'manual_required' | 'dead_lettered' | 'confirmed';
+  state: "pending" | "manual_required" | "dead_lettered" | "confirmed";
   requestedBy: string | null;
   attempts: number;
   lastError: string | null;
@@ -273,17 +278,18 @@ export function parseRetryAfterMs(
  * protected routes bounce to /login with `SESSION_EXPIRED_MESSAGE` — instead
  * of every action failing with a bare "Server error 401".
  */
-export const SESSION_EXPIRED_EVENT = 'partner:session-expired';
-export const SESSION_EXPIRED_MESSAGE = 'Session expired — please sign in again.';
+export const SESSION_EXPIRED_EVENT = "partner:session-expired";
+export const SESSION_EXPIRED_MESSAGE =
+  "Session expired — please sign in again.";
 
 let sessionExpiredNotifiedForUid: string | null = null;
 
 /** Emit the session-expired signal once per uid (concurrent 401s dedupe). */
 export function notifySessionExpired(uid?: string | null): void {
-  const key = uid ?? auth.currentUser?.uid ?? '';
+  const key = uid ?? auth.currentUser?.uid ?? "";
   if (sessionExpiredNotifiedForUid === key) return;
   sessionExpiredNotifiedForUid = key;
-  if (typeof window !== 'undefined') {
+  if (typeof window !== "undefined") {
     window.dispatchEvent(
       new CustomEvent(SESSION_EXPIRED_EVENT, {
         detail: {
@@ -308,9 +314,13 @@ export function __resetSessionExpiredSignalForTests(): void {
   sessionExpiredNotifiedForUid = null;
 }
 
-type TokenRefresher = { getIdToken: (forceRefresh?: boolean) => Promise<string> };
+type TokenRefresher = {
+  getIdToken: (forceRefresh?: boolean) => Promise<string>;
+};
 
-async function forceRefreshIdToken(user: TokenRefresher): Promise<string | null> {
+async function forceRefreshIdToken(
+  user: TokenRefresher,
+): Promise<string | null> {
   try {
     const token = await user.getIdToken(true);
     return token || null;
@@ -328,17 +338,28 @@ async function forceRefreshIdToken(user: TokenRefresher): Promise<string | null>
  * `.message` keeps working.
  */
 export interface PricingBreakdown {
-  foodSubtotal: number; packagingFee: number; deliveryFee: number;
-  gst: number; cgst: number; sgst: number; discount: number; loyaltyDiscount: number;
-  grandTotal: number; pricingDegraded: boolean;
-  split: { courierFeePaise: number; branchTransferPaise: number; totalAmountPaise: number };
+  foodSubtotal: number;
+  packagingFee: number;
+  deliveryFee: number;
+  gst: number;
+  cgst: number;
+  sgst: number;
+  discount: number;
+  loyaltyDiscount: number;
+  grandTotal: number;
+  pricingDegraded: boolean;
+  split: {
+    courierFeePaise: number;
+    branchTransferPaise: number;
+    totalAmountPaise: number;
+  };
 }
 
 export interface WalkInReceipt {
   orderId: string;
   replayed: boolean;
-  status: { code: 'PLACED'; label: string; kind: 'upcoming'; terminal: false };
-  paymentStatus: 'pending';
+  status: { code: "PLACED"; label: string; kind: "upcoming"; terminal: false };
+  paymentStatus: "pending";
   totals: PricingBreakdown;
   settlementAvailable: false;
   /**
@@ -351,15 +372,20 @@ export interface WalkInReceipt {
 }
 
 /** The tender actually collected at the till. Cash is the default. */
-export type WalkInTender = 'cash' | 'upi';
+export type WalkInTender = "cash" | "upi";
 
 export interface CreateWalkInRequest {
-  requestId: string; branchId: string; orderType: 'takeaway' | 'dinein';
+  requestId: string;
+  branchId: string;
+  orderType: "takeaway" | "dinein";
   /** Server hashes this into the order's idempotency identity. */
   tender?: WalkInTender;
   items: Array<{ productId: string; quantity: number }>;
   expectedTotalPaise: number;
-  tableNumber?: string; notes?: string; customerName?: string; customerPhone?: string;
+  tableNumber?: string;
+  notes?: string;
+  customerName?: string;
+  customerPhone?: string;
 }
 
 /**
@@ -368,9 +394,13 @@ export interface CreateWalkInRequest {
  * server's, so the till never computes a total itself.
  */
 export interface WalkInQuoteRequest {
-  branchId: string; orderType: 'takeaway' | 'dinein';
+  branchId: string;
+  orderType: "takeaway" | "dinein";
   items: Array<{ productId: string; quantity: number }>;
-  tableNumber?: string; notes?: string; customerName?: string; customerPhone?: string;
+  tableNumber?: string;
+  notes?: string;
+  customerName?: string;
+  customerPhone?: string;
 }
 
 export interface WalkInQuote {
@@ -383,7 +413,7 @@ export interface WalkInQuote {
 export type SettlementStatementRecord = SettlementStatement;
 
 /** How the money actually reached the customer at the till. */
-export type CounterReturnMethod = 'upi' | 'cash';
+export type CounterReturnMethod = "upi" | "cash";
 
 /** Server verdict for a till counter return (no gateway money moves). */
 export interface MarkCounterReturnResult {
@@ -404,12 +434,13 @@ export function isCounterReturnMethodConflict(err: unknown): boolean {
   return (
     err instanceof ApiRequestError &&
     err.status === 409 &&
-    err.code === 'COUNTER_RETURN_METHOD_CONFLICT'
+    err.code === "COUNTER_RETURN_METHOD_CONFLICT"
   );
 }
 
 /** Statuses the list endpoint accepts as a filter (its schema enum). */
-export type RefundListStatus = 'PENDING' | 'COMPLETED' | 'FAILED' | 'REJECTED' | 'WITHDRAWN';
+export type RefundListStatus =
+  "PENDING" | "COMPLETED" | "FAILED" | "REJECTED" | "WITHDRAWN";
 
 /**
  * One row of POST /refunds/list. Deliberately has NO gateway/payment id: the
@@ -471,24 +502,31 @@ export class ApiRequestError extends Error {
   readonly totals?: PricingBreakdown;
 
   constructor(status: number, body: Record<string, any>, fallback: string) {
-    super(typeof body.error === 'string' && body.error ? body.error : fallback);
-    this.name = 'ApiRequestError';
+    super(typeof body.error === "string" && body.error ? body.error : fallback);
+    this.name = "ApiRequestError";
     this.status = status;
-    if (typeof body.code === 'string' && body.code) this.code = body.code;
-    if (typeof body.staffActionRequired === 'string' && body.staffActionRequired) {
+    if (typeof body.code === "string" && body.code) this.code = body.code;
+    if (
+      typeof body.staffActionRequired === "string" &&
+      body.staffActionRequired
+    ) {
       this.staffActionRequired = body.staffActionRequired;
     }
-    if (body.pendingCancel && typeof body.pendingCancel === 'object') {
+    if (body.pendingCancel && typeof body.pendingCancel === "object") {
       this.pendingCancel = body.pendingCancel as PendingDispatchCancelSummary;
     }
     if (body.attempts !== undefined) this.attempts = body.attempts;
     if (body.providers !== undefined) this.providers = body.providers;
-    if (body.totals && typeof body.totals === 'object') this.totals = body.totals as PricingBreakdown;
+    if (body.totals && typeof body.totals === "object")
+      this.totals = body.totals as PricingBreakdown;
   }
 }
 
 function generateIdempotencyKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
     return crypto.randomUUID();
   }
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -514,12 +552,17 @@ export async function buildCounterReturnIdempotencyKey(
   const tuple = `counter_return|${refundId.length}|${refundId}|${outstandingBeforePaise}|${returnedPaise}|${method}`;
   const subtle = globalThis.crypto?.subtle;
   if (!subtle) {
-    throw new Error('Secure hashing unavailable — counter return not submitted.');
+    throw new Error(
+      "Secure hashing unavailable — counter return not submitted.",
+    );
   }
-  const digest = await subtle.digest('SHA-256', new TextEncoder().encode(tuple));
+  const digest = await subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(tuple),
+  );
   const hex = Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, '0'),
-  ).join('');
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
   const key = `counter_return_${hex}`;
   if (key.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
     throw new Error(
@@ -531,7 +574,7 @@ export async function buildCounterReturnIdempotencyKey(
 
 export const getFunctionsBaseUrl = (): string => {
   if (import.meta.env.VITE_FUNCTIONS_API_URL) {
-    return import.meta.env.VITE_FUNCTIONS_API_URL.replace(/\/$/, '');
+    return import.meta.env.VITE_FUNCTIONS_API_URL.replace(/\/$/, "");
   }
   // No env URL: derive it from the project id. `requireConfiguredEnv` fails
   // LOUD in a production build instead of calling a guessed Cloud Functions
@@ -539,9 +582,9 @@ export const getFunctionsBaseUrl = (): string => {
   // backend. The value is read in the static `import.meta.env.<KEY>` form
   // because Vite only inlines statically written keys.
   const projectId = requireConfiguredEnv(
-    'VITE_FIREBASE_PROJECT_ID',
+    "VITE_FIREBASE_PROJECT_ID",
     import.meta.env.VITE_FIREBASE_PROJECT_ID,
-    'burgonomics-7faa8',
+    "burgonomics-7faa8",
   );
   return `https://asia-south1-${projectId}.cloudfunctions.net/api`;
 };
@@ -552,10 +595,10 @@ async function apiRequest<T>(
   options?: ApiRequestOptions,
 ): Promise<T> {
   const baseUrl = getFunctionsBaseUrl();
-  const targetUrl = `${baseUrl}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+  const targetUrl = `${baseUrl}${endpoint.startsWith("/") ? endpoint : `/${endpoint}`}`;
 
   // ── offline gate ──────────────────────────────────────────────
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
     throw new Error("You're offline — request not sent. Reconnect and retry.");
   }
 
@@ -568,15 +611,15 @@ async function apiRequest<T>(
   let forcedAuthRetryAttempted = false;
 
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    Accept: 'application/json',
-    'X-Idempotency-Key': idempotencyKey,
+    "Content-Type": "application/json",
+    Accept: "application/json",
+    "X-Idempotency-Key": idempotencyKey,
   };
 
   try {
-    const { getAppCheckToken } = await import('@/config/firebase');
+    const { getAppCheckToken } = await import("@/config/firebase");
     const appCheckToken = await getAppCheckToken();
-    if (appCheckToken) headers['X-Firebase-AppCheck'] = appCheckToken;
+    if (appCheckToken) headers["X-Firebase-AppCheck"] = appCheckToken;
   } catch {
     // Attestation unavailable — server runs monitor mode until enforced.
   }
@@ -590,10 +633,13 @@ async function apiRequest<T>(
     try {
       const token = await currentUser.getIdToken();
       if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
+        headers["Authorization"] = `Bearer ${token}`;
       }
     } catch (e) {
-      console.warn('Failed to retrieve Firebase Auth ID token for API request:', e);
+      console.warn(
+        "Failed to retrieve Firebase Auth ID token for API request:",
+        e,
+      );
     }
   }
 
@@ -613,7 +659,7 @@ async function apiRequest<T>(
 
     try {
       const res = await fetch(targetUrl, {
-        method: 'POST',
+        method: "POST",
         headers,
         body: JSON.stringify(body),
         signal: controller.signal,
@@ -629,7 +675,9 @@ async function apiRequest<T>(
             forcedAuthRetryAttempted = true;
             const user = auth.currentUser;
             const sameUser = !!user && (!requestUid || user.uid === requestUid);
-            const freshToken = sameUser ? await forceRefreshIdToken(user!) : null;
+            const freshToken = sameUser
+              ? await forceRefreshIdToken(user!)
+              : null;
             if (freshToken && auth.currentUser === user) {
               headers.Authorization = `Bearer ${freshToken}`;
               maxAttempts += 1;
@@ -641,11 +689,14 @@ async function apiRequest<T>(
         // ── non-retryable server error (4xx etc.) ──
         if (!RETRYABLE_STATUSES.has(res.status)) {
           const errorMsg =
-            res.status === 401 ? SESSION_EXPIRED_MESSAGE : `Server error ${res.status}`;
+            res.status === 401
+              ? SESSION_EXPIRED_MESSAGE
+              : `Server error ${res.status}`;
           let errBody: Record<string, any> = {};
           try {
             const parsed: unknown = await res.json();
-            if (parsed && typeof parsed === 'object') errBody = parsed as Record<string, any>;
+            if (parsed && typeof parsed === "object")
+              errBody = parsed as Record<string, any>;
           } catch {
             try {
               const text = await res.text();
@@ -658,7 +709,8 @@ async function apiRequest<T>(
           // ApiRequestError); a plain message still reads the same. A
           // terminal 401 always reads "Session expired" — the server's bare
           // "Unauthorized" would send staff retrying a dead session.
-          if (res.status === 401) errBody = { ...errBody, error: SESSION_EXPIRED_MESSAGE };
+          if (res.status === 401)
+            errBody = { ...errBody, error: SESSION_EXPIRED_MESSAGE };
           throw new ApiRequestError(res.status, errBody, errorMsg);
         }
         // retryable status — fall through to retry loop, but keep the
@@ -671,9 +723,10 @@ async function apiRequest<T>(
         let errBody: Record<string, any> = {};
         try {
           const errData = await res.json();
-          if (errData && typeof errData === 'object') {
+          if (errData && typeof errData === "object") {
             errBody = errData as Record<string, any>;
-            if (errData.error || errData.message) msg = errData.error || errData.message;
+            if (errData.error || errData.message)
+              msg = errData.error || errData.message;
           }
         } catch {
           // body not JSON — keep the status-only message
@@ -681,7 +734,7 @@ async function apiRequest<T>(
         // 408/429 carry the server's own pacing: honor Retry-After (bounded)
         // instead of hammering back on the fixed 500ms backoff.
         nextRetryDelayMs = parseRetryAfterMs(
-          res.headers?.get?.('retry-after'),
+          res.headers?.get?.("retry-after"),
           Date.now(),
           nextRetryDelayMs,
         );
@@ -689,12 +742,14 @@ async function apiRequest<T>(
         continue;
       }
 
-      if (options?.responseFormat === 'text') {
+      if (options?.responseFormat === "text") {
         // A text/csv success body must never be run through res.json(): the
         // parse failure would turn a real 200 into an error.
         const text = await res.text();
-        const disposition = res.headers?.get?.('content-disposition') ?? null;
-        const filenameMatch = disposition ? /filename="?([^";]+)"?/i.exec(disposition) : null;
+        const disposition = res.headers?.get?.("content-disposition") ?? null;
+        const filenameMatch = disposition
+          ? /filename="?([^";]+)"?/i.exec(disposition)
+          : null;
         clearSessionExpiredSignal();
         return { text, filename: filenameMatch?.[1] ?? null } as T;
       }
@@ -707,14 +762,14 @@ async function apiRequest<T>(
       // AbortController timeout — retryable, then surface the safe message.
       // DOMException is not an Error subclass in browsers, so match by name.
       const isAbort =
-        (err instanceof Error && err.name === 'AbortError') ||
-        (typeof DOMException !== 'undefined' &&
+        (err instanceof Error && err.name === "AbortError") ||
+        (typeof DOMException !== "undefined" &&
           err instanceof DOMException &&
-          err.name === 'AbortError');
+          err.name === "AbortError");
       if (isAbort) {
         if (attempt < maxAttempts - 1) continue;
         throw new Error(
-          'Request timed out — no changes were confirmed. Retry safely; bookings carry idempotency keys.',
+          "Request timed out — no changes were confirmed. Retry safely; bookings carry idempotency keys.",
         );
       }
 
@@ -732,14 +787,14 @@ async function apiRequest<T>(
   }
 
   // Exhausted retries (shouldn't normally reach here, but be safe)
-  throw lastError ?? new Error('Request failed after retries');
+  throw lastError ?? new Error("Request failed after retries");
 }
 
 export interface PartnerCoupon {
   code: string;
   title: string;
   active: boolean;
-  discountType: 'percent' | 'flat';
+  discountType: "percent" | "flat";
   value: number;
   maxDiscount: number | null;
   minOrder: number;
@@ -747,7 +802,7 @@ export interface PartnerCoupon {
   validToMs: number | null;
   perCustomerLimit: number | null;
   totalCap: number | null;
-  branchScope: 'all' | string[];
+  branchScope: "all" | string[];
   customerScope: string | null;
   committed: number;
   reserved: number;
@@ -774,7 +829,7 @@ export interface PartnerCouponUsage {
 export interface CreateCouponRequest {
   code: string;
   title?: string;
-  discountType: 'percent' | 'flat';
+  discountType: "percent" | "flat";
   value: number;
   maxDiscount?: number | null;
   minOrder?: number;
@@ -782,7 +837,7 @@ export interface CreateCouponRequest {
   validToMs?: number | null;
   perCustomerLimit?: number | null;
   totalCap?: number | null;
-  branchScope?: 'all' | string[];
+  branchScope?: "all" | string[];
   active?: boolean;
 }
 
@@ -790,7 +845,7 @@ export interface IssueCouponRequest {
   code: string;
   customerId: string;
   title?: string;
-  discountType: 'percent' | 'flat';
+  discountType: "percent" | "flat";
   value: number;
   maxDiscount?: number | null;
   minOrder?: number;
@@ -801,12 +856,12 @@ export interface IssueCouponRequest {
 /** GET with the same auth/attestation headers as `apiRequest`. */
 async function apiGet<T>(endpoint: string): Promise<T> {
   const baseUrl = getFunctionsBaseUrl();
-  const targetUrl = `${baseUrl}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
-  const headers: Record<string, string> = { Accept: 'application/json' };
+  const targetUrl = `${baseUrl}${endpoint.startsWith("/") ? endpoint : `/${endpoint}`}`;
+  const headers: Record<string, string> = { Accept: "application/json" };
   try {
-    const { getAppCheckToken } = await import('@/config/firebase');
+    const { getAppCheckToken } = await import("@/config/firebase");
     const appCheckToken = await getAppCheckToken();
-    if (appCheckToken) headers['X-Firebase-AppCheck'] = appCheckToken;
+    if (appCheckToken) headers["X-Firebase-AppCheck"] = appCheckToken;
   } catch {
     // Attestation unavailable — server runs monitor mode until enforced.
   }
@@ -832,18 +887,24 @@ async function apiGet<T>(endpoint: string): Promise<T> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
     let res: Response;
-    let text = '';
+    let text = "";
     try {
-      res = await fetch(targetUrl, { method: 'GET', headers, signal: controller.signal });
+      res = await fetch(targetUrl, {
+        method: "GET",
+        headers,
+        signal: controller.signal,
+      });
       text = await res.text();
     } catch (err) {
       const isAbort =
-        (err instanceof Error && err.name === 'AbortError') ||
-        (typeof DOMException !== 'undefined' &&
+        (err instanceof Error && err.name === "AbortError") ||
+        (typeof DOMException !== "undefined" &&
           err instanceof DOMException &&
-          err.name === 'AbortError');
+          err.name === "AbortError");
       if (isAbort) {
-        const timeoutErr: any = new Error('Request timed out — please try again.');
+        const timeoutErr: any = new Error(
+          "Request timed out — please try again.",
+        );
         timeoutErr.status = 408;
         throw timeoutErr;
       }
@@ -872,7 +933,7 @@ async function apiGet<T>(endpoint: string): Promise<T> {
     ) {
       transientRetryAttempted = true;
       const retryAfterMs = parseRetryAfterMs(
-        res.headers?.get?.('retry-after') ?? undefined,
+        res.headers?.get?.("retry-after") ?? undefined,
         Date.now(),
         RETRY_BACKOFF_MS,
       );
@@ -893,7 +954,8 @@ async function apiGet<T>(endpoint: string): Promise<T> {
       const message =
         res.status === 401
           ? SESSION_EXPIRED_MESSAGE
-          : payload?.error || `Request failed (${res.status}). Please try again.`;
+          : payload?.error ||
+            `Request failed (${res.status}). Please try again.`;
       const err: any = new Error(message);
       err.status = res.status;
       err.code = payload?.code;
@@ -903,7 +965,7 @@ async function apiGet<T>(endpoint: string): Promise<T> {
     // a JSON object, so an empty/non-JSON 200 (e.g. a proxy HTML page) must
     // surface as an error — never as a silent `null` typed as T, which
     // callers read as an empty/absent result.
-    if (parseFailed || payload === null || typeof payload !== 'object') {
+    if (parseFailed || payload === null || typeof payload !== "object") {
       const err: any = new Error(
         `Invalid response from server (${res.status}): expected JSON. Please try again.`,
       );
@@ -931,21 +993,21 @@ function normalizeUnmatchedReview(
   payload: ReviewUnmatchedPetpoojaPayload | null | undefined,
 ): { id: string; body: Record<string, any> } {
   if (
-    typeof id !== 'string' ||
+    typeof id !== "string" ||
     id.length < 1 ||
     id.length > UNMATCHED_REVIEW_ID_MAX ||
-    id.includes('/') ||
-    id === '.' ||
-    id === '..'
+    id.includes("/") ||
+    id === "." ||
+    id === ".."
   ) {
     throw new TypeError(
-      'Invalid Petpooja unmatched review id — the park document id is required.',
+      "Invalid Petpooja unmatched review id — the park document id is required.",
     );
   }
   const input = payload ?? {};
   const body: Record<string, any> = {};
   if (input.status !== undefined) {
-    if (input.status !== 'reviewed' && input.status !== 'ignored') {
+    if (input.status !== "reviewed" && input.status !== "ignored") {
       throw new TypeError(
         `Invalid Petpooja unmatched verdict: expected 'reviewed' or 'ignored', received '${String(input.status)}'`,
       );
@@ -953,8 +1015,10 @@ function normalizeUnmatchedReview(
     body.status = input.status;
   }
   if (input.note !== undefined) {
-    if (typeof input.note !== 'string') {
-      throw new TypeError('Invalid Petpooja unmatched note — expected a string.');
+    if (typeof input.note !== "string") {
+      throw new TypeError(
+        "Invalid Petpooja unmatched note — expected a string.",
+      );
     }
     const note = input.note.trim();
     if (note.length > UNMATCHED_REVIEW_NOTE_MAX) {
@@ -976,7 +1040,7 @@ function normalizeUnmatchedReview(
  * `retries: 0` — the caller still reloads the queue after either outcome.
  */
 async function reviewUnmatchedPetpoojaEvent(
-  kind: 'orders' | 'stock',
+  kind: "orders" | "stock",
   id: string,
   payload: ReviewUnmatchedPetpoojaPayload = {},
 ): Promise<ReviewUnmatchedPetpoojaResult> {
@@ -1034,10 +1098,10 @@ export interface PushStockAck {
 }
 
 /** `?status=` filter for GET /petpooja/unmatched (the server default is `open`). */
-export type PetpoojaUnmatchedStatusFilter = 'open' | 'all';
+export type PetpoojaUnmatchedStatusFilter = "open" | "all";
 
 /** The two verdicts POST /petpooja/unmatched/.../review may record. */
-export type PetpoojaUnmatchedDecision = 'reviewed' | 'ignored';
+export type PetpoojaUnmatchedDecision = "reviewed" | "ignored";
 
 /**
  * Review note cap. Mirrors `reviewUnmatchedPetpoojaSchema` (trimmed, max 500)
@@ -1111,7 +1175,7 @@ export interface ReviewUnmatchedPetpoojaPayload {
  * returned untouched rather than rewritten (safe double-tap replay).
  */
 export interface ReviewUnmatchedPetpoojaResult {
-  kind?: 'order' | 'stock';
+  kind?: "order" | "stock";
   id?: string;
   status?: string | null;
   reviewedBy?: string | null;
@@ -1134,12 +1198,14 @@ export const partnerFunctionsApi = {
     // outletLinkRoutes.handleAdminStores). Sending `cursor` made page 2
     // re-serve page 1, so the loop broke and the directory silently stopped
     // at the first 100 stores.
-    if (params?.cursor) search.set('startAfter', params.cursor);
-    if (typeof params?.limit === 'number' && Number.isFinite(params.limit)) {
-      search.set('limit', String(params.limit));
+    if (params?.cursor) search.set("startAfter", params.cursor);
+    if (typeof params?.limit === "number" && Number.isFinite(params.limit)) {
+      search.set("limit", String(params.limit));
     }
     const qs = search.toString();
-    return apiGet<ListAdminStoresResponse>(`/admin/stores${qs ? `?${qs}` : ''}`);
+    return apiGet<ListAdminStoresResponse>(
+      `/admin/stores${qs ? `?${qs}` : ""}`,
+    );
   },
 
   /**
@@ -1148,9 +1214,15 @@ export const partnerFunctionsApi = {
    */
   async getStoreLink(storeId: string): Promise<StoreLinkResponse | null> {
     try {
-      return await apiGet<StoreLinkResponse>(`/stores/${encodeURIComponent(storeId)}/link`);
+      return await apiGet<StoreLinkResponse>(
+        `/stores/${encodeURIComponent(storeId)}/link`,
+      );
     } catch (err: unknown) {
-      if (err && typeof err === 'object' && (err as { status?: unknown }).status === 404) {
+      if (
+        err &&
+        typeof err === "object" &&
+        (err as { status?: unknown }).status === 404
+      ) {
         return null;
       }
       throw err;
@@ -1170,7 +1242,7 @@ export const partnerFunctionsApi = {
     storeId: string;
     publicDoc: Record<string, unknown>;
   }): Promise<Record<string, unknown>> {
-    return apiRequest('/admin/stores/resolveWrite', input, { retries: 0 });
+    return apiRequest("/admin/stores/resolveWrite", input, { retries: 0 });
   },
 
   /**
@@ -1183,41 +1255,79 @@ export const partnerFunctionsApi = {
    * were returned, so the page must disclose a lower bound instead of showing
    * the list as complete (W12-R6-F3).
    */
-  async listCoupons(): Promise<{ coupons: PartnerCoupon[]; truncated?: boolean }> {
-    return apiGet<{ coupons: PartnerCoupon[]; truncated?: boolean }>('/coupons/list');
+  async listCoupons(): Promise<{
+    coupons: PartnerCoupon[];
+    truncated?: boolean;
+  }> {
+    return apiGet<{ coupons: PartnerCoupon[]; truncated?: boolean }>(
+      "/coupons/list",
+    );
   },
   async couponUsage(code: string): Promise<PartnerCouponUsage> {
-    return apiGet<PartnerCouponUsage>(`/coupons/usage?code=${encodeURIComponent(code)}`);
+    return apiGet<PartnerCouponUsage>(
+      `/coupons/usage?code=${encodeURIComponent(code)}`,
+    );
   },
-  async createCoupon(input: CreateCouponRequest): Promise<{ coupon: PartnerCoupon }> {
-    return apiRequest<{ coupon: PartnerCoupon }>('/coupons/create', input);
+  async createCoupon(
+    input: CreateCouponRequest,
+  ): Promise<{ coupon: PartnerCoupon }> {
+    return apiRequest<{ coupon: PartnerCoupon }>("/coupons/create", input);
   },
-  async setCouponActive(code: string, active: boolean): Promise<{ code: string; active: boolean }> {
-    return apiRequest<{ code: string; active: boolean }>('/coupons/active', { code, active });
+  async setCouponActive(
+    code: string,
+    active: boolean,
+  ): Promise<{ code: string; active: boolean }> {
+    return apiRequest<{ code: string; active: boolean }>("/coupons/active", {
+      code,
+      active,
+    });
   },
   async issueCouponToCustomer(
     input: IssueCouponRequest,
   ): Promise<{ issued: { code: string; customerId: string; title: string } }> {
-    return apiRequest<{ issued: { code: string; customerId: string; title: string } }>(
-      '/coupons/issue',
-      input,
-    );
+    return apiRequest<{
+      issued: { code: string; customerId: string; title: string };
+    }>("/coupons/issue", input);
   },
 
-  async createWalkInOrder(request: CreateWalkInRequest): Promise<WalkInReceipt> {
-    const { requestId, branchId, orderType, tender = 'cash', items, expectedTotalPaise, tableNumber, notes, customerName, customerPhone } = request;
+  async createWalkInOrder(
+    request: CreateWalkInRequest,
+  ): Promise<WalkInReceipt> {
+    const {
+      requestId,
+      branchId,
+      orderType,
+      tender = "cash",
+      items,
+      expectedTotalPaise,
+      tableNumber,
+      notes,
+      customerName,
+      customerPhone,
+    } = request;
     // TS types do not bind a JavaScript caller. Fail before any fetch: the
     // server would otherwise hash an arbitrary tender into order identity.
-    if (tender !== 'cash' && tender !== 'upi') {
-      throw new TypeError(`Invalid walk-in tender: expected 'cash' or 'upi', received '${String(tender)}'`);
+    if (tender !== "cash" && tender !== "upi") {
+      throw new TypeError(
+        `Invalid walk-in tender: expected 'cash' or 'upi', received '${String(tender)}'`,
+      );
     }
-    return apiRequest('/orders/createWalkIn', {
-      requestId, branchId, orderType, tender, items, expectedTotalPaise,
-      ...(tableNumber !== undefined ? { tableNumber } : {}),
-      ...(notes !== undefined ? { notes } : {}),
-      ...(customerName !== undefined ? { customerName } : {}),
-      ...(customerPhone !== undefined ? { customerPhone } : {}),
-    }, { idempotencyKey: requestId });
+    return apiRequest(
+      "/orders/createWalkIn",
+      {
+        requestId,
+        branchId,
+        orderType,
+        tender,
+        items,
+        expectedTotalPaise,
+        ...(tableNumber !== undefined ? { tableNumber } : {}),
+        ...(notes !== undefined ? { notes } : {}),
+        ...(customerName !== undefined ? { customerName } : {}),
+        ...(customerPhone !== undefined ? { customerPhone } : {}),
+      },
+      { idempotencyKey: requestId },
+    );
   },
 
   /**
@@ -1230,9 +1340,19 @@ export const partnerFunctionsApi = {
    * which makes the preview and the charge the same arithmetic.
    */
   async quoteWalkInOrder(request: WalkInQuoteRequest): Promise<WalkInQuote> {
-    const { branchId, orderType, items, tableNumber, notes, customerName, customerPhone } = request;
-    return apiRequest('/orders/walkInQuote', {
-      branchId, orderType, items,
+    const {
+      branchId,
+      orderType,
+      items,
+      tableNumber,
+      notes,
+      customerName,
+      customerPhone,
+    } = request;
+    return apiRequest("/orders/walkInQuote", {
+      branchId,
+      orderType,
+      items,
       ...(tableNumber !== undefined ? { tableNumber } : {}),
       ...(notes !== undefined ? { notes } : {}),
       ...(customerName !== undefined ? { customerName } : {}),
@@ -1243,7 +1363,9 @@ export const partnerFunctionsApi = {
    * Pushes order KOT to Petpooja POS API
    */
   async pushOrderToPetpooja(orderId: string): Promise<{ success: boolean }> {
-    return await apiRequest<{ success: boolean }>('/petpooja/pushOrder', { orderId });
+    return await apiRequest<{ success: boolean }>("/petpooja/pushOrder", {
+      orderId,
+    });
   },
 
   /**
@@ -1269,7 +1391,7 @@ export const partnerFunctionsApi = {
     orderId: string;
     resolution: PetpoojaKotResolution;
   }): Promise<ResolvePetpoojaKotResult> {
-    return await apiRequest('/petpooja/resolveKot', params, { retries: 0 });
+    return await apiRequest("/petpooja/resolveKot", params, { retries: 0 });
   },
 
   /**
@@ -1294,7 +1416,7 @@ export const partnerFunctionsApi = {
     // No client retry: each relay can print a live KOT at the POS, so a
     // silent replay would double-print a synthetic ticket. Surface the
     // refusal/failure per scenario instead.
-    return await apiRequest('/petpooja/testRunner', params, { retries: 0 });
+    return await apiRequest("/petpooja/testRunner", params, { retries: 0 });
   },
 
   /**
@@ -1315,9 +1437,13 @@ export const partnerFunctionsApi = {
     status: string;
   }> {
     return await apiRequest(
-      '/porter/book',
+      "/porter/book",
       { orderId, staffName },
-      { ...options, timeoutMs: options?.timeoutMs ?? PORTER_TIMEOUT_MS, retries: 1 },
+      {
+        ...options,
+        timeoutMs: options?.timeoutMs ?? PORTER_TIMEOUT_MS,
+        retries: 1,
+      },
     );
   },
 
@@ -1346,7 +1472,7 @@ export const partnerFunctionsApi = {
     validForSeconds: number;
     expiresAt: number;
   }> {
-    return await apiRequest('/porter/quote', params, {
+    return await apiRequest("/porter/quote", params, {
       timeoutMs: DEFAULT_TIMEOUT_MS,
       retries: 1,
     });
@@ -1367,7 +1493,7 @@ export const partnerFunctionsApi = {
     customerPhone?: string;
     orderId?: string;
   }): Promise<DispatchQuoteResult> {
-    return await apiRequest('/dispatch/quote', params, {
+    return await apiRequest("/dispatch/quote", params, {
       timeoutMs: DEFAULT_TIMEOUT_MS,
       retries: 1,
     });
@@ -1389,7 +1515,7 @@ export const partnerFunctionsApi = {
     },
     options?: ApiOptions,
   ): Promise<DispatchBookResult> {
-    return await apiRequest('/dispatch/book', params, {
+    return await apiRequest("/dispatch/book", params, {
       ...options,
       timeoutMs: options?.timeoutMs ?? PORTER_TIMEOUT_MS,
       retries: 1,
@@ -1407,11 +1533,11 @@ export const partnerFunctionsApi = {
       quotedFare?: number;
       confirmFare?: boolean;
       /** Prefer this provider first when it quoted (e.g. Porter after a timeout). */
-      preferredProvider?: 'borzo' | 'shadowfax' | 'porter';
+      preferredProvider?: "borzo" | "shadowfax" | "porter";
     },
     options?: ApiOptions,
   ): Promise<DispatchBookResult> {
-    return await apiRequest('/dispatch/rebook', params, {
+    return await apiRequest("/dispatch/rebook", params, {
       ...options,
       timeoutMs: options?.timeoutMs ?? PORTER_TIMEOUT_MS,
       retries: 1,
@@ -1428,7 +1554,7 @@ export const partnerFunctionsApi = {
     trackingUrl?: string;
     staffName?: string;
   }): Promise<DispatchManualBookingResult> {
-    return await apiRequest('/dispatch/porter-manual', params, {
+    return await apiRequest("/dispatch/porter-manual", params, {
       timeoutMs: PORTER_TIMEOUT_MS,
       retries: 1,
     });
@@ -1443,7 +1569,7 @@ export const partnerFunctionsApi = {
     orderId: string;
     staffName?: string;
   }): Promise<DispatchCancelResult> {
-    return await apiRequest('/dispatch/cancel', params, {
+    return await apiRequest("/dispatch/cancel", params, {
       timeoutMs: PORTER_TIMEOUT_MS,
       retries: 1,
     });
@@ -1470,7 +1596,7 @@ export const partnerFunctionsApi = {
     /** Free-text dashboard reference the staff member kept. */
     note?: string;
   }): Promise<DispatchCancelConfirmResult> {
-    return await apiRequest('/dispatch/cancel/confirm', params, {
+    return await apiRequest("/dispatch/cancel/confirm", params, {
       timeoutMs: PORTER_TIMEOUT_MS,
       retries: 0,
     });
@@ -1492,69 +1618,83 @@ export const partnerFunctionsApi = {
    */
   async setStoreOperatingStatus(params: {
     branchId: string;
-    status: 'open' | 'closed';
+    status: "open" | "closed";
     reason?: string;
   }): Promise<{
     success: boolean;
     branchId: string;
-    status: 'open' | 'closed';
+    status: "open" | "closed";
     storeId: string;
     storeStatusOverride: boolean;
   }> {
-    return await apiRequest('/stores/setOperatingStatus', params, { retries: 0 });
+    return await apiRequest("/stores/setOperatingStatus", params, {
+      retries: 0,
+    });
   },
 
   /**
-     * Re-books cancelled Porter rider.
-     * Same idempotency semantics as bookPorterRider.
-     */
-    async rebookPorterRider(
-      orderId: string,
-      staffName?: string,
-      options?: ApiOptions,
-    ): Promise<{
-      porterOrderId: string;
-      riderName: string;
-      riderPhone: string;
-      riderVehicleNumber: string;
-      trackingUrl: string;
-      status: string;
-    }> {
-      return await apiRequest(
-        '/porter/rebook',
-        { orderId, staffName },
-        { ...options, timeoutMs: options?.timeoutMs ?? PORTER_TIMEOUT_MS, retries: 1 },
-      );
-    },
+   * Re-books cancelled Porter rider.
+   * Same idempotency semantics as bookPorterRider.
+   */
+  async rebookPorterRider(
+    orderId: string,
+    staffName?: string,
+    options?: ApiOptions,
+  ): Promise<{
+    porterOrderId: string;
+    riderName: string;
+    riderPhone: string;
+    riderVehicleNumber: string;
+    trackingUrl: string;
+    status: string;
+  }> {
+    return await apiRequest(
+      "/porter/rebook",
+      { orderId, staffName },
+      {
+        ...options,
+        timeoutMs: options?.timeoutMs ?? PORTER_TIMEOUT_MS,
+        retries: 1,
+      },
+    );
+  },
 
-    /**
-     * Cancels a booked Porter rider. Server POST /porter/cancel releases the
-     * order locally (rider_cancelled + needsRebook) and requires staff to
-     * confirm the cancellation in the Porter enterprise dashboard — no
-     * provider cancel API is documented. Returns success boolean + message.
-     */
-    async cancelPorterRider(orderId: string): Promise<{ success: boolean; message?: string }> {
-      return await apiRequest('/porter/cancel', { orderId }, {
+  /**
+   * Cancels a booked Porter rider. Server POST /porter/cancel releases the
+   * order locally (rider_cancelled + needsRebook) and requires staff to
+   * confirm the cancellation in the Porter enterprise dashboard — no
+   * provider cancel API is documented. Returns success boolean + message.
+   */
+  async cancelPorterRider(
+    orderId: string,
+  ): Promise<{ success: boolean; message?: string }> {
+    return await apiRequest(
+      "/porter/cancel",
+      { orderId },
+      {
         timeoutMs: PORTER_TIMEOUT_MS,
         retries: 1,
-      });
-    },
+      },
+    );
+  },
 
-    /**
-     * Verifies customer 4-digit handover OTP
-     *
-     * Deliberately NOT retried: the OTP is single-use and the server consumes
-     * it on the first accepted attempt. If that response is lost, a retry
-     * re-submits a consumed code and reports a false failure for a delivery
-     * that actually completed. The operator can re-check the order and re-enter
-     * a fresh OTP if one is really needed.
-     */
+  /**
+   * Verifies customer 4-digit handover OTP
+   *
+   * Deliberately NOT retried: the OTP is single-use and the server consumes
+   * it on the first accepted attempt. If that response is lost, a retry
+   * re-submits a consumed code and reports a false failure for a delivery
+   * that actually completed. The operator can re-check the order and re-enter
+   * a fresh OTP if one is really needed.
+   */
   async verifyDeliveryOtp(params: {
     orderId: string;
     otp: string;
     staffName?: string;
   }): Promise<{ success: boolean; orderId: string; deliveredAt: string }> {
-    return await apiRequest('/orders/verifyDeliveryOtp', params, { retries: 0 });
+    return await apiRequest("/orders/verifyDeliveryOtp", params, {
+      retries: 0,
+    });
   },
 
   /**
@@ -1572,7 +1712,7 @@ export const partnerFunctionsApi = {
     riderName: string;
     riderPhone: string;
   }> {
-    return await apiRequest('/orders/manualDispatch', params);
+    return await apiRequest("/orders/manualDispatch", params);
   },
 
   /**
@@ -1584,7 +1724,7 @@ export const partnerFunctionsApi = {
     /** Additive readiness fields (absent from older backends). */
     catalogueReady?: boolean | null;
     availabilityWarning?: string | null;
-    syncState?: 'ok' | 'degraded' | 'failed' | 'unknown' | null;
+    syncState?: "ok" | "degraded" | "failed" | "unknown" | null;
     degradedReasons?: string[];
     prunedCount?: number | null;
     skippedPruneReason?: string | null;
@@ -1592,7 +1732,7 @@ export const partnerFunctionsApi = {
     error?: string | null;
   }> {
     return await apiRequest(
-      '/petpooja/syncMenu',
+      "/petpooja/syncMenu",
       { branchId },
       { retries: 0, timeoutMs: PETPOOJA_SYNC_TIMEOUT_MS },
     );
@@ -1605,13 +1745,13 @@ export const partnerFunctionsApi = {
    */
   async getPetpoojaStatus(branchId: string): Promise<{
     linked: boolean;
-    linkSource: 'branch_secrets' | 'branches' | null;
+    linkSource: "branch_secrets" | "branches" | null;
     lastSyncAt: number | null;
-    lastSyncStatus: 'success' | 'failed' | null;
+    lastSyncStatus: "success" | "failed" | null;
     lastError: string | null;
     lastSource: string | null;
     /** Additive readiness fields (absent from older backends). */
-    syncState?: 'ok' | 'degraded' | 'failed' | 'unknown' | null;
+    syncState?: "ok" | "degraded" | "failed" | "unknown" | null;
     syncReadFailed?: boolean | null;
     catalogueReady?: boolean | null;
     availabilityWarning?: string | null;
@@ -1621,7 +1761,11 @@ export const partnerFunctionsApi = {
     isStale?: boolean | null;
     degradedReasons?: string[];
   }> {
-    return await apiRequest('/petpooja/status', { branchId }, { timeoutMs: 15000 });
+    return await apiRequest(
+      "/petpooja/status",
+      { branchId },
+      { timeoutMs: 15000 },
+    );
   },
 
   /**
@@ -1630,8 +1774,16 @@ export const partnerFunctionsApi = {
    * currently manages item availability itself, so the ack may answer
    * `posManaged` (`message` explains it) with nothing pushed. Best-effort.
    */
-  async syncItemStock(branchId: string, itemId: string, inStock: boolean): Promise<PushStockAck> {
-    return await apiRequest('/petpooja/pushStock', { branchId, itemId, inStock });
+  async syncItemStock(
+    branchId: string,
+    itemId: string,
+    inStock: boolean,
+  ): Promise<PushStockAck> {
+    return await apiRequest("/petpooja/pushStock", {
+      branchId,
+      itemId,
+      inStock,
+    });
   },
 
   /**
@@ -1644,7 +1796,7 @@ export const partnerFunctionsApi = {
     itemId: string;
     inStock: boolean;
   }): Promise<PushStockAck> {
-    return await apiRequest('/petpooja/pushStock', params);
+    return await apiRequest("/petpooja/pushStock", params);
   },
 
   // ── Parked-event review queues (staff drain surface) ─────────────────────
@@ -1666,9 +1818,9 @@ export const partnerFunctionsApi = {
    * bounded 200-row window per queue, so this is a slice, not a full page.
    */
   async listUnmatchedPetpooja(
-    status: PetpoojaUnmatchedStatusFilter = 'open',
+    status: PetpoojaUnmatchedStatusFilter = "open",
   ): Promise<UnmatchedPetpoojaListResult> {
-    if (status !== 'open' && status !== 'all') {
+    if (status !== "open" && status !== "all") {
       throw new TypeError(
         `Invalid Petpooja unmatched filter: expected 'open' or 'all', received '${String(status)}'`,
       );
@@ -1687,7 +1839,7 @@ export const partnerFunctionsApi = {
     id: string,
     payload: ReviewUnmatchedPetpoojaPayload = {},
   ): Promise<ReviewUnmatchedPetpoojaResult> {
-    return await reviewUnmatchedPetpoojaEvent('orders', id, payload);
+    return await reviewUnmatchedPetpoojaEvent("orders", id, payload);
   },
 
   /**
@@ -1698,7 +1850,7 @@ export const partnerFunctionsApi = {
     id: string,
     payload: ReviewUnmatchedPetpoojaPayload = {},
   ): Promise<ReviewUnmatchedPetpoojaResult> {
-    return await reviewUnmatchedPetpoojaEvent('stock', id, payload);
+    return await reviewUnmatchedPetpoojaEvent("stock", id, payload);
   },
 
   /**
@@ -1732,7 +1884,7 @@ export const partnerFunctionsApi = {
     created: boolean;
     reused: boolean;
   }> {
-    return await apiRequest('/pos-sync/divergences/report', params);
+    return await apiRequest("/pos-sync/divergences/report", params);
   },
 
   /**
@@ -1746,7 +1898,9 @@ export const partnerFunctionsApi = {
     branchId: string;
     itemId: string;
   }): Promise<{ branchId: string; itemId: string; cleared: boolean }> {
-    return await apiRequest('/pos-sync/divergences/resolve', params, { retries: 0 });
+    return await apiRequest("/pos-sync/divergences/resolve", params, {
+      retries: 0,
+    });
   },
 
   /**
@@ -1759,12 +1913,17 @@ export const partnerFunctionsApi = {
     reason: string;
     notes?: string;
     requestId?: string;
-  }): Promise<{ success: boolean; customerId: string; applied: number; balanceAfter: number }> {
+  }): Promise<{
+    success: boolean;
+    customerId: string;
+    applied: number;
+    balanceAfter: number;
+  }> {
     const requestId =
-      (typeof params.requestId === 'string' && params.requestId.trim()) ||
+      (typeof params.requestId === "string" && params.requestId.trim()) ||
       generateIdempotencyKey();
     return await apiRequest(
-      '/customers/adjustCoins',
+      "/customers/adjustCoins",
       {
         ...params,
         requestId,
@@ -1780,7 +1939,11 @@ export const partnerFunctionsApi = {
    * confirm in the UI, then sign out + purge local state on success.
    */
   async deleteOwnAccount(): Promise<{ success: boolean }> {
-    return await apiRequest('/auth/deleteAccount', { confirm: true }, { retries: 0 });
+    return await apiRequest(
+      "/auth/deleteAccount",
+      { confirm: true },
+      { retries: 0 },
+    );
   },
 
   /**
@@ -1789,9 +1952,12 @@ export const partnerFunctionsApi = {
    */
   async registerDeviceToken(
     token: string,
-    platform?: string
+    platform?: string,
   ): Promise<{ success: boolean }> {
-    return await apiRequest('/notifications/registerToken', { token, platform });
+    return await apiRequest("/notifications/registerToken", {
+      token,
+      platform,
+    });
   },
 
   /**
@@ -1800,9 +1966,9 @@ export const partnerFunctionsApi = {
    * blocks logout on failure.
    */
   async unregisterDeviceToken(
-    token: string
+    token: string,
   ): Promise<{ success: boolean; removedFromUsers?: number }> {
-    return await apiRequest('/notifications/unregisterToken', { token });
+    return await apiRequest("/notifications/unregisterToken", { token });
   },
 
   /**
@@ -1811,9 +1977,9 @@ export const partnerFunctionsApi = {
    */
   async subscribeToTopics(
     token: string,
-    topics: string[]
+    topics: string[],
   ): Promise<{ success: boolean; subscribed: string[] }> {
-    return await apiRequest('/notifications/subscribe', { token, topics });
+    return await apiRequest("/notifications/subscribe", { token, topics });
   },
 
   /**
@@ -1821,9 +1987,9 @@ export const partnerFunctionsApi = {
    */
   async unsubscribeFromTopics(
     token: string,
-    topics: string[]
+    topics: string[],
   ): Promise<{ success: boolean; unsubscribed: string[] }> {
-    return await apiRequest('/notifications/unsubscribe', { token, topics });
+    return await apiRequest("/notifications/unsubscribe", { token, topics });
   },
 
   /**
@@ -1839,12 +2005,15 @@ export const partnerFunctionsApi = {
     reason?: string;
   }): Promise<{ id?: string; status?: string; reused?: boolean }> {
     validateRefundRequestId(params?.refundRequestId);
-    if (typeof params?.razorpayPaymentId !== 'string' || !params.razorpayPaymentId.trim()) {
+    if (
+      typeof params?.razorpayPaymentId !== "string" ||
+      !params.razorpayPaymentId.trim()
+    ) {
       throw new Error(
-        'No gateway payment id recorded — refund not attempted. A brand admin must locate the capture in Payments.'
+        "No gateway payment id recorded — refund not attempted. A brand admin must locate the capture in Payments.",
       );
     }
-    return await apiRequest('/payments/refund', params, {
+    return await apiRequest("/payments/refund", params, {
       idempotencyKey: params.refundRequestId,
     });
   },
@@ -1868,7 +2037,7 @@ export const partnerFunctionsApi = {
     branchIds?: string[];
     cityIds?: string[];
   }): Promise<StaffInviteResult> {
-    return await apiRequest('/staff/invite', params);
+    return await apiRequest("/staff/invite", params);
   },
 
   /**
@@ -1889,7 +2058,7 @@ export const partnerFunctionsApi = {
     targetUid: string;
     role: string;
   }> {
-    return await apiRequest('/auth/assignRole', params);
+    return await apiRequest("/auth/assignRole", params);
   },
 
   /**
@@ -1905,7 +2074,7 @@ export const partnerFunctionsApi = {
     targetUid: string;
     role: string;
   }> {
-    return await apiRequest('/auth/revokeRole', params);
+    return await apiRequest("/auth/revokeRole", params);
   },
 
   /**
@@ -1925,7 +2094,7 @@ export const partnerFunctionsApi = {
     active: boolean;
     changed: boolean;
   }> {
-    return await apiRequest('/auth/suspendStaff', params);
+    return await apiRequest("/auth/suspendStaff", params);
   },
 
   /**
@@ -1944,7 +2113,7 @@ export const partnerFunctionsApi = {
     failureCount: number;
     prunedCount: number;
   }> {
-    return await apiRequest('/notifications/broadcast', params);
+    return await apiRequest("/notifications/broadcast", params);
   },
 
   /**
@@ -1954,38 +2123,57 @@ export const partnerFunctionsApi = {
    * The server re-proves access against each row's linked order; any client
    * `branchId` here is a filter, never a grant.
    */
-  async listRefunds(params: ListRefundsRequest = {}): Promise<ListRefundsResult> {
-    if (params.branchId !== undefined && typeof params.branchId !== 'string') {
-      throw new TypeError('Branch filter must be text.');
+  async listRefunds(
+    params: ListRefundsRequest = {},
+  ): Promise<ListRefundsResult> {
+    if (params.branchId !== undefined && typeof params.branchId !== "string") {
+      throw new TypeError("Branch filter must be text.");
     }
     if (
       params.status !== undefined &&
-      !(['PENDING', 'COMPLETED', 'FAILED', 'REJECTED', 'WITHDRAWN'] as const).includes(params.status)
+      !(
+        ["PENDING", "COMPLETED", "FAILED", "REJECTED", "WITHDRAWN"] as const
+      ).includes(params.status)
     ) {
-      throw new TypeError('Unsupported refund status filter.');
+      throw new TypeError("Unsupported refund status filter.");
     }
     if (params.statuses !== undefined) {
-      if (!Array.isArray(params.statuses) || params.statuses.length === 0 || params.statuses.length > 6) {
-        throw new TypeError('Refund status filter must be 1–6 statuses.');
+      if (
+        !Array.isArray(params.statuses) ||
+        params.statuses.length === 0 ||
+        params.statuses.length > 6
+      ) {
+        throw new TypeError("Refund status filter must be 1–6 statuses.");
       }
       for (const status of params.statuses) {
         if (
-          !(['PENDING', 'COMPLETED', 'FAILED', 'REJECTED', 'WITHDRAWN'] as const).includes(status)
+          !(
+            ["PENDING", "COMPLETED", "FAILED", "REJECTED", "WITHDRAWN"] as const
+          ).includes(status)
         ) {
-          throw new TypeError('Unsupported refund status filter.');
+          throw new TypeError("Unsupported refund status filter.");
         }
       }
     }
-    if (params.cursor !== undefined && (typeof params.cursor !== 'string' || params.cursor.length > 512)) {
-      throw new TypeError('Refund list cursor must be a short string.');
+    if (
+      params.cursor !== undefined &&
+      (typeof params.cursor !== "string" || params.cursor.length > 512)
+    ) {
+      throw new TypeError("Refund list cursor must be a short string.");
     }
     if (
       params.limit !== undefined &&
-      (!Number.isSafeInteger(params.limit) || params.limit < 1 || params.limit > 200)
+      (!Number.isSafeInteger(params.limit) ||
+        params.limit < 1 ||
+        params.limit > 200)
     ) {
-      throw new TypeError('Refund list limit must be a whole number between 1 and 200.');
+      throw new TypeError(
+        "Refund list limit must be a whole number between 1 and 200.",
+      );
     }
-    return apiRequest<ListRefundsResult>('/refunds/list', params, { retries: 0 });
+    return apiRequest<ListRefundsResult>("/refunds/list", params, {
+      retries: 0,
+    });
   },
 
   /**
@@ -1997,7 +2185,7 @@ export const partnerFunctionsApi = {
     refundId: string;
     reason: string;
   }): Promise<{ id: string; status: string }> {
-    return await apiRequest('/refunds/dispose', params);
+    return await apiRequest("/refunds/dispose", params);
   },
 
   /**
@@ -2016,12 +2204,15 @@ export const partnerFunctionsApi = {
     note?: string;
   }): Promise<MarkCounterReturnResult> {
     const refundId = params?.refundId?.trim();
-    if (!refundId) throw new Error('A refund id is required to record a counter return.');
-    if (params?.method !== 'upi' && params?.method !== 'cash') {
-      throw new Error('Choose how the money was returned before submitting.');
+    if (!refundId)
+      throw new Error("A refund id is required to record a counter return.");
+    if (params?.method !== "upi" && params?.method !== "cash") {
+      throw new Error("Choose how the money was returned before submitting.");
     }
     if (!Number.isInteger(params.returnedPaise) || params.returnedPaise <= 0) {
-      throw new Error('Returned amount must be a positive whole number of paise.');
+      throw new Error(
+        "Returned amount must be a positive whole number of paise.",
+      );
     }
     // An unknown balance would make the key ambiguous: two equal partial
     // returns could deduplicate as one. Refuse locally instead of guessing.
@@ -2030,14 +2221,14 @@ export const partnerFunctionsApi = {
       params.outstandingBeforePaise < 0
     ) {
       throw new Error(
-        'Outstanding balance is unknown — counter return not submitted. Refresh the live ledger and retry.',
+        "Outstanding balance is unknown — counter return not submitted. Refresh the live ledger and retry.",
       );
     }
-    if (params.note !== undefined && typeof params.note !== 'string') {
-      throw new Error('Counter return note must be text.');
+    if (params.note !== undefined && typeof params.note !== "string") {
+      throw new Error("Counter return note must be text.");
     }
-    if (typeof params.note === 'string' && params.note.length > 200) {
-      throw new Error('Counter return note must be at most 200 characters.');
+    if (typeof params.note === "string" && params.note.length > 200) {
+      throw new Error("Counter return note must be at most 200 characters.");
     }
     const note = params.note?.trim();
     // Cumulative state + tender, not the amount alone: equal partial returns
@@ -2050,7 +2241,7 @@ export const partnerFunctionsApi = {
       params.method,
     );
     return await apiRequest(
-      '/refunds/markCounterReturn',
+      "/refunds/markCounterReturn",
       {
         refundId,
         // Canonical server field name; the API parameter name stays
@@ -2074,24 +2265,47 @@ export const partnerFunctionsApi = {
     resolution: string;
     note?: string;
   }): Promise<{ id: string; status: string }> {
-    return await apiRequest('/discrepancies/resolve', params);
+    return await apiRequest("/discrepancies/resolve", params);
   },
 
   /** Stuck-capture issues (brand only). Web-only admin page; no native change. */
   async listCaptureIssues() {
-    return apiGet<{ issues: CaptureRecoveryIssue[] }>('/settlements/captureIssues');
+    return apiGet<{ issues: CaptureRecoveryIssue[] }>(
+      "/settlements/captureIssues",
+    );
   },
 
-  async resolveCapture(body: { orderId: string; razorpayPaymentId: string; capturedAtMs: number; reason: string }) {
-    return apiRequest<{ ok: true; monthKey: string }>('/settlements/resolveCapture', body, { retries: 0 });
+  async resolveCapture(body: {
+    orderId: string;
+    razorpayPaymentId: string;
+    capturedAtMs: number;
+    reason: string;
+  }) {
+    return apiRequest<{ ok: true; monthKey: string }>(
+      "/settlements/resolveCapture",
+      body,
+      { retries: 0 },
+    );
   },
 
-  async reconcileCaptureMonth(body: { orderId: string; keepMonth: string; reason: string }) {
-    return apiRequest<{ ok: true; regenerationPending: boolean }>('/settlements/reconcileCaptureMonth', body, { retries: 0 });
+  async reconcileCaptureMonth(body: {
+    orderId: string;
+    keepMonth: string;
+    reason: string;
+  }) {
+    return apiRequest<{ ok: true; regenerationPending: boolean }>(
+      "/settlements/reconcileCaptureMonth",
+      body,
+      { retries: 0 },
+    );
   },
 
   async retryCaptureRegeneration(orderId: string) {
-    return apiRequest<{ ok: true; regenerationPending: boolean }>('/settlements/retryCaptureRegeneration', { orderId }, { retries: 0 });
+    return apiRequest<{ ok: true; regenerationPending: boolean }>(
+      "/settlements/retryCaptureRegeneration",
+      { orderId },
+      { retries: 0 },
+    );
   },
 
   /**
@@ -2099,8 +2313,14 @@ export const partnerFunctionsApi = {
    * captured, so the order can never carry a capture time. Refused server-side
    * for anything captured, authorised, refunded or simply unknown.
    */
-  async resolveCaptureNotCaptured(body: { orderId: string; razorpayPaymentId: string; reason: string }) {
-    return apiRequest<{ ok: true }>('/settlements/resolveNotCaptured', body, { retries: 0 });
+  async resolveCaptureNotCaptured(body: {
+    orderId: string;
+    razorpayPaymentId: string;
+    reason: string;
+  }) {
+    return apiRequest<{ ok: true }>("/settlements/resolveNotCaptured", body, {
+      retries: 0,
+    });
   },
 
   /**
@@ -2108,16 +2328,28 @@ export const partnerFunctionsApi = {
    * health page MUST measure this instead of fabricating latency. Public
    * /health route — no auth needed, never reports healthy without it.
    */
-  async checkApiHealth(): Promise<{ ok: boolean; latencyMs: number; service?: string }> {
+  async checkApiHealth(): Promise<{
+    ok: boolean;
+    latencyMs: number;
+    service?: string;
+  }> {
     const baseUrl = getFunctionsBaseUrl();
     const started = Date.now();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10_000);
     try {
-      const res = await fetch(`${baseUrl}/health`, { method: 'GET', signal: controller.signal });
-      if (!res.ok) throw new Error(`API health check failed with status ${res.status}`);
+      const res = await fetch(`${baseUrl}/health`, {
+        method: "GET",
+        signal: controller.signal,
+      });
+      if (!res.ok)
+        throw new Error(`API health check failed with status ${res.status}`);
       const body = (await res.json()) as { status?: string; service?: string };
-      return { ok: body.status === 'healthy', latencyMs: Date.now() - started, service: body.service };
+      return {
+        ok: body.status === "healthy",
+        latencyMs: Date.now() - started,
+        service: body.service,
+      };
     } finally {
       clearTimeout(timer);
     }
@@ -2134,12 +2366,17 @@ export const partnerFunctionsApi = {
    */
   async resolveTicket(params: {
     ticketId: string;
-    action: 'full_refund' | 'partial_refund' | 'discount_coupon' | 'explanation';
+    action:
+      "full_refund" | "partial_refund" | "discount_coupon" | "explanation";
     amount?: number;
     couponCode?: string;
     notes: string;
-  }): Promise<{ success: boolean; ticketId: string; resolution?: Record<string, any> }> {
-    return await apiRequest('/tickets/resolve', params);
+  }): Promise<{
+    success: boolean;
+    ticketId: string;
+    resolution?: Record<string, any>;
+  }> {
+    return await apiRequest("/tickets/resolve", params);
   },
 
   /**
@@ -2149,10 +2386,10 @@ export const partnerFunctionsApi = {
    */
   async escalateTicket(params: {
     ticketId: string;
-    targetTier: 'brand_support' | 'developer_team';
+    targetTier: "brand_support" | "developer_team";
     reason: string;
   }): Promise<{ success: boolean; ticketId: string }> {
-    return await apiRequest('/tickets/escalate', params);
+    return await apiRequest("/tickets/escalate", params);
   },
 
   /**
@@ -2163,7 +2400,7 @@ export const partnerFunctionsApi = {
     ticketId: string;
     resolution: string;
   }): Promise<{ success: boolean; ticketId: string }> {
-    return await apiRequest('/tickets/resolveNote', params);
+    return await apiRequest("/tickets/resolveNote", params);
   },
 
   /**
@@ -2176,13 +2413,19 @@ export const partnerFunctionsApi = {
     customerPhone?: string;
     orderId?: string;
     branchId: string;
-    category: 'wrong_item' | 'late_delivery' | 'food_quality' | 'payment_issue' | 'app_bug' | 'general_inquiry';
-    priority?: 'low' | 'medium' | 'high' | 'urgent';
+    category:
+      | "wrong_item"
+      | "late_delivery"
+      | "food_quality"
+      | "payment_issue"
+      | "app_bug"
+      | "general_inquiry";
+    priority?: "low" | "medium" | "high" | "urgent";
     subject: string;
     description: string;
     attachments?: string[];
   }): Promise<{ id: string; ticketNumber: string; status: string }> {
-    return await apiRequest('/tickets/create', params);
+    return await apiRequest("/tickets/create", params);
   },
 
   /**
@@ -2199,9 +2442,9 @@ export const partnerFunctionsApi = {
      * but never shows it to the customer and never push-notifies them.
      * Absent = "customer" (normal reply).
      */
-    visibility?: 'customer' | 'internal';
+    visibility?: "customer" | "internal";
   }): Promise<{ success: boolean }> {
-    return await apiRequest('/tickets/message', params);
+    return await apiRequest("/tickets/message", params);
   },
 
   /**
@@ -2210,10 +2453,8 @@ export const partnerFunctionsApi = {
    * Firestore flip that skips scope enforcement.
    *
    * `expectedStatus` is the status the operator's screen was showing when they
-   * tapped — a lost-update precondition. The server route currently strips it
-   * (orderBumpSchema is a non-strict z.object); the transaction-side
-   * enforcement is owned by the backend lane. Sent now so the contract is in
-   * place and no client change is needed when the server starts honouring it.
+   * tapped - a lost-update precondition. The backend validates it and enforces
+   * it transactionally, so a stale offline replay is rejected, not applied.
    */
   async bumpOrderStatus(params: {
     orderId: string;
@@ -2223,7 +2464,7 @@ export const partnerFunctionsApi = {
     timelineEvent?: { title: string; actor?: string; description?: string };
   }): Promise<{ orderId: string; status: Record<string, any> }> {
     try {
-      return await apiRequest('/orders/bumpStatus', params);
+      return await apiRequest("/orders/bumpStatus", params);
     } catch (error) {
       // Known server verdicts (e.g. DELIVERY_OTP_REQUIRED) get the action staff
       // must take instead of a raw code; unknown failures keep their message.
@@ -2253,7 +2494,7 @@ export const partnerFunctionsApi = {
     branchId: string;
     monthKey: string;
   }): Promise<SettlementStatementRecord> {
-    return await apiRequest('/settlements/generate', params);
+    return await apiRequest("/settlements/generate", params);
   },
 
   /**
@@ -2266,7 +2507,7 @@ export const partnerFunctionsApi = {
     branchId?: string;
     allVersions?: boolean;
   }): Promise<{ monthKey: string; statements: SettlementStatementRecord[] }> {
-    return await apiRequest('/settlements/list', params);
+    return await apiRequest("/settlements/list", params);
   },
 
   /** Records that the brand paid the branch (evidence only, no transfer). */
@@ -2279,7 +2520,7 @@ export const partnerFunctionsApi = {
     settledNetPaise?: number;
   }): Promise<{ statement: SettlementStatementRecord; reused: boolean }> {
     // Not retried: a replay could append a duplicate payment line.
-    return await apiRequest('/settlements/markPaid', params, { retries: 0 });
+    return await apiRequest("/settlements/markPaid", params, { retries: 0 });
   },
 
   /**
@@ -2290,10 +2531,9 @@ export const partnerFunctionsApi = {
     monthKey: string;
     branchId?: string;
   }): Promise<{ text: string; filename: string | null }> {
-    return await apiRequest(
-      '/settlements/csv',
-      params,
-      { responseFormat: 'text', retries: 0 },
-    );
+    return await apiRequest("/settlements/csv", params, {
+      responseFormat: "text",
+      retries: 0,
+    });
   },
 };

@@ -1455,26 +1455,42 @@ export function useKDSRealtimeStream() {
           const sameTargetLive = liveOwned.some(
             (q) => q.targetStatus === targetStatus,
           );
-          if (alreadyApplied || sameTargetLive) {
-            if (alreadyApplied) {
-              logger.warn("kds.bump_already_applied_storage_pending", {
-                orderId,
-              });
-              toast.warning(
-                "Bump already handled - device storage cleanup pending",
-                {
-                  description:
-                    "This exact bump was already handled earlier, but this device could not clear its queued copy. Free device storage; the app retries cleanup automatically. No second bump was queued.",
-                },
-              );
-              // The retire-only retry runs on every drain trigger; ask for one
-              // now so recovered storage can clear the quarantined row.
-              setDrainRetry((n) => n + 1);
-              return;
-            }
-            // A different live target still needs its own queue entry below.
+          if (alreadyApplied) {
+            logger.warn("kds.bump_already_applied_storage_pending", {
+              orderId,
+            });
+            toast.warning(
+              "Bump already handled - device storage cleanup pending",
+              {
+                description:
+                  "This exact bump was already handled earlier, but this device could not clear its queued copy. Free device storage, then tap again or reconnect to retry cleanup. No second bump was queued.",
+              },
+            );
+            // The retire-only retry runs on every drain trigger; ask for one
+            // now so recovered storage can clear the quarantined row.
+            setDrainRetry((n) => n + 1);
+            return;
           }
-          if (!sameTargetLive) {
+          if (sameTargetLive) {
+            // Refresh the existing same-target row instead of adding a
+            // duplicate: a repeated tap near the TTL must extend it, and a
+            // status change within the same column must update the
+            // lost-update precondition the replay will send.
+            const index = fresh.findIndex(
+              (bump) =>
+                bump.orderId === orderId &&
+                bump.scopeKey === callScope &&
+                bump.targetStatus === targetStatus &&
+                !isKdsBumpQuarantined(bump, kdsQuarantinedBumps),
+            );
+            if (index >= 0) {
+              fresh[index] = {
+                ...fresh[index],
+                queuedAt: Date.now(),
+                ...(currentStatus ? { expectedStatus: currentStatus } : {}),
+              };
+            }
+          } else {
             fresh.push({
               orderId,
               targetStatus,
@@ -1483,17 +1499,17 @@ export function useKDSRealtimeStream() {
               // Producer scope, captured at tap time - never the live ref.
               scopeKey: callScope,
             });
-            if (!writePendingKdsBumps(fresh)) {
-              // Storage is full/blocked: the bump was NOT persisted, so never
-              // tell the operator it is queued or arm a drain for a row that
-              // does not exist. The bumping guard is released in `finally`.
-              logger.warn("kds.bump_queue_failed", { orderId });
-              toast.error("Offline - bump not queued", {
-                description:
-                  "This device could not save the bump (storage unavailable or full). Retry when you are back online.",
-              });
-              return;
-            }
+          }
+          if (!writePendingKdsBumps(fresh)) {
+            // Storage is full/blocked: the bump was NOT persisted, so never
+            // tell the operator it is queued or arm a drain for a row that
+            // does not exist. The bumping guard is released in `finally`.
+            logger.warn("kds.bump_queue_failed", { orderId });
+            toast.error("Offline - bump not queued", {
+              description:
+                "This device could not save the bump (storage unavailable or full). Retry when you are back online.",
+            });
+            return;
           }
           logger.warn("kds.bump_queued_offline", { orderId });
           // Enqueueing changes no drain dependency, so without this the queued
