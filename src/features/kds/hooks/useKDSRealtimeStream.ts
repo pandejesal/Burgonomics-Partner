@@ -348,6 +348,108 @@ export { isStaleOrderConflict } from "@/utils/orderConflict";
 /** Delay before a drain with leftover failures re-runs itself. */
 export const KDS_DRAIN_RETRY_DELAY_MS = 5000;
 
+/**
+ * Stable identity of one queued bump. Used to quarantine rows whose server
+ * call succeeded but whose local retirement write failed: replaying them
+ * would repeat an already-applied bump, so they must not be replayed again
+ * in this session even though they may still be on disk.
+ */
+export function pendingKdsBumpKey(bump: PendingKdsBump): string {
+  return JSON.stringify([
+    bump.scopeKey ?? "",
+    bump.orderId,
+    bump.targetStatus,
+    bump.queuedAt ?? null,
+    bump.expectedStatus ?? null,
+  ]);
+}
+
+/** True when this exact queued row must not be auto-replayed this session. */
+export function isKdsBumpQuarantined(
+  bump: PendingKdsBump,
+  quarantined: ReadonlySet<string>,
+): boolean {
+  return quarantined.has(pendingKdsBumpKey(bump));
+}
+
+/**
+ * Module-level quarantine (not a per-mount ref): a KDS page remount must not
+ * resurrect a row whose server call already succeeded. A page reload loses it
+ * because the failed storage write means there is nothing durable to write;
+ * that is why the retire-only retry below still runs on every drain trigger.
+ */
+const kdsQuarantinedBumps = new Set<string>();
+
+/** Rows that may still be replayed: owned rows minus quarantined ones. */
+export function selectKdsReplayEligible(
+  ownedRows: readonly PendingKdsBump[],
+  quarantined: ReadonlySet<string>,
+): PendingKdsBump[] {
+  return ownedRows.filter((item) => !isKdsBumpQuarantined(item, quarantined));
+}
+
+/**
+ * Enqueue dedupe for one order under THIS scope. A live owned row blocks a
+ * duplicate queue entry; an already-applied quarantined row for the SAME
+ * target must not be reported as freshly queued, but a different target may
+ * still be queued as a new intent.
+ */
+export function classifyOfflineBumpOwnership(
+  rows: readonly PendingKdsBump[],
+  input: {
+    orderId: string;
+    targetStatus: PendingKdsBump["targetStatus"];
+    scopeKey: string;
+  },
+  quarantined: ReadonlySet<string>,
+): {
+  liveOwned: PendingKdsBump[];
+  alreadyApplied: PendingKdsBump | undefined;
+} {
+  const ownedForOrder = rows.filter(
+    (row) => row.orderId === input.orderId && row.scopeKey === input.scopeKey,
+  );
+  return {
+    liveOwned: ownedForOrder.filter(
+      (row) => !isKdsBumpQuarantined(row, quarantined),
+    ),
+    alreadyApplied: ownedForOrder.find(
+      (row) =>
+        isKdsBumpQuarantined(row, quarantined) &&
+        row.targetStatus === input.targetStatus,
+    ),
+  };
+}
+
+/**
+ * Retry LOCAL retirement only for quarantined rows - never the server call.
+ * Once storage accepts the cleanup write the row is removed AND dropped from
+ * this pass's candidate list (so it cannot be replayed from the stale
+ * pre-cleanup read); until then it stays on disk and remains quarantined.
+ */
+export function retryQuarantinedKdsRetirement(
+  rows: readonly PendingKdsBump[],
+  quarantined: Set<string>,
+  retire: (item: PendingKdsBump) => boolean | void,
+): { rows: PendingKdsBump[]; cleared: number } {
+  let cleared = 0;
+  const remaining: PendingKdsBump[] = [];
+  for (const row of rows) {
+    const key = pendingKdsBumpKey(row);
+    if (!quarantined.has(key)) {
+      remaining.push(row);
+      continue;
+    }
+    if (retire(row) === false) {
+      remaining.push(row);
+      continue;
+    }
+    quarantined.delete(key);
+    cleared += 1;
+  }
+  return { rows: remaining, cleared };
+}
+
 /** Outcome counts of one offline-outbox replay pass. */
 export interface DrainReplayResult {
   /** Replays the server accepted AND retired from device storage. */
@@ -357,11 +459,17 @@ export interface DrainReplayResult {
   /** Stale-precondition rows dropped - another terminal already moved them. */
   staleDropped: number;
   /**
-   * Server accepted (or stale-dropped) rows whose local retirement write
-   * failed (e.g. quota): they may still be on disk and are NOT counted in
-   * acked/staleDropped. Not auto-retried to avoid re-sending an accepted bump.
+   * Server accepted rows whose local retirement write failed (e.g. quota):
+   * they may still be on disk and are NOT counted in acked. Quarantined from
+   * automatic replay this session to avoid re-sending an accepted bump.
    */
   persistenceFailed?: number;
+  /**
+   * Stale-409 rows whose local retirement write failed: the order was already
+   * moved elsewhere, but the row may remain on disk. Not counted in
+   * staleDropped; still surfaces the stale notice/refresh and is quarantined.
+   */
+  staleRetirementFailed?: number;
 }
 
 /**
@@ -386,6 +494,7 @@ export async function replayPendingKdsBumps(input: {
   let failed = 0;
   let staleDropped = 0;
   let persistenceFailed = 0;
+  let staleRetirementFailed = 0;
   for (const item of input.eligible) {
     if (!input.isCurrent()) break;
     try {
@@ -394,7 +503,7 @@ export async function replayPendingKdsBumps(input: {
       else acked += 1;
     } catch (err) {
       if (isStaleOrderConflict(err)) {
-        if (input.retire(item) === false) persistenceFailed += 1;
+        if (input.retire(item) === false) staleRetirementFailed += 1;
         else staleDropped += 1;
       } else {
         failed += 1;
@@ -406,6 +515,7 @@ export async function replayPendingKdsBumps(input: {
     failed,
     staleDropped,
     ...(persistenceFailed > 0 ? { persistenceFailed } : {}),
+    ...(staleRetirementFailed > 0 ? { staleRetirementFailed } : {}),
   };
 }
 
@@ -428,6 +538,8 @@ export function describeDrainOutcome(
   result: DrainReplayResult,
 ): DrainOutcomeDescription {
   const persistenceFailed = result.persistenceFailed ?? 0;
+  const staleRetirementFailed = result.staleRetirementFailed ?? 0;
+  const staleTotal = result.staleDropped + staleRetirementFailed;
   return {
     retry: result.failed > 0,
     failedWarning:
@@ -439,11 +551,20 @@ export function describeDrainOutcome(
           }
         : null,
     staleNotice:
-      result.staleDropped > 0
+      staleTotal > 0
         ? {
             title:
-              "Another terminal already moved this order - stale bump(s) dropped",
-            description: `${result.staleDropped} queued bump(s) were for a status another till already changed. The board is loading the latest status.`,
+              staleRetirementFailed > 0 && result.staleDropped === 0
+                ? "Another terminal already moved this order - stale bump(s) not cleared"
+                : staleRetirementFailed > 0
+                  ? "Another terminal already moved this order - stale bump(s) partially cleared"
+                  : "Another terminal already moved this order - stale bump(s) dropped",
+            description:
+              result.staleDropped > 0 && staleRetirementFailed > 0
+                ? `${result.staleDropped} queued bump(s) were for a status another till already changed; ${staleRetirementFailed} stale row(s) could not be removed from device storage and are quarantined from replay this session. The board is loading the latest status.`
+                : staleRetirementFailed > 0
+                  ? `${staleRetirementFailed} stale row(s) could not be removed from device storage and are quarantined from replay this session. The board is loading the latest status.`
+                  : `${result.staleDropped} queued bump(s) were for a status another till already changed. The board is loading the latest status.`,
           }
         : null,
     persistenceWarning:
@@ -451,7 +572,7 @@ export function describeDrainOutcome(
         ? {
             title: `${persistenceFailed} applied bump(s) could not be cleared from device storage`,
             description:
-              "The server accepted the bump(s), but device storage refused the cleanup write (storage full or unavailable). Re-bumping or replaying them could repeat the action - free device storage and check the order status.",
+              "The server accepted the bump(s), but device storage refused the cleanup write (storage full or unavailable). They are quarantined from automatic replay this session to avoid repeating the action - free device storage and check the order status.",
           }
         : null,
   };
@@ -733,6 +854,10 @@ export function useKDSRealtimeStream() {
   // A drain trigger arrived while an old flight was still awaiting. The
   // finalizer consumes it exactly once.
   const rerunRequestedRef = useRef<boolean>(false);
+  // Rows the server accepted (or rejected as stale) whose local retirement
+  // write failed. They may still be on disk; replaying them would repeat the
+  // action, so they are never auto-replayed again in this app session.
+  // (Module-level set shared across page remounts; see kdsQuarantinedBumps.)
 
   useEffect(() => {
     mountedRef.current = true;
@@ -826,16 +951,28 @@ export function useKDSRealtimeStream() {
           description: `Queued bumps older than ${Math.round(KDS_BUMP_TTL_MS / 60000)} minutes are never replayed. Re-bump the order if it still needs to move.`,
         });
       } else {
-        toast.error(`${stale.length} offline bump(s) expired — could not be cleared`, {
-          description:
-            "Device storage is unavailable, so the expired rows remain on disk; they will still not be replayed.",
-        });
+        toast.error(
+          `${stale.length} offline bump(s) expired — could not be cleared`,
+          {
+            description:
+              "Device storage is unavailable, so the expired rows remain on disk; they will still not be replayed.",
+          },
+        );
       }
     }
 
     // Fail closed, never guess: only rows stamped with THIS scope are replayed.
-    // Unscoped (legacy) and foreign rows are retained untouched.
-    const eligible = fresh.filter((item) => item.scopeKey === drainScope);
+    // Unscoped (legacy) and foreign rows are retained untouched. Rows already
+    // quarantined this session (server applied, local cleanup failed) stay on
+    // disk but are never sent again automatically; first retry ONLY the local
+    // retirement so recovered storage can clear them without a server call.
+    const ownedRows = fresh.filter((item) => item.scopeKey === drainScope);
+    const replayRows = retryQuarantinedKdsRetirement(
+      ownedRows,
+      kdsQuarantinedBumps,
+      retireAcknowledged,
+    ).rows;
+    const eligible = selectKdsReplayEligible(replayRows, kdsQuarantinedBumps);
     const unowned = fresh.filter((item) => item.scopeKey !== drainScope);
 
     // The unowned notice must fire whether or not anything is eligible — a
@@ -876,7 +1013,16 @@ export function useKDSRealtimeStream() {
               ? { expectedStatus: item.expectedStatus }
               : {}),
           }),
-        retire: retireAcknowledged,
+        retire: (item) => {
+          const retired = retireAcknowledged(item);
+          // Server already accepted (or another till already moved) this row;
+          // if the local cleanup write failed it may still be on disk. Never
+          // auto-replay it again this session - that could duplicate the bump.
+          if (retired === false) {
+            kdsQuarantinedBumps.add(pendingKdsBumpKey(item));
+          }
+          return retired;
+        },
         // Re-checked before EVERY I/O: a scope change or unmount mid-drain
         // must stop new requests (already-issued ones cannot be retracted).
         // The ack path inside `retireAcknowledged` re-reads storage, so an
@@ -999,7 +1145,9 @@ export function useKDSRealtimeStream() {
   // for data stamped with this scope - including on a fresh mount with a
   // cached/settled empty one-shot query - then prime that first owned snapshot
   // silently and arm the repeat loop without an immediate cue.
-  const datasetOwnedForAudio = regional ? regionalFeedVerified : datasetOwnedByScope;
+  const datasetOwnedForAudio = regional
+    ? regionalFeedVerified
+    : datasetOwnedByScope;
 
   // Filter KDS active orders for current branch. Fail-closed: an order
   // without a branchId is unroutable (normalizeOrderDoc already resolves
@@ -1278,17 +1426,34 @@ export function useKDSRealtimeStream() {
           const { fresh } = readPendingKdsBumps(raw);
           // Dedup only against a row THIS scope owns. A foreign or unscoped row
           // for the same order must never block this operator's legitimate
-          // enqueue (and must not be overwritten either).
-          const alreadyOwned = fresh.some(
-            (q) => q.orderId === orderId && q.scopeKey === callScope,
+          // enqueue (and must not be overwritten either). A quarantined row
+          // (server already applied, local cleanup failed) must not make a
+          // same-intent tap look like a fresh queue entry.
+          const { liveOwned, alreadyApplied } = classifyOfflineBumpOwnership(
+            fresh,
+            { orderId, targetStatus, scopeKey: callScope },
+            kdsQuarantinedBumps,
           );
-          if (!alreadyOwned) {
+          if (liveOwned.length === 0 && alreadyApplied) {
+            logger.warn("kds.bump_already_applied_storage_pending", {
+              orderId,
+            });
+            toast.warning(
+              "Bump already applied - device storage cleanup pending",
+              {
+                description:
+                  "The server accepted this bump earlier, but this device could not clear its queued copy. Free device storage; the app retries cleanup automatically. No second bump was queued.",
+              },
+            );
+            return;
+          }
+          if (liveOwned.length === 0) {
             fresh.push({
               orderId,
               targetStatus,
               queuedAt: Date.now(),
               ...(currentStatus ? { expectedStatus: currentStatus } : {}),
-              // Producer scope, captured at tap time — never the live ref.
+              // Producer scope, captured at tap time - never the live ref.
               scopeKey: callScope,
             });
             if (!writePendingKdsBumps(fresh)) {
@@ -1388,7 +1553,7 @@ export function useKDSRealtimeStream() {
       setRecallStack((prev) =>
         prev.length > 0 && prev[prev.length - 1]?.order?.id === order.id
           ? prev.slice(0, -1)
-          : prev.filter((entry) => entry.order?.id !== order.id)
+          : prev.filter((entry) => entry.order?.id !== order.id),
       );
       return true;
     } catch (err: any) {
@@ -1429,7 +1594,7 @@ export function useKDSRealtimeStream() {
     if (!isOnline || !streamHydrated) return undefined;
     // Non-browser environments (node hook tests) have no window/document:
     // skip the watchdog wiring instead of crashing.
-    if (typeof window === 'undefined') return undefined;
+    if (typeof window === "undefined") return undefined;
     const checkAge = () => {
       if (Date.now() - lastRefreshAt > KDS_SNAPSHOT_WATCHDOG_MS) {
         setListenerEpoch((epoch) => epoch + 1);
@@ -1438,16 +1603,16 @@ export function useKDSRealtimeStream() {
     const timer = window.setInterval(checkAge, 15000);
     // Waking/foregrounding is exactly when a throttled listener went stale:
     // re-check immediately instead of waiting for the next interval tick.
-    const doc = typeof document !== 'undefined' ? document : null;
+    const doc = typeof document !== "undefined" ? document : null;
     const onVisible = () => {
-      if (doc?.visibilityState === 'visible') checkAge();
+      if (doc?.visibilityState === "visible") checkAge();
     };
-    doc?.addEventListener('visibilitychange', onVisible);
-    window.addEventListener('focus', checkAge);
+    doc?.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", checkAge);
     return () => {
       window.clearInterval(timer);
-      doc?.removeEventListener('visibilitychange', onVisible);
-      window.removeEventListener('focus', checkAge);
+      doc?.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", checkAge);
     };
   }, [isOnline, streamHydrated, lastRefreshAt]);
 
