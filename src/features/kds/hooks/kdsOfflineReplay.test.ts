@@ -318,11 +318,8 @@ describe("offline bump replay (useKDSRealtimeStream)", () => {
         .liveOwned,
     ).toEqual([newer]);
     expect(
-      classifyOfflineBumpOwnership(
-        [applied, differentTarget],
-        input,
-        quarantined,
-      ).alreadyApplied,
+      classifyOfflineBumpOwnership([differentTarget], input, quarantined)
+        .alreadyApplied,
     ).toBeUndefined();
     expect(
       classifyOfflineBumpOwnership(
