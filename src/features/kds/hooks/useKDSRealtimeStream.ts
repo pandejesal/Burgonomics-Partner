@@ -1070,6 +1070,24 @@ export function useKDSRealtimeStream() {
           description: described.persistenceWarning.description,
         });
       }
+      // A quarantined row is cleaned up locally on the next drain; schedule one
+      // when this pass had no other failure to retry, so the cleanup does not
+      // wait for a reconnect or TTL expiry.
+      if (
+        stillOurs &&
+        !described.retry &&
+        ((outcome.persistenceFailed ?? 0) > 0 ||
+          (outcome.staleRetirementFailed ?? 0) > 0)
+      ) {
+        window.setTimeout(() => {
+          if (
+            mountedRef.current &&
+            latestAuthScopeKeyRef.current === drainScope
+          ) {
+            setDrainRetry((n) => n + 1);
+          }
+        }, KDS_DRAIN_RETRY_DELAY_MS);
+      }
     })().finally(() => {
       drainingRef.current = false;
       // The OLD effect's cleanup already set `cancelled`, so `!cancelled` here
@@ -1434,20 +1452,29 @@ export function useKDSRealtimeStream() {
             { orderId, targetStatus, scopeKey: callScope },
             kdsQuarantinedBumps,
           );
-          if (liveOwned.length === 0 && alreadyApplied) {
-            logger.warn("kds.bump_already_applied_storage_pending", {
-              orderId,
-            });
-            toast.warning(
-              "Bump already applied - device storage cleanup pending",
-              {
-                description:
-                  "The server accepted this bump earlier, but this device could not clear its queued copy. Free device storage; the app retries cleanup automatically. No second bump was queued.",
-              },
-            );
-            return;
+          const sameTargetLive = liveOwned.some(
+            (q) => q.targetStatus === targetStatus,
+          );
+          if (alreadyApplied || sameTargetLive) {
+            if (alreadyApplied) {
+              logger.warn("kds.bump_already_applied_storage_pending", {
+                orderId,
+              });
+              toast.warning(
+                "Bump already handled - device storage cleanup pending",
+                {
+                  description:
+                    "This exact bump was already handled earlier, but this device could not clear its queued copy. Free device storage; the app retries cleanup automatically. No second bump was queued.",
+                },
+              );
+              // The retire-only retry runs on every drain trigger; ask for one
+              // now so recovered storage can clear the quarantined row.
+              setDrainRetry((n) => n + 1);
+              return;
+            }
+            // A different live target still needs its own queue entry below.
           }
-          if (liveOwned.length === 0) {
+          if (!sameTargetLive) {
             fresh.push({
               orderId,
               targetStatus,
@@ -1461,7 +1488,7 @@ export function useKDSRealtimeStream() {
               // tell the operator it is queued or arm a drain for a row that
               // does not exist. The bumping guard is released in `finally`.
               logger.warn("kds.bump_queue_failed", { orderId });
-              toast.error("Offline — bump not queued", {
+              toast.error("Offline - bump not queued", {
                 description:
                   "This device could not save the bump (storage unavailable or full). Retry when you are back online.",
               });
