@@ -516,12 +516,19 @@ describe("M3 updateStore runs in one transaction and never loses concurrent valu
       todayRevenue: 99,
       webhookStatus: "active",
     });
-    const res = await adminStoresService.updateStore("str_alpha", { isOpen: false });
+    const res = await adminStoresService.updateStore("str_alpha", {
+      isOpen: false,
+      isBusy: true,
+    });
     expect(res.success).toBe(true);
     expect(sdk.state.transactions).toBe(1);
     expect(sdk.state.batches).toBe(0);
     expect(publicWrites()).toHaveLength(1);
     expect(privateWrites()).toHaveLength(1);
+    // The server-owned gate echoes the fresh read (isOpen true); the ordinary
+    // field patch still lands.
+    expect(publicWrites()[0].data.isBusy).toBe(true);
+    expect(publicWrites()[0].data.isOpen).toBe(true);
   });
 
   it("applies ONLY the caller's keys (a concurrent private counter survives)", async () => {
@@ -534,7 +541,7 @@ describe("M3 updateStore runs in one transaction and never loses concurrent valu
       todayOrders: 96,
       queueOrdersWaiting: 7,
     });
-    await adminStoresService.updateStore("str_alpha", { isOpen: true });
+    await adminStoresService.updateStore("str_alpha", { isOpen: false, isBusy: true });
     const priv = privateWrites()[0];
     expect(priv.options?.merge).toBe(true);
     expect(priv.data.queueOrdersWaiting).toBe(7);
@@ -558,7 +565,7 @@ describe("M3 updateStore runs in one transaction and never loses concurrent valu
   it("a failed private fetch inside the transaction writes ZERO documents", async () => {
     sdk.state.docs.set("admin_stores/str_alpha", legacyPublicRow().data);
     sdk.state.privateDocError = new Error("Missing or insufficient permissions.");
-    const res = await adminStoresService.updateStore("str_alpha", { isOpen: true });
+    const res = await adminStoresService.updateStore("str_alpha", { isBusy: true });
     expect(res.success).toBe(false);
     if (res.success) return;
     expect(res.error.code).toBe("PRIVATE_JOIN_FAILED");
@@ -568,17 +575,22 @@ describe("M3 updateStore runs in one transaction and never loses concurrent valu
   it("survives a concurrent-conflict retry without duplicating writes", async () => {
     sdk.state.docs.set("admin_stores/str_alpha", legacyPublicRow().data);
     sdk.state.conflictOnce = new Error("aborted");
-    const res = await adminStoresService.updateStore("str_alpha", { isOpen: false });
+    const res = await adminStoresService.updateStore("str_alpha", {
+      isOpen: false,
+      isBusy: true,
+    });
     expect(res.success).toBe(true);
     expect(sdk.state.transactionAttempts).toBe(2);
     // Exactly one pair of documents, from the committed attempt only.
     expect(publicWrites()).toHaveLength(1);
     expect(privateWrites()).toHaveLength(1);
-    expect(publicWrites()[0].data.isOpen).toBe(false);
+    expect(publicWrites()[0].data.isBusy).toBe(true);
+    // The customer gate stays pinned to the fresh row across the retry.
+    expect(publicWrites()[0].data.isOpen).toBe(true);
   });
 
   it("still reports a missing store without writing or creating a shell", async () => {
-    const res = await adminStoresService.updateStore("str_missing", { isOpen: true });
+    const res = await adminStoresService.updateStore("str_missing", { isBusy: true });
     expect(res.success).toBe(false);
     if (res.success) return;
     expect(res.error.code).toBe("STORE_NOT_FOUND");
