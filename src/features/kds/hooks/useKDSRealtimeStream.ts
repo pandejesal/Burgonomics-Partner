@@ -350,12 +350,18 @@ export const KDS_DRAIN_RETRY_DELAY_MS = 5000;
 
 /** Outcome counts of one offline-outbox replay pass. */
 export interface DrainReplayResult {
-  /** Replays the server accepted (rows retired). */
+  /** Replays the server accepted AND retired from device storage. */
   acked: number;
   /** Replays that failed and STAY queued (rows retained for a retry). */
   failed: number;
-  /** Stale-precondition rows dropped — another terminal already moved them. */
+  /** Stale-precondition rows dropped - another terminal already moved them. */
   staleDropped: number;
+  /**
+   * Server accepted (or stale-dropped) rows whose local retirement write
+   * failed (e.g. quota): they may still be on disk and are NOT counted in
+   * acked/staleDropped. Not auto-retried to avoid re-sending an accepted bump.
+   */
+  persistenceFailed?: number;
 }
 
 /**
@@ -372,28 +378,35 @@ export interface DrainReplayResult {
 export async function replayPendingKdsBumps(input: {
   eligible: readonly PendingKdsBump[];
   mutate: (item: PendingKdsBump) => Promise<unknown>;
-  retire: (item: PendingKdsBump) => void;
+  /** Return false when the local retirement write did not persist. */
+  retire: (item: PendingKdsBump) => boolean | void;
   isCurrent: () => boolean;
 }): Promise<DrainReplayResult> {
   let acked = 0;
   let failed = 0;
   let staleDropped = 0;
+  let persistenceFailed = 0;
   for (const item of input.eligible) {
     if (!input.isCurrent()) break;
     try {
       await input.mutate(item);
-      acked += 1;
-      input.retire(item);
+      if (input.retire(item) === false) persistenceFailed += 1;
+      else acked += 1;
     } catch (err) {
       if (isStaleOrderConflict(err)) {
-        input.retire(item);
-        staleDropped += 1;
+        if (input.retire(item) === false) persistenceFailed += 1;
+        else staleDropped += 1;
       } else {
         failed += 1;
       }
     }
   }
-  return { acked, failed, staleDropped };
+  return {
+    acked,
+    failed,
+    staleDropped,
+    ...(persistenceFailed > 0 ? { persistenceFailed } : {}),
+  };
 }
 
 /** Operator-facing notices for one replay outcome, plus whether to retry. */
@@ -401,22 +414,26 @@ export interface DrainOutcomeDescription {
   retry: boolean;
   failedWarning: { title: string; description: string } | null;
   staleNotice: { title: string; description: string } | null;
+  persistenceWarning: { title: string; description: string } | null;
 }
 
 /**
  * Decides what the operator is told after a replay pass: leftover failures
  * warn with the exact count and schedule a retry; dropped stale rows get
- * their own "another terminal already moved this order" notice.
+ * their own "another terminal already moved this order" notice; accepted
+ * rows that could not be cleared from storage get an honest storage warning
+ * (never auto-retried, since the server already accepted them).
  */
 export function describeDrainOutcome(
   result: DrainReplayResult,
 ): DrainOutcomeDescription {
+  const persistenceFailed = result.persistenceFailed ?? 0;
   return {
     retry: result.failed > 0,
     failedWarning:
       result.failed > 0
         ? {
-            title: `${result.failed} offline bump(s) did NOT apply — still queued`,
+            title: `${result.failed} offline bump(s) did NOT apply - still queued`,
             description:
               "They are still queued and will retry automatically in a few seconds. If they keep failing, re-bump the order once you are back online.",
           }
@@ -425,8 +442,16 @@ export function describeDrainOutcome(
       result.staleDropped > 0
         ? {
             title:
-              "Another terminal already moved this order — stale bump(s) dropped",
+              "Another terminal already moved this order - stale bump(s) dropped",
             description: `${result.staleDropped} queued bump(s) were for a status another till already changed. The board is loading the latest status.`,
+          }
+        : null,
+    persistenceWarning:
+      persistenceFailed > 0
+        ? {
+            title: `${persistenceFailed} applied bump(s) could not be cleared from device storage`,
+            description:
+              "The server accepted the bump(s), but device storage refused the cleanup write (storage full or unavailable). Re-bumping or replaying them could repeat the action - free device storage and check the order status.",
           }
         : null,
   };
@@ -731,21 +756,21 @@ export function useKDSRealtimeStream() {
    * of the same orderId must survive. Identity is the full tuple, so an old ack
    * cannot delete a newer same-order row.
    */
-  const retireAcknowledged = (acked: PendingKdsBump): void => {
+  const retireAcknowledged = (acked: PendingKdsBump): boolean => {
     let raw: string | null = null;
     try {
       raw = window.localStorage.getItem(PENDING_BUMPS_KEY);
     } catch {
-      return;
+      return false;
     }
-    if (!raw) return;
+    if (!raw) return true;
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
     } catch {
-      return;
+      return false;
     }
-    if (!Array.isArray(parsed)) return;
+    if (!Array.isArray(parsed)) return false;
     const index = parsed.findIndex((candidate) => {
       if (!candidate || typeof candidate !== "object") return false;
       const row = candidate as PendingKdsBump;
@@ -757,10 +782,9 @@ export function useKDSRealtimeStream() {
         row.scopeKey === acked.scopeKey
       );
     });
-    if (index < 0) return;
+    if (index < 0) return true;
     const next = [...parsed.slice(0, index), ...parsed.slice(index + 1)];
-    // Best-effort: if storage refuses the write the row stays for a later attempt.
-    writePendingKdsBumps(next);
+    return writePendingKdsBumps(next);
   };
 
   useEffect(() => {
@@ -894,6 +918,11 @@ export function useKDSRealtimeStream() {
             setDrainRetry((n) => n + 1);
           }
         }, KDS_DRAIN_RETRY_DELAY_MS);
+      }
+      if (stillOurs && described.persistenceWarning) {
+        toast.warning(described.persistenceWarning.title, {
+          description: described.persistenceWarning.description,
+        });
       }
     })().finally(() => {
       drainingRef.current = false;

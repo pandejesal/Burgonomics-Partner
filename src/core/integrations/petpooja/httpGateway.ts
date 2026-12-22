@@ -1,4 +1,5 @@
 import { auth, db } from "@/config/firebase";
+import { registerUserDataResetter } from "@/core/session/userDataResetRegistry";
 import {
   collection,
   getDocs,
@@ -157,28 +158,37 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   ]);
 }
 
-/** localStorage when it is usable (browser), in-memory fallback (SSR/tests). */
+/**
+ * Memory fallback stores for SSR / non-DOM test runtimes. Cleared via the
+ * shared user-data reset registry on sign-out/account switch so a previous
+ * operator's queued KOT payloads cannot remain reachable in memory.
+ */
+const memoryKeyValueStores = new Set<Map<string, string>>();
+registerUserDataResetter(() => {
+  for (const memory of memoryKeyValueStores) memory.clear();
+});
+
+/** localStorage when it is usable (browser), in-memory fallback only without DOM (SSR/tests). */
 function createKeyValueStore() {
   const memory = new Map<string, string>();
-  // Probe once. A browser can expose localStorage and still refuse every
-  // write (private mode, storage disabled); only such a store falls back to
-  // memory. A store that works and later throws — quota exceeded — must
-  // propagate: a KOT that was not persisted must not look queued.
-  const localStore: Storage | null = (() => {
-    try {
-      if (typeof localStorage === "undefined" || !localStorage.setItem) return null;
-      const probeKey = "__burgonomics_petpooja_probe__";
-      localStorage.setItem(probeKey, "1");
-      localStorage.removeItem(probeKey);
-      return localStorage;
-    } catch (err) {
-      console.warn(
-        "HttpPetpoojaGateway: localStorage unusable — outbox is memory-only this session:",
-        err
-      );
-      return null;
+  let localStore: Storage | null = null;
+  try {
+    if (
+      typeof localStorage !== "undefined" &&
+      localStorage &&
+      typeof localStorage.getItem === "function" &&
+      typeof localStorage.setItem === "function" &&
+      typeof localStorage.removeItem === "function"
+    ) {
+      localStore = localStorage;
     }
-  })();
+  } catch {
+    localStore = null;
+  }
+  // A browser with inaccessible/absent storage must fail closed on write: a
+  // memory-only queue would report an accepted KOT that vanishes on reload.
+  const browserWithoutStorage = !localStore && typeof window !== "undefined";
+  if (!localStore && !browserWithoutStorage) memoryKeyValueStores.add(memory);
   return {
     get(key: string): string | null {
       if (localStore) {
@@ -188,12 +198,19 @@ function createKeyValueStore() {
           return null;
         }
       }
+      if (browserWithoutStorage) return null;
       return memory.has(key) ? (memory.get(key) as string) : null;
     },
     set(key: string, value: string) {
       if (localStore) {
-        localStore.setItem(key, value); // quota/security errors propagate
+        // quota/security errors propagate; never silently degrade to memory.
+        localStore.setItem(key, value);
         return;
+      }
+      if (browserWithoutStorage) {
+        throw new Error(
+          "localStorage unavailable - Petpooja outbox cannot persist on this browser",
+        );
       }
       memory.set(key, value);
     },

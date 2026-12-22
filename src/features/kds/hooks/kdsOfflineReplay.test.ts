@@ -156,6 +156,26 @@ describe('offline bump replay (useKDSRealtimeStream)', () => {
     expect(outcome.staleNotice?.title).toMatch(/another terminal/i);
   });
 
+  it('accepted row whose storage retirement fails is not reported acked and warns without auto-retry', async () => {
+    const rows = [bump('ord-retire-fail')];
+    const result = await replayPendingKdsBumps({
+      eligible: rows,
+      mutate: () => Promise.resolve(),
+      retire: () => false,
+      isCurrent: () => true,
+    });
+    expect(result).toEqual({
+      acked: 0,
+      failed: 0,
+      staleDropped: 0,
+      persistenceFailed: 1,
+    });
+    const outcome = describeDrainOutcome(result);
+    expect(outcome.retry).toBe(false);
+    expect(outcome.persistenceWarning?.title).toMatch(/could not be cleared/i);
+    expect(outcome.persistenceWarning?.description).toMatch(/could repeat the action/i);
+  });
+
   it('retry delay is a positive finite interval', () => {
     expect(Number.isFinite(KDS_DRAIN_RETRY_DELAY_MS)).toBe(true);
     expect(KDS_DRAIN_RETRY_DELAY_MS).toBeGreaterThan(0);

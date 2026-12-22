@@ -408,6 +408,47 @@ describe('petpooja gateway wiring', () => {
     );
   });
 
+  it('fails closed when localStorage is already full at construction time', async () => {
+    const original = (globalThis as Record<string, unknown>).localStorage;
+    (globalThis as Record<string, unknown>).localStorage = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('QuotaExceededError: already full at boot');
+      },
+      removeItem: () => undefined,
+    };
+    try {
+      const { order, store } = createValidOrderAndStore();
+      const gw = new HttpPetpoojaGateway({
+        functionsBaseUrl: 'https://proxy.test/api',
+        fetchImpl: okFetch({}),
+        outboxKey: 'test.outbox.construction-quota',
+      });
+      await expect(gw.pushOrder('ord_boot_quota', order, store)).rejects.toThrowError(
+        /QuotaExceededError: already full at boot/,
+      );
+    } finally {
+      if (original === undefined) delete (globalThis as Record<string, unknown>).localStorage;
+      else (globalThis as Record<string, unknown>).localStorage = original;
+    }
+  });
+
+  it('clears an in-memory fallback outbox through the user-data reset registry on sign-out', async () => {
+    const { runUserDataResetters } = await import(
+      '@/core/session/userDataResetRegistry'
+    );
+    const { order, store } = createValidOrderAndStore();
+    const gw = new HttpPetpoojaGateway({
+      functionsBaseUrl: 'https://proxy.test/api',
+      fetchImpl: okFetch({}),
+      outboxKey: 'test.outbox.memory-reset',
+    });
+    await gw.pushOrder('ord_memory_reset', order, store);
+    expect((await gw.getQueues()).waitingJobsCount).toBe(1);
+    runUserDataResetters();
+    expect((await gw.getQueues()).waitingJobsCount).toBe(0);
+  });
+
   it('getStoreStatus does not claim credentials or menu versions it never measured', async () => {
     const gw = new HttpPetpoojaGateway({
       functionsBaseUrl: 'https://proxy.test/api',

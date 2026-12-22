@@ -615,7 +615,8 @@ test('the CSP names every reCAPTCHA connect origin the App Check provider needs'
 // complete list is KNOWN_META_ONLY_CSP_SOURCES below and is asserted against
 // both live policies, so it cannot drift unnoticed:
 //   - default-src: capacitor://localhost (native shell origin);
-//   - script-src: the Razorpay checkout hosts and apis.google.com;
+//   - script-src: the Razorpay checkout hosts (apis.google.com is in BOTH
+//     policies: Firebase Auth's iframe loader injects its api.js);
 //   - frame-src: the Razorpay checkout hosts and accounts.google.com (no
 //     Google Identity Services popup code exists). *.firebaseapp.com is in
 //     BOTH policies because web getAuth() initialises through that iframe.
@@ -680,7 +681,7 @@ const ROOT_FIREBASE_JSON = path.join(APP_ROOT, '..', 'firebase.json');
  */
 const KNOWN_META_ONLY_CSP_SOURCES = Object.freeze({
   'default-src': ['capacitor://localhost'],
-  'script-src': ['https://*.razorpay.com', 'https://apis.google.com', 'https://checkout.razorpay.com'],
+  'script-src': ['https://*.razorpay.com', 'https://checkout.razorpay.com'],
   'frame-src': [
     'https://*.razorpay.com',
     'https://accounts.google.com',
