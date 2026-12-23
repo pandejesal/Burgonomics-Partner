@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   UserPlus,
@@ -10,6 +10,26 @@ import type { UserRole } from '@/types';
 import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
 
 const STAFF_FORM_ERROR_ID = 'staff-form-error';
+
+/**
+ * A fresh invite form. This modal is rendered permanently by the Users page and
+ * only hides itself when closed, so component state SURVIVED a close/reopen:
+ * reopening to invite a cashier kept the previous invite's role, outlet, phone
+ * and name, and submitting a brand-level role with an old phone minted the
+ * wrong kind of admin. Every close returns the form to these defaults.
+ */
+function emptyStaffForm() {
+  return {
+    name: '',
+    email: '',
+    phone: '',
+    role: 'branch_staff' as UserRole,
+    branchIds: [] as string[],
+    cityIds: [] as string[],
+    // Readiness-6: no PIN collected - the strict server schema 400s it. Staff
+    // set their own POS PIN at first sign-in via the server-side flow.
+  };
+}
 
 interface CreateStaffModalProps {
   isOpen: boolean;
@@ -38,17 +58,15 @@ export function CreateStaffModal({
     refetch: refetchBranches,
     isFetching: branchesFetching,
   } = useBranches();
-  const [formData, setFormData] = useState({
-    name: '',
-    email: '',
-    phone: '',
-    role: 'branch_staff' as UserRole,
-    branchIds: [] as string[],
-    cityIds: [] as string[],
-    // Readiness-6: no PIN collected — the strict server schema 400s it. Staff
-    // set their own POS PIN at first sign-in via the server-side flow.
-  });
+  const [formData, setFormData] = useState(emptyStaffForm);
   const [validationError, setValidationError] = useState<string | null>(null);
+  // Reset on CLOSE (not on open) so a rejected submit keeps its corrections
+  // while the dialog stays open, and the next open always starts clean.
+  useEffect(() => {
+    if (isOpen) return;
+    setFormData(emptyStaffForm());
+    setValidationError(null);
+  }, [isOpen]);
   // Focus trap + Escape-close + focus restore (hook before the early
   // return so hook order is stable across open/close).
   const dialogRef = useDialogFocusTrap<HTMLDivElement>({
