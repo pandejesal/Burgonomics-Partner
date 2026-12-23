@@ -300,10 +300,16 @@ function sanitizeTimestamp(value: unknown): Timestamp {
   }
   return timestampAt(0);
 }
+/** Firestore doc / order / ticket ids: word chars + dashes only, bounded. */
+const SAFE_REFERENCE_ID = /^[\w-]{1,64}$/;
+
 function sanitizeOrderReference(value: unknown): ChatMessage['orderReference'] {
   if (!isRecord(value)) return undefined;
   const orderId = asString(value.orderId);
-  if (!orderId) return undefined;
+  // A participant can store ANY string here (rules admit the payload), and the
+  // card builds `/orders/{id}` from it: `../../admin/refunds` would be a
+  // working in-app lure. Refuse anything that is not a plain doc id.
+  if (!orderId || !SAFE_REFERENCE_ID.test(orderId)) return undefined;
   return {
     orderId,
     customerName: asString(value.customerName) ?? '',
@@ -314,7 +320,7 @@ function sanitizeOrderReference(value: unknown): ChatMessage['orderReference'] {
 function sanitizeTicketReference(value: unknown): ChatMessage['ticketReference'] {
   if (!isRecord(value)) return undefined;
   const ticketId = asString(value.ticketId);
-  if (!ticketId) return undefined;
+  if (!ticketId || !SAFE_REFERENCE_ID.test(ticketId)) return undefined;
   return { ticketId, title: asString(value.title) ?? '', priority: asString(value.priority) ?? '' };
 }
 

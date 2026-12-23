@@ -19,7 +19,7 @@ describe("RevenueChart exposes its data as text", () => {
   it("has a role=img region with a summary label", () => {
     expect(html).toContain('role="img"');
     expect(html).toContain("Revenue and sales trend chart");
-    expect(html).toContain("gross sales");
+    expect(html).toContain("net revenue");
     // 15000 + 9000 = 24000.
     expect(html).toContain("24,000");
   });

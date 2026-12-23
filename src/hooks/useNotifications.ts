@@ -109,6 +109,12 @@ export function useNotifications() {
           ...data,
           id: d.id,
           userId,
+          // One malformed doc must not crash the whole inbox: title/message are
+          // rendered directly, and `notificationTarget` calls `.trim()` on
+          // targetId. Coerce them at the read boundary.
+          title: typeof data.title === 'string' ? data.title : '',
+          message: typeof data.message === 'string' ? data.message : '',
+          targetId: typeof data.targetId === 'string' ? data.targetId : undefined,
           type: normalizeNotificationType(data.type),
           read: data.read === true,
         };

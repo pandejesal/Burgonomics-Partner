@@ -425,12 +425,11 @@ export function settlementTotals(
       // A BLOCKED statement's outstanding is unknown: it can never be "paid",
       // even when its stored paidStatus says so (a coerced 0 made it count as
       // settled while its money was missing from the headline).
-      if (
-        actionableOutstanding !== null &&
-        outstanding === 0 &&
-        statement.paidStatus === 'paid'
-      )
-        acc.paidCount += 1;
+      // Nothing outstanding means the branch owes nothing: count it SETTLED even
+      // when no payment record stamped paidStatus (a zero-net statement is shown
+      // as "Settled to zero" on the row). Counting it unpaid sent operators after
+      // branches that owe nothing.
+      if (actionableOutstanding !== null && outstanding === 0) acc.paidCount += 1;
       else acc.unpaidCount += 1;
       acc.branchCount += 1;
       return acc;

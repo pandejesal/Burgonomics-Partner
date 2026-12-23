@@ -37,7 +37,7 @@ export function RevenueChart({ data }: RevenueChartProps) {
   const summary =
     data.length === 0
       ? "Revenue and sales trend chart: no revenue recorded for this timeframe."
-      : `Revenue and sales trend chart. ${data.length} day${data.length === 1 ? "" : "s"} from ${revenueTooltipDayLabel(data[0].date)} to ${revenueTooltipDayLabel(data[data.length - 1].date)}, gross sales ₹${totalRevenue.toLocaleString("en-IN")}.`;
+      : `Revenue and sales trend chart. ${data.length} day${data.length === 1 ? "" : "s"} from ${revenueTooltipDayLabel(data[0].date)} to ${revenueTooltipDayLabel(data[data.length - 1].date)}, net revenue ₹${totalRevenue.toLocaleString("en-IN")}.`;
   return (
     <div className="bg-surface rounded-2xl border border-border p-6 shadow-xl space-y-4">
       <div className="flex items-center justify-between">
@@ -47,7 +47,7 @@ export function RevenueChart({ data }: RevenueChartProps) {
           </div>
           <div>
             <h3 className="font-bold text-white text-base tracking-wide">Revenue & Sales Trend</h3>
-            <p className="text-xs text-zinc-400">Gross sales volume over time across all fulfillment channels</p>
+            <p className="text-xs text-zinc-400">Net revenue after refunds and courier fee, across all fulfillment channels</p>
           </div>
         </div>
 
@@ -116,7 +116,7 @@ export function RevenueChart({ data }: RevenueChartProps) {
           <thead>
             <tr>
               <th scope="col">Day</th>
-              <th scope="col">Gross sales (INR)</th>
+              <th scope="col">Net revenue (INR)</th>
               <th scope="col">Orders</th>
             </tr>
           </thead>

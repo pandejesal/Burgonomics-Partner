@@ -178,3 +178,18 @@ describe('malformed threads via subscribeToThreads', () => {
     expect((t as ChatThread & { updatedAt?: { toMillis: () => number } }).updatedAt?.toMillis()).toBe(1700000000000);
   });
 });
+
+  it('refuses reference ids that would navigate somewhere other than the entity', () => {
+    // The rules admit ANY reference payload from a participant, and the card
+    // builds `/orders/{id}` / `/tickets/{id}` from it. A traversal/scheme id
+    // must drop the card, not become a working in-app lure.
+    const m = sanitizeChatMessage('m1', {
+      chatId: 'c1',
+      senderId: 'u1',
+      text: 'look',
+      orderReference: { orderId: '../../admin/refunds', customerName: 'A', total: 5, status: 'x' },
+      ticketReference: { ticketId: 'javascript:alert(1)', title: 't', priority: 'p' },
+    });
+    expect(m.orderReference).toBeUndefined();
+    expect(m.ticketReference).toBeUndefined();
+  });

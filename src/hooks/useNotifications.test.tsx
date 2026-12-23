@@ -338,6 +338,35 @@ describe('useNotifications — inbox collection path', () => {
     expect(byId.get('chat')?.targetId).toBe('thread_1');
   });
 
+  it('coerces one malformed inbox doc instead of crashing the page', async () => {
+    seedInbox([
+      notificationDoc('good', false),
+      {
+        id: 'bad',
+        data: {
+          // Raw server/legacy garbage: title an object, message a number,
+          // targetId a number. `notificationTarget` calls `.trim()` and the page
+          // renders title/message directly, so one doc used to blank the inbox.
+          title: { text: 'x' },
+          message: 42,
+          targetId: 123,
+          type: 'order',
+          read: false,
+          createdAt: { __mockTimestamp: 'bad' },
+        },
+      },
+    ]);
+
+    const hook = await mount();
+    const bad = hook.notifications.find((n) => n.id === 'bad');
+    expect(bad).toBeDefined();
+    expect(bad!.title).toBe('');
+    expect(bad!.message).toBe('');
+    expect(bad!.targetId).toBeUndefined();
+    // The healthy row still renders: the inbox is not collateral damage.
+    expect(hook.notifications.some((n) => n.id === 'good')).toBe(true);
+  });
+
   it('reports the whole-inbox total and cap instead of presenting the 50-row window as the inbox', async () => {
     seedInbox(
       Array.from({ length: 51 }, (_, index) => notificationDoc(`n${index}`, index % 2 === 0)),

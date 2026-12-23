@@ -80,6 +80,16 @@ describe('settlementTotals', () => {
     expect(totals.paidCount).toBe(0);
   });
 
+  it('counts a settled-to-zero statement as settled, not unpaid', () => {
+    // Zero outstanding with no payment record: the page renders "Settled to
+    // zero", so the totals must not report it as unpaid work.
+    const totals = settlementTotals([
+      statement({ paidStatus: 'unpaid', payments: [], outstandingPaise: 0 }),
+    ]);
+    expect(totals.paidCount).toBe(1);
+    expect(totals.unpaidCount).toBe(0);
+  });
+
   it('sums walk-in UPI apart from cash', () => {
     const totals = settlementTotals([statement({ branchUpiCollectedPaise: 350000 })]);
     expect(totals.branchUpiCollectedPaise).toBe(350000);
