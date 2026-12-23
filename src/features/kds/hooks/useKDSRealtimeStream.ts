@@ -558,11 +558,11 @@ export function classifyOfflineBumpOwnership(
  * this pass's candidate list (so it cannot be replayed from the stale
  * pre-cleanup read); until then it stays on disk and remains quarantined.
  */
-export function retryQuarantinedKdsRetirement(
+export async function retryQuarantinedKdsRetirement(
   rows: readonly PendingKdsBump[],
   quarantined: Set<string>,
-  retire: (item: PendingKdsBump) => boolean | void,
-): { rows: PendingKdsBump[]; cleared: number } {
+  retire: (item: PendingKdsBump) => boolean | void | Promise<boolean | void>,
+): Promise<{ rows: PendingKdsBump[]; cleared: number }> {
   let cleared = 0;
   const remaining: PendingKdsBump[] = [];
   for (const row of rows) {
@@ -571,7 +571,8 @@ export function retryQuarantinedKdsRetirement(
       remaining.push(row);
       continue;
     }
-    if (retire(row) === false) {
+    // Retirement is a cross-tab lock-guarded read-modify-write, so it is async.
+    if ((await retire(row)) === false) {
       remaining.push(row);
       continue;
     }
@@ -624,7 +625,7 @@ export async function replayPendingKdsBumps(input: {
   eligible: readonly PendingKdsBump[];
   mutate: (item: PendingKdsBump) => Promise<unknown>;
   /** Return false when the local retirement write did not persist. */
-  retire: (item: PendingKdsBump) => boolean | void;
+  retire: (item: PendingKdsBump) => boolean | void | Promise<boolean | void>;
   isCurrent: () => boolean;
 }): Promise<DrainReplayResult> {
   let acked = 0;
@@ -637,17 +638,17 @@ export async function replayPendingKdsBumps(input: {
     if (!input.isCurrent()) break;
     try {
       await input.mutate(item);
-      if (input.retire(item) === false) persistenceFailed += 1;
+      if ((await input.retire(item)) === false) persistenceFailed += 1;
       else acked += 1;
     } catch (err) {
       if (isStaleOrderConflict(err)) {
-        if (input.retire(item) === false) staleRetirementFailed += 1;
+        if ((await input.retire(item)) === false) staleRetirementFailed += 1;
         else staleDropped += 1;
       } else if (isPermanentBumpRefusal(err)) {
         // A typed refusal (unpaid order, missing rider/handover) will NEVER
         // succeed by replaying the identical row: drop it instead of re-POSTing
         // every 5s until the TTL.
-        if (input.retire(item) === false) failed += 1;
+        if ((await input.retire(item)) === false) failed += 1;
         else permanentDropped += 1;
       } else {
         failed += 1;
@@ -1039,7 +1040,7 @@ export function useKDSRealtimeStream() {
    * of the same orderId must survive. Identity is the full tuple, so an old ack
    * cannot delete a newer same-order row.
    */
-  const retireAcknowledged = (
+  const retireAcknowledgedUnlocked = (
     acked: PendingKdsBump,
     options: { exactOnly?: boolean } = {},
   ): boolean => {
@@ -1067,6 +1068,20 @@ export function useKDSRealtimeStream() {
     const next = [...parsed.slice(0, index), ...parsed.slice(index + 1)];
     return writePendingKdsBumps(next);
   };
+
+  /**
+   * Cross-tab SAFE retirement: the enqueue path already serialises its
+   * read-modify-write under the Web Locks mutex, but retirement did not — tab A
+   * could retire an acknowledged row from a stale read while tab B enqueued a
+   * new bump, and A's write-back silently dropped B's queued tap (both operators
+   * were told "queued"). The whole read-modify-write now runs inside the same
+   * lock.
+   */
+  const retireAcknowledged = (
+    acked: PendingKdsBump,
+    options: { exactOnly?: boolean } = {},
+  ): Promise<boolean> =>
+    withKdsOutboxLock(() => retireAcknowledgedUnlocked(acked, options));
 
   useEffect(() => {
     if (!isOnline) return;
@@ -1126,15 +1141,17 @@ export function useKDSRealtimeStream() {
     // quarantined this session (server applied, local cleanup failed) stay on
     // disk but are never sent again automatically; first retry ONLY the local
     // retirement so recovered storage can clear them without a server call.
+    let cancelled = false;
+    void (async () => {
     const ownedRows = fresh.filter((item) => item.scopeKey === drainScope);
-    const replayRows = retryQuarantinedKdsRetirement(
+    const { rows: replayRows } = await retryQuarantinedKdsRetirement(
       ownedRows,
       kdsQuarantinedBumps,
       // Exact identity ONLY: a quarantine retry must never delete a DIFFERENT
       // queued row (a newer replacement of the same order/target) while the row
       // it was clearing cannot be found.
       (row) => retireAcknowledged(row, { exactOnly: true }),
-    ).rows;
+    );
     const eligible = selectKdsReplayEligible(replayRows, kdsQuarantinedBumps);
     const unowned = fresh.filter((item) => item.scopeKey !== drainScope);
 
@@ -1155,18 +1172,14 @@ export function useKDSRealtimeStream() {
     if (eligible.length === 0) return;
 
     drainingRef.current = true;
-    let cancelled = false;
     // Capture the function: React Query returns a new mutation object every
     // render, and the replay below must not chase it mid-flight.
     const replayMutate = mutateAsyncFn;
     if (!replayMutate) {
       drainingRef.current = false;
-      return () => {
-        cancelled = true;
-      };
+      return;
     }
-    (async () => {
-      const outcome = await replayPendingKdsBumps({
+    const outcome = await replayPendingKdsBumps({
         eligible,
         mutate: (item) =>
           replayMutate({
@@ -1176,8 +1189,8 @@ export function useKDSRealtimeStream() {
               ? { expectedStatus: item.expectedStatus }
               : {}),
           }),
-        retire: (item) => {
-          const retired = retireAcknowledged(item);
+        retire: async (item) => {
+          const retired = await retireAcknowledged(item);
           // Server already accepted (or another till already moved) this row;
           // if the local cleanup write failed it may still be on disk. Never
           // auto-replay it again this session - that could duplicate the bump.

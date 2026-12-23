@@ -330,22 +330,40 @@ describe("offline bump replay (useKDSRealtimeStream)", () => {
     ).toEqual({ liveOwned: [], alreadyApplied: undefined });
   });
 
-  it("retire-only retry unquarantines a row once storage accepts the cleanup and never mutates it", () => {
+  it("retire-only retry unquarantines a row once storage accepts the cleanup and never mutates it", async () => {
     const row = bump("ord-retire-recover");
     const other = bump("ord-untouched");
     const quarantined = new Set([pendingKdsBumpKey(row)]);
     const retire = vi.fn(() => false);
     expect(
-      retryQuarantinedKdsRetirement([row, other], quarantined, retire),
+      await retryQuarantinedKdsRetirement([row, other], quarantined, retire),
     ).toEqual({ rows: [row, other], cleared: 0 });
     expect(quarantined.has(pendingKdsBumpKey(row))).toBe(true);
     expect(retire).toHaveBeenCalledTimes(1);
     retire.mockReturnValue(true);
     expect(
-      retryQuarantinedKdsRetirement([row, other], quarantined, retire),
+      await retryQuarantinedKdsRetirement([row, other], quarantined, retire),
     ).toEqual({ rows: [other], cleared: 1 });
     expect(quarantined.has(pendingKdsBumpKey(row))).toBe(false);
     expect(retire).toHaveBeenCalledTimes(2);
+  });
+
+  it("awaits an ASYNC retirement before deciding to unquarantine", async () => {
+    const row = bump("ord-retire-async");
+    const quarantined = new Set([pendingKdsBumpKey(row)]);
+    let resolved = false;
+    const retire = vi.fn(async () => {
+      // The Web Locks mutex makes the real retirement async; a caller that did
+      // not await would treat the pending promise as success and drop the row
+      // while storage still holds it.
+      await Promise.resolve();
+      resolved = true;
+      return false;
+    });
+    const result = await retryQuarantinedKdsRetirement([row], quarantined, retire);
+    expect(resolved).toBe(true);
+    expect(result).toEqual({ rows: [row], cleared: 0 });
+    expect(quarantined.has(pendingKdsBumpKey(row))).toBe(true);
   });
 
   it("retry delay is a positive finite interval", () => {

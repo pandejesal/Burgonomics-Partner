@@ -56,7 +56,7 @@ describe("selectKdsRetirementIndex", () => {
 });
 
 describe("quarantine retirement with a newer replacement on disk", () => {
-  it("retires the quarantined row and leaves the replacement's intent queued", () => {
+  it("retires the quarantined row and leaves the replacement's intent queued", async () => {
     const q = bump({ queuedAt: 100 });
     const replacement = bump({ queuedAt: 200, expectedStatus: "preparing" });
     const rows = [q, replacement];
@@ -70,7 +70,7 @@ describe("quarantine retirement with a newer replacement on disk", () => {
       return true;
     });
 
-    const result = retryQuarantinedKdsRetirement(rows, quarantined, retire);
+    const result = await retryQuarantinedKdsRetirement(rows, quarantined, retire);
 
     expect(rows).toEqual([replacement]);
     expect(result.cleared).toBe(1);
