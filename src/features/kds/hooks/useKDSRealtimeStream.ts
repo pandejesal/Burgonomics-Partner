@@ -23,6 +23,7 @@ import {
   createKdsIngestionGate,
 } from "@/utils/orderContract";
 import { deliveryStoreIdsForBranches } from "@/utils/storeBranchRegistry";
+import { classifyBumpFailure } from "../utils/bumpFailure";
 import {
   chunkOrderBranchIds,
   chunkPlanCoversScope,
@@ -53,6 +54,14 @@ import { useOnlineStatus } from "@/components/ui/OfflineBanner";
 export interface RecalledOrderHistory {
   order: Order;
   previousStatus: OrderStatus;
+  /**
+   * The status this bump PRODUCED. Recall's precondition is this exact status,
+   * not "whatever the card shows now": if another terminal advanced the order
+   * in the meantime, sending the newer status as `expectedStatus` let the recall
+   * undo that terminal's work (ready -> pending). Optional only for older
+   * in-memory entries; a missing value falls back to the displayed status.
+   */
+  bumpedStatus?: OrderStatus;
   timestamp: number;
   /**
    * Authorisation scope this bump happened under. Optional only for
@@ -1456,6 +1465,7 @@ export function useKDSRealtimeStream() {
           const entry: RecalledOrderHistory = {
             order: { ...targetOrder },
             previousStatus: targetOrder.status,
+            bumpedStatus: targetStatus,
             timestamp: Date.now(),
             scopeKey: callScope,
           };
@@ -1467,9 +1477,10 @@ export function useKDSRealtimeStream() {
         // Everything below is operator feedback/queueing for THIS scope only.
         if (latestAuthScopeKeyRef.current !== callScope) return;
         const offline =
-          (typeof navigator !== "undefined" && navigator.onLine === false) ||
-          /offline|network|failed to fetch|firestore/i.test(err?.message || "");
-        if (offline) {
+          classifyBumpFailure(
+            err,
+            typeof navigator === "undefined" || navigator.onLine !== false,
+          ) === "unknown";        if (offline) {
           let raw: string | null = null;
           try {
             raw = window.localStorage.getItem(PENDING_BUMPS_KEY);
@@ -1607,11 +1618,12 @@ export function useKDSRealtimeStream() {
 
     try {
       const { order, previousStatus } = head;
-      // Precondition: what the card shows right now (the status this recall
-      // is undoing), not the pre-bump status stored on the stack entry.
-      const currentStatus = displayedOrders.find(
-        (o) => o.id === order.id,
-      )?.status;
+      // Precondition: the status THIS bump produced. If another terminal has
+      // advanced the order since, that status no longer matches and the server
+      // refuses the recall (stale 409) instead of rolling their work backwards.
+      const currentStatus =
+        head.bumpedStatus ??
+        displayedOrders.find((o) => o.id === order.id)?.status;
       if (
         updateOrderStatus &&
         typeof updateOrderStatus.mutateAsync === "function"
