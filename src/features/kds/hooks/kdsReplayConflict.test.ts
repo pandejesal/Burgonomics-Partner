@@ -35,7 +35,9 @@ describe('KDS replay conflict classification', () => {
     expect(retire).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps a DISPATCH_RIDER_REQUIRED 409 queued as a real failure', async () => {
+  it('DROPS a DISPATCH_RIDER_REQUIRED 409 as a permanent refusal (no 5s loop)', async () => {
+    // A replay can never supply a rider: keeping the row queued re-POSTed it
+    // every 5s until the TTL. It is terminal for the queue row now.
     const retire = vi.fn();
     const result = await replayPendingKdsBumps({
       eligible: [bump('ord-no-rider')],
@@ -49,11 +51,11 @@ describe('KDS replay conflict classification', () => {
       retire,
       isCurrent: () => true,
     });
-    expect(result).toEqual({ acked: 0, failed: 1, staleDropped: 0 });
-    expect(retire).not.toHaveBeenCalled();
+    expect(result).toEqual({ acked: 0, failed: 0, staleDropped: 0, permanentDropped: 1 });
+    expect(retire).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps a DELIVERY_OTP_REQUIRED 409 queued as a real failure', async () => {
+  it('DROPS a DELIVERY_OTP_REQUIRED 409 as a permanent refusal', async () => {
     const result = await replayPendingKdsBumps({
       eligible: [bump('ord-otp')],
       mutate: () =>
@@ -66,6 +68,6 @@ describe('KDS replay conflict classification', () => {
       retire: vi.fn(),
       isCurrent: () => true,
     });
-    expect(result).toEqual({ acked: 0, failed: 1, staleDropped: 0 });
+    expect(result).toEqual({ acked: 0, failed: 0, staleDropped: 0, permanentDropped: 1 });
   });
 });
