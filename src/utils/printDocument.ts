@@ -177,7 +177,17 @@ export function printSlipDocument(
   // NO `noopener` in the feature string: it makes the returned reference null,
   // which is precisely the bug this module exists to remove. The relationship
   // is severed manually on the next line instead.
-  const win = open('', '_blank', 'width=380,height=640');
+  //
+  // Some embedded WebViews / sandboxed iframes THROW from window.open instead of
+  // returning null. Left unguarded, that exception escaped the caller's latch
+  // and pinned the print button on "Sending to Printer…" forever; the contract
+  // here is an outcome, never a throw.
+  let win: Window | null;
+  try {
+    win = open('', '_blank', 'width=380,height=640');
+  } catch {
+    return { started: false, reason: 'popup-blocked' };
+  }
   if (!win) return { started: false, reason: 'popup-blocked' };
 
   try {

@@ -428,7 +428,24 @@ function useScopedOrderFeed(user: ReturnType<typeof useAuthStore.getState>['user
               .slice(0, OPEN_ORDER_PAGE_SIZE)
               .map((row) => normalizeOrderDoc(row.id, row.data));
             const complete = pages.size === chunks.length;
-            setFeed({ key, orders: complete ? orders : [], branchIds, loading: !complete, error: null, updatedAt: complete ? Date.now() : 0, windowCapped: complete ? capped : false });
+            // CACHE-ONLY pages are not verified data: Firestore emits the local
+            // cache first on every (re)subscribe, and stamping `Date.now()` here
+            // let a frozen regional makeline claim "Live / data 0s old" (the
+            // age chip was reset by the very cache read that should have raised
+            // suspicion). Cache rows are still published (the board is
+            // reconnect-tolerant) but `updatedAt: 0` never asserts freshness.
+            const serverFresh =
+              snapshot.metadata?.fromCache !== true &&
+              snapshot.metadata?.hasPendingWrites !== true;
+            setFeed({
+              key,
+              orders: complete ? orders : [],
+              branchIds,
+              loading: !complete,
+              error: null,
+              updatedAt: complete && serverFresh ? Date.now() : 0,
+              windowCapped: complete ? capped : false,
+            });
           },
           (error) => { if (revision === currentRevision) fail(error); },
         );

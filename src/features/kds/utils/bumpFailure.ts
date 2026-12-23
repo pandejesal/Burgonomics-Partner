@@ -20,6 +20,12 @@ export type BumpFailureClass = "rejected" | "unknown";
 
 export function classifyBumpFailure(err: unknown, online: boolean): BumpFailureClass {
   const status = Number((err as { status?: unknown } | null)?.status ?? 0);
+  // 408 (Request Timeout) and 429 (Too Many Requests) are NOT the server
+  // refusing the transition: a gateway/proxy can answer 408 AFTER the backend
+  // transaction committed, and a 429 proves nothing about the bump. They belong
+  // to the unknown-outcome lane so the replay (which carries `expectedStatus`)
+  // can retire a bump that did land.
+  if (status === 408 || status === 429) return "unknown";
   if (status >= 400 && status < 500) return "rejected";
   if (!online) return "unknown";
   if (status >= 500) return "unknown";

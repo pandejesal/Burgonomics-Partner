@@ -55,6 +55,18 @@ describe('A7 #1 — a blocked popup is reported, never a silent no-op', () => {
     });
   });
 
+  it('reports popup-blocked when window.open THROWS (sandboxed WebView)', () => {
+    // Some embedded WebViews throw instead of returning null. An escaping
+    // exception pinned the caller's print latch on "Sending to Printer…".
+    const open = vi.fn(() => {
+      throw new Error('open blocked');
+    });
+    expect(printSlipDocument({ title: 'KOT', text: 'HELLO' }, open as any)).toEqual({
+      started: false,
+      reason: 'popup-blocked',
+    });
+  });
+
   it('reports write-failed and closes the window when the document write throws', () => {
     const win = fakeWindow();
     win.document.write = vi.fn(() => {

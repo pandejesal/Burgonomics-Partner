@@ -7,6 +7,14 @@ import { classifyBumpFailure } from "./bumpFailure";
  * been applied, so a replay with `expectedStatus` is the safe recovery.
  */
 describe("classifyBumpFailure", () => {
+  it("treats 408 and 429 as an UNKNOWN outcome, not a refusal", () => {
+    // A gateway/proxy can answer 408 AFTER the backend committed, and a 429
+    // proves nothing about the bump. Classifying them as "rejected" discarded
+    // the only replay row that could reconcile a bump that did land.
+    expect(classifyBumpFailure({ status: 408 }, true)).toBe("unknown");
+    expect(classifyBumpFailure({ status: 429 }, true)).toBe("unknown");
+  });
+
   it("treats a 4xx refusal as rejected (never queued)", () => {
     expect(classifyBumpFailure({ status: 409, message: "stale" }, true)).toBe("rejected");
     expect(classifyBumpFailure({ status: 403, message: "forbidden" }, true)).toBe("rejected");
