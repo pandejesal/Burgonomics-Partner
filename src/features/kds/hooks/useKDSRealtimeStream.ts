@@ -45,7 +45,7 @@ import {
   capNewOrderIds,
   type KdsNewOrderAlertState,
 } from "@/features/kds/newOrderAlert";
-import { isStaleOrderConflict } from "@/utils/orderConflict";
+import { isPermanentBumpRefusal, isStaleOrderConflict } from "@/utils/orderConflict";
 import { orderPaymentChannel } from "@/utils/analyticsMath";
 import { WALK_IN_CUSTOMER_ID } from "@/features/orders/utils/walkInOrder";
 import type { Order, OrderStatus } from "@/types";
@@ -520,6 +520,12 @@ export interface DrainReplayResult {
    * staleDropped; still surfaces the stale notice/refresh and is quarantined.
    */
   staleRetirementFailed?: number;
+  /**
+   * Rows dropped because the server gave a TYPED, permanent refusal the same
+   * payload can never satisfy (unpaid order, missing rider/handover). They are
+   * dropped - NOT retried every 5s until the TTL - and get one honest notice.
+   */
+  permanentDropped?: number;
 }
 
 /**
@@ -545,6 +551,7 @@ export async function replayPendingKdsBumps(input: {
   let staleDropped = 0;
   let persistenceFailed = 0;
   let staleRetirementFailed = 0;
+  let permanentDropped = 0;
   for (const item of input.eligible) {
     if (!input.isCurrent()) break;
     try {
@@ -555,6 +562,12 @@ export async function replayPendingKdsBumps(input: {
       if (isStaleOrderConflict(err)) {
         if (input.retire(item) === false) staleRetirementFailed += 1;
         else staleDropped += 1;
+      } else if (isPermanentBumpRefusal(err)) {
+        // A typed refusal (unpaid order, missing rider/handover) will NEVER
+        // succeed by replaying the identical row: drop it instead of re-POSTing
+        // every 5s until the TTL.
+        if (input.retire(item) === false) failed += 1;
+        else permanentDropped += 1;
       } else {
         failed += 1;
       }
@@ -566,6 +579,7 @@ export async function replayPendingKdsBumps(input: {
     staleDropped,
     ...(persistenceFailed > 0 ? { persistenceFailed } : {}),
     ...(staleRetirementFailed > 0 ? { staleRetirementFailed } : {}),
+    ...(permanentDropped > 0 ? { permanentDropped } : {}),
   };
 }
 
@@ -575,6 +589,8 @@ export interface DrainOutcomeDescription {
   failedWarning: { title: string; description: string } | null;
   staleNotice: { title: string; description: string } | null;
   persistenceWarning: { title: string; description: string } | null;
+  /** Rows dropped on a typed, permanent refusal (shown once, never retried). */
+  permanentNotice: { title: string; description: string } | null;
 }
 
 /**
@@ -623,6 +639,14 @@ export function describeDrainOutcome(
             title: `${persistenceFailed} applied bump(s) could not be cleared from device storage`,
             description:
               "The server accepted the bump(s), but device storage refused the cleanup write (storage full or unavailable). They are quarantined from automatic replay this session to avoid repeating the action - free device storage and check the order status.",
+          }
+        : null,
+    permanentNotice:
+      (result.permanentDropped ?? 0) > 0
+        ? {
+            title: `${result.permanentDropped} queued bump(s) cannot apply - dropped`,
+            description:
+              "The server refused the change itself (for example an unpaid order, or a dispatch with no rider), so replaying it cannot succeed. Those bump(s) were removed from the queue and the orders were left unchanged - resolve the cause, then bump again.",
           }
         : null,
   };
@@ -1120,6 +1144,13 @@ export function useKDSRealtimeStream() {
           description: described.staleNotice.description,
         });
         refresh();
+      }
+      if (stillOurs && described.permanentNotice) {
+        // One honest notice instead of ~120 refused replays and duplicate toasts
+        // over the outbox TTL.
+        toast.error(described.permanentNotice.title, {
+          description: described.permanentNotice.description,
+        });
       }
       if (stillOurs && described.failedWarning) {
         toast.warning(described.failedWarning.title, {

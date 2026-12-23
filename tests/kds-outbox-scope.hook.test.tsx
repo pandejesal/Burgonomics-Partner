@@ -84,6 +84,7 @@ vi.mock('@/utils/orderContract', async (original) => ({
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   KDS_BUMP_TTL_MS,
+  KDS_DRAIN_RETRY_DELAY_MS,
   kdsAuthScopeKey,
   useKDSRealtimeStream,
   type PendingKdsBump,
@@ -556,6 +557,41 @@ describe('useKDSRealtimeStream — outbox replay ownership', () => {
         await flush();
       });
     }
+    expect(h.bumpCalls).toHaveLength(1);
+  });
+
+  it('OB9: a permanent refusal drops the row and never re-POSTs after the 5s drain retry', async () => {
+    // ORDER_NOT_PAID / DISPATCH_RIDER_REQUIRED can NEVER succeed by replaying
+    // the same bump: retrying every 5s for the 10-minute TTL fired ~120 refused
+    // requests and re-toasted the same warning.
+    const aKey = scopeKeyOf(requireUser(), 'branch_1');
+    writeQueue([row('A1', { scopeKey: aKey })]);
+    h.bumpMode = 'manual';
+
+    await mount();
+    expect(h.bumpCalls).toHaveLength(1);
+
+    await act(async () => {
+      h.bumpControllers[0].reject(
+        Object.assign(new Error('This order is not paid yet'), {
+          status: 409,
+          code: 'ORDER_NOT_PAID',
+        }),
+      );
+      await flush();
+    });
+
+    // Terminal for the row: dropped, with one honest notice.
+    expect(readQueue()).toHaveLength(0);
+    expect(
+      h.toastError.mock.calls.some((call) => /cannot apply/i.test(String(call[0]))),
+    ).toBe(true);
+
+    // Advance past the 5s drain retry: no second POST was attempted.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, KDS_DRAIN_RETRY_DELAY_MS + 250));
+      await flush();
+    });
     expect(h.bumpCalls).toHaveLength(1);
   });
 

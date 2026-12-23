@@ -44,6 +44,20 @@ const STALE_ORDER_MESSAGE =
 const NON_STALE_ORDER_MESSAGE =
   /DISPATCH_RIDER_REQUIRED|DELIVERY_OTP_REQUIRED|ORDER_NOT_PAID|DISPATCH_CANCEL_UNCONFIRMED|DISPATCH_CLAIM_STALE/i;
 
+/**
+ * A typed refusal that replaying the SAME queued bump can never satisfy: the
+ * order is not paid, a rider/handover prerequisite is missing, or a cancellation
+ * is still unconfirmed. Retrying it every 5s for the 10-minute outbox TTL fired
+ * ~120 refused requests and re-toasted the same warning, so a queued row with
+ * one of these is TERMINAL: drop it with one honest notice.
+ */
+export function isPermanentBumpRefusal(err: unknown): boolean {
+  const e = err as { code?: unknown; message?: unknown } | null;
+  const code = String(e?.code ?? "").trim().toUpperCase();
+  if (NON_STALE_ORDER_CODES.has(code)) return true;
+  return NON_STALE_ORDER_MESSAGE.test(String(e?.message ?? ""));
+}
+
 export function isStaleOrderConflict(err: unknown): boolean {
   const e = err as
     | {

@@ -353,3 +353,49 @@ describe("offline bump replay (useKDSRealtimeStream)", () => {
     expect(KDS_DRAIN_RETRY_DELAY_MS).toBeGreaterThan(0);
   });
 });
+
+describe("permanent refusals are terminal for the queue row", () => {
+  it.each([
+    ["ORDER_NOT_PAID", { status: 409, code: "ORDER_NOT_PAID" }],
+    ["DISPATCH_RIDER_REQUIRED", { status: 409, code: "DISPATCH_RIDER_REQUIRED" }],
+    ["typed message only", { status: 409, message: "ORDER_NOT_PAID: order is unpaid" }],
+  ])("drops the row for %s instead of re-POSTing every 5s", async (_label, rejection) => {
+    const row = bump("ord-permanent");
+    const retire = vi.fn(() => true);
+    const mutate = vi.fn(async () => {
+      throw Object.assign(new Error("refused"), rejection);
+    });
+
+    const result = await replayPendingKdsBumps({
+      eligible: [row],
+      mutate,
+      retire,
+      isCurrent: () => true,
+    });
+
+    expect(result.permanentDropped).toBe(1);
+    expect(result.failed).toBe(0);
+    expect(retire).toHaveBeenCalledTimes(1);
+
+    const described = describeDrainOutcome(result);
+    // No 5s drain retry and no "still queued" warning: the row is gone.
+    expect(described.retry).toBe(false);
+    expect(described.failedWarning).toBeNull();
+    expect(described.permanentNotice?.title).toMatch(/cannot apply/i);
+  });
+
+  it("an unknown/transient rejection still stays queued and retries", async () => {
+    const retire = vi.fn(() => true);
+    const result = await replayPendingKdsBumps({
+      eligible: [bump("ord-transient")],
+      mutate: async () => {
+        throw Object.assign(new Error("gateway timeout"), { status: 503 });
+      },
+      retire,
+      isCurrent: () => true,
+    });
+    expect(result.failed).toBe(1);
+    expect(result.permanentDropped).toBeUndefined();
+    expect(describeDrainOutcome(result).retry).toBe(true);
+  });
+});
