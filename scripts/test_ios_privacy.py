@@ -219,6 +219,12 @@ class AppBundleConfiguration(unittest.TestCase):
         for host in ("burgonomics.com", "partner.burgonomics.com", "burgonomics.netlify.app"):
             self.assertIn(host, domains)
         self.assertIn("burgonomics-prod.firebaseapp.com", domains)
+        # The shell's OWN origin must be app-bound: capacitor.config.ts sets
+        # limitsNavigationsToAppBoundDomains: true and the WebView is served
+        # from capacitor://localhost, and @capacitor/cli documents that
+        # "localhost (or server.hostname) also needs to be added to the
+        # WKAppBoundDomains list". Its absence silently breaks bridge injection.
+        self.assertIn("localhost", domains)
         # R4-F7: the RELEASE plist carried the STAGING auth host, spending one of
         # Apple's ten app-bound slots on a project the store build never talks to
         # (and contradicting MAC_INSTRUCTIONS' "9 entries"). Staging hosts belong
@@ -226,8 +232,8 @@ class AppBundleConfiguration(unittest.TestCase):
         self.assertNotIn("burgonomics-7faa8.firebaseapp.com", domains)
         self.assertLessEqual(
             len(domains),
-            9,
-            "WKAppBoundDomains must stay at or below 9 entries; Apple caps at 10 and one slot of headroom is reserved",
+            10,
+            "WKAppBoundDomains is capped at 10 domains; localhost (mandatory) uses the last slot",
         )
 
     def test_entitlements_declare_no_app_group(self):

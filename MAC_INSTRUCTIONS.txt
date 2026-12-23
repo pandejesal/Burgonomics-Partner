@@ -97,16 +97,22 @@
       the checks that exist are scripts/generate-aasa.test.mjs,
       scripts/test_ios_privacy.py and the doc pin in
       scripts/validate-release-pipeline.test.cjs.
-   d. Signing: project.pbxproj has NO DEVELOPMENT_TEAM (grep it: zero matches) —
+   d. Signing: project.pbxproj has NO DEVELOPMENT_TEAM (grep it: zero matches) -
       pick the team in Signing & Capabilities. Committed values:
-      MARKETING_VERSION 1.0.1, CURRENT_PROJECT_VERSION 2,
-      PRODUCT_BUNDLE_IDENTIFIER com.burgonomics.partner,
-      IPHONEOS_DEPLOYMENT_TARGET 15.0. The same Apple Team ID string that goes
-      in here must also reach the coordinator for the AASA files.
-   e. WKAppBoundDomains (Info.plist) has 9 entries: burgonomics.com,
+      MARKETING_VERSION 1.0.1, PRODUCT_BUNDLE_IDENTIFIER com.burgonomics.partner,
+      IPHONEOS_DEPLOYMENT_TARGET 15.0. CURRENT_PROJECT_VERSION is an independent
+      per-platform store counter, so it will NOT match android/VERSION_CODE and
+      it changes on every iOS upload: read its current value from
+      project.pbxproj (and bump it with scripts/bump-release-version.mjs)
+      instead of trusting a number written in this file. The same Apple Team ID
+      string that goes in here must also reach the coordinator for the AASA files.
+   e. WKAppBoundDomains (Info.plist) has 10 entries: localhost (Capacitor
+      requires the shell's own origin when
+      limitsNavigationsToAppBoundDomains is true), burgonomics.com,
       partner.burgonomics.com, burgonomics.netlify.app,
       burgonomics-prod.firebaseapp.com, checkout.razorpay.com,
       api.razorpay.com, apis.google.com, www.google.com, www.gstatic.com.
+      That is exactly Apple's cap of 10, so adding a host requires removing one.
       The STAGING auth host burgonomics-7faa8.firebaseapp.com was removed on
       2026-12-17: this is the release plist and that project is not shipped.
       Apple caps app-bound domains at 10; with 9 entries one slot of headroom
