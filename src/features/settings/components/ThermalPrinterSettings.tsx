@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Printer, CheckCircle2, Usb, Wifi, Bluetooth } from 'lucide-react';
 import { toast } from 'sonner';
 import { generateASCIIReceipt } from '@/features/orders/services/thermalPrinterService';
-import { printSlipDocument, SLIP_COLUMNS } from '@/utils/printDocument';
+import { printSlipDocument, slipPrintFailureMessage, SLIP_COLUMNS } from '@/utils/printDocument';
 // A7 #7: the stored config lives in one shared module now, because the LIVE KOT
 // print path must read it too. Imported and re-exported here so the settings
 // screen (and the suites that already import from it) keep one source of truth;
@@ -78,11 +78,8 @@ export function ThermalPrinterSettings() {
         copies: config.copies,
       });
       if (!outcome.started) {
-        toast.error(
-          outcome.reason === 'popup-blocked'
-            ? 'Popup blocked — allow popups to test print.'
-            : 'Test print failed before reaching the printer.'
-        );
+        const copy = slipPrintFailureMessage(outcome.reason);
+        toast.error(copy.title, { description: copy.description });
         // Nothing reached the printer: release immediately so the retry tap
         // (e.g. after allowing popups) is not locked out by the success delay.
         testPrintInFlightRef.current = false;

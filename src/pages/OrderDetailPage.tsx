@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useOrder } from '@/hooks/useOrder';
 import { useBranches } from '@/hooks/useBranches';
@@ -106,6 +106,13 @@ export function OrderDetailPage() {
   const [showOtpModal, setShowOtpModal] = useState(false);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
   const [isSyncingPetpooja, setIsSyncingPetpooja] = useState(false);
+  /**
+   * Order id this handler already CANCELLED. A retry (after a failed refund
+   * leg) must skip the now-terminal cancel bump and go straight to the refund.
+   */
+  const cancelCompletedRef = useRef<string | null>(null);
+  /** Synchronous re-entry guard for the Petpooja push (state alone is too slow). */
+  const petpoojaSyncInFlightRef = useRef(false);
 
   // Server quote state: the authoritative dispatch quote replaces the old
   // client-side rate card, which fabricated a fare (₹40 base + ₹10/km) and
@@ -139,6 +146,12 @@ export function OrderDetailPage() {
   // back to the order's branchId (the modal/server then refuses honestly
   // if it does not resolve) — never an invented code.
   const mayRunTestRunner = canRunPetpoojaTestRunner(user?.role);
+  /**
+   * POST /petpooja/pushOrder admits brand_owner/developer/branch_owner/
+   * branch_staff only. The SAME list gates order-status writes, so reuse it:
+   * the old unconditional button guaranteed a 403 for support/regional_manager.
+   */
+  const mayPushPetpooja = canWriteOrderStatus(user?.role);
   const [testOutletCode, setTestOutletCode] = useState<string | undefined>(undefined);
   const orderBranchIdForTest = (order as { branchId?: string } | undefined)?.branchId;
   useEffect(() => {
@@ -360,23 +373,34 @@ export function OrderDetailPage() {
   };
 
   const handleCancelAndRefund = async (reason: string, notes: string, shouldRefund: boolean) => {
-    // Fail closed: without a usable mutation there is no cancellation —
+    // Fail closed: without a usable mutation there is no cancellation -
     // never fall through to the success toast or the refund release below.
     if (!updateStatus || typeof updateStatus.mutateAsync !== 'function') {
-      const err = new Error('Order status update is unavailable — cancellation was not attempted.');
-      toast.error('Failed to cancel order — no changes were made.', { description: err.message });
+      const err = new Error('Order status update is unavailable - cancellation was not attempted.');
+      toast.error('Failed to cancel order - no changes were made.', { description: err.message });
       throw err;
     }
-    try {
-      await updateStatus.mutateAsync({
-        status: 'cancelled',
-        cancellationReason: notes ? `${reason}: ${notes}` : reason,
-        // Precondition: the status this screen is showing.
-        ...(order ? { expectedStatus: order.status } : {}),
-      });
-    } catch (err) {
-      toast.error('Failed to cancel order — no changes were made.');
-      throw err;
+    // Retry-after-refund-failure: the first attempt CANCELLED the order and
+    // only the refund leg failed. Re-running the cancel bump now answers 409
+    // (the order is terminal), and the old copy ("no changes were made") was
+    // false AND returned before the refund, so the refund could never be
+    // retried from this screen. Once this handler has cancelled THIS order, a
+    // retry goes straight to the refund leg.
+    const cancelKey = order?.id ?? '';
+    const alreadyCancelled = cancelCompletedRef.current === cancelKey;
+    if (!alreadyCancelled) {
+      try {
+        await updateStatus.mutateAsync({
+          status: 'cancelled',
+          cancellationReason: notes ? `${reason}: ${notes}` : reason,
+          // Precondition: the status this screen is showing.
+          ...(order ? { expectedStatus: order.status } : {}),
+        });
+        cancelCompletedRef.current = cancelKey;
+      } catch (err) {
+        toast.error('Failed to cancel order - cancellation was not confirmed.');
+        throw err;
+      }
     }
 
     // Refund is a SEPARATE server round-trip (POST /payments/refund,
@@ -435,6 +459,8 @@ export function OrderDetailPage() {
   };
 
   const handlePetpoojaSync = async () => {
+    if (petpoojaSyncInFlightRef.current) return;
+    petpoojaSyncInFlightRef.current = true;
     setIsSyncingPetpooja(true);
     try {
       let result: { success?: boolean } | null = null;
@@ -462,6 +488,7 @@ export function OrderDetailPage() {
             : 'Nothing is proven about this ticket — check the Petpooja printer.',
       });
     } finally {
+      petpoojaSyncInFlightRef.current = false;
       setIsSyncingPetpooja(false);
     }
   };
@@ -651,19 +678,25 @@ export function OrderDetailPage() {
             className="flex items-center gap-1.5 min-h-11 px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-700 hover:bg-neutral-800 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer"
           >
             <Printer className="w-4 h-4 text-[#FF6600]" />
-            <span>Print 80mm KOT</span>
+            <span>Print KOT</span>
           </button>
 
-          {/* Petpooja Sync Button */}
-          <button
-            type="button"
-            disabled={isSyncingPetpooja}
-            onClick={handlePetpoojaSync}
-            className="flex items-center gap-1.5 min-h-11 px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-700 hover:bg-neutral-800 text-neutral-300 hover:text-white font-bold text-xs transition-colors cursor-pointer disabled:opacity-50"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isSyncingPetpooja ? 'animate-spin' : ''}`} />
-            <span>{order.petpoojaOrderId ? 'Re-sync POS' : 'Sync Petpooja'}</span>
-          </button>
+          {/* Petpooja Sync Button — only for the roles the server admits. */}
+          {mayPushPetpooja ? (
+            <button
+              type="button"
+              disabled={isSyncingPetpooja}
+              onClick={handlePetpoojaSync}
+              className="flex items-center gap-1.5 min-h-11 px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-700 hover:bg-neutral-800 text-neutral-300 hover:text-white font-bold text-xs transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingPetpooja ? 'animate-spin' : ''}`} />
+              <span>{order.petpoojaOrderId ? 'Re-sync POS' : 'Sync Petpooja'}</span>
+            </button>
+          ) : (
+            <span className="flex items-center gap-1.5 px-3 py-2 text-[11px] font-bold text-neutral-500">
+              Your role cannot push to the POS (read-only).
+            </span>
+          )}
 
           {/* Ambiguous KOT: never a plain "pending" badge. A paid order whose
               ticket may never have printed has to be visible on this screen. */}

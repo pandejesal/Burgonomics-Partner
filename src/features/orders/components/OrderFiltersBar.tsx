@@ -34,6 +34,10 @@ interface OrderFiltersBarProps {
 const STATUS_CHIPS: Array<{ key: OrderStatus | 'all'; label: string }> = [
   { key: 'all', label: 'All Status' },
   { key: 'pending', label: 'New (Placed)' },
+  // `accepted` is a real normalized status (CONFIRMED maps to it), and a
+  // cross-app confirmed order matched NO chip except "All Status" before - it
+  // looked absent from the board.
+  { key: 'accepted', label: 'Accepted' },
   { key: 'preparing', label: 'In Kitchen' },
   { key: 'ready', label: 'Ready' },
   { key: 'out_for_delivery', label: 'Dispatched' },

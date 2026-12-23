@@ -98,6 +98,9 @@ export function OrderStatusStepper({
 
   const getPreviousStatus = (): OrderStatus | null => {
     if (isCancelled || isUnmapped || effectiveIndex <= 0) return null;
+    // Terminal orders are FROZEN server-side (orderStatus writes refuse them),
+    // so a Rollback control only ever produced a guaranteed 409 error.
+    if (effectiveIndex >= steps.length - 1) return null;
     return steps[effectiveIndex - 1].key;
   };
 
@@ -164,12 +167,14 @@ export function OrderStatusStepper({
           // skipped the rider check entirely.
           const isPrevious = idx === effectiveIndex - 1;
           const isNext = idx === effectiveIndex + 1;
+          // A terminal order is frozen server-side: no backward circle either.
+          const isTerminal = effectiveIndex >= steps.length - 1;
           const actionable =
             !readOnly &&
             !isCancelled &&
             !isUnmapped &&
             !isSubmitting &&
-            (isPrevious || (isNext && riderReady && !paymentBlocksAdvance));
+            ((isPrevious && !isTerminal) || (isNext && riderReady && !paymentBlocksAdvance));
           const stepName = isUnmapped
             ? `${step.label} (unavailable — status not in this workflow)`
             : isCurrent

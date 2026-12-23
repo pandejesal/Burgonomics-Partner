@@ -408,6 +408,19 @@ function normalizeItems(raw: unknown): OrderItem[] {
  * Normalize one Firestore `orders` doc (either app's shape) to Partner `Order`.
  * Idempotent for already-Partner-shaped docs (incl. seed data).
  */
+export function normalizeOrderType(raw: unknown): Order['orderType'] {
+  // Channel filters, the delivery-OTP routing and the dispatch card compare an
+  // exact lowercase value. An uppercase/aliased doc used to pass through
+  // verbatim ("DELIVERY"/"dine-in"), so those affordances silently skipped.
+  const value = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[_-]/g, '');
+  if (value === 'takeaway' || value === 'takeout' || value === 'pickup') return 'takeaway';
+  if (value === 'dinein' || value === 'dineinrestaurant' || value === 'inhouse') return 'dinein';
+  return 'delivery';
+}
+
 export function normalizeOrderDoc(id: string, data: Record<string, any>): Order {
   const store = (data.store ?? {}) as Record<string, any>;
   const address = (data.address ?? {}) as Record<string, any>;
@@ -557,7 +570,7 @@ export function normalizeOrderDoc(id: string, data: Record<string, any>): Order 
     // capture; every other value (or absence) is handled by analyticsMath.
     ...(typeof data.paymentChannel === 'string' ? { paymentChannel: data.paymentChannel } : {}),
     total: num(data.total ?? totals.grandTotal),
-    orderType: (data.orderType ?? data.fulfillment ?? 'delivery') as Order['orderType'],
+    orderType: normalizeOrderType(data.orderType ?? data.fulfillment),
     // Delivery (customer app) saves the address at `data.address`, never at
     // `data.deliveryAddress` — without this fallback order.deliveryAddress is
     // undefined and every directions affordance (OrderDetailPage,

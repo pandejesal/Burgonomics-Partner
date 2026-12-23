@@ -2221,7 +2221,12 @@ export const partnerFunctionsApi = {
     timelineEvent?: { title: string; actor?: string; description?: string };
   }): Promise<{ orderId: string; status: Record<string, any> }> {
     try {
-      return await apiRequest('/orders/bumpStatus', params);
+      // SINGLE-SHOT: a status bump re-runs its side effects (timeline, FCM,
+      // KOT stamping) and the route does not honour X-Idempotency-Key. The
+      // default transient retry therefore sent the same POST twice: a 409
+      // "false failure" when expectedStatus was supplied, and a double apply
+      // when it was absent. Staff retry explicitly (the copy says so).
+      return await apiRequest('/orders/bumpStatus', params, { retries: 0 });
     } catch (error) {
       // Known server verdicts (e.g. DELIVERY_OTP_REQUIRED) get the action staff
       // must take instead of a raw code; unknown failures keep their message.

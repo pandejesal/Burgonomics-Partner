@@ -40,7 +40,7 @@ import { adminOrdersService } from "../services/adminOrdersService";
 import { partnerFunctionsApi } from "@/services/partnerFunctionsApi";
 import { buildOpsRefundRequest, boardRefundConfirmDescription, opsRefundAllowance } from "@/utils/refundRequestIdentity";
 import { canTriggerBoardRefund } from "./refundRoles";
-import { printSlipDocument, SLIP_COLUMNS } from "@/utils/printDocument";
+import { printSlipDocument, slipPrintFailureMessage, SLIP_COLUMNS } from "@/utils/printDocument";
 import { getStoredPrinterConfig } from "@/utils/printerConfig";
 import { PetpoojaKotResolver } from "@/features/orders/components/PetpoojaKotResolver";
 import {
@@ -850,6 +850,12 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
   // absent from the loaded page stays unconsumed so a late-arriving row can
   // still satisfy the deep link, and it renders no drawer and no error.
   const consumedDefaultOrderIdRef = useRef<string | null>(null);
+  /**
+   * Synchronous double-tap guard for the drawer's "Print Ticket": two taps
+   * opened two slip windows (a duplicate KOT/receipt). The KOT preview and the
+   * Settings test print already use this pattern; state alone is too slow.
+   */
+  const printReceiptInFlightRef = useRef(false);
   useEffect(() => {
     if (!defaultOrderId) return;
     if (consumedDefaultOrderIdRef.current === defaultOrderId) return;
@@ -2974,6 +2980,8 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
             <div className="p-5 border-t border-gray-100 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-900/10 flex gap-3">
               <button
                 onClick={() => {
+                  if (printReceiptInFlightRef.current) return;
+                  printReceiptInFlightRef.current = true;
                   // A7-CRITICAL: `window.open(..., 'noopener')` returns null by
                   // design, so this button printed nothing while the Settings
                   // test print (a real window) worked. Printing now goes through
@@ -3006,11 +3014,17 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                     copies: config.copies,
                   });
                   if (!outcome.started) {
-                    toast.error(
-                      outcome.reason === "popup-blocked"
-                        ? "Print window blocked — allow popups for this site, then print again."
-                        : "The slip could not be written to a print window — use Copy Text instead.",
-                    );
+                    // Release immediately: nothing reached the printer, so a
+                    // retry tap must work without waiting.
+                    printReceiptInFlightRef.current = false;
+                    const copy = slipPrintFailureMessage(outcome.reason);
+                    toast.error(copy.title, { description: copy.description });
+                  } else {
+                    // Hold briefly so a double tap while the OS dialog opens
+                    // cannot queue a second job.
+                    setTimeout(() => {
+                      printReceiptInFlightRef.current = false;
+                    }, 800);
                   }
                 }}
                 className="flex-1 py-3 px-4 bg-primary text-white font-black text-xs uppercase tracking-wider rounded-2xl hover:bg-[#12592d] transition-all flex items-center justify-center gap-1.5"

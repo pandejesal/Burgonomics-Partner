@@ -19,6 +19,11 @@ import type { Order } from '@/types';
 interface OrderTableListProps {
   orders: Order[];
   onPrintKot?: (order: Order) => void;
+  /**
+   * Row-level KOT print shows the customer phone and address on paper. Roles
+   * that may not export that data to CSV must not print it either.
+   */
+  canPrintKot?: boolean;
   /** Kept for export/caller compatibility; the table is read-only for paid
    * dispatch — staff act in the delivery queue (see the Dispatch link). */
   onDispatchPorter?: (orderId: string) => void;
@@ -98,6 +103,7 @@ function PaymentBadge({ order }: { order: Order }) {
 export function OrderTableList({
   orders,
   onPrintKot,
+  canPrintKot = true,
   isLoading = false,
   className = '',
   onClearFilters,
@@ -233,6 +239,7 @@ export function OrderTableList({
 
               <div className="border-t border-neutral-800 px-3 py-2">
                 <div className="flex items-center justify-end gap-1.5">
+                  {canPrintKot && (
                   <button
                     type="button"
                     onClick={(e) => {
@@ -245,6 +252,7 @@ export function OrderTableList({
                   >
                     <Printer className="w-3.5 h-3.5" />
                   </button>
+                  )}
 
                   {isDelivery && order.status === 'ready' && (
                     <Link
@@ -368,7 +376,10 @@ export function OrderTableList({
                       ? 'Cash'
                       : order.paymentMethod === 'upi'
                       ? 'UPI QR'
-                      : 'Card'}
+                      : // A Razorpay capture is not necessarily a card (UPI and
+                        // netbanking ride the same gateway); the old "Card"
+                        // label mislabelled every gateway payment.
+                        'Razorpay'}
                   </span>
                   <span
                     className={`text-[10px] font-semibold ${
@@ -398,6 +409,7 @@ export function OrderTableList({
                 <td className="py-3 px-4 text-right right-0 z-10 bg-neutral-950/95 lg:sticky">
                   <div className="flex items-center justify-end gap-1.5">
                     {/* Print KOT */}
+                    {canPrintKot && (
                     <button
                       type="button"
                       onClick={(e) => {
@@ -410,6 +422,7 @@ export function OrderTableList({
                     >
                       <Printer className="w-3.5 h-3.5" />
                     </button>
+                    )}
 
                     {/* Dispatch view for delivery — the old row button booked
                         a paid Porter courier straight from the table. Porter

@@ -4,6 +4,7 @@ import { useOrders, aliasStoreDegradedNotice } from '@/hooks/useOrders';
 import { useAuthStore } from '@/stores/authStore';
 import { canCreateWalkInOrders } from '@/core/auth/routePolicy';
 import { canReadAliasedStoreOrders } from '@/utils/orderContract';
+import { canWriteOrderStatus } from '@/features/orders/orderCancelRoles';
 import { deliveryStoreIdsForBranches } from '@/utils/storeBranchRegistry';
 import { exportToCsv } from '@/utils/exportCsv';
 import {
@@ -274,6 +275,9 @@ export function OrdersPage() {
         orders={filteredOrders}
         isLoading={isLoading}
         onPrintKot={handlePrintKot}
+        // KOT slips carry the customer phone/address; roles that may not
+        // export that data must not print it either.
+        canPrintKot={canWriteOrderStatus(user?.role)}
         onDispatchPorter={handleDispatchPorter}
         onClearFilters={() => {
           // ONE atomic reset: five sequential param setters would each

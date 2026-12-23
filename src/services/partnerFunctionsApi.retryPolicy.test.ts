@@ -41,4 +41,17 @@ describe('partnerFunctionsApi retry policy', () => {
     // The default policy would attempt twice; a consumed OTP must be sent once.
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('does not retry a status bump (non-idempotent side effects)', async () => {
+    // The route does not honour X-Idempotency-Key, and a bump re-runs timeline
+    // entries, FCM and KOT stamping. A default transient retry sent it twice:
+    // a 409 false failure with `expectedStatus`, a double apply without it.
+    fetchMock.mockRejectedValue(new TypeError('network down'));
+
+    await expect(
+      partnerFunctionsApi.bumpOrderStatus({ orderId: 'ord_2', status: 'preparing' }),
+    ).rejects.toThrow('network down');
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

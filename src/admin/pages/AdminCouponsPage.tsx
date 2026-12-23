@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Gift, Plus, ToggleLeft, ToggleRight, Percent, Loader2, BarChart3 } from "lucide-react";
 import { PageHeader } from "../components/Headers";
 import { StatCard } from "../components/Cards";
@@ -84,7 +84,13 @@ export const AdminCouponsPage: React.FC = () => {
   const [coupons, setCoupons] = useState<PartnerCoupon[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [busyCode, setBusyCode] = useState<string | null>(null);
+  const [busyCodes, setBusyCodes] = useState<readonly string[]>([]);
+  // Synchronous re-entry set: state updates are async, so a fast second tap
+  // could start a second toggle while the first is still in flight.
+  const busyCodesRef = useRef(new Set<string>());
+  // Usage panels are race-prone: a late response for coupon A must never
+  // overwrite coupon B's panel or clear its spinner.
+  const usageRequestRef = useRef(0);
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState<CreateForm>(EMPTY_FORM);
   const [creating, setCreating] = useState(false);
@@ -115,12 +121,14 @@ export const AdminCouponsPage: React.FC = () => {
   }, [load]);
 
   const toggleActive = async (coupon: PartnerCoupon) => {
-    setBusyCode(coupon.code);
+    if (busyCodesRef.current.has(coupon.code)) return;
+    busyCodesRef.current.add(coupon.code);
+    setBusyCodes([...busyCodesRef.current]);
     try {
       await partnerFunctionsApi.setCouponActive(coupon.code, !coupon.active);
       if (!coupon.active && isCapExhausted(coupon.totalCap, couponUsedCount(coupon))) {
         toast.success(
-          `${coupon.code} is now active, but its total-use cap (${coupon.totalCap}) has been reached — customers cannot use it until the cap is raised.`,
+          `${coupon.code} is now active, but its total-use cap (${coupon.totalCap}) has been reached - customers cannot use it until the cap is raised.`,
         );
       } else {
         toast.success(`${coupon.code} is now ${coupon.active ? "disabled" : "active"}.`);
@@ -129,21 +137,27 @@ export const AdminCouponsPage: React.FC = () => {
     } catch (err: any) {
       toast.error(err?.message || `Could not update ${coupon.code}.`);
     } finally {
-      setBusyCode(null);
+      // Release ONLY this coupon: a shared slot re-enabled another in-flight
+      // row the moment the first one finished.
+      busyCodesRef.current.delete(coupon.code);
+      setBusyCodes([...busyCodesRef.current]);
     }
   };
 
   const openUsage = async (coupon: PartnerCoupon) => {
+    const requestId = (usageRequestRef.current += 1);
     setUsageLoading(true);
     setUsage({ code: coupon.code, committed: 0, reserved: 0, rows: [] });
     try {
       const result = await partnerFunctionsApi.couponUsage(coupon.code);
+      if (requestId !== usageRequestRef.current) return;
       setUsage(result);
     } catch (err: any) {
+      if (requestId !== usageRequestRef.current) return;
       toast.error(err?.message || `Could not load usage for ${coupon.code}.`);
       setUsage(null);
     } finally {
-      setUsageLoading(false);
+      if (requestId === usageRequestRef.current) setUsageLoading(false);
     }
   };
 
@@ -272,12 +286,12 @@ export const AdminCouponsPage: React.FC = () => {
           <button
             type="button"
             onClick={() => void toggleActive(row)}
-            disabled={busyCode === row.code}
+            disabled={busyCodes.includes(row.code)}
             aria-label={row.active ? `Disable ${row.code}` : `Enable ${row.code}`}
             title={row.active ? "Disable this coupon" : "Enable this coupon"}
             className="p-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-50"
           >
-            {busyCode === row.code ? (
+            {busyCodes.includes(row.code) ? (
               <Loader2 size={22} className="animate-spin text-gray-400" />
             ) : row.active ? (
               <ToggleRight size={28} className="text-primary" />

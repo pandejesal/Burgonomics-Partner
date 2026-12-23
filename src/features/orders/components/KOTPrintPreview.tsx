@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X, Printer, Check, Copy, AlertTriangle } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatOrderForKOT, generateASCIIReceipt } from '../services/thermalPrinterService';
-import { printSlipDocument, SLIP_COLUMNS } from '@/utils/printDocument';
+import { printSlipDocument, slipPrintFailureMessage, SLIP_COLUMNS } from '@/utils/printDocument';
 import { getStoredPrinterConfig } from '@/utils/printerConfig';
 import { petpoojaKotNeedsResolution } from '@/utils/orderContract';
 import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
@@ -130,17 +130,8 @@ export function KOTPrintPreview({ order, isOpen, onClose }: KOTPrintPreviewProps
     // immediately so the retry tap works without waiting out the timer.
     printInFlightRef.current = false;
     setIsPrinting(false);
-    toast.error(
-      outcome.reason === 'popup-blocked'
-        ? 'Print window blocked — allow popups for this site, then print again.'
-        : 'The slip could not be written to a print window.',
-      {
-        description:
-          outcome.reason === 'popup-blocked'
-            ? 'Nothing was sent to the printer.'
-            : 'Use Copy ASCII and print from a text editor instead.',
-      }
-    );
+    const copy = slipPrintFailureMessage(outcome.reason);
+    toast.error(copy.title, { description: copy.description });
   };
 
   const handleCopy = () => {

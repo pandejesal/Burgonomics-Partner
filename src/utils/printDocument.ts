@@ -1,5 +1,7 @@
+import { Capacitor } from '@capacitor/core';
+
 /**
- * Thermal slip printing — one honest path for every "print" control.
+ * Thermal slip printing - one honest path for every "print" control.
  *
  * Three defects made printing lie in three different ways:
  *
@@ -42,11 +44,58 @@ export interface SlipPrintRequest {
   copies?: number;
 }
 
-export type SlipPrintFailureReason = 'popup-blocked' | 'write-failed' | 'print-failed';
+/**
+ * Capacitor WebView printing. `window.open('', '_blank')` needs a window-creation
+ * handler (the Android/iOS bridge installs none) and `window.print()` is not
+ * implemented in the WebView, so every native print control used to toast
+ * "allow popups for this site" - advice that cannot be followed inside the app -
+ * or claim "Slip sent to the print dialog" when nothing reached a printer.
+ * Until a print bridge ships, the native app reports the limitation honestly.
+ */
+export type SlipPrintFailureReason =
+  | 'native-unsupported'
+  | 'popup-blocked'
+  | 'write-failed'
+  | 'print-failed';
 
 export type SlipPrintOutcome =
   | { started: true }
   | { started: false; reason: SlipPrintFailureReason };
+
+/**
+ * ONE authored copy for every print failure, so no caller re-guesses what a
+ * reason means (`print-failed` = the slip WAS written but the dialog did not
+ * open; it never means "could not be written").
+ */
+export function slipPrintFailureMessage(reason: SlipPrintFailureReason): {
+  title: string;
+  description: string;
+} {
+  switch (reason) {
+    case 'native-unsupported':
+      return {
+        title: 'Printing is not available in the mobile app yet.',
+        description:
+          'Nothing was sent to the printer. Use Copy ASCII, or print from the partner console in a browser until a printer bridge is installed.',
+      };
+    case 'popup-blocked':
+      return {
+        title: 'Print window blocked - allow popups for this site, then print again.',
+        description: 'Nothing was sent to the printer.',
+      };
+    case 'print-failed':
+      return {
+        title: 'The slip was written, but the print dialog did not open.',
+        description:
+          'The slip window is still open - print it from there, or use Copy ASCII.',
+      };
+    case 'write-failed':
+      return {
+        title: 'The slip could not be written to a print window.',
+        description: 'Use Copy ASCII and print from a text editor instead.',
+      };
+  }
+}
 
 /** Escape slip text so a customer name/note can never become live HTML. */
 export function escapeSlipHtml(text: string): string {
@@ -117,8 +166,12 @@ export function printSlipDocument(
   request: SlipPrintRequest,
   open: typeof window.open | undefined = typeof window !== 'undefined'
     ? window.open.bind(window)
-    : undefined
+    : undefined,
+  native = Capacitor.isNativePlatform()
 ): SlipPrintOutcome {
+  // Native WebViews cannot open a slip window or run window.print(); report it
+  // instead of a "allow popups" message nobody inside the app can act on.
+  if (native) return { started: false, reason: 'native-unsupported' };
   if (!open) return { started: false, reason: 'popup-blocked' };
 
   // NO `noopener` in the feature string: it makes the returned reference null,
