@@ -374,6 +374,7 @@ export function UsersPage() {
         onClose={() => setShowInviteModal(false)}
         onInvite={handleInviteSubmit}
         loading={inviteUser.isPending}
+        callerRole={currentUser?.role ?? null}
       />
 
       {/* One-time credential handoff: shown only when the invite reused an

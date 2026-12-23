@@ -11,6 +11,22 @@ import { useDialogFocusTrap } from '@/components/ui/useDialogFocusTrap';
 
 const STAFF_FORM_ERROR_ID = 'staff-form-error';
 
+/** Brand-level roles: the grants the server ceiling-gates to a Brand Owner. */
+export const BRAND_LEVEL_ROLES: readonly UserRole[] = ['brand_owner', 'developer'];
+
+export function isBrandLevelRole(role: UserRole): boolean {
+  return BRAND_LEVEL_ROLES.includes(role);
+}
+
+/**
+ * Only the TOP tier may grant a brand-level role (mirrors the server's
+ * `assertBrandTierCeiling`). A developer session gets a readable refusal here
+ * instead of a raw 403 after filling the whole form.
+ */
+export function canGrantBrandLevelRole(callerRole: UserRole | null | undefined): boolean {
+  return callerRole === 'brand_owner';
+}
+
 /**
  * A fresh invite form. This modal is rendered permanently by the Users page and
  * only hides itself when closed, so component state SURVIVED a close/reopen:
@@ -43,6 +59,13 @@ interface CreateStaffModalProps {
     cityIds: string[];
   }) => Promise<void>;
   loading?: boolean;
+  /**
+   * The signed-in operator's role. Brand-level grants (brand_owner/developer)
+   * are ceiling-gated server-side (`assertBrandTierCeiling`): only a Brand Owner
+   * may grant one. Offering them to a developer session produced a raw 403 the
+   * operator could not understand, so the options are filtered by tier here too.
+   */
+  callerRole?: UserRole | null;
 }
 
 export function CreateStaffModal({
@@ -50,6 +73,7 @@ export function CreateStaffModal({
   onClose,
   onInvite,
   loading = false,
+  callerRole = null,
 }: CreateStaffModalProps) {
   const {
     branches,
@@ -82,6 +106,17 @@ export function CreateStaffModal({
 
     if (!formData.name.trim() || !formData.email.trim()) {
       setValidationError('Please provide both staff member name and email address.');
+      return;
+    }
+
+    // Ceiling: a brand-level role may only be granted by a Brand Owner. This is
+    // enforced server-side too; refusing here produces readable copy instead of
+    // a raw 403 after the operator filled the whole form.
+    const isBrandLevelTarget = isBrandLevelRole(formData.role);
+    if (isBrandLevelTarget && !canGrantBrandLevelRole(callerRole)) {
+      setValidationError(
+        'Only a Brand Owner can grant a brand-level role. Choose a branch, regional or support role.',
+      );
       return;
     }
 
@@ -256,8 +291,12 @@ export function CreateStaffModal({
                 <option value="branch_owner">Branch Owner / Store GM</option>
                 <option value="regional_manager">Regional City Manager</option>
                 <option value="support">Support Specialist</option>
-                <option value="developer">Developer / Lead Engineer</option>
-                <option value="brand_owner">Brand Executive (CEO)</option>
+                {canGrantBrandLevelRole(callerRole) && (
+                  <>
+                    <option value="developer">Developer / Lead Engineer</option>
+                    <option value="brand_owner">Brand Executive (CEO)</option>
+                  </>
+                )}
               </select>
             </div>
 

@@ -55,6 +55,7 @@ function render(open: boolean) {
         isOpen={open}
         onClose={vi.fn()}
         onInvite={vi.fn().mockResolvedValue(undefined)}
+        callerRole="brand_owner"
       />
     );
   });
