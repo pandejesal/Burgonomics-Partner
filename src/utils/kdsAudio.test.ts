@@ -215,6 +215,28 @@ describe('kdsAudio — two-tone doorbell chime', () => {
     setKDSAudioMuted(false);
   });
 
+  it('a recalled ticket at the acknowledged count re-alerts and re-arms the loop', () => {
+    // Recall scenario: acknowledge 3 pending; one is bumped (2) and another is
+    // recalled back to pending (3 again → here, 2 stays). The count did not
+    // RISE, but the recalled ticket is real work: it must chime and the 10s
+    // reminder must resume.
+    syncKDSAlarmState(3);
+    acknowledgeKDSAlarm(3);
+    syncKDSAlarmState(2);
+    mockCtx.createOscillator.mockClear();
+    expect(isKDSAlarmRepeating()).toBe(false);
+
+    // The recall is reported as an arrival (selectReturnedPendingIds).
+    playKDSArrivalCue(true, 2);
+
+    expect(mockCtx.createOscillator).toHaveBeenCalledTimes(2);
+    expect(isKDSAlarmRepeating()).toBe(true);
+    // A follow-up sync must not double-fire a second cue.
+    mockCtx.createOscillator.mockClear();
+    syncKDSAlarmState(2);
+    expect(mockCtx.createOscillator).not.toHaveBeenCalled();
+  });
+
   it('repeats the chime every 10 seconds while orders are pending', () => {
     expect(KDS_ALARM_REPEAT_MS).toBe(10000);
 

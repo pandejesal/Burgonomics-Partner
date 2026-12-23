@@ -187,9 +187,31 @@ export function writePendingKdsBumps(queue: PendingKdsBump[]): boolean {
     window.localStorage.setItem(PENDING_BUMPS_KEY, JSON.stringify(queue));
     return true;
   } catch {
-    /* storage unavailable/quota — caller must not claim the bump is queued */
+    /* storage unavailable/quota - caller must not claim the bump is queued */
     return false;
   }
+}
+
+/**
+ * Tickets that RETURNED to pending since the previous tick (a recall).
+ *
+ * The seen-set deliberately never forgets an id that was pending once, so a
+ * recalled ticket is not a "new" id and no arrival cue fired; and the
+ * acknowledge latch only releases when the pending count RISES, so the board
+ * could sit silent indefinitely with a recalled ticket on it. An id that is
+ * pending now, was NOT pending on the previous tick (it had been bumped away),
+ * and was seen before is exactly that recall.
+ */
+export function selectReturnedPendingIds(
+  pendingIds: Iterable<string>,
+  previousPendingIds: ReadonlySet<string>,
+  seenIds: ReadonlySet<string>,
+): string[] {
+  const returned: string[] = [];
+  for (const id of pendingIds) {
+    if (!previousPendingIds.has(id) && seenIds.has(id)) returned.push(id);
+  }
+  return returned;
 }
 
 /**
@@ -887,6 +909,8 @@ export function useKDSRealtimeStream() {
 
   // Audio deduplication: store order IDs that have already chimed
   const seenOrderIdsRef = useRef<Set<string>>(new Set());
+  /** Pending ids from the PREVIOUS tick: detects a recall (a return to pending). */
+  const pendingIdsRef = useRef<Set<string>>(new Set());
   const initialLoadDoneRef = useRef<boolean>(false);
 
   // Non-audio arrival signal (A11Y-14): ids that arrived since the previous
@@ -1398,6 +1422,7 @@ export function useKDSRealtimeStream() {
       if (!datasetOwnedForAudio) return;
       // Prime the set of known orders on initial load so page refresh doesn't blast chime
       audiblePendingOrders.forEach((o) => seenOrderIdsRef.current.add(o.id));
+      pendingIdsRef.current = new Set(audiblePendingOrders.map((o) => o.id));
       initialLoadDoneRef.current = true;
       // Arm the repeating loop for these pre-existing pending tickets without
       // an immediate arrival cue (the kitchen did not just receive them).
@@ -1405,9 +1430,23 @@ export function useKDSRealtimeStream() {
       return;
     }
 
-    // Check for genuinely new orders (the seen-set still tracks them)
+    // Check for genuinely new orders (the seen-set still tracks them) AND for
+    // tickets that RETURNED to pending (a recall): the seen-set keeps a recalled
+    // id forever, so without this the kitchen was never told again - and the
+    // acknowledge latch (released only when the count RISES) could keep the
+    // board silent indefinitely with a recalled ticket sitting on it.
     let hasNewOrder = false;
     const arrivedIds: string[] = [];
+    const returnedIds = selectReturnedPendingIds(
+      audiblePendingOrders.map((o) => o.id),
+      pendingIdsRef.current,
+      seenOrderIdsRef.current,
+    );
+    pendingIdsRef.current = new Set(audiblePendingOrders.map((o) => o.id));
+    if (returnedIds.length > 0) {
+      arrivedIds.push(...returnedIds);
+      hasNewOrder = true;
+    }
     audiblePendingOrders.forEach((o) => {
       if (!seenOrderIdsRef.current.has(o.id)) {
         seenOrderIdsRef.current.add(o.id);
@@ -1832,6 +1871,7 @@ export function useKDSRealtimeStream() {
       // alarming. The repeating loop itself is already reset for the new
       // scope by the dedicated resetKDSAlarmState effect on authScopeKey.
       seenOrderIdsRef.current = new Set();
+      pendingIdsRef.current = new Set();
       initialLoadDoneRef.current = false;
       setLiveError(null);
       // Clear scope-owned recall/arrival state on a real scope change so a
