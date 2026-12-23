@@ -195,11 +195,11 @@ describe('kdsAudio — two-tone doorbell chime', () => {
 
   it('a mute during an in-flight resume never sounds the queued cue', async () => {
     mockCtx.state = 'suspended';
-    let finishResume: (() => void) | null = null;
+    const resumeControl: { finish: (() => void) | null } = { finish: null };
     (mockCtx as any).resume = vi.fn(
       () =>
         new Promise<void>((resolveFn) => {
-          finishResume = () => {
+          resumeControl.finish = () => {
             mockCtx.state = 'running';
             resolveFn();
           };
@@ -209,7 +209,7 @@ describe('kdsAudio — two-tone doorbell chime', () => {
     playKDSChime();
     // The operator mutes BEFORE the resume settles.
     setKDSAudioMuted(true);
-    finishResume?.();
+    resumeControl.finish?.();
     await vi.waitFor(() => expect((mockCtx as any).state).toBe('running'));
     expect(mockCtx.createOscillator).not.toHaveBeenCalled();
     setKDSAudioMuted(false);

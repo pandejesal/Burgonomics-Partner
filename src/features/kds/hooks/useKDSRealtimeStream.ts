@@ -117,6 +117,28 @@ export interface PendingKdsBump {
 export const KDS_BUMP_TTL_MS = 10 * 60 * 1000;
 
 const PENDING_BUMPS_KEY = "kds-pending-bumps:v1";
+/** Web Locks name: serialises the outbox read-modify-write across tabs. */
+const KDS_OUTBOX_LOCK = "kds-bump-outbox:v1";
+
+/**
+ * Serialise an outbox read-modify-write across same-origin documents.
+ *
+ * Two tabs (or a WebView plus a browser tab) each read `[]`, each push its own
+ * row and each write the whole array back: the later write silently drops the
+ * other tab's queued tap, while both operators were told it was queued. The
+ * Web Locks API is the only cross-document mutex available to a browser; when
+ * it is absent the callback still runs (single-tab behaviour unchanged).
+ */
+export function withKdsOutboxLock<T>(fn: () => T | Promise<T>): Promise<T> {
+  const locks =
+    typeof navigator !== "undefined"
+      ? (navigator as Navigator & { locks?: LockManager }).locks
+      : undefined;
+  if (locks && typeof locks.request === "function") {
+    return locks.request(KDS_OUTBOX_LOCK, { mode: "exclusive" }, fn) as Promise<T>;
+  }
+  return Promise.resolve().then(fn);
+}
 
 /** Silence beyond this while online forces a listener refresh (watchdog). */
 export const KDS_SNAPSHOT_WATCHDOG_MS = 90_000;
@@ -1505,7 +1527,12 @@ export function useKDSRealtimeStream() {
           classifyBumpFailure(
             err,
             typeof navigator === "undefined" || navigator.onLine !== false,
-          ) === "unknown";        if (offline) {
+          ) === "unknown";
+        if (offline) {
+          // Serialised across same-origin documents (two tabs, or a WebView
+          // plus a browser tab): each used to read the whole array and write
+          // its own copy back, silently dropping the other tab's queued tap.
+          void withKdsOutboxLock(() => {
           let raw: string | null = null;
           try {
             raw = window.localStorage.getItem(PENDING_BUMPS_KEY);
@@ -1587,9 +1614,18 @@ export function useKDSRealtimeStream() {
           // bump waited for an `online` event that may never fire (Wi-Fi up,
           // router down) and was TTL-expired after 10 minutes.
           setDrainRetry((n) => n + 1);
-          toast.error("Offline — bump queued", {
+          toast.error("Offline - bump queued", {
             description:
               "It will apply automatically when you are back online.",
+          });
+          }).catch((lockErr: any) => {
+            // The lock itself failed: nothing durable was written, so never
+            // claim the bump is queued.
+            logger.warn("kds.bump_queue_lock_failed", { orderId, message: lockErr?.message });
+            toast.error("Offline - bump not queued", {
+              description:
+                "This device could not save the bump. Retry when you are back online.",
+            });
           });
         } else if (isStaleOrderConflict(err)) {
           // F11: the order DID change — another terminal got there first. Do

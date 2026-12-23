@@ -8,6 +8,53 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 //        "preparing". Entries now carry `queuedAt`/`expectedStatus` and the
 //        reader drops anything past KDS_BUMP_TTL_MS.
 
+describe('D5 - the outbox read-modify-write is serialised across tabs', () => {
+  const originalNavigator = (globalThis as any).navigator;
+  afterEach(() => {
+    (globalThis as any).navigator = originalNavigator;
+  });
+
+  /** A real-enough Web Locks manager: exclusive requests run one at a time. */
+  function installSerialLocks() {
+    let tail: Promise<unknown> = Promise.resolve();
+    const request = (_name: string, _opts: unknown, fn: () => unknown) => {
+      const run = tail.then(() => fn());
+      // Keep the chain alive even when a holder rejects.
+      tail = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      return run;
+    };
+    vi.stubGlobal("navigator", { locks: { request } });
+    return request;
+  }
+
+  it('two tabs enqueueing at the same time keep BOTH rows', async () => {
+    installSerialLocks();
+    const storage = new Map<string, string>();
+    const writer = (orderId: string) =>
+      withKdsOutboxLock(async () => {
+        // Same shape as the hook: read the whole array, mutate, write it back.
+        const raw = storage.get('kds-pending-bumps:v1') ?? null;
+        const { fresh } = readPendingKdsBumps(raw, NOW);
+        await new Promise((r) => setTimeout(r, 0));
+        fresh.push(bump({ orderId, queuedAt: NOW }));
+        storage.set('kds-pending-bumps:v1', JSON.stringify(fresh));
+      });
+
+    await Promise.all([writer('ord_a'), writer('ord_b')]);
+
+    const { fresh } = readPendingKdsBumps(storage.get('kds-pending-bumps:v1') ?? null, NOW);
+    expect(fresh.map((entry) => entry.orderId).sort()).toEqual(['ord_a', 'ord_b']);
+  });
+
+  it('still runs the work when the Web Locks API is absent (single tab)', async () => {
+    vi.stubGlobal("navigator", {});
+    await expect(withKdsOutboxLock(() => 'done')).resolves.toBe('done');
+  });
+});
+
 vi.mock('@/config/firebase', () => ({
   db: {},
   auth: { currentUser: null },
@@ -15,6 +62,7 @@ vi.mock('@/config/firebase', () => ({
 }));
 
 import {
+  withKdsOutboxLock,
   readPendingKdsBumps,
   writePendingKdsBumps,
   KDS_BUMP_TTL_MS,
