@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { WifiOff } from 'lucide-react';
+import { WifiOff, ShieldAlert } from 'lucide-react';
+import { useAuthStore } from '@/stores/authStore';
 
 /**
  * Connectivity only — one boolean from the browser. Deliberately does NOT
@@ -87,12 +88,32 @@ export function OfflineBanner({ isOnline }: OfflineBannerProps) {
  * Router-aware wrapper for the authenticated shell. KDS and the login page
  * already render their own, more specific offline notices, so they are not
  * doubled up here.
+ *
+ * The offline-GRACE notice is separate: a session restored from the on-device
+ * cache keeps the LAST VERIFIED role, and a server-side role change or
+ * suspension made since then is not reflected until the profile is re-resolved.
+ * Without this banner the operator saw a stale role with no in-app warning.
  */
 export function GlobalOfflineBanner() {
   const isOnline = useOnlineStatus();
   const { pathname } = useLocation();
-  if (pathname === '/kds' || pathname === '/login') return null;
-  return <OfflineBanner isOnline={isOnline} />;
+  const offlineNotice = useAuthStore((state) => state.offlineNotice);
+  if (pathname === '/login') return null;
+  return (
+    <>
+      {pathname !== '/kds' && <OfflineBanner isOnline={isOnline} />}
+      {offlineNotice && (
+        <div
+          role="status"
+          data-testid="partner-cached-session-banner"
+          className="bg-sky-700 text-white px-4 py-2 flex items-center justify-center gap-2 text-xs font-semibold shadow-md z-50"
+        >
+          <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>{offlineNotice}</span>
+        </div>
+      )}
+    </>
+  );
 }
 
 export default OfflineBanner;

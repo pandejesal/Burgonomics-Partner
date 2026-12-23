@@ -686,7 +686,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
               loading: false,
               error: null,
               offlineNotice:
-                'Offline — showing your last verified session. Some actions may be unavailable until reconnected.',
+                'Offline — showing your last verified session and ROLE. A role change or suspension made since then takes effect only after you reconnect.',
             });
           } else {
             set({ user: null, firebaseUser: null, loading: false, offlineNotice: null });

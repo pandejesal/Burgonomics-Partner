@@ -4,7 +4,18 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import * as React from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { OfflineBanner, useOnlineStatus } from './OfflineBanner';
+import { OfflineBanner, GlobalOfflineBanner, useOnlineStatus } from './OfflineBanner';
+
+const routerState = vi.hoisted(() => ({ pathname: '/' }));
+const authState = vi.hoisted(() => ({ offlineNotice: null as string | null }));
+
+vi.mock('react-router-dom', () => ({
+  useLocation: () => ({ pathname: routerState.pathname }),
+}));
+vi.mock('@/stores/authStore', () => ({
+  useAuthStore: (select: (state: { offlineNotice: string | null }) => unknown) =>
+    select(authState),
+}));
 
 declare global {
   // React's act environment flag; matches the pattern used by the other
@@ -248,5 +259,43 @@ describe('useOnlineStatus event recovery', () => {
     addSpy.mockRestore();
     removeSpy.mockRestore();
     consoleError.mockRestore();
+  });
+});
+
+/**
+ * The offline-GRACE banner: a session restored from the on-device cache keeps
+ * the LAST VERIFIED role, and a server-side role change or suspension made
+ * since is not reflected until the profile is re-resolved. The operator must be
+ * told, on top of the generic offline banner.
+ */
+describe('GlobalOfflineBanner cached-session notice', () => {
+  it('renders nothing when there is no cached-session notice and we are online', () => {
+    routerState.pathname = '/orders';
+    authState.offlineNotice = null;
+    expect(renderToStaticMarkup(<GlobalOfflineBanner />)).toBe('');
+  });
+
+  it('shows the cached-session notice and says the ROLE may be stale', () => {
+    routerState.pathname = '/orders';
+    authState.offlineNotice =
+      'Offline - showing your last verified session and ROLE. A role change or suspension made since then takes effect only after you reconnect.';
+    const html = renderToStaticMarkup(<GlobalOfflineBanner />);
+    expect(html).toContain('partner-cached-session-banner');
+    expect(html).toContain('last verified session');
+    expect(html).toContain('ROLE');
+  });
+
+  it('still shows it on the KDS route (the KDS offline notice covers the network, not the role)', () => {
+    routerState.pathname = '/kds';
+    authState.offlineNotice = 'Offline - showing your last verified session and ROLE.';
+    const html = renderToStaticMarkup(<GlobalOfflineBanner />);
+    expect(html).toContain('partner-cached-session-banner');
+    expect(html).not.toContain('partner-offline-banner');
+  });
+
+  it('suppresses both banners on the login route', () => {
+    routerState.pathname = '/login';
+    authState.offlineNotice = 'Offline - showing your last verified session and ROLE.';
+    expect(renderToStaticMarkup(<GlobalOfflineBanner />)).toBe('');
   });
 });
