@@ -124,8 +124,11 @@ export function StaffMemberTable({
                   {member.lastActiveAt && (
                     <>
                       <span>•</span>
+                      {/* NOT a live presence dot: this is the last recorded
+                          activity timestamp. Labelling it "Active" read as a
+                          live status and a stale value looked current. */}
                       <span className="text-[11px] text-zinc-400 font-mono">
-                        Active: {member.lastActiveAt}
+                        Last activity: {member.lastActiveAt}
                       </span>
                     </>
                   )}

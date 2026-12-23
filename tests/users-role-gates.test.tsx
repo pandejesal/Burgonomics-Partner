@@ -143,3 +143,58 @@ describe("staff-management controls match the server role matrix (E3)", () => {
     expect(html).not.toContain("Revoke User Access");
   });
 });
+
+/**
+ * The empty-roster copy must not tell a read-only role to use an onboard button
+ * the server (and this screen) does not give it.
+ */
+describe("empty roster copy matches the viewer's authority", () => {
+  it.each(["support", "regional_manager"])(
+    "a %s is told onboarding is unavailable, not told to click a hidden button",
+    (role) => {
+      useUsersMock.data.users = [];
+      const html = renderPage(role);
+      expect(html).toContain("No team members found");
+      expect(html).toContain("available only to a brand owner or developer");
+      expect(html).not.toContain("Use the &quot;Onboard Team Member&quot; button above");
+    },
+  );
+
+  it("a brand owner is pointed at the onboard button", () => {
+    useUsersMock.data.users = [];
+    const html = renderPage("brand_owner");
+    expect(html).toContain("Onboard Team Member");
+  });
+});
+
+/**
+ * `lastActiveAt` is the LAST RECORDED activity, never live presence. An "Active:
+ * <timestamp>" label read as a live dot and a stale value looked current.
+ */
+describe("roster activity label", () => {
+  it("says Last activity, not Active", () => {
+    const html = renderToStaticMarkup(
+      <StaffMemberTable
+        users={[
+          {
+            id: "u1",
+            name: "Asha",
+            email: "asha@example.in",
+            role: "branch_staff",
+            branchIds: [],
+            cityIds: [],
+            active: true,
+            lastActiveAt: "2026-12-01T10:00:00.000Z",
+          } as TeamUser,
+        ]}
+        branches={[]}
+        canManage={false}
+        onEdit={vi.fn()}
+        onToggleStatus={vi.fn()}
+        onRevoke={vi.fn()}
+      />,
+    );
+    expect(html).toContain("Last activity:");
+    expect(html).not.toContain(">Active:");
+  });
+});

@@ -351,7 +351,9 @@ export function UsersPage() {
           <Users className="w-12 h-12 mx-auto text-zinc-600" />
           <h3 className="font-bold text-white text-sm">No team members found</h3>
           <p className="text-xs text-zinc-400 max-w-sm mx-auto">
-            Use the "Onboard Team Member" button above to add managers, kitchen staff, or developers.
+            {canManageStaff
+              ? 'Use the "Onboard Team Member" button above to add managers, kitchen staff, or developers.'
+              : 'No staff match this view. Staff onboarding is available only to a brand owner or developer, so there is no onboard control on this screen.'}
           </p>
         </div>
       ) : (
