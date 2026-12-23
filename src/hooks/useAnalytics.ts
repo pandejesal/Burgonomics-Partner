@@ -147,9 +147,22 @@ export interface AnalyticsResult {
 export function useAnalytics(period: 'week' | 'month' | 'year' = 'month') {
   const { user } = useAuthStore();
   const { selectedBranchId, selectedCity } = useAppStore();
+  // Branch assignment is part of the identity of this report: a reassignment
+  // under the same uid/role must not keep serving the OLD scope's entry.
+  const branchAssignmentKey = Array.isArray(user?.branchIds)
+    ? [...new Set(user.branchIds)].sort().join(',')
+    : '';
 
   return useQuery<AnalyticsResult>({
-    queryKey: ['analytics', user?.id, user?.role, selectedBranchId, selectedCity, period],
+    queryKey: [
+      'analytics',
+      user?.id,
+      user?.role,
+      branchAssignmentKey,
+      selectedBranchId,
+      selectedCity,
+      period,
+    ],
     queryFn: async (): Promise<AnalyticsResult> => {
       if (!user) throw new Error('Not authenticated');
 

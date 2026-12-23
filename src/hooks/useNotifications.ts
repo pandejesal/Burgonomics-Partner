@@ -252,13 +252,10 @@ export function useNotifications() {
   });
 
   // Server count wins when present; the capped-list count is only the
-  // pre-load/degraded fallback.
-  //
-  // A FAILED aggregate used to fall back silently, so a badge fed by the
-  // 50-row window looked exactly like the whole-inbox total. The degradation
-  // is now part of the hook result: every surface renders the fallback as a
-  // lower bound ("N+") instead of presenting it as the count.
-  const unreadCountDegraded = isUnreadCountError;
+  // pre-load/degraded fallback - and until the aggregate lands it is a LOWER
+  // BOUND, not a proven count (the 50-row window can hide older unread rows),
+  // so it must carry the same degraded marker while pending.
+  const unreadCountDegraded = isUnreadCountError || !inboxCounts;
   const unreadCount =
     inboxCounts?.unread ?? notifications.filter((n) => !n.read).length;
   /**

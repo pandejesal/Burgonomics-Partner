@@ -23,12 +23,11 @@ export function FulfillmentDonut({ breakdown, logistics }: FulfillmentDonutProps
     percentage: b.percentage,
   }));
 
-  // A courier cost of exactly 0 alongside live trips means the cost side is
-  // UNMEASURED (no Porter billing source), not free delivery — so no margin
-  // verdict can be stated. The old badge asserted "Positive Margin" always.
-  const courierCostKnown = !(
-    logistics.porterIncurredCost === 0 && logistics.totalDeliveryTrips > 0
-  );
+  // A courier cost of exactly 0 means the cost side is UNMEASURED (no Porter
+  // billing source), not free delivery - so no margin verdict can be stated.
+  // That holds when trips exist AND when fees were collected from orders that
+  // are not counted trips yet (the old guard only checked trips > 0).
+  const courierCostKnown = !(logistics.porterIncurredCost === 0);
   const netMargin = logistics.netMargin;
   const marginIsNegative = netMargin < 0;
 

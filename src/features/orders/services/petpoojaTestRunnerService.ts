@@ -103,8 +103,6 @@ export const PETPOOJA_TEST_RUNNER_ROLES: readonly string[] = [
   'brand_owner',
   'developer',
   'branch_owner',
-  'superadmin',
-  'manager',
 ];
 
 /** May this role call the test runner? Fails closed. */

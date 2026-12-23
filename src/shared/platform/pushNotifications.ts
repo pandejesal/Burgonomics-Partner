@@ -957,8 +957,12 @@ async function attachListeners(): Promise<void> {
     // 4. Foreground Push Listener
     PushNotifications.addListener('pushNotificationReceived', (notification: any) => {
       const data = notification?.data || {};
-      // badge_clear is a silent data-only badge reset: no chime, no toast.
-      if (isBadgeClearPush(data)) return;
+      // badge_clear is a silent data-only badge reset: no chime, no toast - but
+      // the server JUST marked the inbox read, so the bell must refresh.
+      if (isBadgeClearPush(data)) {
+        invalidateNotificationQueries();
+        return;
+      }
       logger.debug('[Push] Foreground notification received');
       // The inbox/badge queries are stale the moment a push lands.
       invalidateNotificationQueries();

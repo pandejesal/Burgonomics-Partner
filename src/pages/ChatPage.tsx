@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useChats } from '@/hooks/useChats';
+import { CHAT_MESSAGE_PAGE_LIMIT } from '@/services/chatService';
 import { useBranches } from '@/hooks/useBranches';
 import { useAuthStore } from '@/stores/authStore';
 import { AttachReferenceModal } from '@/components/chat/AttachReferenceModal';
@@ -1028,6 +1029,14 @@ export const ChatPage: React.FC = () => {
                     {retryingMessages ? 'Retrying…' : 'Retry'}
                   </button>
                 </div>
+              )}
+
+              {/* A bounded feed must never look like the whole room. */}
+              {messagesSynced && safeMessages.length >= CHAT_MESSAGE_PAGE_LIMIT && (
+                <p className="px-4 pt-2 text-[11px] font-semibold text-amber-400">
+                  Showing the newest {CHAT_MESSAGE_PAGE_LIMIT} messages. Earlier messages are not
+                  loaded here - check the linked ticket or export for older context.
+                </p>
               )}
 
               {/* Messages Stream: role="log" so newly appended messages are

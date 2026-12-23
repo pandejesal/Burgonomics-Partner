@@ -283,16 +283,20 @@ describe('DashboardService regional scoping', () => {
     expect(chunkValues.flat()).toEqual(twelve);
   });
 
-  it('store-filtered regional read stays branch-scoped: no store.id predicate, no composite shape', async () => {
+  it('store-filtered regional read narrows to the linked branch, with no store.id predicate', async () => {
     asRegional(['b1', 'b2']);
-    serveStores({ str_001: { partnerBranchId: 'b1' } });
-    serveDocuments([{ id: 'ord_b1', data: { branchId: 'b1', store: { id: 'str_001' } } }]);
+    // The store record's own branch link is what narrows the assigned scope.
+    serveStores({ str_001: { branchId: 'b1' } });
+    serveDocuments([
+      { id: 'ord_b1', data: { branchId: 'b1', store: { id: 'str_001' } } },
+      { id: 'ord_b2', data: { branchId: 'b2', store: { id: 'str_002' } } },
+    ]);
 
     const orders = await service.readOrders('str_001');
 
-    // The outlet link is never even read: the registry branch assignment is
-    // the unit of a scoped dashboard read.
-    expect(docReadsOf('stores')).toHaveLength(0);
+    // One store record read resolves the outlet; the branch assignment still
+    // governs which rows are visible (b2 is outside this outlet's read).
+    expect(docReadsOf('stores')).toHaveLength(1);
     expect(docReadsOf('admins')).toHaveLength(1);
     const queries = builtQueries();
     expectAllBranchScoped(queries, ['b1', 'b2']);
@@ -302,6 +306,19 @@ describe('DashboardService regional scoping', () => {
       expect(fake.where.mock.calls.map((call) => call[0])).not.toContain('store.id');
     }
     expect(orders.map((o) => o.id)).toEqual(['ord_b1']);
+  });
+
+  it('store-filtered regional read stays whole-scope when the store has no branch link', async () => {
+    asRegional(['b1', 'b2']);
+    serveStores({ str_003: {} });
+    serveDocuments([
+      { id: 'ord_b1', data: { branchId: 'b1', store: { id: 'str_003' } } },
+      { id: 'ord_b2', data: { branchId: 'b2', store: { id: 'str_004' } } },
+    ]);
+
+    const orders = await service.readOrders('str_003');
+    // No link: the read cannot be narrowed, so both assigned branches stay.
+    expect(orders.map((o) => o.id).sort()).toEqual(['ord_b1', 'ord_b2']);
   });
 
   it('brand_owner: fetchOrders keeps the unfiltered query', async () => {

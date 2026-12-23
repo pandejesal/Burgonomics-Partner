@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   WifiOff,
   X,
@@ -16,6 +16,9 @@ interface Alert {
 export const GlobalAlerts: React.FC = () => {
   const { data: healthData } = useSystemHealth();
   const [alerts, setAlerts] = useState<Alert[]>([]);
+  // Dismissals must survive the 60s health refetch (a new payload identity used
+  // to rebuild the list and resurrect the alert the operator just closed).
+  const dismissedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     const activeAlerts: Alert[] = [];
@@ -51,10 +54,17 @@ export const GlobalAlerts: React.FC = () => {
     // job-queue product this backend does not run — a dead branch that could
     // never alert and read like a live dead-letter monitor in the source.
 
-    setAlerts(activeAlerts);
+    // A dismissal lives only as long as its alert: once the condition clears,
+    // forget it so a NEW incident with the same id alerts again.
+    const presentIds = new Set(activeAlerts.map((alert) => alert.id));
+    for (const id of dismissedRef.current) {
+      if (!presentIds.has(id)) dismissedRef.current.delete(id);
+    }
+    setAlerts(activeAlerts.filter((alert) => !dismissedRef.current.has(alert.id)));
   }, [healthData]);
 
   const dismissAlert = (id: string) => {
+    dismissedRef.current.add(id);
     setAlerts((prev) => prev.filter((a) => a.id !== id));
   };
 

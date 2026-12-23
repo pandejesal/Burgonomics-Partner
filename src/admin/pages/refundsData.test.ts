@@ -58,6 +58,14 @@ describe('refundsData — server ledger projection', () => {
     });
   });
 
+  it('carries the server brand-only-dispose marker for a machine refund', () => {
+    expect(mapListedRefund(serverRow({ requiresBrandDispose: true })).requiresBrandDispose).toBe(
+      true,
+    );
+    // Older backends omit it; absence must not hide a human-created row.
+    expect(mapListedRefund(serverRow()).requiresBrandDispose).toBeUndefined();
+  });
+
   it('quarantines an unrecognized status and survives a missing timestamp', () => {
     const mapped = mapListedRefund(serverRow({ status: 'PROCESSING', createdAt: '' }));
     expect(mapped.status).toBe('UNKNOWN');

@@ -21,8 +21,10 @@ export const AttachReferenceModal: React.FC<AttachReferenceModalProps> = ({
   const [tab, setTab] = useState<'orders' | 'tickets'>('orders');
   const [search, setSearch] = useState('');
 
-  const { orders, isLoading: loadingOrders } = useOrders();
-  const { tickets, isLoading: loadingTickets } = useTickets();
+  const { orders, isLoading: loadingOrders, error: ordersError, windowCapped, refetch: refetchOrders } =
+    useOrders();
+  const { tickets, isLoading: loadingTickets, error: ticketsError, refetch: refetchTickets } =
+    useTickets();
   // Modal a11y contract: focus moves in, Tab wraps, Escape closes, focus
   // returns to the composer's Attach button. Hook must run before the early
   // return so the hook order is stable across open/closed renders.
@@ -43,8 +45,10 @@ export const AttachReferenceModal: React.FC<AttachReferenceModalProps> = ({
   const filteredTickets = tickets.filter(
     (t) =>
       t.id.toLowerCase().includes(search.toLowerCase()) ||
-      t.title.toLowerCase().includes(search.toLowerCase()) ||
-      t.category.toLowerCase().includes(search.toLowerCase())
+      // Legacy docs may omit these fields; reading them blind crashed the
+      // dialog on an old ticket.
+      String(t.title ?? '').toLowerCase().includes(search.toLowerCase()) ||
+      String((t as any).category ?? '').toLowerCase().includes(search.toLowerCase())
   );
 
   return (
@@ -127,8 +131,23 @@ export const AttachReferenceModal: React.FC<AttachReferenceModalProps> = ({
           {tab === 'orders' ? (
             loadingOrders ? (
               <div className="p-8 text-center text-xs text-zinc-400">Loading orders...</div>
+            ) : ordersError ? (
+              <div className="p-6 text-center space-y-2">
+                <p className="text-xs font-bold text-rose-300">Orders could not be loaded - no reference can be attached from this list.</p>
+                <button
+                  type="button"
+                  onClick={() => void refetchOrders()}
+                  className="min-h-11 px-3 py-1.5 rounded-lg border border-border text-xs font-bold text-white"
+                >
+                  Retry
+                </button>
+              </div>
             ) : filteredOrders.length === 0 ? (
-              <div className="p-8 text-center text-xs text-zinc-400">No matching orders found.</div>
+              <div className="p-8 text-center text-xs text-zinc-400">
+                {windowCapped
+                  ? 'No match in the loaded order window - older orders are outside it.'
+                  : 'No matching orders found.'}
+              </div>
             ) : (
               filteredOrders.map((order) => (
                 <button
@@ -160,6 +179,17 @@ export const AttachReferenceModal: React.FC<AttachReferenceModalProps> = ({
             )
           ) : loadingTickets ? (
             <div className="p-8 text-center text-xs text-zinc-400">Loading tickets...</div>
+          ) : ticketsError ? (
+            <div className="p-6 text-center space-y-2">
+              <p className="text-xs font-bold text-rose-300">Tickets could not be loaded - no reference can be attached from this list.</p>
+              <button
+                type="button"
+                onClick={() => void refetchTickets()}
+                className="min-h-11 px-3 py-1.5 rounded-lg border border-border text-xs font-bold text-white"
+              >
+                Retry
+              </button>
+            </div>
           ) : filteredTickets.length === 0 ? (
             <div className="p-8 text-center text-xs text-zinc-400">No matching tickets found.</div>
           ) : (

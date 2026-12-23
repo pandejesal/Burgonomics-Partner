@@ -2981,7 +2981,6 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
               <button
                 onClick={() => {
                   if (printReceiptInFlightRef.current) return;
-                  printReceiptInFlightRef.current = true;
                   // A7-CRITICAL: `window.open(..., 'noopener')` returns null by
                   // design, so this button printed nothing while the Settings
                   // test print (a real window) worked. Printing now goes through
@@ -3003,13 +3002,18 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                           ? "Tax Receipt"
                           : "Tax Invoice"
                         : "Payment Receipt";
+                  // Latch ONLY once the slip text is in hand: a synchronous
+                  // formatting throw must not brick the button for the page's
+                  // lifetime.
+                  const slipText = getThermalReceiptText(
+                    printReceiptData.order,
+                    printReceiptData.type,
+                    columns,
+                  );
+                  printReceiptInFlightRef.current = true;
                   const outcome = printSlipDocument({
                     title: `Burgonomics ${slipTitle}`,
-                    text: getThermalReceiptText(
-                      printReceiptData.order,
-                      printReceiptData.type,
-                      columns,
-                    ),
+                    text: slipText,
                     columns,
                     copies: config.copies,
                   });

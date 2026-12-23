@@ -174,6 +174,20 @@ export function mapStoreDoc(id: string, raw: Record<string, unknown>): StoreResp
  * Normalizes any timestamp representation (Firestore Timestamp, ISO string, or number)
  * into milliseconds since epoch.
  */
+/**
+ * Strict bound parser for dashboard money reads. A malformed/missing from was
+ * silently treated as epoch (every order ever read is "in range") and to as
+ * now, so a bad caller range produced a confident full-history total labelled
+ * as the requested period. A caller error must surface.
+ */
+function requireRangeMillis(value: any, label: "from" | "to"): number {
+  const ms = toMillis(value);
+  if (!Number.isFinite(ms) || ms <= 0) {
+    throw new Error(`Invalid ${label} timestamp for the dashboard range`);
+  }
+  return ms;
+}
+
 function toMillis(value: any): number {
   if (!value) return 0;
   if (value instanceof Timestamp) return value.toMillis();
@@ -467,6 +481,26 @@ export class DashboardService {
             toMillis(b.createdAt ?? b.placedAt) - toMillis(a.createdAt ?? a.placedAt),
         )
         .slice(0, ORDER_LIMIT);
+      // The selected OUTLET is a real filter for a scoped reader too: narrow
+      // the assigned scope to the linked branch (client-side, so no new
+      // composite index is needed). Without this a two-outlet owner selecting
+      // outlet A still saw B's revenue under A's label.
+      if (storeId && storeId !== "all") {
+        // Local store record only (no staff-auth link round-trip in a READ):
+        // the legacy `branchId` on the store doc is enough to narrow an
+        // assigned scope. Without it the read stays whole-scope (the caller's
+        // outlet label must then not claim otherwise).
+        const storeSnap = await getDoc(doc(db, "stores", storeId));
+        const storeData = storeSnap.exists() ? (storeSnap.data() as Record<string, any>) : null;
+        const linkedBranch =
+          typeof storeData?.branchId === "string" ? storeData.branchId.trim() : "";
+        if (linkedBranch && scope.branchIds.includes(linkedBranch)) {
+          return {
+            orders: orders.filter((order) => order.branchId === linkedBranch),
+            capped,
+          };
+        }
+      }
       return { orders, capped: capped || merged.size > ORDER_LIMIT };
     }
 
@@ -917,8 +951,8 @@ export class DashboardService {
     /** Coupon-bearing orders in range, counted over the snapshot's own read. */
     offerRedemptions: number;
   }> {
-    const fromMillis = toMillis(params.from);
-    const toMillisVal = toMillis(params.to) || Date.now();
+    const fromMillis = requireRangeMillis(params.from, "from");
+    const toMillisVal = requireRangeMillis(params.to, "to");
 
     const [counts, ordersRead, refundsRead] = await Promise.all([
       this.getLiveCounts(params.storeId),
@@ -955,12 +989,19 @@ export class DashboardService {
     let offerRedemptions = 0;
 
     for (const order of ordersInRange) {
-      if (order.pricing?.couponDiscount && order.pricing.couponDiscount > 0) {
+      // Product mix and offer redemptions describe SALES, so they follow the
+      // same counted-sale rule as the revenue KPI. The loop used to aggregate
+      // every time-filtered doc, so a cancelled order of 10 burgers ranked #1
+      // and unpaid drafts inflated the ranking.
+      const counted = isCountedSaleOrder(toRevenueShape(order));
+      if (counted && order.pricing?.couponDiscount && order.pricing.couponDiscount > 0) {
         offerRedemptions++;
       }
       const status = normalizeOrderStatus(order);
 
       statusMap.set(status, (statusMap.get(status) || 0) + 1);
+
+      if (!counted) continue;
 
       // Top products
       const items = order.items || order.orderItems || [];
@@ -1113,8 +1154,8 @@ export class DashboardService {
     storeId?: string;
   }): Promise<Array<{ bucket: string; value: number }>> {
     const orders = await this.fetchOrders(params.storeId);
-    const fromMillis = toMillis(params.from);
-    const toMillisVal = toMillis(params.to) || Date.now();
+    const fromMillis = requireRangeMillis(params.from, "from");
+    const toMillisVal = requireRangeMillis(params.to, "to");
 
     const bucketMap = new Map<string, number>();
 
@@ -1166,8 +1207,8 @@ export class DashboardService {
     storeId?: string;
   }): Promise<Array<{ bucket: string; value: number }>> {
     const orders = await this.fetchOrders(params.storeId);
-    const fromMillis = toMillis(params.from);
-    const toMillisVal = toMillis(params.to) || Date.now();
+    const fromMillis = requireRangeMillis(params.from, "from");
+    const toMillisVal = requireRangeMillis(params.to, "to");
 
     const bucketMap = new Map<string, number>();
 
@@ -1223,12 +1264,12 @@ export class DashboardService {
     // Period filters follow the capture/verification time, the same basis the
     // reconciliation uses, not the order creation time.
     if (params.from) {
-      const fromM = toMillis(params.from);
+      const fromM = requireRangeMillis(params.from, "from");
       filtered = filtered.filter((p) => toMillis(p.capturedAt || p.createdAt) >= fromM);
     }
 
     if (params.to) {
-      const toM = toMillis(params.to);
+      const toM = requireRangeMillis(params.to, "to");
       filtered = filtered.filter((p) => toMillis(p.capturedAt || p.createdAt) <= toM);
     }
 

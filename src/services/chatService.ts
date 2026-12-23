@@ -417,9 +417,17 @@ function subscribeToRegionalThreads(
       registry
     );
     // `global` is unreachable for this role, but never let a resolver change
-    // turn a scoped read into an unfiltered all-threads listener.
+    // turn a scoped read into an unfiltered all-threads listener. An EMPTY
+    // scope is not "no conversations": the registry may still be pending, so
+    // say so instead of presenting a verified empty hub.
     if (global || branchIds.length === 0) {
+      // Fail closed (no query) but never present this as a verified empty hub:
+      // the registry may still be pending, so the page must say so.
       callback([]);
+      onError?.(
+        'Waiting for your branch assignment - the chat list is not loaded yet.',
+        'scope_pending'
+      );
       return;
     }
 
@@ -787,6 +795,12 @@ async function resolveVerifiedDmCaller(
   return verified;
 }
 
+/**
+ * Newest messages a thread subscription reads. The UI must disclose that older
+ * history exists whenever this window is full.
+ */
+export const CHAT_MESSAGE_PAGE_LIMIT = 50;
+
 export const chatService = {
   /**
    * Subscribe to chat threads for a user (either by participation or branch scoping)
@@ -862,7 +876,7 @@ export const chatService = {
     // Latest 50 only: the old code subscribed to the thread's ENTIRE history
     // and re-downloaded it on every new message. Descending + reverse keeps
     // the UI's oldest-first order. ("Load older" pagination: follow-up.)
-    const q = query(messagesRef, orderBy('createdAt', 'desc'), limit(50));
+    const q = query(messagesRef, orderBy('createdAt', 'desc'), limit(CHAT_MESSAGE_PAGE_LIMIT));
 
     return onSnapshot(
       q,

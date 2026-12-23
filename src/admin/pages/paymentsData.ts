@@ -111,6 +111,8 @@ export interface RefundDetails {
   gatewayStatus: string;
   createdAt: string;
   completedAt: string | null;
+  /** True when the server marks this a machine-cut refund (brand/support only). */
+  requiresBrandDispose?: boolean;
   razorpayPaymentId?: string;
   branchId?: string | null;
   detail?: string | null;

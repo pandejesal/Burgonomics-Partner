@@ -429,7 +429,7 @@ export interface ListedRefundRow {
   reason: string;
   /** ISO string, or "Unknown" when the stored timestamp was unreadable. */
   createdAt: string;
-  /** Server-confirmed till receipt — never a claim that a gateway paid out. */
+  /** Server-confirmed till receipt - never a claim that a gateway paid out. */
   counterReturn?: {
     outstandingBeforePaise: number;
     returnedPaise: number;
@@ -438,6 +438,11 @@ export interface ListedRefundRow {
     /** Present once the server recorded how the customer was paid. */
     returnMethod?: CounterReturnMethod | null;
   };
+  /**
+   * Server-marked machine-cut cancellation refund: only brand/support may
+   * dispose it. Absent on older backends; treat absent as "no restriction".
+   */
+  requiresBrandDispose?: boolean;
 }
 
 export interface ListRefundsRequest {

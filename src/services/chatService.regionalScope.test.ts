@@ -256,7 +256,10 @@ describe('subscribeToThreads regional_manager registry scope', () => {
     expect(firestore.where).not.toHaveBeenCalled();
     expect(firestore.orderBy).not.toHaveBeenCalled();
     expect(branchListeners()).toHaveLength(0);
-    expect(onError).not.toHaveBeenCalled();
+    // Fail closed, but the UI must NOT be told this is a verified empty hub:
+    // the registry may still be pending.
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0][1]).toBe('scope_pending');
   });
 
   it.each([

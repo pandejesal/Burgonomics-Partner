@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   normalizeOrderDoc,
+  normalizeOrderType,
   noteText,
   orderDocTimeMs,
   resolveOrderTrackingUrl,
@@ -11,6 +12,21 @@ import { orderMatchesDateRange } from './orderBoardFilters';
 import { hasLiveCourierBooking, isParkedForDispatchDecision } from '@/features/delivery/riderEvidence';
 
 describe('orderContract — Partner ↔ Delivery interop', () => {
+  it('normalizes every order-type alias to the three filterable channels', () => {
+    // Channel filters, delivery-OTP routing and the dispatch card compare an
+    // exact lowercase value; an uppercase/aliased doc used to skip them.
+    expect(normalizeOrderType('DELIVERY')).toBe('delivery');
+    expect(normalizeOrderType('Delivery')).toBe('delivery');
+    expect(normalizeOrderType('take-away')).toBe('takeaway');
+    expect(normalizeOrderType('TAKEAWAY')).toBe('takeaway');
+    expect(normalizeOrderType('pickup')).toBe('takeaway');
+    expect(normalizeOrderType('dine-in')).toBe('dinein');
+    expect(normalizeOrderType('DINEIN')).toBe('dinein');
+    expect(normalizeOrderType('in-house')).toBe('dinein');
+    expect(normalizeOrderType(undefined)).toBe('delivery');
+    expect(normalizeOrderType('walk_in_counter')).toBe('delivery');
+  });
+
   it('normalizes a delivery-shaped doc to Partner Order', () => {
     const order = normalizeOrderDoc('ord_1', {
       store: { id: 'str_001', name: 'Burgonomics Navrangpura', city: 'Ahmedabad' },

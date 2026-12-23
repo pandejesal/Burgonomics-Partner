@@ -49,6 +49,26 @@ export const SystemHealth: React.FC = () => {
     // from not-reported to reported.
   }, [uptimeKnown]);
 
+  // While the probe is in flight NOTHING is known: the standby copy used to
+  // render first and claim "not connected" on every mount.
+  if (isLoading) {
+    return (
+      <div className="rounded-[20px] border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] p-6 space-y-3 h-full">
+        <div className="flex justify-between items-center">
+          <span className="font-bold text-sm text-gray-900 dark:text-white uppercase font-sans">
+            Core Cluster Health
+          </span>
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black border bg-gray-50 text-gray-500 border-gray-200 dark:bg-gray-900 dark:text-gray-400 dark:border-gray-800">
+            CHECKING
+          </span>
+        </div>
+        <p className="text-xs font-semibold text-gray-400">
+          Checking live server telemetry - no health verdict until the probe answers.
+        </p>
+      </div>
+    );
+  }
+
   // No live telemetry at all (no backend probes yet): show an honest
   // standby card instead of rendering default "up" statuses and fabricated
   // metric numbers as if they were measured.

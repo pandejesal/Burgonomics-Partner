@@ -1080,7 +1080,16 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                     )}
 
                     <div className="flex items-center gap-1.5">
-                      {actions.canReject && !counterReturnComplete && (
+                      {actions.canReject &&
+                        !counterReturnComplete &&
+                        (r.requiresBrandDispose === true && !canRelease ? (
+                          // The server refuses a branch disposal of a machine-cut
+                          // cancellation refund. Offering the button was a
+                          // guaranteed 403 dead end.
+                          <span className="text-[10px] font-bold uppercase text-gray-400">
+                            Brand / support only
+                          </span>
+                        ) : (
                         <button
                           disabled={submittingCounterReturn === r.id}
                           onClick={() => {
@@ -1096,7 +1105,7 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
                         >
                           Reject
                         </button>
-                      )}
+                        ))}
 
                       {(isPending || actions.isOpenCounterReturn) &&
                         (actions.isOpenCounterReturn &&

@@ -62,6 +62,9 @@ export function mapListedRefund(row: ListedRefundRow): RefundDetails {
     detail: null,
     withdrawReason: null,
     supersededBy: null,
+    // The server marks machine-cut cancellation refunds, which only
+    // brand/support may dispose; absent on older backends.
+    ...(row.requiresBrandDispose === true ? { requiresBrandDispose: true } : {}),
     ...(counterReturn
       ? {
           counterReturn: {

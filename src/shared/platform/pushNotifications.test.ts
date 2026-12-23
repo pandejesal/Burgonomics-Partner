@@ -489,7 +489,7 @@ describe('pushNotifications — inbox/badge query invalidation', () => {
     });
   });
 
-  it('badge_clear pushes stay silent: no invalidation from either handler', async () => {
+  it('badge_clear pushes stay SILENT but refresh the inbox the server just marked read', async () => {
     const push = await freshPushModule();
     await push.initPushNotifications(TEST_USER);
     vi.clearAllMocks();
@@ -497,6 +497,14 @@ describe('pushNotifications — inbox/badge query invalidation', () => {
     fireForeground({ data: { type: 'badge_clear', badge: '0' } });
     fireTrayAction({ notification: { data: { type: 'badge_clear', badge: '0' } } });
 
-    expect(hoisted.invalidateQueries).not.toHaveBeenCalled();
+    // The server marks the inbox read in the same operation, so the bell must
+    // refetch instead of showing the stale badge until the next window focus.
+    expect(hoisted.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['notifications'] });
+    expect(hoisted.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ['notifications-unread-count'],
+    });
+    // No user-facing interruption for a silent data push.
+    expect(hoisted.toast).not.toHaveBeenCalled();
+    expect(hoisted.playKDSChime).not.toHaveBeenCalled();
   });
 });
