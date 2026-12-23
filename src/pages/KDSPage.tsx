@@ -432,9 +432,13 @@ export function KDSPage() {
     return unlocked;
   };
 
-  const handleEnableAudioFromIntro = async () => {
+  const handleEnableAudioFromIntro = async (): Promise<boolean> => {
     const unlocked = await handleUnlockAudio();
     if (unlocked) dismissAudioIntro();
+    // Return the REAL result: the intro modal shows its blocked-audio notice
+    // only when this resolves false. Swallowing it (void) left the kitchen
+    // with a silent alarm and no explanation after a refused resume.
+    return unlocked;
   };
 
   // A7 #10: `audioUnlocked` used to be read ONCE at mount. A tablet whose screen
@@ -797,7 +801,7 @@ export function KDSPage() {
       {!isMuted && !audioUnlocked && !audioIntroDismissed && (
         <KDSAudioUnlockModal
           open
-          onEnable={() => void handleEnableAudioFromIntro()}
+          onEnable={() => handleEnableAudioFromIntro()}
           onDismiss={handleKeepSilentFromIntro}
         />
       )}

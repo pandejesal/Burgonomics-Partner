@@ -144,6 +144,29 @@ describe('kdsAudio — two-tone doorbell chime', () => {
     expect(mockCtx.createOscillator).toHaveBeenCalledTimes(2);
   });
 
+  it('a throwing storage never breaks the KDS page or the mute toggle', () => {
+    // `isKDSAudioMuted()` runs in a render-time initialiser and
+    // `setKDSAudioMuted()` in a click handler; a WebView with storage disabled
+    // throws SecurityError and used to take the whole page down.
+    const original = (globalThis as unknown as Record<string, unknown>).localStorage;
+    const throwing = {
+      getItem: vi.fn(() => {
+        throw new Error('SecurityError');
+      }),
+      setItem: vi.fn(() => {
+        throw new Error('SecurityError');
+      }),
+    };
+    (globalThis as unknown as Record<string, unknown>).localStorage = throwing;
+    try {
+      expect(isKDSAudioMuted()).toBe(false);
+      expect(() => setKDSAudioMuted(true)).not.toThrow();
+      expect(() => setKDSAudioMuted(false)).not.toThrow();
+    } finally {
+      (globalThis as unknown as Record<string, unknown>).localStorage = original;
+    }
+  });
+
   it('repeats the chime every 10 seconds while orders are pending', () => {
     expect(KDS_ALARM_REPEAT_MS).toBe(10000);
 

@@ -345,6 +345,20 @@ describe('useKDSRealtimeStream — scoped branch chunking', () => {
     expect((latest?.activeOrders ?? []).map((o) => o.id)).toEqual(['o-a']);
   });
 
+  it('a stale selected outlet outside the assignment does not empty the board', async () => {
+    // A persisted selection from a previous assignment (or a forged one) is
+    // CLAMPED for the Firestore read. The display filter used to compare rows
+    // to the RAW selection, so this terminal delivered tickets and then
+    // filtered every one of them out - a silent empty kitchen that still
+    // claimed "Makeline Live", with no outlet picker to correct it.
+    signInAs({ id: 'staff_1', role: 'branch_staff', branchIds: ['b00'] });
+    useAppStore.setState({ selectedBranchId: 'b99' });
+    await mount();
+
+    await deliver(0, [orderDoc('o-a', 'b00')]);
+    expect((latest?.activeOrders ?? []).map((o) => o.id)).toEqual(['o-a']);
+  });
+
   it('chunked path: a rejected alias merge is disclosed, keeps direct rows, and clears on success', async () => {
     // >10 assigned branches is the multi-chunk scope (a scoped role owns it;
     // the alias read is injected as failing here to exercise the merge catch).

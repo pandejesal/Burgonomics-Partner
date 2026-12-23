@@ -687,8 +687,7 @@ export function useKDSRealtimeStream() {
     [regional, regionalBranchSignature, scopeIdentity, selectedBranchId],
   );
 
-  // F6/W27-R3: the branch `in` dimension is read COMPLETELY on every path.
-  // This hook fans a scoped assignment out with `chunkOrderBranchIds` (see the
+  // F6/W27-R3: the branch `in` dimension is read COMPLETELY on every path.  // This hook fans a scoped assignment out with `chunkOrderBranchIds` (see the
   // chunked read below), and a regional's rows come from `useOrders`, which
   // chunks the same way. The old `regional`-only answer told every branch role
   // its scope was truncated even though every chunk was queried. Completeness
@@ -1196,6 +1195,23 @@ export function useKDSRealtimeStream() {
   // audio-sync effect below. A fresh array identity every render re-ran that
   // effect on every render, so mute→unmute recovery accidentally depended on
   // render churn instead of the mute state itself.
+  /**
+   * The DISPLAY filter must use the same CLAMPED scope the read uses.
+   *
+   * `scopeBranchIds` is what the Firestore query actually reads: a persisted
+   * selection outside the caller's assignment (a role or branch change on the
+   * same terminal) is clamped back to the assignment. The board filter compared
+   * rows to the RAW selection, so the clamped read delivered tickets and the
+   * filter then dropped every one of them: a silent empty kitchen that still
+   * claimed "Makeline Live", with the pending count/alarm empty and no outlet
+   * picker available (single-outlet terminals hide it) to correct the state.
+   */
+  const effectiveSelectedBranchId = useMemo(() => {
+    const raw = typeof selectedBranchId === "string" ? selectedBranchId.trim() : "";
+    if (!raw || raw === "all") return "";
+    return scopeBranchIds.includes(raw) ? raw : "";
+  }, [selectedBranchId, scopeBranchIds]);
+
   const activeOrders = useMemo(
     () =>
       displayedOrders.filter((o) => {
@@ -1212,9 +1228,8 @@ export function useKDSRealtimeStream() {
         // selection (mirrors useOrders / resolveScopedBranchIds), otherwise
         // every order's branchId fails the comparison and the board empties.
         if (
-          selectedBranchId &&
-          selectedBranchId !== "all" &&
-          o.branchId !== selectedBranchId
+          effectiveSelectedBranchId &&
+          o.branchId !== effectiveSelectedBranchId
         ) {
           return false;
         }

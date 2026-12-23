@@ -192,12 +192,23 @@ const MUTE_STORAGE_KEY = 'burgonomics_kds_muted';
 
 export function isKDSAudioMuted(): boolean {
   if (typeof window === 'undefined') return false;
-  return localStorage.getItem(MUTE_STORAGE_KEY) === 'true';
+  // Storage can throw (SecurityError with storage disabled, a WebView with a
+  // zero quota). This runs in a render-time initialiser, so an unguarded throw
+  // took down the whole KDS page for a mute preference.
+  try {
+    return localStorage.getItem(MUTE_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
 }
 
 export function setKDSAudioMuted(muted: boolean): void {
   if (typeof window === 'undefined') return;
-  localStorage.setItem(MUTE_STORAGE_KEY, muted ? 'true' : 'false');
+  try {
+    localStorage.setItem(MUTE_STORAGE_KEY, muted ? 'true' : 'false');
+  } catch {
+    // Persisting is best effort; the in-memory alarm state below still flips.
+  }
   if (muted) {
     stopRepeatingKDSAlarm();
   } else if (currentPendingCount > 0 && !repeatIntervalId) {
