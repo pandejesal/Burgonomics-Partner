@@ -77,7 +77,13 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
   onSave,
   loading = false,
 }) => {
-  const { branches } = useBranches();
+  const {
+    branches,
+    isError: branchesError,
+    error: branchesErrorValue,
+    refetch: refetchBranches,
+    isFetching: branchesFetching,
+  } = useBranches();
   const [formData, setFormData] = useState({
     name: '',
     phone: '',
@@ -102,18 +108,40 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
     active: isOpen && !!user,
     onEscape: onClose,
   });
+  const [validationError, setValidationError] = useState<string | null>(null);
 
   if (!isOpen || !user) return null;
 
+  const isBranchScopedTarget = (role: UserRole) =>
+    role === 'branch_staff' || role === 'branch_owner';
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setValidationError(null);
     if (!formData.name.trim()) return;
+
+    // A branch-scoped member with NO outlet would send `branchIds: []`, which the
+    // server treats as an explicit scope CLEAR (revoking their outlet access and
+    // tokens) - it is not an empty selection. Refuse it here with readable copy.
+    if (isBranchScopedTarget(formData.role) && formData.branchIds.length === 0) {
+      setValidationError(
+        'Assign at least one store outlet - saving with none clears the member\'s outlet access.',
+      );
+      return;
+    }
+    if (isBranchScopedTarget(formData.role) && branchesError) {
+      setValidationError(
+        'The outlet list could not be read, so the current outlets cannot be confirmed. Retry the outlet read before saving.',
+      );
+      return;
+    }
 
     await onSave(user.id, buildUserEditUpdates(user, formData));
     onClose();
   };
 
   const roleLocked = isBrandLevelRole(user.role);
+  const availableCities = [...new Set([...branches.map((b) => b.city), ...formData.cityIds])];
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm select-none">
@@ -215,32 +243,58 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
                 Assigned Store Outlets
               </legend>
               <div className="grid grid-cols-1 gap-1 p-3 bg-bg rounded-xl border border-border text-xs">
-                {branches.map((b) => {
-                  const checked = formData.branchIds.includes(b.id);
-                  return (
-                    <label
-                      key={b.id}
-                      className="flex min-h-11 items-center gap-2 cursor-pointer"
+                {branchesError ? (
+                  <div role="alert" className="space-y-2 rounded-xl border border-rose-800/60 bg-rose-950/40 p-3">
+                    <p className="text-[11px] text-rose-200/80">
+                      The outlet read failed, so this is not an empty outlet list and
+                      the current outlets cannot be edited. Retry before saving.
+                    </p>
+                    <p className="text-[10px] font-mono text-rose-300/70 break-words">
+                      {branchesErrorValue instanceof Error
+                        ? branchesErrorValue.message
+                        : String(branchesErrorValue ?? 'The outlet list could not be read.')}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void refetchBranches()}
+                      disabled={branchesFetching}
+                      className="min-h-11 px-3 py-1.5 rounded-lg bg-rose-900/50 hover:bg-rose-900 border border-rose-700 text-rose-100 font-bold text-xs disabled:opacity-50 disabled:cursor-wait cursor-pointer"
                     >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) => {
-                          const next = e.target.checked
-                            ? [...new Set([...formData.branchIds, b.id])]
-                            : formData.branchIds.filter((id) => id !== b.id);
-                          setFormData({ ...formData, branchIds: next });
-                        }}
-                        className="accent-[#D95D0F]"
-                      />
-                      <span>
-                        {b.name} ({b.city})
-                      </span>
-                    </label>
-                  );
-                })}
-                {branches.length === 0 && (
-                  <p className="text-[11px] text-zinc-500">The outlet list is empty.</p>
+                      {branchesFetching ? 'Retrying.' : 'Retry'}
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {branches.map((b) => {
+                      const checked = formData.branchIds.includes(b.id);
+                      return (
+                        <label
+                          key={b.id}
+                          className="flex min-h-11 items-center gap-2 cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const next = e.target.checked
+                                ? [...new Set([...formData.branchIds, b.id])]
+                                : formData.branchIds.filter((id) => id !== b.id);
+                              setFormData({ ...formData, branchIds: next });
+                            }}
+                            className="accent-[#D95D0F]"
+                          />
+                          <span>
+                            {b.name} ({b.city})
+                          </span>
+                        </label>
+                      );
+                    })}
+                    {branches.length === 0 && (
+                      <p className="text-[11px] text-zinc-500">
+                        No outlets were returned for this brand.
+                      </p>
+                    )}
+                  </>
                 )}
               </div>
             </fieldset>
@@ -253,7 +307,10 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
                 Supervised Metro Cities
               </label>
               <div className="grid grid-cols-2 gap-2 p-3 bg-bg rounded-xl border border-border text-xs">
-                {['Surat', 'Ahmedabad', 'Vadodara', 'Mumbai', 'Pune', 'Rajkot'].map((city) => {
+                {/* Cities come from the REAL outlet list (plus the member's own
+                    current cities, so nothing already granted disappears), not a
+                    hardcoded metro list that could invent or omit a city. */}
+                {availableCities.map((city) => {
                   const isChecked = formData.cityIds.includes(city);
                   return (
                     <label key={city} className="flex min-h-11 items-center gap-2 cursor-pointer">
@@ -276,11 +333,25 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
                     </label>
                   );
                 })}
+                {availableCities.length === 0 && (
+                  <p className="text-[11px] text-zinc-500">
+                    No cities were returned for this brand.
+                  </p>
+                )}
               </div>
             </div>
           )}
 
           {/* Footer */}
+          {validationError && (
+            <div
+              id="edit-user-validation"
+              role="alert"
+              className="rounded-xl border border-rose-800/60 bg-rose-950/40 p-3 text-[11px] text-rose-100"
+            >
+              {validationError}
+            </div>
+          )}
           <div className="pt-3 flex items-center justify-end space-x-3 border-t border-border">
             <button
               type="button"
