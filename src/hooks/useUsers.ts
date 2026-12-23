@@ -219,10 +219,18 @@ export async function persistUserUpdate({
   const changesClaims = CLAIM_FIELDS.some((field) => field in updates);
   const profileUpdates: Partial<TeamUser> = { ...updates };
   for (const field of CLAIM_FIELDS) delete profileUpdates[field];
+  // PIN state is SERVER-OWNED and there is no PIN set/verify route: a 4-digit
+  // PIN hashed in the browser and written to users/{uid} is client-asserted
+  // security theatre (and the rules do not deny the fields). Refuse it loudly
+  // and never write hashedPin/pinSet from the console.
   if (updates.pin) {
-    profileUpdates.hashedPin = hashPinSimple(updates.pin);
-    profileUpdates.pinSet = true;
+    throw new Error(
+      'A POS PIN cannot be set from the partner console: PIN state is server-owned and no PIN exchange is enabled yet.'
+    );
   }
+  delete profileUpdates.pin;
+  delete profileUpdates.hashedPin;
+  delete profileUpdates.pinSet;
 
   if (changesClaims) {
     const role = updates.role ?? current?.role;

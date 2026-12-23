@@ -42,8 +42,8 @@ function emptyStaffForm() {
     role: 'branch_staff' as UserRole,
     branchIds: [] as string[],
     cityIds: [] as string[],
-    // Readiness-6: no PIN collected - the strict server schema 400s it. Staff
-    // set their own POS PIN at first sign-in via the server-side flow.
+    // No PIN is collected: the strict invite schema 400s it and there is no
+    // PIN set/verify route, so PIN state stays server-owned and unproven here.
   };
 }
 
@@ -198,7 +198,7 @@ export function CreateStaffModal({
             <div>
               <h2 id="create-staff-title" className="text-base font-bold text-white">Onboard Staff Member</h2>
               <p className="text-xs text-zinc-400">
-                Grant role-based credentials and branch binding (POS PIN is set by staff at first sign-in)
+                Grant role-based credentials and branch binding (no POS PIN exchange is enabled yet)
               </p>
             </div>
           </div>
@@ -303,8 +303,9 @@ export function CreateStaffModal({
             {/* Readiness-6: no PIN collected here — staff set their own
               POS PIN at first sign-in via the server-side flow. */}
             <div className="rounded-xl border border-[#1E3A24] bg-[#0A0A0A] p-3 text-[11px] text-zinc-400">
-              No POS PIN is set at invite time. The new staff member sets
-              their own 4-digit PIN on first sign-in.
+              No POS PIN is collected at invite time, and no PIN exchange is
+              enabled yet: the new staff member signs in with the one-time
+              credential link the brand hands over.
             </div>
           </div>
 

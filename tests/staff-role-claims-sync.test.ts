@@ -158,3 +158,33 @@ describe('PAR-02 — role and branch edits go through the claims-authoritative s
     expect(mocks.setDoc).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * PIN state is server-owned and there is no PIN set/verify route. A 4-digit PIN
+ * hashed in the browser was written to users/{uid} with pinSet: true - a
+ * client-asserted security claim (the rules do not deny the fields). The
+ * console now refuses it and never writes PIN fields.
+ */
+describe('the console never asserts PIN state', () => {
+  it('refuses a pin with readable copy and writes nothing', async () => {
+    await expect(
+      persistUserUpdate({ userId: 'uid_1', updates: { pin: '1234' } as never, current }),
+    ).rejects.toThrow(/PIN state is server-owned/);
+    expect(mocks.updateDoc).not.toHaveBeenCalled();
+    expect(mocks.assignUserRole).not.toHaveBeenCalled();
+  });
+
+  it('strips pinSet/hashedPin from an ordinary profile edit', async () => {
+    await persistUserUpdate({
+      userId: 'uid_1',
+      updates: { name: 'Ramesh P.', pinSet: true, hashedPin: 'claimed-hash' } as never,
+      current,
+    });
+    expect(mocks.updateDoc).toHaveBeenCalledTimes(1);
+    const payload = (mocks.updateDoc.mock.calls[0] as unknown[])[1] as Record<string, unknown>;
+    expect(payload.name).toBe('Ramesh P.');
+    expect(payload).not.toHaveProperty('pinSet');
+    expect(payload).not.toHaveProperty('hashedPin');
+    expect(payload).not.toHaveProperty('pin');
+  });
+});
