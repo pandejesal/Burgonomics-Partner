@@ -490,10 +490,13 @@ describe('Partner Admin UX Defects 1-6 Suite', () => {
         </MemoryRouter>,
       );
 
-      expect(html).toContain('Live Refund Stream Unavailable');
+      // The ledger is a one-shot server API read, not a "live stream" from
+      // Firestore, and the failure used to be a reload-only dead end.
+      expect(html).toContain('Refund ledger unavailable');
       expect(html).toContain('Access restricted: Your account does not have permission');
       expect(html).toContain('Stream Unavailable');
-      expect(html).toContain('Live Refund Stream Unavailable');
+      expect(html).toContain('Retry');
+      expect(html).not.toContain('Live Refund Stream Unavailable');
     });
   });
 });
