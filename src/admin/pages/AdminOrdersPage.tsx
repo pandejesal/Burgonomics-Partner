@@ -2979,6 +2979,7 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
             {/* Modal Actions */}
             <div className="p-5 border-t border-gray-100 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-900/10 flex gap-3">
               <button
+                aria-label="Print ticket"
                 onClick={() => {
                   if (printReceiptInFlightRef.current) return;
                   // A7-CRITICAL: `window.open(..., 'noopener')` returns null by
