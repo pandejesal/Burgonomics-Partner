@@ -59,14 +59,16 @@ describe('OrderTableList — payment column (states the component handles honest
     expect(html).toContain('text-emerald-400');
   });
 
-  it("keeps uncovered states at 'Pending' in amber and labels cash/card methods", () => {
+  it("keeps uncovered states at 'Pending' in amber and labels cash/gateway methods", () => {
     const html = renderList([
       order({ id: 'ord_cash_1', paymentMethod: 'cod', paymentStatus: 'pending' }),
       order({ id: 'ord_card_1', paymentMethod: 'razorpay', paymentStatus: 'pending' }),
     ]);
 
     expect(html).toContain('Cash'); // cod label
-    expect(html).toContain('Card'); // razorpay label
+    // A Razorpay capture can be UPI/netbanking, not only a card.
+    expect(html).toContain('Razorpay'); // razorpay label
+    expect(html).not.toContain('Card');
     expect(html).toContain('Pending');
     expect(html).toContain('text-amber-400');
   });
