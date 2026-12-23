@@ -83,7 +83,9 @@ export function SettlementsPage({
   const role = user?.role;
 
   const months = useMemo<SettlementMonthOption[]>(() => {
-    const closed = settlementMonthOptions(12);
+    // 24 closed months: the old 12-month window made a 13-month-old unpaid
+    // statement unreachable from the app entirely.
+    const closed = settlementMonthOptions(24);
     // A caller-supplied month (deep link, a test seam, or a month older than
     // the 12-month picker) must stay selectable — otherwise the control would
     // show a month its list does not contain.
@@ -98,6 +100,9 @@ export function SettlementsPage({
   const [monthKey, setMonthKey] = useState<string>(initialMonthKey || months[0]?.monthKey || '');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [paidTarget, setPaidTarget] = useState<SettlementStatement | null>(null);
+  // Latest open form's statement id: a mark-paid success must only close and
+  // clear THIS form, never one the operator opened while it was in flight.
+  const paidTargetIdRef = useRef<string | null>(null);
   // A statement with a non-zero signed outstanding balance can record another
   // payment (a part payment, or a top-up after a regeneration/collect-back):
   // each payment carries its settledNetPaise and the remaining balance stays
@@ -137,6 +142,7 @@ export function SettlementsPage({
     // next discard confirmation (see confirmDiscard).
     pendingPaymentRef.current = null;
     paymentTriggerRef.current = trigger ?? null;
+    paidTargetIdRef.current = statement.id;
     setPaidTarget(statement);
     setReference('');
     setPaidOn(todayIso());
@@ -300,6 +306,7 @@ export function SettlementsPage({
 
   const handleMarkPaid = async () => {
     if (!paidTarget || !canMarkPaid) return;
+    const markingId = paidTarget.id;
     // A stale form must never no-op silently: if the outstanding balance
     // changed (or the statement became blocked/settled) since the form was
     // opened, say so clearly, record nothing, and refresh the form target
@@ -379,14 +386,31 @@ export function SettlementsPage({
       toast.success('Payment recorded. No money was moved by this app.');
       pendingPaymentRef.current = null;
       setCancelArmed(false);
-      setPaidTarget(null);
-      setReference('');
-      setNote('');
-      setAmount('');
+      // Close/clear ONLY the form this payment belonged to. A newer form the
+      // operator opened mid-flight keeps its typed reference/note/amount.
+      const stillSameForm = paidTargetIdRef.current === markingId;
+      setPaidTarget((current) => (current && current.id === markingId ? null : current));
+      if (stillSameForm) {
+        paidTargetIdRef.current = null;
+        setReference('');
+        setNote('');
+        setAmount('');
+      }
     } catch (err) {
-      toast.error('Payment NOT recorded — the statement is unchanged.', {
-        description: settlementErrorMessage(err),
-      });
+      // A 4xx verdict is a refusal (nothing recorded). A network/timeout/5xx
+      // outcome could have committed before the response was lost, so it must
+      // NOT be announced as "not recorded".
+      const status = Number((err as { status?: unknown } | null)?.status);
+      const certainRefusal = Number.isFinite(status) && status >= 400 && status < 500;
+      if (certainRefusal) {
+        toast.error('Payment NOT recorded - the statement is unchanged.', {
+          description: settlementErrorMessage(err),
+        });
+      } else {
+        toast.warning('Payment outcome UNCONFIRMED - check the statement before retrying.', {
+          description: `${settlementErrorMessage(err)} The server may have committed the payment; reload the month and compare before re-entering it.`,
+        });
+      }
     }
   };
 
@@ -425,8 +449,10 @@ export function SettlementsPage({
                 ))}
               </select>
             </div>
+            <span className="text-[10px] text-zinc-500">
+              Last 24 closed months. Older statements are on the server ledger only.
+            </span>
           </label>
-
           <button
             type="button"
             onClick={() => void handleExport()}
@@ -583,7 +609,7 @@ export function SettlementsPage({
                       <td className="px-4 py-3 text-right text-zinc-200">
                         {settlementMoney(statement.platformFeePaise)}
                       </td>
-                      <td className={`px-4 py-3 text-right font-black ${negativeNet ? 'text-rose-300' : 'text-emerald-300'}`}>
+                      <td className={`px-4 py-3 text-right font-black ${outstanding === null ? 'text-amber-300' : negativeNet ? 'text-rose-300' : 'text-emerald-300'}`}>
                         {outstanding === null ? 'Blocked' : settlementMoney(outstanding)}
                         <div className="text-[11px] font-semibold text-zinc-400">
                           {settlementNetLabel(statement)}
@@ -764,7 +790,7 @@ export function SettlementsPage({
                                 )}
                                 <li className="flex justify-between gap-3 border-t border-neutral-800 pt-1">
                                   <span className="font-bold">Net payable</span>
-                                  <span className={`font-black ${negativeNet ? 'text-rose-300' : 'text-emerald-300'}`}>
+                                  <span className={`font-black ${outstanding === null ? 'text-amber-300' : negativeNet ? 'text-rose-300' : 'text-emerald-300'}`}>
                                     {outstanding === null ? 'Blocked' : settlementMoney(outstanding)}
                                   </span>
                                 </li>

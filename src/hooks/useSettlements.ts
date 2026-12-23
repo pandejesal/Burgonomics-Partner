@@ -79,10 +79,17 @@ export function useSettlements(params: UseSettlementsParams): UseSettlementsResu
   const role = user?.role;
   const permitted = canReadSettlements(role) && !!params.monthKey;
 
+  // Branch assignment is part of this report's identity: a reassignment under
+  // the same uid/role must not keep serving the OLD scope's statement cache.
+  const assignmentKey = Array.isArray(user?.branchIds)
+    ? [...new Set(user.branchIds)].sort().join(',')
+    : '';
+
   const queryKey = [
     'settlements',
     user?.id,
     role,
+    assignmentKey,
     params.monthKey,
     params.branchId ?? null,
     params.allVersions === true,
@@ -97,9 +104,17 @@ export function useSettlements(params: UseSettlementsParams): UseSettlementsResu
         ...(params.branchId ? { branchId: params.branchId } : {}),
         ...(params.allVersions ? { allVersions: true } : {}),
       });
+      // A 200 without a statements array is contract drift, not an empty
+      // month: presenting it as "no statements" would invite a regeneration
+      // of a month that already has statements.
+      if (!res || !Array.isArray(res.statements)) {
+        throw new Error(
+          'The settlement ledger response was incomplete - refusing to present it as an empty month.'
+        );
+      }
       return {
-        monthKey: res?.monthKey ?? params.monthKey,
-        statements: Array.isArray(res?.statements) ? res.statements : [],
+        monthKey: res.monthKey ?? params.monthKey,
+        statements: res.statements,
       };
     },
   });

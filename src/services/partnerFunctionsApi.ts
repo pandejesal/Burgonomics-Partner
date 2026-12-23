@@ -2084,7 +2084,9 @@ export const partnerFunctionsApi = {
 
   /** Stuck-capture issues (brand only). Web-only admin page; no native change. */
   async listCaptureIssues() {
-    return apiGet<{ issues: CaptureRecoveryIssue[] }>('/settlements/captureIssues');
+    return apiGet<{ issues: CaptureRecoveryIssue[]; truncated?: boolean; truncatedCount?: number }>(
+      '/settlements/captureIssues'
+    );
   },
 
   async resolveCapture(body: { orderId: string; razorpayPaymentId: string; capturedAtMs: number; reason: string }) {
@@ -2261,7 +2263,10 @@ export const partnerFunctionsApi = {
     branchId: string;
     monthKey: string;
   }): Promise<SettlementStatementRecord> {
-    return await apiRequest('/settlements/generate', params);
+    // SINGLE-SHOT: the route does not honour X-Idempotency-Key and generation
+    // allocates the NEXT version, so the default transient retry turned one
+    // operator click into two statement versions (v002 then v003).
+    return await apiRequest('/settlements/generate', params, { retries: 0 });
   },
 
   /**

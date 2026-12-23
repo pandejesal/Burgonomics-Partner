@@ -80,6 +80,14 @@ describe('POST /settlements/* wire contract', () => {
     expect(res.netPayablePaise).toBe(1080000);
   });
 
+  it('never retries statement generation (each retry mints a NEW version)', async () => {
+    fetchMock.mockRejectedValue(new TypeError('network down'));
+    await expect(
+      partnerFunctionsApi.generateSettlementStatement({ branchId: 'br_surat', monthKey: '2026-11' }),
+    ).rejects.toThrow('network down');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('lists the month, passing the version flag through', async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { monthKey: '2026-11', statements: [] }));
 

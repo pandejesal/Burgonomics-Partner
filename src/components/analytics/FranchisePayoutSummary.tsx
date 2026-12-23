@@ -146,16 +146,31 @@ export function FranchisePayoutSummary({
               <dt className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                 Online commission (5%)
               </dt>
-              <dd className="font-mono font-black text-lg text-purple-300 mt-1">
-                {settlementMoney(totals.brandCommissionPaise)}
-              </dd>
+              {totals.brandCommissionPaise === 0 &&
+              totals.brandCommissionGstPaise === 0 &&
+              totals.feePaise > 0 ? (
+                <>
+                  <dd className="font-mono font-black text-lg text-purple-300 mt-1">
+                    {settlementMoney(totals.feePaise)}
+                  </dd>
+                  <p className="text-[10px] text-zinc-500 mt-1">
+                    Legacy statement: combined platform fee (split not stored)
+                  </p>
+                </>
+              ) : (
+                <dd className="font-mono font-black text-lg text-purple-300 mt-1">
+                  {settlementMoney(totals.brandCommissionPaise)}
+                </dd>
+              )}
             </div>
             <div className="bg-bg rounded-xl border border-border p-4">
               <dt className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                 GST on online commission (18%)
               </dt>
               <dd className="font-mono font-black text-lg text-purple-300 mt-1">
-                {settlementMoney(totals.brandCommissionGstPaise)}
+                {totals.brandCommissionGstPaise > 0 || totals.feePaise === 0
+                  ? settlementMoney(totals.brandCommissionGstPaise)
+                  : 'In platform fee'}
               </dd>
             </div>
             <div className="bg-bg rounded-xl border border-border p-4">
@@ -189,11 +204,21 @@ export function FranchisePayoutSummary({
                 Net payable to franchises
               </dt>
               <dd className="font-mono font-black text-lg text-emerald-300 mt-1">
-                {settlementMoney(totals.netPayablePaise)}
+                {settlementMoney(totals.payableToBranchesPaise)}
               </dd>
               {totals.owesBrandPaise > 0 && (
-                <p className="text-[10px] text-zinc-500 mt-1">
-                  {settlementMoney(totals.owesBrandPaise)} owed back to the brand
+                <p className="text-[10px] text-rose-300 mt-1">
+                  {settlementMoney(totals.owesBrandPaise)} collect-back owed to the brand, kept separate
+                </p>
+              )}
+              {totals.blockedCount > 0 && (
+                <p className="text-[10px] text-amber-300 mt-1">
+                  {settlementMoney(totals.blockedPayablePaise)} blocked (NOT included) across{' '}
+                  {totals.blockedCount} statement{totals.blockedCount === 1 ? '' : 's'}
+                  {totals.blockedOwesBrandPaise > 0
+                    ? `, plus ${settlementMoney(totals.blockedOwesBrandPaise)} blocked collect-back`
+                    : ''}
+                  {' '}- resolve the capture issues first.
                 </p>
               )}
             </div>

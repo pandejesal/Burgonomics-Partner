@@ -308,9 +308,22 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
       return;
     }
 
-    const readiness = checkRefundReleaseReadiness(approvingRefund);
+    // The dialog holds the row captured at click time; a ledger reload may
+    // have corrected its amount/state since. Release the CURRENT row, never a
+    // stale snapshot.
+    const fresh = refunds.find((row) => row.id === approvingRefund.id);
+    if (!fresh) {
+      toast.error("Refund release blocked - the row is no longer in the ledger.", {
+        description: "Reload the ledger before acting; nothing was released.",
+      });
+      setApprovingRefund(null);
+      return;
+    }
+    if (fresh !== approvingRefund) setApprovingRefund(fresh);
+
+    const readiness = checkRefundReleaseReadiness(fresh);
     if (!readiness.canRelease) {
-      toast.error("Refund release blocked — no money moved.", {
+      toast.error("Refund release blocked - no money moved.", {
         description: readiness.disabledReason,
       });
       setApprovingRefund(null);
@@ -319,7 +332,7 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
 
     setIsReleasing(true);
     try {
-      const ok = await releaseRefundServer(approvingRefund);
+      const ok = await releaseRefundServer(fresh);
       if (ok) setApprovingRefund(null);
     } finally {
       setIsReleasing(false);

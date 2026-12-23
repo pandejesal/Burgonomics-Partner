@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Navigate } from "react-router-dom";
 import { Capacitor } from "@capacitor/core";
@@ -97,10 +97,25 @@ function CaptureIssueList() {
   const [issues, setIssues] = useState<CaptureRecoveryIssue[] | null>(null);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
+  const [truncated, setTruncated] = useState(false);
+  // Only the LATEST load may set state: a slow mount/refresh response used to
+  // overwrite the fresh list a post-action reload had just returned, so a
+  // resolved issue reappeared with an enabled form.
+  const loadGeneration = useRef(0);
   const load = useCallback(async () => {
+    const generation = (loadGeneration.current += 1);
     setError("");
-    try { setIssues((await partnerFunctionsApi.listCaptureIssues()).issues); }
-    catch (err) { setError(err instanceof Error ? err.message : "Could not load capture recovery issues."); }
+    try {
+      const result = await partnerFunctionsApi.listCaptureIssues();
+      if (generation === loadGeneration.current) {
+        setIssues(result.issues);
+        setTruncated(result.truncated === true);
+      }
+    } catch (err) {
+      if (generation === loadGeneration.current) {
+        setError(err instanceof Error ? err.message : "Could not load capture recovery issues.");
+      }
+    }
   }, []);
   useEffect(() => { void load(); }, [load]);
   const update = async (message: string) => { setStatus(message); await load(); };
@@ -108,6 +123,11 @@ function CaptureIssueList() {
     <section className="max-w-4xl space-y-4">
       <PageHeader title="Settlement capture recovery" description="Resolve missing capture times or review a settlement-month conflict. This does not record a payout." />
       <AdminButton variant="outline" onClick={() => void load()}>Refresh issues</AdminButton>
+      {truncated && (
+        <p role="status" className="text-sm text-amber-300">
+          Showing the first 200 issues per lane - more may exist. Resolve the visible ones and refresh.
+        </p>
+      )}
       <p role="status" className="text-sm">{status || (!issues && !error ? "Loading capture issues…" : "")}</p>
       {error && <p role="alert" className="text-sm">{error}</p>}
       {issues?.length === 0 && <p>No capture issues need action.</p>}

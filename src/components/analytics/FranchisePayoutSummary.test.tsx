@@ -250,4 +250,52 @@ describe('FranchisePayoutSummary', () => {
     container.remove();
     client.clear();
   });
+
+  it('states BLOCKED money instead of dropping it from the headline', () => {
+    const html = render([
+      statement({
+        // Complete=false → the outstanding is unknown; its stored net is a
+        // floor, not a payable. The card used to omit it silently.
+        complete: false,
+        outstandingPaise: undefined,
+        netPayablePaise: 1000000,
+        paidStatus: 'paid',
+      }),
+    ]);
+    expect(html).toContain('blocked (NOT included)');
+    expect(html).toContain('₹10,000');
+    // A blocked row is never "paid" even when a paidStatus was stamped.
+    expect(html).toContain('0 paid');
+    expect(html).toContain('1 unpaid');
+  });
+
+  it('shows a LEGACY combined platform fee instead of zero commission cards', () => {
+    const html = render([
+      statement({
+        brandCommissionPaise: 0,
+        brandCommissionGstPaise: 0,
+        platformFeePaise: 200000,
+      }),
+    ]);
+    expect(html).toContain('Legacy statement: combined platform fee');
+    expect(html).toContain('2,000');
+    expect(html).toContain('In platform fee');
+  });
+
+  it('keeps payables and collect-backs separate in the headline', () => {
+    const html = render([
+      statement({ outstandingPaise: 1000000, netPayablePaise: 1000000 }),
+      statement({
+        id: 'br_ahm_2026-11_v001',
+        branchId: 'br_ahm',
+        branchName: 'Burgonomics - Ahmedabad',
+        outstandingPaise: -900000,
+        netPayablePaise: -900000,
+      }),
+    ]);
+    // 10,000 funded; 9,000 recovered - not a single net 1,000 headline.
+    expect(html).toContain('10,000');
+    expect(html).toContain('9,000 collect-back owed to the brand');
+    expect(html).not.toContain('1,000 owed back');
+  });
 });
