@@ -91,6 +91,14 @@ describe('PorterDispatchCard quote expiry', () => {
     expect(props.onFetchQuote).toHaveBeenCalledTimes(2); // mount + explicit refresh
   });
 
+  it('does not auto-quote an order a courier already holds', async () => {
+    // Quoting a dispatched order burns provider quota/rate limit for an order
+    // that cannot be booked; nothing may be booked until it is rebooked.
+    const props = cardProps({ order: baseOrder({ status: 'out_for_delivery' }) });
+    await renderCard(props);
+    expect(props.onFetchQuote).not.toHaveBeenCalled();
+  });
+
   it('disables dispatch with NO quote at all — never books blind', async () => {
     const props = cardProps(); // quote never fetched/arrived
     await renderCard(props);

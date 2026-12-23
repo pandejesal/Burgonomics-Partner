@@ -302,14 +302,28 @@ export function PorterDispatchCard({
 
   const riderMeta = getRiderStatusMeta(order);
   const quoteRouteStatus = (order.status || '').toLowerCase();
+  const quoteDeliveryStatus = (order as any).deliveryStatus || (order as any).delivery?.status;
+  // A live courier (third-party booking or an in-house/terminal assignment)
+  // means no booking can happen for this order; its outcome is a rebook, not a
+  // quote. Quoting it would burn provider quota/rate limit and delay quotes for
+  // orders that actually need one.
+  const quoteDispatched =
+    !((order as any).needsRebook === true ||
+      quoteDeliveryStatus === 'rider_cancelled' ||
+      quoteDeliveryStatus === 'no_riders_available') &&
+    (quoteRouteStatus === 'out_for_delivery' ||
+      hasLiveCourierBooking(order) ||
+      (order as any).dispatchType === 'manual_branch_terminal' ||
+      quoteDeliveryStatus === 'manually_assigned');
   // Quotes cost real provider calls: skip them for states that hide all
   // booking actions anyway (manual review, cancelled-with-rebook, a terminal
-  // delivered order, or a released booking whose cancellation is still
-  // unconfirmed — nothing may be booked in any of those).
+  // delivered order, a released booking whose cancellation is still
+  // unconfirmed, or an order a courier already holds - nothing may be booked).
   const quoteBlocked =
     riderMeta.isManualReview ||
     quoteRouteStatus === 'delivered' ||
-    isDispatchCancelBlocking(order);
+    isDispatchCancelBlocking(order) ||
+    quoteDispatched;
   // Readiness inputs: the hook refuses to quote until BOTH pins are real, so
   // a fetch that ran too early must be retried once the branch/address
   // coordinates arrive. Scalars keep the effect from re-running on every
