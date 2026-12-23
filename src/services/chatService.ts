@@ -536,10 +536,32 @@ type ThreadReplyMetadata = {
 const RESERVED_PARTICIPANT_LABELS = new Set([
   'support',
   'administrator',
+  'staff',
   'staff member',
   'customer',
   'burgonomics support',
 ]);
+
+/**
+ * The exact role-fallback labels the create rule admits via
+ * `chatRoleFallbackNameIsOwn` (firestore.rules): Support for a `support` admin,
+ * Administrator for brand_owner/developer, Staff Member for
+ * branch_owner/branch_staff/regional_manager, Customer for a plain user.
+ *
+ * The rewritten label MUST be the caller's OWN fallback. The old code wrote
+ * plain 'Staff', which no arm admits, so a caller whose stored name resolved to
+ * a fallback could not create a thread at all (the DM path swallowed the denial
+ * in a console.warn).
+ */
+const ROLE_FALLBACK_PARTICIPANT_LABELS: Record<string, string> = {
+  support: 'Support',
+  brand_owner: 'Administrator',
+  developer: 'Administrator',
+  branch_owner: 'Staff Member',
+  branch_staff: 'Staff Member',
+  regional_manager: 'Staff Member',
+  customer: 'Customer',
+};
 
 function isReservedParticipantLabel(value: unknown): boolean {
   return (
@@ -548,18 +570,24 @@ function isReservedParticipantLabel(value: unknown): boolean {
   );
 }
 
-/** The caller's own create-time participant label: never a reserved label. */
-function createSafeCallerParticipantName(value: string): string {
-  return isReservedParticipantLabel(value) ? 'Staff' : value;
+/**
+ * The caller's own create-time participant label: never a reserved label, but
+ * always a label the create rule can prove belongs to this caller.
+ */
+function createSafeCallerParticipantName(value: string, role?: string | null): string {
+  if (!isReservedParticipantLabel(value)) return value;
+  const normalizedRole = typeof role === 'string' ? role.trim().toLowerCase() : '';
+  return ROLE_FALLBACK_PARTICIPANT_LABELS[normalizedRole] ?? 'Staff Member';
 }
 
 function sanitizeParticipantNamesForCreate(
   participantNames: Record<string, string>,
-  callerId: string
+  callerId: string,
+  callerRole?: string | null
 ): Record<string, string> {
   const callerName = participantNames[callerId];
   if (callerName === undefined) return participantNames;
-  const safeName = createSafeCallerParticipantName(callerName);
+  const safeName = createSafeCallerParticipantName(callerName, callerRole);
   return safeName === callerName
     ? participantNames
     : { ...participantNames, [callerId]: safeName };
@@ -569,7 +597,8 @@ function threadCreatePayload(
   chatId: string,
   identity: ThreadIdentity,
   reply: ThreadReplyMetadata,
-  callerId: string
+  callerId: string,
+  callerRole?: string | null
 ): Record<string, unknown> {
   return {
     id: chatId,
@@ -579,7 +608,11 @@ function threadCreatePayload(
       ? { branchId: identity.branchId ?? null, branchName: identity.branchName ?? null }
       : {}),
     participantIds: identity.participantIds,
-    participantNames: sanitizeParticipantNamesForCreate(identity.participantNames, callerId),
+    participantNames: sanitizeParticipantNamesForCreate(
+      identity.participantNames,
+      callerId,
+      callerRole
+    ),
     lastMessageText: reply.lastMessageText,
     lastMessageSender: reply.lastMessageSender,
     lastMessageAt: reply.lastMessageAt,
@@ -615,7 +648,8 @@ async function createThreadIfMissing(
   chatId: string,
   identity: ThreadIdentity,
   reply: ThreadReplyMetadata,
-  callerId: string
+  callerId: string,
+  callerRole?: string | null
 ): Promise<void> {
   let snapshot: Awaited<ReturnType<typeof getDoc>>;
   try {
@@ -623,14 +657,17 @@ async function createThreadIfMissing(
   } catch (probeError) {
     if (!isMissingDocumentRejection(probeError)) throw probeError;
     try {
-      await setDoc(chatDocRef, threadCreatePayload(chatId, identity, reply, callerId));
+      await setDoc(
+        chatDocRef,
+        threadCreatePayload(chatId, identity, reply, callerId, callerRole)
+      );
     } catch {
       throw probeError;
     }
     return;
   }
   if (snapshot.exists()) return;
-  await setDoc(chatDocRef, threadCreatePayload(chatId, identity, reply, callerId));
+  await setDoc(chatDocRef, threadCreatePayload(chatId, identity, reply, callerId, callerRole));
 }
 
 /**
@@ -649,7 +686,10 @@ function fallbackThreadFields(
   // The refresh/fallback path can be the FIRST write for a thread, so a
   // caller-supplied email/uid must be rejected here too, not only in the
   // getOrCreate entry points.
-  const selfName = createSafeCallerParticipantName(resolveBoundaryName(senderName, senderRole));
+  const selfName = createSafeCallerParticipantName(
+    resolveBoundaryName(senderName, senderRole),
+    senderRole
+  );
   if (chatId.startsWith('dm_')) {
     // User ids may themselves contain `_`, so the pair cannot be split on the
     // separator. The known sender is the anchor for locating the other id.
@@ -955,7 +995,7 @@ export const chatService = {
       try {
         await setDoc(
           chatDocRef,
-          threadCreatePayload(params.chatId, identity, reply, params.senderId)
+          threadCreatePayload(params.chatId, identity, reply, params.senderId, senderRole)
         );
       } catch {
         // The create is also refused (an existing thread denies membership
@@ -1013,7 +1053,8 @@ export const chatService = {
     const chatDocRef = doc(db, 'chats', chatId);
     const now = Timestamp.now();
     const currentUserName = createSafeCallerParticipantName(
-      resolveBoundaryName(currentUser.name, verifiedCaller.role)
+      resolveBoundaryName(currentUser.name, verifiedCaller.role),
+      verifiedCaller.role
     );
     const branchLabel = safeBranchName(branchName, branchId);
 
@@ -1040,7 +1081,8 @@ export const chatService = {
         lastMessageAt: now,
         updatedAt: now,
       },
-      currentUser.id
+      currentUser.id,
+      verifiedCaller.role
     );
 
     return chatId;
@@ -1068,13 +1110,14 @@ export const chatService = {
     // rule); the peer label is rule-legal as resolved.
     const resolvedNameA = resolveBoundaryName(userA.name, userA.role ?? 'branch_staff');
     const resolvedNameB = resolveBoundaryName(userB.name, userB.role ?? 'customer');
+    const callerRole = verifiedCaller.role;
     const nameA =
       verifiedCaller.id === userA.id
-        ? createSafeCallerParticipantName(resolvedNameA)
+        ? createSafeCallerParticipantName(resolvedNameA, callerRole ?? userA.role)
         : resolvedNameA;
     const nameB =
       verifiedCaller.id === userB.id
-        ? createSafeCallerParticipantName(resolvedNameB)
+        ? createSafeCallerParticipantName(resolvedNameB, callerRole ?? userB.role)
         : resolvedNameB;
     // The DM preview sender is the CALLER's own resolved name, never
     // 'System': the rules pin a DM preview to the caller (a System preview is
@@ -1099,7 +1142,8 @@ export const chatService = {
         lastMessageAt: now,
         updatedAt: now,
       },
-      verifiedCaller.id
+      verifiedCaller.id,
+      verifiedCaller.role
     );
 
     return chatId;

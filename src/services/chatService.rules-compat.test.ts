@@ -495,11 +495,11 @@ describe('chat sender name identity contract', () => {
     });
 
     const created = callPayload(firestore.setDoc.mock.calls);
-    expect(created.participantNames).toEqual({ usr_a: 'Staff', usr_b: 'Customer' });
+    expect(created.participantNames).toEqual({ usr_a: 'Support', usr_b: 'Customer' });
     expect(Object.values(created.participantNames as Record<string, string>)).not.toContain(
       'usr_b'
     );
-    expect(created.title).toBe('Staff & Customer');
+    expect(created.title).toBe('Support & Customer');
     // Membership itself is unchanged: only the human-readable labels change.
     expect(created.participantIds).toEqual(['usr_a', 'usr_b']);
   });
@@ -522,8 +522,8 @@ describe('chat sender name identity contract', () => {
     });
 
     const created = callPayload(firestore.setDoc.mock.calls);
-    expect(created.participantNames).toEqual({ usr_a: 'Staff', usr_b: 'Customer' });
-    expect(created.title).toBe('Staff & Customer');
+    expect(created.participantNames).toEqual({ usr_a: 'Support', usr_b: 'Customer' });
+    expect(created.title).toBe('Support & Customer');
     const labels = Object.values(created.participantNames as Record<string, string>);
     expect(labels).not.toContain(raw);
     for (const label of labels) expect(label).not.toContain('@');
@@ -552,7 +552,7 @@ describe('chat sender name identity contract', () => {
 
     const created = callPayload(firestore.setDoc.mock.calls);
     expect(created.participantNames).toEqual({
-      usr_a: 'Staff',
+      usr_a: 'Staff Member',
       branch_01: 'Staff Member',
       brand_hq: 'Administrator',
       dev_team: 'Administrator',
@@ -711,7 +711,7 @@ describe('getOrCreate resolves caller-supplied names at the service boundary', (
     });
 
     const payload = callPayload(firestore.setDoc.mock.calls);
-    expect(payload.participantNames).toMatchObject({ usr_a: 'Staff' });
+    expect(payload.participantNames).toMatchObject({ usr_a: 'Staff Member' });
     expect(payload.title).toBe('Surat Operations Hub');
     expect(Object.values(payload.participantNames as Record<string, string>)).not.toContain(
       'a@x.y'
@@ -778,10 +778,10 @@ describe('getOrCreate resolves caller-supplied names at the service boundary', (
 
     const payload = callPayload(firestore.setDoc.mock.calls);
     expect(payload.participantNames).toEqual({
-      usr_a: 'Staff',
+      usr_a: 'Staff Member',
       usr_b: 'Customer',
     });
-    expect(payload.title).toBe('Staff & Customer');
+    expect(payload.title).toBe('Staff Member & Customer');
     expect(payload.participantIds).toEqual(['usr_a', 'usr_b']);
     for (const value of Object.values(payload.participantNames as Record<string, string>)) {
       expect(value).not.toContain('@');
@@ -816,7 +816,7 @@ describe('getOrCreate resolves caller-supplied names at the service boundary', (
     );
 
     const payload = callPayload(firestore.setDoc.mock.calls);
-    expect(payload.participantNames).toEqual({ usr_a: 'Staff', usr_b: 'Support' });
+    expect(payload.participantNames).toEqual({ usr_a: 'Staff Member', usr_b: 'Support' });
   });
 
   it.each([
@@ -834,16 +834,16 @@ describe('getOrCreate resolves caller-supplied names at the service boundary', (
 
     const payload = callPayload(firestore.setDoc.mock.calls);
     expect(payload.participantNames).toEqual({
-      usr_a: 'Staff',
+      usr_a: 'Staff Member',
       usr_b: 'Other Person',
     });
-    expect(payload.title).toBe('Staff & Other Person');
+    expect(payload.title).toBe('Staff Member & Other Person');
     expect(JSON.stringify(payload.participantNames)).not.toContain(name);
   });
 
   it.each([
     ['Venkatanarasimharaju', 'Venkatanarasimharaju'],
-    ['Abcdefghij1234567890', 'Staff'],
+    ['Abcdefghij1234567890', 'Staff Member'],
   ])('applies the long-name shape rule to %s', async (name, expected) => {
     firestore.updateDoc.mockRejectedValueOnce(firestoreError('permission-denied'));
 
@@ -1146,7 +1146,7 @@ describe('sendMessage commits thread metadata before the message', () => {
     });
 
     const created = callPayload(firestore.setDoc.mock.calls);
-    expect(created.participantNames).toEqual({ usr_a: 'Staff', usr_b: 'Customer' });
+    expect(created.participantNames).toEqual({ usr_a: 'Support', usr_b: 'Customer' });
     // The message/lastMessageSender fallback label is rule-legal and unchanged.
     expect(callPayload(firestore.addDoc.mock.calls).senderName).toBe('Support');
     expect(created.lastMessageSender).toBe('Support');
@@ -1158,7 +1158,7 @@ describe('sendMessage commits thread metadata before the message', () => {
     await chatService.getOrCreateDirectDm({ id: 'usr_a', name: '' }, { id: 'usr_b', name: '' });
 
     const payload = callPayload(firestore.setDoc.mock.calls);
-    expect(payload.participantNames).toEqual({ usr_a: 'Staff Member', usr_b: 'Staff' });
-    expect(payload.title).toBe('Staff Member & Staff');
+    expect(payload.participantNames).toEqual({ usr_a: 'Staff Member', usr_b: 'Customer' });
+    expect(payload.title).toBe('Staff Member & Customer');
   });
 });
