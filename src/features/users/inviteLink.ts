@@ -1,11 +1,14 @@
 /**
  * Staff-invite credential handoff helpers.
  *
- * Server contract (functions/src/modules/auth/staffInvite.ts:30-44): a
- * successful `/staff/invite` answers `{ uid, email, role, invited }` plus an
- * additive `passwordResetLink` ONLY when an existing account was reused (or a
- * brand-created account the Admin SDK cannot mail). The partner UI used to
- * discard that field, so the staff member never received credentials.
+ * Server contract (functions/src/modules/auth/staffInvite.ts:225-232): a
+ * successful `/staff/invite` answers `{ success, uid, email, role, invited }`
+ * plus `passwordResetLink`. The link is minted for EVERY invite (a newly
+ * created Admin-SDK account has no password at all, and a reused brand-issued
+ * account gets a freshly revoked session), so the handoff dialog must not claim
+ * the account "already existed" when `invited === true` means it was just
+ * created. The partner UI used to discard the field entirely, so the staff
+ * member never received credentials.
  *
  * Secrecy rules for the link (enforced here and in UsersPage):
  * - never logged, never sent to analytics, never persisted — it lives only in
@@ -27,6 +30,16 @@ export function extractPasswordResetLink(result: unknown): string | null {
   if (typeof link !== 'string') return null;
   const trimmed = link.trim();
   return trimmed ? trimmed : null;
+}
+
+/**
+ * True when the invite CREATED a brand-new Auth account (`invited === true`),
+ * as opposed to reusing an existing brand-issued one. The handoff copy must
+ * say "new account created" in that case instead of "already had an account".
+ */
+export function isNewlyCreatedInvite(result: unknown): boolean {
+  if (typeof result !== 'object' || result === null) return false;
+  return (result as { invited?: unknown }).invited === true;
 }
 
 /**

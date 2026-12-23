@@ -204,6 +204,56 @@ describe('UsersPage staff-invite credential handoff', () => {
     }
   });
 
+  it('WITH link for a NEWLY CREATED account: copy says created, not "already had an account"', async () => {
+    inviteController.impl = async () => ({
+      uid: 'uid-fresh',
+      email: STAFF_EMAIL,
+      role: 'branch_staff',
+      invited: true,
+      passwordResetLink: LINK,
+    });
+
+    await act(async () => {
+      openInviteModal(container);
+    });
+    await act(async () => {
+      fillInviteForm(container);
+    });
+    await act(async () => {
+      submitInviteForm(container);
+      await flush();
+    });
+
+    expect(linkInputIn(container)).toBeTruthy();
+    expect(container.textContent).toContain('Staff account created');
+    expect(container.textContent).toContain('was just created');
+    expect(container.textContent).not.toContain('already had a brand-issued account');
+  });
+
+  it('WITH link for a REUSED account: copy says the account already existed', async () => {
+    inviteController.impl = async () => ({
+      uid: 'uid-reused',
+      email: STAFF_EMAIL,
+      role: 'branch_staff',
+      invited: false,
+      passwordResetLink: LINK,
+    });
+
+    await act(async () => {
+      openInviteModal(container);
+    });
+    await act(async () => {
+      fillInviteForm(container);
+    });
+    await act(async () => {
+      submitInviteForm(container);
+      await flush();
+    });
+
+    expect(container.textContent).toContain('already had a brand-issued account');
+    expect(container.textContent).not.toContain('was just created');
+  });
+
   it('WITH link: Copy writes the exact link and closing clears it', async () => {
     const writeText = vi.fn(async (_text: string) => {});
     Object.defineProperty(window.navigator, 'clipboard', {

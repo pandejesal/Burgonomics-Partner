@@ -993,10 +993,10 @@ async function reviewUnmatchedPetpoojaEvent(
 }
 
 /**
- * POST /staff/invite 200 body (functions/src/modules/auth/staffInvite.ts:30-44).
- * `invited` is true when a new Auth account was created; `passwordResetLink`
- * is present only when an existing account was reused — a single-use
- * credential link the brand delivers out-of-band. Treat it as a secret.
+ * POST /staff/invite 200 body (functions/src/modules/auth/staffInvite.ts:225-232).
+ * `invited` is true when a NEW Auth account was created. `passwordResetLink` is
+ * minted for EVERY invite (a created Admin-SDK account has no password at all;
+ * a reused brand-issued one gets a fresh single-use link) — treat it as a secret.
  */
 export interface StaffInviteResult {
   uid: string;
@@ -1860,10 +1860,10 @@ export const partnerFunctionsApi = {
    * writes the staff profile — the old direct users/ write was rules-denied
    * by design. No PIN is ever sent: staff set their own at first sign-in.
    *
-   * `passwordResetLink` is present ONLY when an existing account was reused
-   * (or a brand-created account the Admin SDK cannot mail): a single-use
-   * credential link the brand must deliver out-of-band. The caller surfaces
-   * it once in the handoff dialog and never logs, persists, or mails it.
+   * `passwordResetLink` is minted for EVERY invite: a newly created Admin-SDK
+   * account has no password at all, and a reused brand-issued account has its
+   * sessions revoked first. The caller surfaces it once in the handoff dialog
+   * and never logs, persists, or mails it.
    */
   async inviteStaff(params: {
     name: string;

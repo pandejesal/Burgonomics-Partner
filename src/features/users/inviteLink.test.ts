@@ -6,6 +6,7 @@ import {
   copyInviteLinkToClipboard,
   extractPasswordResetLink,
   isEmailUnverifiedRefusal,
+  isNewlyCreatedInvite,
 } from './inviteLink';
 
 const LINK = 'https://example.com/__/auth/action?mode=resetPassword&secretAbc123';
@@ -23,10 +24,22 @@ describe('extractPasswordResetLink', () => {
     ).toBe(LINK);
   });
 
-  it('reads as no link for a freshly created account', () => {
+  it('reads as no link when an older response carries none', () => {
     expect(
       extractPasswordResetLink({ uid: 'u1', email: 'a@b.in', role: 'branch_staff', invited: true }),
     ).toBeNull();
+  });
+
+  it('handles a CREATED account that (per the current server) does get a link', () => {
+    expect(
+      extractPasswordResetLink({
+        uid: 'u1',
+        email: 'a@b.in',
+        role: 'branch_staff',
+        invited: true,
+        passwordResetLink: LINK,
+      }),
+    ).toBe(LINK);
   });
 
   it.each([undefined, null, '', '   ', 42, { url: LINK }])(
@@ -40,6 +53,17 @@ describe('extractPasswordResetLink', () => {
     expect(extractPasswordResetLink(null)).toBeNull();
     expect(extractPasswordResetLink(undefined)).toBeNull();
     expect(extractPasswordResetLink(LINK)).toBeNull();
+  });
+});
+
+describe('isNewlyCreatedInvite', () => {
+  it('distinguishes a just-created account from a reused one', () => {
+    expect(isNewlyCreatedInvite({ invited: true })).toBe(true);
+    expect(isNewlyCreatedInvite({ invited: false })).toBe(false);
+    expect(isNewlyCreatedInvite({})).toBe(false);
+    expect(isNewlyCreatedInvite({ invited: 'true' })).toBe(false);
+    expect(isNewlyCreatedInvite(null)).toBe(false);
+    expect(isNewlyCreatedInvite(undefined)).toBe(false);
   });
 });
 

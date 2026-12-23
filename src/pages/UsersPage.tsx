@@ -12,6 +12,7 @@ import { CreateStaffModal } from '@/features/users/components/CreateStaffModal';
 import {
   copyInviteLinkToClipboard,
   extractPasswordResetLink,
+  isNewlyCreatedInvite,
   isEmailUnverifiedRefusal,
 } from '@/features/users/inviteLink';
 import { EditUserModal } from '@/components/users/EditUserModal';
@@ -47,7 +48,11 @@ export function UsersPage() {
   // One-time credential handoff: the server returns `passwordResetLink` when
   // the invite reused an existing account. It lives ONLY in this dialog state
   // — never logged, never persisted — and is cleared when the dialog closes.
-  const [inviteLink, setInviteLink] = useState<{ email: string; link: string } | null>(null);
+  const [inviteLink, setInviteLink] = useState<{
+    email: string;
+    link: string;
+    created: boolean;
+  } | null>(null);
   const [inviteLinkCopied, setInviteLinkCopied] = useState(false);
 
   // Revoke dialog: closing is blocked while the mutation is in flight so a
@@ -98,10 +103,15 @@ export function UsersPage() {
       const result = await inviteUser.mutateAsync(data);
       const link = extractPasswordResetLink(result);
       if (link) {
-        // Reused account: the server mailed nothing, so the brand delivers
-        // this one-time link out-of-band. Surfaced ONCE, in the dialog below.
+        // The server mailed nothing, so the brand delivers this one-time link
+        // out-of-band. Surfaced ONCE, in the dialog below. `invited` tells the
+        // dialog whether this account was just CREATED or reused.
         setInviteLinkCopied(false);
-        setInviteLink({ email: data.email, link });
+        setInviteLink({
+          email: data.email,
+          link,
+          created: isNewlyCreatedInvite(result),
+        });
       }
       toast.success('Staff invite recorded.');
     } catch (err) {
@@ -377,10 +387,11 @@ export function UsersPage() {
         callerRole={currentUser?.role ?? null}
       />
 
-      {/* One-time credential handoff: shown only when the invite reused an
-          existing account. The link is rendered once here — never toasted,
-          never mailed from the client, never auto-opened — and cleared from
-          state when this dialog closes. */}
+      {/* One-time credential handoff: the server returns `passwordResetLink` for
+          EVERY invite (a newly created Admin-SDK account has no password), so
+          the link is rendered once here — never toasted, never mailed from the
+          client, never auto-opened — and cleared from state when this dialog
+          closes. The copy distinguishes a JUST-CREATED account from a reuse. */}
       {inviteLink && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm select-none">
           <div
@@ -391,11 +402,14 @@ export function UsersPage() {
             className="bg-[#112415] border border-[#1E3A24] rounded-2xl w-full max-w-md p-6 space-y-4 text-white shadow-2xl"
           >
             <h3 id="invite-link-title" className="text-base font-bold text-white">
-              Invite recorded — share the sign-in link
+              {inviteLink.created
+                ? 'Staff account created — share the set-password link'
+                : 'Invite recorded — share the sign-in link'}
             </h3>
             <p className="text-xs text-zinc-300 leading-relaxed">
-              {inviteLink.email} already had an account, so no email was sent. Send this
-              one-time link to the staff member over a secure channel; it expires.
+              {inviteLink.created
+                ? `A brand-issued account was just created for ${inviteLink.email}, and no email was sent from the app. Send this one-time set-password link to the staff member over a secure channel; it expires.`
+                : `${inviteLink.email} already had a brand-issued account, so no email was sent. Send this one-time link to the staff member over a secure channel; it expires.`}
             </p>
             <div>
               <label
