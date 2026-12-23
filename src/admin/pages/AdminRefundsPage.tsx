@@ -608,15 +608,28 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
           <div className="flex items-center gap-2">
             <AlertOctagon size={16} className="text-rose-400 shrink-0" />
             <div>
-              <p className="font-bold">Live Refund Stream Unavailable</p>
+              <p className="font-bold">Refund ledger unavailable</p>
               <p className="text-[11px] text-rose-400/90 mt-0.5">
                 {streamError.includes("permission") ||
                 streamError.includes("PERMISSION_DENIED")
-                  ? "Access restricted: Your account does not have permission to stream live refund data."
+                  ? "Access restricted: Your account does not have permission to read refund data."
                   : streamError}
               </p>
             </div>
           </div>
+          {/* A one-shot ledger read has no live retry trigger of its own: without
+              this the only recovery was a full page reload. */}
+          <AdminButton
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setStreamError(null);
+              setLedgerRefreshKey((key) => key + 1);
+            }}
+          >
+            <RefreshCw size={13} className="mr-1" />
+            <span>Retry</span>
+          </AdminButton>
         </div>
       )}
 
@@ -809,12 +822,12 @@ export const AdminRefundsPage: React.FC<AdminRefundsPageProps> = ({
             <Info size={24} className="mx-auto mb-2 opacity-50" />
             <h5 className="font-bold text-gray-900 dark:text-white text-xs">
               {streamError
-                ? "Live Refund Stream Unavailable"
+                ? "Refund ledger unavailable"
                 : "No Refund Escalations Found"}
             </h5>
             <p className="text-[10px] text-gray-400 mt-0.5">
               {streamError
-                ? "Live refund records could not be retrieved from Firestore. Check permissions or network connection."
+                ? "The refund ledger request failed. Use Retry above, or check the connection and permissions."
                 : "There are no active refund requests matching this tab criteria."}
             </p>
           </div>

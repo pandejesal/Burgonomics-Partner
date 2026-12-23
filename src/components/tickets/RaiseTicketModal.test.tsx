@@ -124,3 +124,76 @@ describe('RaiseTicketModal forwarding', () => {
     expect(host.textContent).toContain('could not be verified');
   });
 });
+
+/**
+ * Outlet context (partner ops audit): a brand-wide account has no branchIds, so
+ * the form could never submit, and a multi-outlet owner always filed against
+ * the FIRST outlet. The modal now offers the real outlets and files against the
+ * one the operator picks.
+ */
+describe('RaiseTicketModal outlet context', () => {
+  const BRANCHES = [
+    { id: 'b1', name: 'Outlet One' },
+    { id: 'b2', name: 'Outlet Two' },
+  ];
+
+  async function renderWith(branches: Array<{ id: string; name: string }>, defaultBranchId?: string) {
+    await act(async () => {
+      root.render(
+        <RaiseTicketModal
+          isOpen
+          onClose={() => {}}
+          onSubmit={onSubmit}
+          defaultBranchId={defaultBranchId}
+          branches={branches}
+        />,
+      );
+    });
+  }
+
+  it('files against the outlet the operator selects, not branchIds[0]', async () => {
+    await renderWith(BRANCHES, 'b1');
+    await act(async () => {
+      setValue(fieldByPlaceholder('Missing Fries'), 'Missing fries in bag');
+      setValue(fieldByPlaceholder('Describe the incident'), 'Fries missing from sealed bag');
+      setValue(host.querySelector('#raise-ticket-outlet')!, 'b2');
+    });
+
+    const submit = [...host.querySelectorAll('button')].find((b) =>
+      (b.textContent ?? '').includes('Dispatch Ticket'),
+    );
+    await act(async () => {
+      submit!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ branchId: 'b2', branchName: 'Outlet Two' }),
+    );
+  });
+
+  it('lets a brand-wide account (no branchIds) choose an outlet instead of being refused', async () => {
+    await renderWith(BRANCHES, undefined);
+    // Nothing is preselected, so the operator must choose - and the refusal
+    // names the selector that IS on screen.
+    const submit = [...host.querySelectorAll('button')].find((b) =>
+      (b.textContent ?? '').includes('Dispatch Ticket'),
+    );
+    await act(async () => {
+      setValue(fieldByPlaceholder('Missing Fries'), 'Headline');
+      setValue(fieldByPlaceholder('Describe the incident'), 'Details');
+      submit!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(onSubmit).not.toHaveBeenCalled();
+    // The selector is on screen and required, so the operator chooses the outlet
+    // rather than being told to ask a manager for one.
+    const outlet = host.querySelector('#raise-ticket-outlet') as HTMLSelectElement;
+    expect(outlet).not.toBeNull();
+    expect(outlet.required).toBe(true);
+
+    await act(async () => {
+      setValue(outlet, 'b1');
+      submit!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ branchId: 'b1' }));
+  });
+});

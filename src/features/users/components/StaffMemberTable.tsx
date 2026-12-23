@@ -139,7 +139,12 @@ export function StaffMemberTable({
                   {member.branchIds && member.branchIds.length > 0 && (
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#0A0A0A] border border-[#1E3A24] text-[11px] text-zinc-300">
                       <Store className="w-3.5 h-3.5 text-[#4ADE80]" />
-                      <span>{getBranchName(member.branchIds[0])}</span>
+                      <span>
+                        {getBranchName(member.branchIds[0])}
+                        {member.branchIds.length > 1
+                          ? ` +${member.branchIds.length - 1} more`
+                          : ''}
+                      </span>
                     </span>
                   )}
 

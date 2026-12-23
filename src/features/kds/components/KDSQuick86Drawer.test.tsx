@@ -3,6 +3,9 @@ import { renderToString } from 'react-dom/server';
 import type { MenuItem } from '@/types';
 
 const mockState = vi.hoisted(() => ({
+  isLoading: false,
+  error: null as unknown,
+  refetch: vi.fn(),
   items: [
     {
       id: 'item-1',
@@ -44,6 +47,9 @@ const mockState = vi.hoisted(() => ({
 vi.mock('@/features/menu/hooks/useBranchMenu', () => ({
   useBranchMenu: () => ({
     items: mockState.items,
+    isLoading: mockState.isLoading,
+    error: mockState.error,
+    refetch: mockState.refetch,
     toggleAvailability: { mutate: mockState.mutate, isPending: false },
     markItem86: { mutate: vi.fn(), isPending: false },
   }),
@@ -160,5 +166,34 @@ describe('KDSQuick86Drawer', () => {
     expect(args).toEqual({ itemId: 'item-2', available: true });
     mockState.mutate(args);
     expect(mockState.mutate).toHaveBeenCalledWith({ itemId: 'item-2', available: true });
+  });
+});
+
+/**
+ * The drawer used to read a failed/loading menu as a confidently EMPTY one: the
+ * kitchen saw "0 in stock • 0 86'd" and "No menu items found" during exactly
+ * the outage where it needed a retry, and could conclude everything was in
+ * stock. Counts are now unknown, and a read failure is an alert with Retry.
+ */
+describe('KDSQuick86Drawer menu read honesty', () => {
+  it('does not present a failed menu read as an empty menu', () => {
+    mockState.error = new Error('permission denied reading products');
+    const html = renderToString(<KDSQuick86Drawer isOpen onClose={() => {}} />);
+    expect(html).toContain('Stock list could not be read');
+    expect(html).toContain('NOT an empty menu');
+    expect(html).toContain('permission denied reading products');
+    expect(html).toContain('Retry');
+    expect(html).toContain('stock counts unknown');
+    expect(html).not.toContain('No menu items found for this outlet.');
+    mockState.error = null;
+  });
+
+  it('shows loading, not zero counts or an empty menu', () => {
+    mockState.isLoading = true;
+    const html = renderToString(<KDSQuick86Drawer isOpen onClose={() => {}} />);
+    expect(html).toContain('Loading menu');
+    expect(html).toContain('stock counts unknown');
+    expect(html).not.toContain('No menu items found for this outlet.');
+    mockState.isLoading = false;
   });
 });

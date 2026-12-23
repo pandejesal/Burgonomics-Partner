@@ -151,7 +151,10 @@ describe('Team & Staff — raw Firestore rows cannot crash the roster', () => {
     expect(user.role).toBe('');
     expect(user.branchIds).toEqual([]);
     expect(user.cityIds).toEqual(['Surat']);
-    expect(user.active).toBe(true);
+    // `active` is FAIL-CLOSED (server demands `active === true`), so a truthy
+    // non-boolean like 'yes' is NOT proof of an active account. A missing/invalid
+    // flag used to render an unprovisioned operator as live.
+    expect(user.active).toBe(false);
     expect(user.pinSet).toBe(false);
   });
 

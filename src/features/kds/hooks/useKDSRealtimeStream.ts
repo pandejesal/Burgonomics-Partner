@@ -1850,7 +1850,11 @@ export function useKDSRealtimeStream() {
   // background HTTP poll: a successful useOrders refetch proves the REST
   // read worked, not that the displayed makeline moved, so stamping it here
   // is exactly the frozen-board lie this field exists to prevent.
-  const [lastRefreshAt, setLastRefreshAt] = useState<number>(Date.now());
+  // 0 = "no snapshot has ever arrived". Initialising to Date.now() made the
+  // header claim "last good data 0s old" (and keeps counting) beside a
+  // Connecting… badge before any data was received; a scope switch already resets
+  // it to 0, so mount now matches that honest state.
+  const [lastRefreshAt, setLastRefreshAt] = useState<number>(0);
   /** Last watchdog-forced refresh (throttles a dead feed to one per window). */
   const lastWatchdogAttemptRef = useRef<number>(0);
 

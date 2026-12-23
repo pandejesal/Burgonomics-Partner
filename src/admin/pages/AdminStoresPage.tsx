@@ -2661,13 +2661,11 @@ const AdminStoresContent: React.FC<{
                                   .map((n) => n[0])
                                   .join("")}
                               </div>
-                              <span
-                                className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white dark:border-[#1C1C1E] ${
-                                  member.isOnline
-                                    ? "bg-emerald-500"
-                                    : "bg-gray-300"
-                                }`}
-                              />
+                              {/* NO presence dot: nothing in this app writes a
+                                  live presence/heartbeat (the only writer sets
+                                  isOnline false on add), so a green dot would
+                                  claim an observation the console cannot make.
+                                  Last-activity time is shown where it exists. */}
                             </div>
                             <div>
                               <span className="block text-xs font-black text-gray-900 dark:text-white">

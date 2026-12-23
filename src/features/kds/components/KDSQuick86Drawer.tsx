@@ -97,7 +97,7 @@ export function KDSQuick86Drawer({
 }: KDSQuick86DrawerProps) {
   const [query, setQuery] = useState('');
   const online = useOnlineStatus();
-  const { items, toggleAvailability, markItem86 } = useBranchMenu(branchId);
+  const { items, isLoading, error, refetch, toggleAvailability, markItem86 } = useBranchMenu(branchId);
   void markItem86;
 
   // `undefined` = caller does not scope this drawer; `null` (or the persisted
@@ -189,7 +189,11 @@ export function KDSQuick86Drawer({
           <div className="min-w-0">
             <h2 id="kds-quick86-title" className="text-sm font-black uppercase tracking-wider">86 / Stock</h2>
             <p className="text-[11px] text-neutral-400 font-medium">
-              1-tap online-ordering toggle &bull; {inStockCount} in stock &bull; {outCount} 86&rsquo;d
+              {isLoading
+                ? 'Loading menu… stock counts unknown'
+                : error
+                  ? 'Menu unavailable — stock counts unknown'
+                  : `1-tap online-ordering toggle \u2022 ${inStockCount} in stock \u2022 ${outCount} 86\u2019d`}
             </p>
             <p className="text-[10px] text-neutral-500">
               POS availability is toggled at the Petpooja POS.
@@ -329,7 +333,31 @@ export function KDSQuick86Drawer({
         </div>
 
         <div className="flex-1 overflow-y-auto px-4 py-3">
-          {filtered.length === 0 ? (
+          {error ? (
+            <div role="alert" className="space-y-2 rounded-xl border border-rose-800/60 bg-rose-950/40 p-3">
+              <p className="text-xs text-rose-100 font-semibold">Stock list could not be read.</p>
+              <p className="text-[11px] text-rose-200/80">
+                This is NOT an empty menu and the counts are unknown — do not assume
+                everything is in stock.
+              </p>
+              <p className="text-[10px] font-mono text-rose-300/70 break-words">
+                {error instanceof Error ? error.message : String(error)}
+              </p>
+              {refetch && (
+                <button
+                  type="button"
+                  onClick={() => void refetch()}
+                  className="min-h-11 px-3 py-1.5 rounded-lg bg-rose-900/50 hover:bg-rose-900 border border-rose-700 text-rose-100 font-bold text-xs cursor-pointer"
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          ) : isLoading ? (
+            <p className="text-xs text-neutral-400 italic py-6 text-center" role="status">
+              Loading menu…
+            </p>
+          ) : filtered.length === 0 ? (
             <p className="text-xs text-neutral-500 italic py-6 text-center">
               {query.trim()
                 ? `No items match "${query.trim()}".`

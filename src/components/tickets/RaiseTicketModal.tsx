@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Send, Paperclip, ShieldAlert, Sparkles } from 'lucide-react';
 import { toast } from "sonner";
 import type { TicketCategory, TicketPriority } from '@/types';
@@ -21,6 +21,12 @@ interface RaiseTicketModalProps {
   }) => Promise<void>;
   defaultBranchId?: string;
   defaultBranchName?: string;
+  /**
+   * Outlets the caller may file against. With a selector the operator picks the
+   * REAL outlet (a brand-wide account has no branchIds, so it could never submit
+   * at all; a multi-outlet owner was always filed against the first one).
+   */
+  branches?: Array<{ id: string; name: string }>;
   loading?: boolean;
 }
 
@@ -32,9 +38,17 @@ export const RaiseTicketModal: React.FC<RaiseTicketModalProps> = ({
   // silently misrouted tickets from operators without branch context.
   defaultBranchId = '',
   defaultBranchName = '',
+  branches = [],
   loading = false,
 }) => {
   const [title, setTitle] = useState('');
+  const [branchId, setBranchId] = useState(defaultBranchId);
+  // The parent may change the default outlet (or open the modal for a different
+  // one) while this component stays mounted; a stale selection would file the
+  // ticket against the wrong outlet. Re-sync on open / prop change.
+  useEffect(() => {
+    if (isOpen) setBranchId(defaultBranchId);
+  }, [isOpen, defaultBranchId]);
   const [category, setCategory] = useState<TicketCategory>('wrong_item' as any);
   const [priority, setPriority] = useState<TicketPriority>('high');
   const [targetTier, setTargetTier] = useState<'branch' | 'brand_support' | 'developer_team'>('branch');
@@ -98,8 +112,11 @@ export const RaiseTicketModal: React.FC<RaiseTicketModalProps> = ({
       toast.error(msg);
       return;
     }
-    if (!defaultBranchId) {
-      const msg = 'No branch context — ask your manager to assign your outlet before raising tickets.';
+    if (!branchId) {
+      const msg =
+        branches.length > 0
+          ? 'Select the outlet this ticket is about.'
+          : 'No branch context — ask your manager to assign your outlet before raising tickets.';
       setFormError(msg);
       toast.error(msg);
       return;
@@ -122,8 +139,8 @@ export const RaiseTicketModal: React.FC<RaiseTicketModalProps> = ({
       priority,
       targetTier,
       message: message.trim(),
-      branchId: defaultBranchId,
-      branchName: defaultBranchName,
+      branchId,
+      branchName: branches.find((branch) => branch.id === branchId)?.name || defaultBranchName,
       attachments: attachmentUrl.trim() ? [attachmentUrl.trim()] : [],
       ...(orderId.trim() ? { orderId: orderId.trim() } : {}),
       ...(customerPhone.trim() ? { customerPhone: customerPhone.trim() } : {}),
@@ -190,6 +207,27 @@ export const RaiseTicketModal: React.FC<RaiseTicketModalProps> = ({
         <form onSubmit={handleSubmit} className="p-5 space-y-3.5 flex-1 min-h-0 overflow-y-auto">
           {formError && (
             <div role="alert" className="p-3 rounded-xl bg-rose-950/60 border border-rose-800/60 text-rose-300 text-xs">{formError}</div>
+          )}
+          {branches.length > 0 && (
+            <div>
+              <label htmlFor="raise-ticket-outlet" className="block text-xs font-semibold text-zinc-300 mb-1.5">
+                Outlet this ticket is about <span className="text-accent-light">*</span>
+              </label>
+              <select
+                id="raise-ticket-outlet"
+                required
+                value={branchId}
+                onChange={(e) => setBranchId(e.target.value)}
+                className="min-h-11 w-full px-3.5 py-2.5 text-xs bg-bg border border-border rounded-xl text-white focus:outline-none focus:border-accent"
+              >
+                <option value="">Select outlet…</option>
+                {branches.map((branch) => (
+                  <option key={branch.id} value={branch.id}>
+                    {branch.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           )}
           <div>
             <label className="block text-xs font-semibold text-zinc-300 mb-1.5">

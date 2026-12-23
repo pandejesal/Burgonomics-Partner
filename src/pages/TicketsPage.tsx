@@ -2,6 +2,7 @@ import React, { useState, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTickets } from "@/hooks/useTickets";
 import { useAuthStore } from "@/stores/authStore";
+import { useBranches } from "@/hooks/useBranches";
 import { RaiseTicketModal } from "@/components/tickets/RaiseTicketModal";
 import {
   TicketQueueTable,
@@ -33,6 +34,7 @@ export function TicketsPage({
   initialTickets,
 }: { initialTickets?: Ticket[] } = {}) {
   const { user } = useAuthStore();
+  const { branches } = useBranches();
   const canResolveTicket = canResolveTicketRole(user?.role);
   const canEscalateTicket = canEscalateTicketRole(user?.role);
   const [activeTierTab, setActiveTierTab] = useState<
@@ -386,6 +388,7 @@ export function TicketsPage({
           onClose={() => setShowRaiseModal(false)}
           onSubmit={handleRaiseTicket}
           defaultBranchId={user?.branchIds?.[0]}
+          branches={branches.map((branch) => ({ id: branch.id, name: branch.name }))}
         />
       )}
     </div>

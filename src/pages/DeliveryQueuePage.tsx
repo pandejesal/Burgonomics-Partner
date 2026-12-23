@@ -18,6 +18,8 @@ import type { Order } from '@/types';
 import { useAppStore } from '@/stores/appStore';
 import { useAuthStore } from '@/stores/authStore';
 import { useOrders } from '@/hooks/useOrders';
+import { canReadAliasedStoreOrders } from '@/utils/orderContract';
+import { deliveryStoreIdsForBranches } from '@/utils/storeBranchRegistry';
 import { isActiveDeliveryOrder } from '@/features/delivery/utils/dispatchability';
 import { hasAssignedRider } from '@/features/delivery/riderEvidence';
 import { canWriteOrderStatusRole } from '@/features/orders/orderWriteRoles';
@@ -160,6 +162,7 @@ export function DeliveryQueuePage() {
   // regional_manager and customer may view the queue but must not be offered
   // dispatch/cancel/rebook controls the server will refuse.
   const role = useAuthStore((s) => s.user?.role);
+  const userBranchIds = useAuthStore((s) => s.user?.branchIds);
   const canWriteDispatch = canWriteOrderStatusRole(role);
   const noop = () => undefined;
   const {
@@ -199,6 +202,13 @@ export function DeliveryQueuePage() {
     [selectedBranchId, accessibleBranchIds],
   );
   const { orders: scopedOrders = [] } = useOrders();
+  // Branch-scoped roles cannot issue the store.id-shaped Delivery alias read, so
+  // linked Delivery tickets never reach this queue. Say the queue is narrowed
+  // instead of letting its counts/empty state read as complete (KDS and Orders
+  // already disclose this).
+  const deliveryAliasExcluded =
+    !canReadAliasedStoreOrders(role) &&
+    deliveryStoreIdsForBranches(Array.isArray(userBranchIds) ? userBranchIds : []).length > 0;
   const deliveryOrders = useMemo(
     () => filterActiveDeliveryOrders(scopedOrders, effectiveBranchId),
     [scopedOrders, effectiveBranchId],
@@ -250,6 +260,18 @@ export function DeliveryQueuePage() {
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-16 select-none">
+      {/* Branch-scoped roles cannot read the Delivery alias: the queue is
+          narrowed, and its counts/empty state must not read as complete. */}
+      {deliveryAliasExcluded && (
+        <p
+          role="note"
+          className="rounded-2xl border border-amber-500/40 bg-amber-950/40 px-4 py-2.5 text-[11px] font-semibold text-amber-200"
+        >
+          Delivery-linked orders are not listed for this role, so this queue is
+          narrower than the outlet&apos;s full delivery load.
+        </p>
+      )}
+
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
         <div>
