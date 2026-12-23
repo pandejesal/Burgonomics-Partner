@@ -537,17 +537,57 @@ export function KDSPage() {
   // order ids containing '_' (the old lastIndexOf('_') split mis-attributed
   // them).
   const liveOrderIdsKey = activeOrders.map((o: Order) => o.id).sort().join('|');
+  // Statuses participate in the dependency: a RECALL does not change the id set,
+  // so the id-join alone would never notice it.
+  const statusSignature = activeOrders
+    .map((o: Order) => {
+      const rawStatus = o.status as unknown;
+      const code =
+        typeof rawStatus === 'string'
+          ? rawStatus
+          : String((rawStatus as { code?: unknown } | null)?.code ?? '');
+      return `${o.id}:${code}`;
+    })
+    .sort()
+    .join('|');
+  /**
+   * Codes that put a ticket back in the "pending" column. A recall moves an
+   * order BACK to one of these; clearing its checklist is what stops a fully
+   * ticked list from resurrecting (one tap away from "Mark Food Ready" without
+   * re-verifying the items).
+   */
+  const KDS_PENDING_CODES = new Set(['PLACED', 'ORDER_PLACED', 'PENDING', 'CONFIRMED']);
+  const previousStatusCodesRef = useRef<Map<string, string>>(new Map());
   useEffect(() => {
     if (isLoading || streamError) return;
     // Unverified data must never prune: before the first verified snapshot
     // (cold start, scope switch) `activeOrders` is the fenced EMPTY list, so
     // pruning here would wipe the persisted checklist and queued SLA
-    // announcements for orders that have not been proven gone — they would
+    // announcements for orders that have not been proven gone - they would
     // still be on the makeline when the data lands.
     if (!dataVerified) return;
     const live = new Set(activeOrders.map((o: Order) => o.id));
-    // Breach announcements are per order, not per render: drop ids that left
-    // the makeline so the set (and a re-fired breach) stays truthful.
+    const previousCodes = previousStatusCodesRef.current;
+    const recalled = new Set<string>();
+    const nextCodes = new Map<string, string>();
+    for (const order of activeOrders) {
+      const rawStatus = order.status as unknown;
+      const code = (
+        typeof rawStatus === 'string'
+          ? rawStatus
+          : String((rawStatus as { code?: unknown } | null)?.code ?? '')
+      )
+        .trim()
+        .toUpperCase();
+      nextCodes.set(order.id, code);
+      const previousCode = previousCodes.get(order.id);
+      if (previousCode && previousCode !== code && KDS_PENDING_CODES.has(code)) {
+        recalled.add(order.id);
+      }
+    }
+    previousStatusCodesRef.current = nextCodes;
+    // Breach announcements are per order, not per render: drop ids that left the
+    // makeline so the set (and a re-fired breach) stays truthful.
     for (const id of announcedSlaBreachesRef.current) {
       if (!live.has(id)) announcedSlaBreachesRef.current.delete(id);
     }
@@ -560,7 +600,9 @@ export function KDSPage() {
     setCheckedItems((prev) => {
       const keys = Object.keys(prev).filter((k) => {
         const orderId = k.split(CHECKLIST_SEP).slice(0, -1).join(CHECKLIST_SEP);
-        return live.has(orderId);
+        // Gone from the board OR recalled to pending: in both cases the ticked
+        // list must not survive into a state that needs re-verification.
+        return live.has(orderId) && !recalled.has(orderId);
       });
       if (keys.length === Object.keys(prev).length) return prev;
       const next: Record<string, boolean> = {};
@@ -568,12 +610,12 @@ export function KDSPage() {
       try {
         window.localStorage.setItem(CHECKLIST_KEY, JSON.stringify(next));
       } catch {
-        /* storage unavailable — ephemeral state only */
+        /* storage unavailable - ephemeral state only */
       }
       return next;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLoading, streamError, dataVerified, liveOrderIdsKey]);
+  }, [isLoading, streamError, dataVerified, liveOrderIdsKey, statusSignature]);
 
   // SLA-breach announcer: each card reports its breach once (KOTTimerBadge
   // guards per mount); the page announces each breached order exactly once
