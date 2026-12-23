@@ -445,6 +445,23 @@ export function isKdsBumpQuarantined(
 }
 
 /**
+ * Watchdog decision for a silent makeline. True only when the on-screen data is
+ * older than the watchdog window AND no forced refresh was attempted within that
+ * same window - a dead feed must not re-subscribe on every 15s tick, and the
+ * REGIONAL path has no scoped listener to restart, so its recovery is the
+ * `refresh()` path (invalidate + refetch), not an epoch bump.
+ */
+export function shouldForceKdsRefresh(
+  nowMs: number,
+  lastRefreshAt: number,
+  lastAttemptAt: number,
+  windowMs: number = KDS_SNAPSHOT_WATCHDOG_MS,
+): boolean {
+  if (nowMs - lastRefreshAt <= windowMs) return false;
+  return nowMs - lastAttemptAt >= windowMs;
+}
+
+/**
  * Module-level quarantine (not a per-mount ref): a KDS page remount must not
  * resurrect a row whose server call already succeeded. A page reload loses it
  * because the failed storage write means there is nothing durable to write;
@@ -1377,7 +1394,7 @@ export function useKDSRealtimeStream() {
           status === "ready_for_pickup"
         );
       }),
-    [displayedOrders, selectedBranchId],
+    [displayedOrders, selectedBranchId, effectiveSelectedBranchId],
   );
 
   // `accepted` is the server's alias for a confirmed, just-placed order (the
@@ -1834,6 +1851,8 @@ export function useKDSRealtimeStream() {
   // read worked, not that the displayed makeline moved, so stamping it here
   // is exactly the frozen-board lie this field exists to prevent.
   const [lastRefreshAt, setLastRefreshAt] = useState<number>(Date.now());
+  /** Last watchdog-forced refresh (throttles a dead feed to one per window). */
+  const lastWatchdogAttemptRef = useRef<number>(0);
 
   // Snapshot-age watchdog: if the listener goes silent while the device
   // reports online (dead socket, throttled WebView), force a listener
@@ -1844,9 +1863,18 @@ export function useKDSRealtimeStream() {
     // skip the watchdog wiring instead of crashing.
     if (typeof window === "undefined") return undefined;
     const checkAge = () => {
-      if (Date.now() - lastRefreshAt > KDS_SNAPSHOT_WATCHDOG_MS) {
-        setListenerEpoch((epoch) => epoch + 1);
+      const nowMs = Date.now();
+      if (
+        !shouldForceKdsRefresh(nowMs, lastRefreshAt, lastWatchdogAttemptRef.current)
+      ) {
+        return;
       }
+      lastWatchdogAttemptRef.current = nowMs;
+      // The SAME recovery the Retry button uses. A regional makeline reads
+      // through `useOrders` and has no scoped listener to restart, so bumping
+      // `listenerEpoch` was a no-op there - the silently stalled feed the
+      // watchdog exists for was never resubscribed.
+      refresh();
     };
     const timer = window.setInterval(checkAge, 15000);
     // Waking/foregrounding is exactly when a throttled listener went stale:
@@ -1862,7 +1890,7 @@ export function useKDSRealtimeStream() {
       doc?.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", checkAge);
     };
-  }, [isOnline, streamHydrated, lastRefreshAt]);
+  }, [isOnline, streamHydrated, lastRefreshAt, refresh]);
 
   // A7 #2 honesty: which feeds returned a FULL page. A capped feed means older
   // still-open tickets may sit outside the window — tracked per feed so a
