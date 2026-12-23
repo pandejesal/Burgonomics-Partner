@@ -2362,6 +2362,10 @@ export function useKDSRealtimeStream() {
           limit: OPEN_ORDER_PAGE_SIZE,
         })
           .then((aliased) => {
+            // A superseded generation must not flip the degraded banner: its
+            // read may resolve after teardown and claim the snapshot is fine
+            // (or failed) while the CURRENT generation has not answered.
+            if (!alive) return;
             if (!ingestionGate.isCurrent(mergeToken)) return;
             if (latestAuthScopeKeyRef.current !== mergeScope) return;
             setAliasStoreDegraded(false);
@@ -2392,6 +2396,7 @@ export function useKDSRealtimeStream() {
             logger.warn("kds.alias_stream_merge_failed", {
               message: err?.message,
             });
+            if (!alive) return;
             if (!ingestionGate.isCurrent(mergeToken)) return;
             if (latestAuthScopeKeyRef.current !== mergeScope) return;
             setAliasStoreDegraded(true);
