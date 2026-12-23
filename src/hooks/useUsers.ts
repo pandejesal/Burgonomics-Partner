@@ -331,8 +331,10 @@ function asTeamTime(value: unknown): string | undefined {
  *
  * This is display normalization only: an unknown/blank role is preserved as
  * empty/unknown for the generic badge and never promoted to a known role, so
- * no RBAC claim is fabricated. Missing active/pinSet retain the legacy
- * optimistic defaults; explicit false stays false.
+ * no RBAC claim is fabricated. `active`/`pinSet` are FAIL-CLOSED, matching the
+ * server (`isAccountActive` requires `active === true`): a missing flag is
+ * shown as "not active"/"no PIN", never optimistically as true - a roster that
+ * claims an unprovisioned operator is live invites dispatch to a closed account.
  */
 export function normalizeTeamUserDoc(id: string, raw: unknown): TeamUser {
   const data =
@@ -348,8 +350,8 @@ export function normalizeTeamUserDoc(id: string, raw: unknown): TeamUser {
     role: (typeof data.role === 'string' ? data.role : '') as UserRole,
     branchIds: asTeamStringArray(data.branchIds),
     cityIds: asTeamStringArray(data.cityIds),
-    active: 'active' in data ? Boolean(data.active) : true,
-    pinSet: 'pinSet' in data ? Boolean(data.pinSet) : true,
+    active: data.active === true,
+    pinSet: data.pinSet === true,
     pin: asTeamText(data.pin) || undefined,
     hashedPin: asTeamText(data.hashedPin) || undefined,
     lastActiveAt: asTeamTime(data.lastActiveAt),
@@ -408,10 +410,12 @@ export function mergeStaffRegistryRow(
     branchIds: 'branchIds' in reg ? asTeamStringArray(reg.branchIds) : profileUser.branchIds,
     cityIds: 'cityIds' in reg ? asTeamStringArray(reg.cityIds) : profileUser.cityIds,
     // Suspension is server-owned on BOTH rows: an explicit false on either
-    // wins, and a missing flag is legacy-active.
-    active: reg.active === false || profileUser.active === false ? false : true,
+    // wins. ACTIVE requires proof: the server's `isAccountActive()` reads the
+    // users profile and demands `active === true`, so a registry row or profile
+    // without that flag is shown INACTIVE rather than optimistically active.
+    active: reg.active === false ? false : profileUser.active === true,
     // Nothing proves a PIN exists without a profile document.
-    pinSet: hasProfile ? profileUser.pinSet : false,
+    pinSet: hasProfile && profileUser.pinSet === true,
     name: profileUser.name || asTeamText(reg.name),
     email: profileUser.email || asTeamText(reg.email),
   };

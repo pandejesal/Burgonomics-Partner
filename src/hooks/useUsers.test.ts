@@ -135,11 +135,23 @@ describe('mergeStaffRegistryRow (admins authority + users profile)', () => {
     ).toBe(false);
   });
 
-  it('keeps a registry row with no profile and claims no PIN', () => {
+  it('keeps a registry row with no profile and claims no PIN or activation', () => {
     const row = mergeStaffRegistryRow('u1', { role: 'branch_owner' }, null);
     expect(row.id).toBe('u1');
     expect(row.role).toBe('branch_owner');
     expect(row.pinSet).toBe(false);
-    expect(row.active).toBe(true);
+    // Fail-closed: the server denies a profile without `active === true`.
+    expect(row.active).toBe(false);
+  });
+
+  it('a profile with a missing active flag is NOT shown active', () => {
+    const row = mergeStaffRegistryRow('u1', { role: 'branch_staff' }, { name: 'Asha' });
+    expect(row.active).toBe(false);
+    const provisioned = mergeStaffRegistryRow(
+      'u1',
+      { role: 'branch_staff' },
+      { name: 'Asha', active: true },
+    );
+    expect(provisioned.active).toBe(true);
   });
 });
