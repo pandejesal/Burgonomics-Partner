@@ -167,6 +167,54 @@ describe('kdsAudio — two-tone doorbell chime', () => {
     }
   });
 
+  it('mute holds for the session when storage throws (the toolbar must not lie)', () => {
+    // Storage disabled / zero quota: the preference cannot be read back, but the
+    // operator's in-session choice must still silence the board.
+    const original = (globalThis as unknown as Record<string, unknown>).localStorage;
+    const throwing = {
+      getItem: vi.fn(() => {
+        throw new Error('SecurityError');
+      }),
+      setItem: vi.fn(() => {
+        throw new Error('SecurityError');
+      }),
+    };
+    (globalThis as unknown as Record<string, unknown>).localStorage = throwing;
+    try {
+      setKDSAudioMuted(true);
+      expect(isKDSAudioMuted()).toBe(true);
+      const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
+      syncKDSAlarmState(3);
+      // Still muted: no repeat loop may start while the toolbar shows muted.
+      expect(setIntervalSpy).not.toHaveBeenCalled();
+    } finally {
+      (globalThis as unknown as Record<string, unknown>).localStorage = original;
+      setKDSAudioMuted(false);
+    }
+  });
+
+  it('a mute during an in-flight resume never sounds the queued cue', async () => {
+    mockCtx.state = 'suspended';
+    let finishResume: (() => void) | null = null;
+    (mockCtx as any).resume = vi.fn(
+      () =>
+        new Promise<void>((resolveFn) => {
+          finishResume = () => {
+            mockCtx.state = 'running';
+            resolveFn();
+          };
+        }),
+    );
+    setKDSAudioMuted(false);
+    playKDSChime();
+    // The operator mutes BEFORE the resume settles.
+    setKDSAudioMuted(true);
+    finishResume?.();
+    await vi.waitFor(() => expect((mockCtx as any).state).toBe('running'));
+    expect(mockCtx.createOscillator).not.toHaveBeenCalled();
+    setKDSAudioMuted(false);
+  });
+
   it('repeats the chime every 10 seconds while orders are pending', () => {
     expect(KDS_ALARM_REPEAT_MS).toBe(10000);
 

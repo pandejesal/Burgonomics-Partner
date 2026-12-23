@@ -189,6 +189,8 @@ export function isKDSAudioUnlocked(): boolean {
  * Mute state helpers
  */
 const MUTE_STORAGE_KEY = 'burgonomics_kds_muted';
+/** Last known mute choice. Survives a throwing/unavailable storage read. */
+let mutedCache: boolean | null = null;
 
 export function isKDSAudioMuted(): boolean {
   if (typeof window === 'undefined') return false;
@@ -196,13 +198,18 @@ export function isKDSAudioMuted(): boolean {
   // zero quota). This runs in a render-time initialiser, so an unguarded throw
   // took down the whole KDS page for a mute preference.
   try {
-    return localStorage.getItem(MUTE_STORAGE_KEY) === 'true';
+    mutedCache = localStorage.getItem(MUTE_STORAGE_KEY) === 'true';
+    return mutedCache;
   } catch {
-    return false;
+    // Storage disabled / zero quota (a WebView this module explicitly
+    // supports): the in-session choice must still hold, otherwise the next
+    // ticket re-arms the alarm while the toolbar shows muted.
+    return mutedCache ?? false;
   }
 }
 
 export function setKDSAudioMuted(muted: boolean): void {
+  mutedCache = muted;
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(MUTE_STORAGE_KEY, muted ? 'true' : 'false');
@@ -211,6 +218,9 @@ export function setKDSAudioMuted(muted: boolean): void {
   }
   if (muted) {
     stopRepeatingKDSAlarm();
+    // A cue scheduled before Mute (or queued behind an AudioContext resume)
+    // must not sound after the operator silenced the board.
+    stopActiveChimes();
   } else if (currentPendingCount > 0 && !repeatIntervalId) {
     // Re-arm the repeating alarm from the live backend count so an unmute
     // never leaves a silent kitchen with unacknowledged orders.
@@ -281,11 +291,28 @@ export function playKDSChime(gainMultiplier?: number): void {
     }
     isAudioUnlocked = true;
     setAudioBlocked(false);
-    if (pendingGain !== null) scheduleChime(ctx, pendingGain);
+    // Re-check MUTE: the operator may have muted while the resume was in
+    // flight, and a silenced kitchen must stay silent.
+    if (pendingGain !== null && !isKDSAudioMuted()) scheduleChime(ctx, pendingGain);
   });
 }
 
 /** Schedule the two tones. Only called with a context already `running`. */
+/** Oscillators of a cue that has been scheduled but not finished sounding. */
+const activeChimeOscillators = new Set<OscillatorNode>();
+
+/** Silence an already-scheduled cue (Mute must be immediate, not "next tick"). */
+function stopActiveChimes(): void {
+  for (const osc of [...activeChimeOscillators]) {
+    try {
+      osc.stop();
+    } catch {
+      /* already stopped by its own schedule */
+    }
+    activeChimeOscillators.delete(osc);
+  }
+}
+
 function scheduleChime(ctx: AudioContext, gainMultiplier?: number): void {
   const multiplier = clampGainMultiplier(gainMultiplier);
   const now = ctx.currentTime;
@@ -310,6 +337,8 @@ function scheduleChime(ctx: AudioContext, gainMultiplier?: number): void {
     osc.connect(gainNode);
     gainNode.connect(ctx.destination);
 
+    activeChimeOscillators.add(osc);
+    osc.onended = () => activeChimeOscillators.delete(osc);
     osc.start(now + time);
     osc.stop(now + time + duration);
   });
