@@ -51,8 +51,27 @@ import { WALK_IN_CUSTOMER_ID } from "@/features/orders/utils/walkInOrder";
 import type { Order, OrderStatus } from "@/types";
 import { useOnlineStatus } from "@/components/ui/OfflineBanner";
 
-export interface RecalledOrderHistory {
-  order: Order;
+/**
+ * Bumped statuses a Recall can NEVER undo: the server freezes terminal orders
+ * before it even compares `expectedStatus`, so a recall here is a guaranteed
+ * 409 - and that 409 is `ORDER_STATUS_CONFLICT`, which the UI reports as
+ * "another terminal already moved this order". Offering the control was a dead
+ * button with misleading copy.
+ */
+const TERMINAL_BUMP_TARGETS = new Set([
+  "delivered",
+  "completed",
+  "picked_up",
+  "cancelled",
+  "canceled",
+  "refunded",
+  "failed",
+]);
+function isTerminalBumpTarget(status: unknown): boolean {
+  return TERMINAL_BUMP_TARGETS.has(String(status ?? "").trim().toLowerCase());
+}
+
+export interface RecalledOrderHistory {  order: Order;
   previousStatus: OrderStatus;
   /**
    * The status this bump PRODUCED. Recall's precondition is this exact status,
@@ -774,6 +793,8 @@ export function useKDSRealtimeStream() {
   // arrives — this latch is what still protects those fresh rows from being
   // replaced by cached rows. Reset only on an authorisation-scope change.
   const globalServerFreshRef = useRef<boolean>(false);
+  /** Has the SCOPED path already displayed a server-fresh page for this scope? */
+  const scopedServerFreshRef = useRef<boolean>(false);
 
   // Resubscribe + refetch. Declared before bumpOrder so a stale-precondition
   // (409) failure can force the board to catch up with the terminal that won.
@@ -1461,7 +1482,11 @@ export function useKDSRealtimeStream() {
         // A late success from an abandoned scope must not publish a recall
         // entry into the newly mounted scope. The request itself was already
         // issued and cannot be un-sent; only this UI record is withheld.
-        if (targetOrder && latestAuthScopeKeyRef.current === callScope) {
+        if (
+          targetOrder &&
+          latestAuthScopeKeyRef.current === callScope &&
+          !isTerminalBumpTarget(targetStatus)
+        ) {
           const entry: RecalledOrderHistory = {
             order: { ...targetOrder },
             previousStatus: targetOrder.status,
@@ -1724,6 +1749,10 @@ export function useKDSRealtimeStream() {
       pageScopeRef.current = authScopeKey;
       globalPagesRef.current = new Map();
       globalServerFreshRef.current = false;
+      // Scoped freshness is per-SCOPE (not per resubscribe): a cache page from
+      // a resubscribed generation must not overwrite a board a server-fresh
+      // generation already displayed.
+      scopedServerFreshRef.current = false;
       setHasVerifiedLiveData(false);
       setVerifiedScope(null);
       setStreamHydrated(false);
@@ -1974,12 +2003,30 @@ export function useKDSRealtimeStream() {
     const ingest = (
       rawDocs: Array<{ id: string; data: Record<string, any> }>,
       from: KdsFeedId = "primary",
-      options?: { fromCache?: boolean; ownFromCache?: boolean },
+      options?: { fromCache?: boolean; ownFromCache?: boolean; scoped?: boolean },
     ): void => {
       if (!alive) return;
       // A feed that errored in this generation is terminal: a late snapshot or
       // merge from it must not publish data or advertise recovery.
       if (feedFailures.has(from)) return;
+      // A CACHE-sourced page from the SCOPED path must not overwrite a board a
+      // server-fresh scoped generation already put on screen (the global feed
+      // has the same guard in `ingestGlobalPage`). Without it a Retry/
+      // resubscribe could resurrect bumped tickets, regress the pending count,
+      // re-arm the alarm and prune checklists from a stale cache page.
+      if (
+        options?.scoped &&
+        options.fromCache &&
+        scopedServerFreshRef.current
+      ) {
+        deliveredFeeds.delete(from);
+        publishReadiness();
+        streamHydratedRef.current = false;
+        setStreamHydrated(false);
+        setHasVerifiedLiveData(false);
+        setVerifiedScope(null);
+        return;
+      }
       // Latest-first is restored here, never in Firestore: ordering the
       // scoped `in` read server-side would demand a composite index, and
       // orderDocTimeMs compares Timestamps and ISO-string dates alike.
@@ -2007,6 +2054,7 @@ export function useKDSRealtimeStream() {
         clearFeedFailure(from);
       }
       if (options?.fromCache) return;
+      if (options?.scoped) scopedServerFreshRef.current = true;
       streamHydratedRef.current = true;
       setHasVerifiedLiveData(true);
       setVerifiedScope(authScopeKey);
@@ -2084,6 +2132,7 @@ export function useKDSRealtimeStream() {
           ingest(mergeScopedDeliveryPage(lastScopedPrimaryDocs), "delivery", {
             fromCache: scopedDeliveryFromCache || lastScopedPrimaryFromCache,
             ownFromCache: scopedDeliveryFromCache,
+            scoped: true,
           });
         },
         (err) => recordFeedFailure("delivery", err),
@@ -2236,6 +2285,7 @@ export function useKDSRealtimeStream() {
         ingest(mergeScopedDeliveryPage(merged), "primary", {
           fromCache: anyChunkFromCache || scopedDeliveryFromCache,
           ownFromCache: anyChunkFromCache,
+          scoped: true,
         });
       };
 
@@ -2390,6 +2440,7 @@ export function useKDSRealtimeStream() {
             ingest(mergeScopedDeliveryPage(merged), "primary", {
               fromCache: snapFromCache || scopedDeliveryFromCache,
               ownFromCache: snapFromCache,
+              scoped: true,
             });
           })
           .catch((err) => {
@@ -2405,6 +2456,7 @@ export function useKDSRealtimeStream() {
             ingest(mergeScopedDeliveryPage(direct), "primary", {
               fromCache: snapFromCache || scopedDeliveryFromCache,
               ownFromCache: snapFromCache,
+              scoped: true,
             });
           });
       },
