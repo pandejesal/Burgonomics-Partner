@@ -204,25 +204,46 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
             )}
           </div>
 
-          {/* Branch Mapping */}
+          {/* Branch Mapping. A branch owner may hold SEVERAL outlets: the old
+              single select bound `branchIds[0]` and replaced the whole array
+              with `[value]` on change, silently dropping the other outlets (and
+              the server then revoked their tokens). Every checked outlet is
+              kept; entries not present in this branch list are preserved too. */}
           {(formData.role === 'branch_staff' || formData.role === 'branch_owner') && (
-            <div>
-              <label htmlFor="edit-staff-outlet" className="block text-xs font-semibold text-zinc-300 mb-1">
-                Assigned Store Outlet
-              </label>
-              <select
-                id="edit-staff-outlet"
-                value={formData.branchIds[0] || ''}
-                onChange={(e) => setFormData({ ...formData, branchIds: [e.target.value] })}
-                className="w-full min-h-11 px-3.5 py-2.5 text-base sm:text-xs bg-bg border border-border rounded-xl text-white focus:outline-none focus:border-accent"
-              >
-                {branches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name} ({b.city})
-                  </option>
-                ))}
-              </select>
-            </div>
+            <fieldset id="edit-staff-outlets">
+              <legend className="block text-xs font-semibold text-zinc-300 mb-1">
+                Assigned Store Outlets
+              </legend>
+              <div className="grid grid-cols-1 gap-1 p-3 bg-bg rounded-xl border border-border text-xs">
+                {branches.map((b) => {
+                  const checked = formData.branchIds.includes(b.id);
+                  return (
+                    <label
+                      key={b.id}
+                      className="flex min-h-11 items-center gap-2 cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          const next = e.target.checked
+                            ? [...new Set([...formData.branchIds, b.id])]
+                            : formData.branchIds.filter((id) => id !== b.id);
+                          setFormData({ ...formData, branchIds: next });
+                        }}
+                        className="accent-[#D95D0F]"
+                      />
+                      <span>
+                        {b.name} ({b.city})
+                      </span>
+                    </label>
+                  );
+                })}
+                {branches.length === 0 && (
+                  <p className="text-[11px] text-zinc-500">The outlet list is empty.</p>
+                )}
+              </div>
+            </fieldset>
           )}
 
           {/* City Mapping */}
