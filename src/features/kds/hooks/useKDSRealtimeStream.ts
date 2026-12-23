@@ -461,6 +461,48 @@ export function selectKdsReplayEligible(
 }
 
 /**
+ * Which queued row (if any) an acknowledgement may retire - BY INDEX.
+ *
+ * Identity is the FULL tuple (order, target, queuedAt, expectedStatus, scope):
+ * an old ack must never delete a newer same-order intent. The refresh fallback
+ * exists only for the live ack path, where a mid-flight repeat tap rewrote the
+ * stored row's `queuedAt`/`expectedStatus` so the exact tuple vanished while the
+ * same intent stayed queued. It is:
+ *  - never used by the quarantine retry (`exactOnly`), which must never delete a
+ *    DIFFERENT row while a row it cannot find is the one it was clearing;
+ *  - never applied to a row that is itself quarantined (that row may be an
+ *    accepted-but-uncleared intent whose own cleanup is still pending).
+ */
+export function selectKdsRetirementIndex(
+  rows: readonly unknown[],
+  acked: PendingKdsBump,
+  options: { exactOnly?: boolean; quarantined?: ReadonlySet<string> } = {},
+): number {
+  const exact = rows.findIndex((candidate) => {
+    if (!candidate || typeof candidate !== "object") return false;
+    const row = candidate as PendingKdsBump;
+    return (
+      row.orderId === acked.orderId &&
+      row.targetStatus === acked.targetStatus &&
+      row.queuedAt === acked.queuedAt &&
+      row.expectedStatus === acked.expectedStatus &&
+      row.scopeKey === acked.scopeKey
+    );
+  });
+  if (exact >= 0 || options.exactOnly) return exact;
+  return rows.findIndex((candidate) => {
+    if (!candidate || typeof candidate !== "object") return false;
+    const row = candidate as PendingKdsBump;
+    if (isKdsBumpQuarantined(row, options.quarantined ?? new Set())) return false;
+    return (
+      row.orderId === acked.orderId &&
+      row.targetStatus === acked.targetStatus &&
+      row.scopeKey === acked.scopeKey
+    );
+  });
+}
+
+/**
  * Enqueue dedupe for one order under THIS scope. A live owned row blocks a
  * duplicate queue entry; an already-applied quarantined row for the SAME
  * target must not be reported as freshly queued, but a different target may
@@ -980,7 +1022,10 @@ export function useKDSRealtimeStream() {
    * of the same orderId must survive. Identity is the full tuple, so an old ack
    * cannot delete a newer same-order row.
    */
-  const retireAcknowledged = (acked: PendingKdsBump): boolean => {
+  const retireAcknowledged = (
+    acked: PendingKdsBump,
+    options: { exactOnly?: boolean } = {},
+  ): boolean => {
     let raw: string | null = null;
     try {
       raw = window.localStorage.getItem(PENDING_BUMPS_KEY);
@@ -995,33 +1040,12 @@ export function useKDSRealtimeStream() {
       return false;
     }
     if (!Array.isArray(parsed)) return false;
-    const exactIndex = parsed.findIndex((candidate) => {
-      if (!candidate || typeof candidate !== "object") return false;
-      const row = candidate as PendingKdsBump;
-      return (
-        row.orderId === acked.orderId &&
-        row.targetStatus === acked.targetStatus &&
-        row.queuedAt === acked.queuedAt &&
-        row.expectedStatus === acked.expectedStatus &&
-        row.scopeKey === acked.scopeKey
-      );
+    // Full-tuple identity; see selectKdsRetirementIndex for why the refresh
+    // fallback is ack-only and never touches a quarantined row.
+    const index = selectKdsRetirementIndex(parsed, acked, {
+      ...options,
+      quarantined: kdsQuarantinedBumps,
     });
-    // A mid-flight repeat tap refreshes the same-target row's queuedAt/
-    // expectedStatus, so the exact tuple can vanish while that intent is still
-    // queued. One same-target owned row is the same intent; retiring it keeps
-    // an ack from leaving a redundant row that will only 409 on the next drain.
-    const index =
-      exactIndex >= 0
-        ? exactIndex
-        : parsed.findIndex((candidate) => {
-            if (!candidate || typeof candidate !== "object") return false;
-            const row = candidate as PendingKdsBump;
-            return (
-              row.orderId === acked.orderId &&
-              row.targetStatus === acked.targetStatus &&
-              row.scopeKey === acked.scopeKey
-            );
-          });
     if (index < 0) return true;
     const next = [...parsed.slice(0, index), ...parsed.slice(index + 1)];
     return writePendingKdsBumps(next);
@@ -1089,7 +1113,10 @@ export function useKDSRealtimeStream() {
     const replayRows = retryQuarantinedKdsRetirement(
       ownedRows,
       kdsQuarantinedBumps,
-      retireAcknowledged,
+      // Exact identity ONLY: a quarantine retry must never delete a DIFFERENT
+      // queued row (a newer replacement of the same order/target) while the row
+      // it was clearing cannot be found.
+      (row) => retireAcknowledged(row, { exactOnly: true }),
     ).rows;
     const eligible = selectKdsReplayEligible(replayRows, kdsQuarantinedBumps);
     const unowned = fresh.filter((item) => item.scopeKey !== drainScope);
