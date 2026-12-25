@@ -19,6 +19,7 @@ import {
 import type { ChatMessage, ChatThread, UserRole } from '@/types';
 import { chunkOrderBranchIds, resolveOrderReadScope, resolveScopedBranchIds } from '@/utils/branchScope';
 import { resolveChatDisplayName } from '@/utils/chatSenderName';
+import { isSafeImageUrl } from '@/utils/urlSafety';
 
 export interface SendMessageParams {
   chatId: string;
@@ -326,7 +327,12 @@ function sanitizeTicketReference(value: unknown): ChatMessage['ticketReference']
 
 export function sanitizeChatMessage(id: string, data: unknown, fallbackChatId = ''): ChatMessage {
   const r = isRecord(data) ? data : {};
-  const imageUrl = asString(r.imageUrl);
+  const rawImageUrl = asString(r.imageUrl);
+  // An image URL is rendered straight into `<img src>` in the partner console.
+  // Firestore rules permit the field, so the client must not trust it: only an
+  // https URL is kept. Anything else (http:, data:, javascript:, blob:,
+  // protocol-relative, tracking host) is dropped before render.
+  const imageUrl = rawImageUrl && isSafeImageUrl(rawImageUrl) ? rawImageUrl.trim() : undefined;
   return {
     id,
     chatId: asString(r.chatId) ?? fallbackChatId,

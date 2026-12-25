@@ -1085,7 +1085,10 @@ export const ChatPage: React.FC = () => {
                       safeString(msg.ticketReference.ticketId)
                         ? msg.ticketReference
                         : null;
-                    const imageUrl = safeString((msg as { imageUrl?: unknown }).imageUrl);
+                    const imageUrlRaw = safeString((msg as { imageUrl?: unknown }).imageUrl);
+                    // Defence in depth: every write path already sanitizes, but
+                    // an `<img src>` must never trust a stored string.
+                    const imageUrl = imageUrlRaw && /^https:\/\/[^\s"'<>]+$/.test(imageUrlRaw.trim()) ? imageUrlRaw.trim() : null;
                     return (
                       <div
                         key={msg.id}

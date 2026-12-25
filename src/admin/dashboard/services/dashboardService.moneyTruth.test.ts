@@ -582,8 +582,17 @@ describe('customer directory: customer-only, bounded, never a fake zero', () => 
     expect(cohorts.newCustomers).toBe(1);
     expect(cohorts.returningCustomers).toBe(1);
 
-    const summary = await service.getAnalyticsSummary(RANGE);
-    expect(summary.customers).toEqual({ newCustomers: 1, returningCustomers: 1, totalActive: 2 });
+    // `getAnalyticsSummary` reads the wall clock for the new-customer window;
+    // pin it to the fixture "now" so the expectation cannot rot with the
+    // calendar (this suite failed deterministically once 2026-12-17 aged past
+    // the 7-day window).
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    try {
+      const summary = await service.getAnalyticsSummary(RANGE);
+      expect(summary.customers).toEqual({ newCustomers: 1, returningCustomers: 1, totalActive: 2 });
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   it('ignores staff docs even when the raw collection is summarized directly', () => {
