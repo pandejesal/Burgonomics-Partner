@@ -740,10 +740,12 @@ export function PorterDispatchCard({
         </div>
       )}
 
-      {/* 8-minute no-acceptance: the carrier booking exists but no rider has
-          accepted. Staff decide — cancel and rebook (Porter or best available)
-          rather than the system silently booking a second courier. */}
-      {acceptOverdue && !cancelBlocked && (
+  // 8-minute no-acceptance: the carrier booking exists but no rider has
+      // accepted. Staff decide — cancel and rebook (current provider or best
+      // available) rather than the system silently booking a second courier.
+      {acceptOverdue && !cancelBlocked && (() => {
+        const overdueProvider = (order as any).dispatchProvider as DispatchProviderId | undefined;
+        return (
         <div className="p-4 rounded-2xl bg-amber-950/30 border border-amber-700/60 space-y-3">
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
@@ -752,7 +754,7 @@ export function PorterDispatchCard({
                 No rider accepted in 8 minutes
               </p>
               <p className="text-xs text-amber-200/80 mt-0.5 leading-relaxed">
-                The {providerDashboardName((order as any).dispatchProvider)} booking has not
+                The {overdueProvider ? providerDashboardName(overdueProvider) : 'courier'} booking has not
                 produced an accepted rider. Cancel it and rebook, or keep waiting if you have
                 already spoken to the rider.
               </p>
@@ -760,24 +762,21 @@ export function PorterDispatchCard({
           </div>
           {!readOnly && (
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={isRebooking}
-                onClick={() =>
-                  onRebookOverdue?.(
-                    order,
-                    ((order as any).dispatchProvider || 'porter') as DispatchProviderId,
-                  )
-                }
-                className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50"
-              >
-                <RotateCcw className={`w-3.5 h-3.5 ${isRebooking ? 'animate-spin' : ''}`} />
-                <span>
-                  {isRebooking
-                    ? 'Rebooking...'
-                    : `Rebook via ${providerDashboardName((order as any).dispatchProvider || 'porter')}`}
-                </span>
-              </button>
+              {overdueProvider && (
+                <button
+                  type="button"
+                  disabled={isRebooking}
+                  onClick={() => onRebookOverdue?.(order, overdueProvider)}
+                  className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50"
+                >
+                  <RotateCcw className={`w-3.5 h-3.5 ${isRebooking ? 'animate-spin' : ''}`} />
+                  <span>
+                    {isRebooking
+                      ? 'Rebooking...'
+                      : `Rebook via ${providerDashboardName(overdueProvider)}`}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 disabled={isRebooking}
@@ -789,7 +788,8 @@ export function PorterDispatchCard({
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* §4 No-Driver Alert Card: urgent — the allocated driver cancelled or
           none was found (any provider). */}
@@ -838,14 +838,14 @@ export function PorterDispatchCard({
         </div>
       )}
 
-      {/* DR8 manual lane — Porter booked in the app, paste the ids back */}
+      {/* DR8 manual lane (legacy opt-in) — courier booked externally, paste the ids back */}
       {manualLane && !isDispatched && !needsRebook && !manualReview && !cancelBlocked && !readOnly && (
         <div className="p-4 rounded-2xl bg-amber-950/30 border border-amber-700/60 space-y-2.5">
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
             <div className="min-w-0">
               <p className="text-sm font-black text-amber-300 uppercase tracking-wide">
-                Porter Manual Booking
+                Manual Courier Booking
               </p>
               <p className="text-xs text-amber-200/80 mt-0.5 leading-relaxed">
                 {manualLane.instructions}
@@ -856,14 +856,14 @@ export function PorterDispatchCard({
             type="text"
             value={pastePorterOrderId}
             onChange={(e) => setPastePorterOrderId(e.target.value)}
-            placeholder="Porter order id (e.g. POR-123456)"
+            placeholder="Courier order id"
             className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-amber-700/50 text-white placeholder-neutral-500 text-xs font-mono focus:outline-none focus:border-amber-500"
           />
           <input
             type="text"
             value={pasteTrackingUrl}
             onChange={(e) => setPasteTrackingUrl(e.target.value)}
-            placeholder="Tracking link (https://porter.in/…, optional)"
+            placeholder="Tracking link (https://..., optional)"
             className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-amber-700/50 text-white placeholder-neutral-500 text-xs focus:outline-none focus:border-amber-500"
           />
           <button
@@ -880,7 +880,7 @@ export function PorterDispatchCard({
             className="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-[0.98] cursor-pointer disabled:opacity-50 min-h-[44px]"
           >
             <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>{isPasting ? 'Saving...' : 'Save Porter Booking'}</span>
+            <span>{isPasting ? 'Saving...' : 'Save Manual Booking'}</span>
           </button>
         </div>
       )}

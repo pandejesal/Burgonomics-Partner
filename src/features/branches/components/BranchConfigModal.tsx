@@ -204,7 +204,7 @@ export function BranchConfigModal({
                 {initialData ? 'Configure Store Outlet' : 'Onboard New Store Outlet'}
               </h2>
               <p className="text-xs text-zinc-400">
-                Manage delivery geofencing, Petpooja POS bridge & Razorpay Route settlements
+                Manage delivery geofencing, Petpooja POS bridge & month-end branch settlements
               </p>
             </div>
           </div>

@@ -27,8 +27,9 @@ describe("SystemApiTab is a static route reference, not a live scan", () => {
   it("derives a chip for every group in the manifest", () => {
     const groups = discoverApiGroups();
     // The old chips were hardcoded to Auth/Orders/Petpooja/Health, which made
-    // the Payments and Customers routes unreachable by filter.
-    for (const group of ["Payments", "Customers", "Auth", "Orders", "Petpooja", "Health"]) {
+    // Payments unreachable by filter; retired Porter and disabled Customers
+    // routes are excluded from the active manifest.
+    for (const group of ["Payments", "Auth", "Orders", "Petpooja", "Health"]) {
       expect(groups).toContain(group);
       expect(html).toContain(`>${group}<`);
     }
@@ -39,7 +40,6 @@ describe("SystemApiTab is a static route reference, not a live scan", () => {
       "Orders",
       "Petpooja",
       "Auth",
-      "Customers",
     ]);
   });
 

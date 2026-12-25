@@ -393,3 +393,55 @@ describe('PorterDispatchCard DR7 fare-confirm gate', () => {
     expect(buttonByText('Book at ₹130')).not.toBeUndefined();
   });
 });
+
+describe('PorterDispatchCard retired Porter wording & historical read-only display', () => {
+  it('uses neutral manual booking copy instead of active Porter booking labels', async () => {
+    const props = cardProps({
+      manualLane: { instructions: 'Book externally and paste the tracking id.' },
+    });
+    await renderCard(props);
+
+    expect(host.textContent).toContain('Manual Courier Booking');
+    expect(host.textContent).toContain('Save Manual Booking');
+    expect(host.textContent).not.toContain('Porter Manual Booking');
+    expect(host.textContent).not.toContain('Save Porter Booking');
+  });
+
+  it('does not fall back to Porter when dispatchProvider is absent on an overdue order', async () => {
+    const onRebookOverdue = vi.fn();
+    const props = cardProps({
+      order: baseOrder({
+        dispatchOrderId: 'ORD-UNKNOWN-1',
+        dispatchStatus: 'dispatched',
+        deliveryStatus: 'dispatched',
+        dispatchAcceptOverdue: true,
+      }),
+      onRebookOverdue,
+    });
+    await renderCard(props);
+
+    expect(host.textContent).toContain('No rider accepted in 8 minutes');
+    expect(host.textContent).not.toContain('Rebook via Porter');
+    const bestBtn = buttonByText('Rebook best available');
+    expect(bestBtn).not.toBeUndefined();
+    await act(async () => bestBtn!.click());
+    expect(onRebookOverdue).toHaveBeenCalledWith(props.order);
+  });
+
+  it('keeps read-only display for historical porterOrderId rows', async () => {
+    const props = cardProps({
+      order: baseOrder({
+        porterOrderId: 'PRTR-HIST-1',
+        dispatchProvider: 'porter',
+        dispatchOrderId: 'PRTR-HIST-1',
+        deliveryStatus: 'driver_allocated',
+        riderName: 'Legacy Rider',
+      }),
+      readOnly: true,
+    });
+    await renderCard(props);
+
+    expect(host.textContent).toContain('Porter Rider Allocated');
+    expect(host.textContent).toContain('Legacy Rider');
+  });
+});

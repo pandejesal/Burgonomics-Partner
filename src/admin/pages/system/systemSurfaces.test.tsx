@@ -96,7 +96,7 @@ describe("SystemCronJobsTab lists every deployed scheduler (W9-R3-F5)", () => {
 
     const html = renderToStaticMarkup(React.createElement(SystemCronJobsTab));
 
-    expect(DEPLOYED_SCHEDULED_JOBS.length).toBe(25);
+    expect(DEPLOYED_SCHEDULED_JOBS.length).toBe(26);
     const names = DEPLOYED_SCHEDULED_JOBS.map((job) => job.job);
     expect(new Set(names).size).toBe(names.length);
     expect(html).toContain(`${DEPLOYED_SCHEDULED_JOBS.length} of ${DEPLOYED_SCHEDULED_JOBS.length} onSchedule jobs`);

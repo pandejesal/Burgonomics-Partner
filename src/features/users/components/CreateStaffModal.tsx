@@ -171,7 +171,7 @@ export function CreateStaffModal({
       case 'branch_staff':
         return 'Kitchen Staff: Locked to assigned branch; operates live KDS bump screen, cashier POS, and order prep.';
       case 'support':
-        return 'Support Specialist: Resolves customer support tickets and manages Razorpay Route customer refunds.';
+        return 'Support Specialist: Resolves customer support tickets and manages Razorpay customer refunds.';
       case 'developer':
         return 'Developer: Lead engineering team; access to P0 error snapshots, simulator, and API logs.';
       default:

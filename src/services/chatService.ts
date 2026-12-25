@@ -365,7 +365,6 @@ export function sanitizeChatThread(id: string, data: unknown): ChatThread {
     lastMessageText: asString(r.lastMessageText),
     lastMessageSender: asString(r.lastMessageSender),
     lastMessageAt: r.lastMessageAt === undefined ? undefined : sanitizeTimestamp(r.lastMessageAt),
-    unreadCount: asFiniteNumber(r.unreadCount),
     createdAt: sanitizeTimestamp(r.createdAt),
   } as ChatThread;
   // `updatedAt` drives recency ordering but is not on ChatThread; keep a sanitised copy.

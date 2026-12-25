@@ -7,7 +7,7 @@
  * Scheduler, so this is a static reference — it is NOT a live scheduler read
  * and carries no last-run data.
  *
- * The cron-jobs tab used to list 5 of these 25 as if that were the estate; it
+ * The cron-jobs tab used to list 5 of these 26 as if that were the estate; it
  * now renders this manifest and states the count, and a test pins the row
  * count so a new scheduler cannot silently go missing here.
  *
@@ -60,6 +60,11 @@ export const DEPLOYED_SCHEDULED_JOBS = [
     cadence: "Every 5 minutes (*/5)",
     purpose:
       "Reconciles active Shadowfax deliveries, plus dispatch-ready and cancel retries",
+  },
+  {
+    job: "pollActiveBorzoDeliveries",
+    cadence: "Every 5 minutes (*/5)",
+    purpose: "Reconciles active Borzo deliveries via GET /api/business/1.8/orders when callbacks are missed",
   },
   {
     job: "autoRebookCancelledDispatches",

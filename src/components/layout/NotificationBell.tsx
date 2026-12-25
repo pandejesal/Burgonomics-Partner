@@ -4,15 +4,8 @@ import { useAuthStore } from '@/stores/authStore';
 import { canAccessRoute } from '@/core/auth/routePolicy';
 import { Bell } from 'lucide-react';
 
-export function NotificationBell() {
+function AuthorizedNotificationBell() {
   const { unreadCount, unreadCountDegraded } = useNotifications();
-  const { user } = useAuthStore();
-
-  // /notifications is denied for roles outside the policy allowlist
-  // (e.g. branch_staff) — hide the bell instead of linking to a bounce.
-  if (!canAccessRoute(user?.role, '/notifications')) {
-    return null;
-  }
 
   // A degraded count with a zero fallback is UNKNOWN, not "nothing unread":
   // the all-read 50-row window can hide unread rows outside it. Keep an
@@ -52,4 +45,17 @@ export function NotificationBell() {
       )}
     </Link>
   );
+}
+
+export function NotificationBell() {
+  const { user } = useAuthStore();
+
+  // /notifications is denied for roles outside the policy allowlist
+  // (e.g. branch_staff) — hide the bell before mounting the query hook so
+  // restricted roles trigger zero Firestore reads on layout mount.
+  if (!canAccessRoute(user?.role, '/notifications')) {
+    return null;
+  }
+
+  return <AuthorizedNotificationBell />;
 }

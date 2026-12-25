@@ -54,7 +54,6 @@ vi.mock('@/hooks/useOrder', () => ({
     error: null,
     updateStatus: { mutateAsync: vi.fn() },
     pushToPetpooja: { mutateAsync: fixture.pushOrder },
-    autoDispatchPorter: { mutateAsync: vi.fn() },
   }),
 }));
 vi.mock('@/hooks/useAssignableRiders', () => ({

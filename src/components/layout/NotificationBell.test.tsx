@@ -14,13 +14,14 @@ const h = vi.hoisted(() => ({
   unreadCount: 0,
   unreadCountDegraded: false,
   role: 'brand_owner' as string,
+  useNotifications: vi.fn(() => ({
+    unreadCount: h.unreadCount,
+    unreadCountDegraded: h.unreadCountDegraded,
+  })),
 }));
 
 vi.mock('@/hooks/useNotifications', () => ({
-  useNotifications: () => ({
-    unreadCount: h.unreadCount,
-    unreadCountDegraded: h.unreadCountDegraded,
-  }),
+  useNotifications: () => h.useNotifications(),
 }));
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: () => ({ user: { id: 'u1', role: h.role } }),
@@ -52,6 +53,7 @@ beforeEach(() => {
   h.unreadCount = 0;
   h.unreadCountDegraded = false;
   h.role = 'brand_owner';
+  h.useNotifications.mockClear();
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -96,9 +98,10 @@ describe('NotificationBell unread marker', () => {
     expect(link().textContent).toContain('9+');
   });
 
-  it('hides the bell for a role denied the notifications route', () => {
+  it('hides the bell for a role denied the notifications route without querying notifications', () => {
     h.role = 'branch_staff';
     render();
     expect(container.querySelector('a')).toBeNull();
+    expect(h.useNotifications).not.toHaveBeenCalled();
   });
 });

@@ -172,6 +172,10 @@ export function TicketDetailPage() {
   // the disabled Send button, and `isPending` is state (stale until rerender),
   // so a second Enter during a pending send would duplicate the message.
   const replySendingRef = useRef(false);
+  // Synchronous in-flight guard for ticket resolution/escalation actions:
+  // `isResolving` state stays false until React commits a re-render, so a
+  // same-frame double-click or Enter+click would dispatch duplicate requests.
+  const actionSubmittingRef = useRef(false);
 
   // Route param changes do not remount this page (same /tickets/:id element),
   // so per-ticket drafts must not bleed into the next ticket: notes/reply for
@@ -343,6 +347,7 @@ export function TicketDetailPage() {
     })}`;
 
   const handleExecuteAction = async () => {
+    if (actionSubmittingRef.current) return;
     setSuccessMessage('');
     setActionError('');
     if (currentActionTab === null) return;
@@ -386,6 +391,7 @@ export function TicketDetailPage() {
       }
       const action = refundType === 'full' ? 'full_refund' : 'partial_refund';
       const amount = refundType === 'partial' ? Number(refundAmountInput) : undefined;
+      actionSubmittingRef.current = true;
       setIsResolving(true);
       try {
         const result = await partnerFunctionsApi.resolveTicket({
@@ -401,10 +407,12 @@ export function TicketDetailPage() {
       } catch (err) {
         setActionError(ticketRefundErrorMessage(err));
       } finally {
+        actionSubmittingRef.current = false;
         setIsResolving(false);
       }
       return;
     } else if (currentActionTab === 'goodwill') {
+      actionSubmittingRef.current = true;
       setIsResolving(true);
       try {
         // Loyalty retirement (owner decision 2026-11-20): the coin-credit
@@ -425,6 +433,7 @@ export function TicketDetailPage() {
           err instanceof Error ? err.message : 'Goodwill action failed server-side — ticket left open, nothing issued. Retry or escalate.'
         );
       } finally {
+        actionSubmittingRef.current = false;
         setIsResolving(false);
       }
       return;
@@ -433,6 +442,7 @@ export function TicketDetailPage() {
       // never look like a success (spinner, error banner, ticket unchanged).
       // Routes: POST /tickets/escalate (branch-scoped, notified) and
       // POST /tickets/resolveNote (staff-only, timeline-appended).
+      actionSubmittingRef.current = true;
       setIsResolving(true);
       try {
         if (currentActionTab === 'escalate_brand') {
@@ -480,6 +490,7 @@ export function TicketDetailPage() {
             : 'Request failed — the ticket was not changed. Retry or escalate later.'
         );
       } finally {
+        actionSubmittingRef.current = false;
         setIsResolving(false);
       }
     }

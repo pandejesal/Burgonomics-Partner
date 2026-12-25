@@ -48,7 +48,6 @@ vi.mock('@/hooks/useOrder', () => ({
     error: null,
     updateStatus: h.updateStatus,
     pushToPetpooja: vi.fn(),
-    autoDispatchPorter: vi.fn(),
   }),
 }));
 vi.mock('@/hooks/useBranches', () => ({ useBranches: () => ({ branches: [] }) }));

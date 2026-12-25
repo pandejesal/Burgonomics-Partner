@@ -26,8 +26,12 @@ vi.mock('@/features/menu/hooks/useBranchMenu', () => ({
   }),
 }));
 
+const authState = vi.hoisted(() => ({
+  role: 'branch_owner' as string,
+}));
+
 vi.mock('@/stores/authStore', () => ({
-  useAuthStore: () => ({ user: { role: 'branch_owner', branchIds: ['b1'] } }),
+  useAuthStore: () => ({ user: { role: authState.role, branchIds: ['b1'] } }),
 }));
 
 vi.mock('@/admin/dashboard/hooks/useDashboardData', () => ({
@@ -35,7 +39,9 @@ vi.mock('@/admin/dashboard/hooks/useDashboardData', () => ({
 }));
 
 vi.mock('@/features/menu/components/MenuItemToggleRow', () => ({
-  MenuItemToggleRow: () => null,
+  MenuItemToggleRow: ({ item, canEdit }: { item: { id: string }; canEdit: boolean }) => (
+    <div data-testid={`row-${item.id}`} data-can-edit={String(canEdit)} />
+  ),
 }));
 vi.mock('@/features/menu/components/Instant86ingModal', () => ({
   Instant86ingModal: () => null,
@@ -54,6 +60,7 @@ describe('MenuPage defects', () => {
   });
 
   it('gives each POS retry button a distinct accessible name', () => {
+    authState.role = 'branch_owner';
     const html = renderToStaticMarkup(
       <MemoryRouter>
         <MenuPage />
@@ -61,5 +68,34 @@ describe('MenuPage defects', () => {
     );
     expect(html).toContain('aria-label="Retry sync for Paneer Burger"');
     expect(html).toContain('aria-label="Retry sync for Peri Peri Fries"');
+  });
+
+  it('allows branch_staff to toggle stock while keeping Combo Builder gated', () => {
+    authState.role = 'branch_staff';
+    const staffHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <MenuPage />
+      </MemoryRouter>,
+    );
+    expect(staffHtml).toContain('data-can-edit="true"');
+    expect(staffHtml).not.toContain('Combo Builder');
+
+    authState.role = 'branch_owner';
+    const ownerHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <MenuPage />
+      </MemoryRouter>,
+    );
+    expect(ownerHtml).toContain('data-can-edit="true"');
+    expect(ownerHtml).toContain('Combo Builder');
+
+    authState.role = 'regional_manager';
+    const regionalHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <MenuPage />
+      </MemoryRouter>,
+    );
+    expect(regionalHtml).toContain('data-can-edit="false"');
+    expect(regionalHtml).not.toContain('Combo Builder');
   });
 });

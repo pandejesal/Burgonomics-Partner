@@ -11,7 +11,7 @@ import {
   updateDoc,
   Timestamp,
 } from 'firebase/firestore';
-import type { Branch } from '@/types';
+import type { Branch, UserRole } from '@/types';
 import { useAuthStore } from '@/stores/authStore';
 import { isBrandRole } from '@/core/auth/routePolicy';
 import { BRANCH_SECRET_KEYS, restIDsForStoreId, writeBranchSecrets } from '@/utils/branchSecrets';
@@ -238,9 +238,13 @@ function assertExistingBranchMatches(
 export async function assertPetpoojaStoreIdAvailableForBranch(
   branchId: string,
   petpoojaStoreId: string | null | undefined,
+  role?: UserRole,
 ): Promise<void> {
   const wanted = typeof petpoojaStoreId === 'string' ? petpoojaStoreId.trim() : '';
   if (!wanted) return;
+  // SEC-11 / L4: branch_secrets is brand-only in firestore.rules (isBrandOwner).
+  // Non-brand roles cannot read it and must skip cleanly instead of hitting permission-denied.
+  if (!isBrandRole(role)) return;
   let docs: any[] | null = null;
   let lastError: unknown = null;
   // The query builders are read off a dynamic import, never a static named
@@ -426,7 +430,7 @@ export function useBranches() {
           ((branchInput as unknown as Record<string, unknown>).resumeBranchId as string | undefined)?.trim() ||
           pendingBranchCreations.get(fingerprint) ||
           '';
-        await assertPetpoojaStoreIdAvailableForBranch(prospectiveResumeId, guardStoreId);
+        await assertPetpoojaStoreIdAvailableForBranch(prospectiveResumeId, guardStoreId, user?.role);
       }
       const branchPayload = {
         name: branchInput.name,
@@ -640,7 +644,7 @@ export function useBranches() {
       // open an outlet live with someone else's POS binding.
       const id = petpoojaStoreId?.trim();
       if (id) {
-        await assertPetpoojaStoreIdAvailableForBranch(branchId, id);
+        await assertPetpoojaStoreIdAvailableForBranch(branchId, id, user?.role);
       }
       // Server-first: the gate moves on the route, and only the route may
       // write the `active` / gate-`status` mirrors (client writes are refused
@@ -685,7 +689,7 @@ export function useBranches() {
       // a store ID another branch already carries refuses the whole save,
       // rather than landing the branch fields and failing on the link.
       if (secretsPatch && typeof secretsPatch.petpoojaStoreId === 'string') {
-        await assertPetpoojaStoreIdAvailableForBranch(branchId, secretsPatch.petpoojaStoreId);
+        await assertPetpoojaStoreIdAvailableForBranch(branchId, secretsPatch.petpoojaStoreId, user?.role);
       }
       // Commercial terms are brand-only: NEVER on the branch directory, for
       // ANY role. `takeBranchSecrets` already pulled them out (brand roles get

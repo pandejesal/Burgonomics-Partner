@@ -70,43 +70,6 @@ const DISCOVERED_APIS: ApiEndpoint[] = [
   },
   {
     method: "POST",
-    route: "/porter/quote",
-    group: "Orders",
-    auth: false,
-    rateLimit: "Per-route limiter",
-    description: "Live Porter fare quote with 10-minute fee lock (branch-radius pre-check first).",
-    requestSchema: JSON.stringify({ pickupLat: 23.01, pickupLng: 72.5, dropLat: 23.03, dropLng: 72.52 }, null, 2),
-  },
-  {
-    method: "POST",
-    route: "/porter/book",
-    group: "Orders",
-    auth: true,
-    rateLimit: "Staff only, branch-scoped",
-    description: "Books a live Porter courier (idempotent per order; GPS required).",
-    requestSchema: JSON.stringify({ orderId: "...", staffName: "..." }, null, 2),
-  },
-  {
-    method: "POST",
-    route: "/porter/rebook",
-    group: "Orders",
-    auth: true,
-    rateLimit: "Staff only, branch-scoped",
-    description: "Re-books after rider_cancelled / needs_review (refused otherwise with NOT_REBOOKABLE).",
-    requestSchema: JSON.stringify({ orderId: "...", staffName: "..." }, null, 2),
-  },
-  {
-    method: "POST",
-    route: "/porter/cancel",
-    group: "Orders",
-    auth: true,
-    rateLimit: "Staff only, branch-scoped",
-    description:
-      "Releases the local booking (rider_cancelled + needsRebook). No provider cancel API is documented — staff confirm in the Porter dashboard (providerCancel: manual-required).",
-    requestSchema: JSON.stringify({ orderId: "...", staffName: "..." }, null, 2),
-  },
-  {
-    method: "POST",
     route: "/orders/verifyDeliveryOtp",
     group: "Orders",
     auth: true,
@@ -147,8 +110,18 @@ const DISCOVERED_APIS: ApiEndpoint[] = [
     group: "Petpooja",
     auth: true,
     rateLimit: "Staff only, branch-scoped",
-    description: "Instant 86-ing toggle for one item (restId-resolved, never raw branchId).",
+    description:
+      "POS-managed stock acknowledgement (posManaged: true). Item 86-ing is owned by Petpooja POS and does not call update_item_stock by default.",
     requestSchema: JSON.stringify({ branchId: "branch_...", itemId: "...", inStock: false }, null, 2),
+    responseSchema: JSON.stringify(
+      {
+        success: true,
+        posManaged: true,
+        message: "Stock is managed on Petpooja POS; outbound push skipped.",
+      },
+      null,
+      2
+    ),
   },
   {
     method: "POST",
@@ -176,15 +149,6 @@ const DISCOVERED_APIS: ApiEndpoint[] = [
     rateLimit: "Self only + confirm:true",
     description: "DPDP erasure of the caller's own Auth user (scrubs carts/admins/PII via trigger).",
     requestSchema: JSON.stringify({ confirm: true }, null, 2),
-  },
-  {
-    method: "POST",
-    route: "/customers/adjustCoins",
-    group: "Customers",
-    auth: true,
-    rateLimit: "Staff only, branch-scoped, audited ledger",
-    description: "Grill Coins compensation (partner must never write loyaltyPoints directly).",
-    requestSchema: JSON.stringify({ customerId: "...", delta: 100, reason: "..." }, null, 2),
   },
 ];
 

@@ -90,7 +90,10 @@ vi.mock('@tanstack/react-query', () => ({
   }),
 }));
 
-import { useBranches } from '@/hooks/useBranches';
+import {
+  assertPetpoojaStoreIdAvailableForBranch,
+  useBranches,
+} from '@/hooks/useBranches';
 import {
   BRANCH_SECRETS_COLLECTION,
   branchSecretsPatch,
@@ -317,5 +320,21 @@ describe('useBranches — updateBranchSettings routes secret keys to branch_secr
 describe('the collection name matches the backend contract', () => {
   it('is branch_secrets (security-c11)', () => {
     expect(BRANCH_SECRETS_COLLECTION).toBe('branch_secrets');
+  });
+
+  it('L4: skips branch_secrets uniqueness read for non-brand roles', async () => {
+    // Even if state.secrets were unreadable (permission-denied for non-brand
+    // roles per firestore.rules), non-brand roles skip cleanly without querying.
+    state.secrets = { branch_other: { petpoojaStoreId: 'PP_DUP' } };
+    await expect(
+      assertPetpoojaStoreIdAvailableForBranch('branch_self', 'PP_DUP', 'branch_owner'),
+    ).resolves.toBeUndefined();
+    await expect(
+      assertPetpoojaStoreIdAvailableForBranch('branch_self', 'PP_DUP', 'branch_staff'),
+    ).resolves.toBeUndefined();
+    // Brand role DOES run the uniqueness check and refuses duplicates.
+    await expect(
+      assertPetpoojaStoreIdAvailableForBranch('branch_self', 'PP_DUP', 'brand_owner'),
+    ).rejects.toThrow(/already linked to another branch/);
   });
 });

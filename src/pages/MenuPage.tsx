@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/PetpoojaStatusBadge';
 import { isManualMenuSyncCurrent } from '@/hooks/useMenu';
 import { canSyncPetpoojaMenu, MENU_SYNC_DENIED_COPY } from '@/services/petpoojaMenuSyncRoles';
+import { canWriteOrderStatusRole } from '@/features/orders/orderWriteRoles';
 import type { MenuItem } from '@/types';
 
 type MenuFeedback = { message: string; severity: 'success' | 'warning' | 'error' };
@@ -153,10 +154,11 @@ export function MenuPage() {
     syncOutcome ?? (syncHealth?.connected ? 'online' : 'unknown');
   const petpoojaChip = petpoojaBadgeMeta(petpoojaStatus);
 
-  const canEdit =
+  const canCreateCombos =
     user?.role === 'brand_owner' ||
     user?.role === 'developer' ||
     user?.role === 'branch_owner';
+  const canToggleStock = canWriteOrderStatusRole(user?.role);
 
   // POST /petpooja/syncMenu accepts brand_owner/developer/regional_manager/
   // branch_owner only (functions/src/index.ts:573-576). Offering "Sync POS" to
@@ -334,7 +336,7 @@ export function MenuPage() {
             </div>
           )}
 
-          {canEdit && (
+          {canCreateCombos && (
             <button
               onClick={() => setShowComboDrawer(true)}
               className="flex min-h-11 items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#112415] hover:bg-[#16301B] text-zinc-200 hover:text-white border border-[#1E3A24] font-bold text-xs transition-colors cursor-pointer"
@@ -571,7 +573,7 @@ export function MenuPage() {
             <MenuItemToggleRow
               key={item.id}
               item={item}
-              canEdit={canEdit}
+              canEdit={canToggleStock}
               onToggleStock={handleToggleStock}
               disabledUntilText={
                 item.eightSixDuration === '2_hours'

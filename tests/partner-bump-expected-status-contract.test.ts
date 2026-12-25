@@ -175,8 +175,8 @@ describe('useOrder.updateStatus — the precondition is forwarded, never invente
     detail.mutations.length = 0;
     // eslint-disable-next-line react-hooks/rules-of-hooks -- test harness invokes the hook directly
     useOrder('ord_1');
-    // Declaration order: 0 updateStatus, 1 pushToPetpooja, 2 autoDispatchPorter.
-    expect(detail.mutations).toHaveLength(3);
+    // Declaration order: 0 updateStatus, 1 pushToPetpooja.
+    expect(detail.mutations).toHaveLength(2);
     return detail.mutations[0].mutationFn as (vars: any) => Promise<void>;
   };
 

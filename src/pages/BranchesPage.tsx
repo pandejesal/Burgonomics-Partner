@@ -277,7 +277,7 @@ export function BranchesPage() {
           </span>
         </div>
         <p className="text-xs text-zinc-400 mt-0.5">
-          Configure live restaurant outlet delivery settings, geofence radius, Razorpay Route settlements, and franchise CRM
+          Configure live restaurant outlet delivery settings, geofence radius, month-end branch settlements, and franchise CRM
         </p>
       </div>
 

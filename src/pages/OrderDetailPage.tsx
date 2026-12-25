@@ -558,7 +558,8 @@ export function OrderDetailPage() {
         toast.info(result.error);
         return;
       }
-      const providerLabel = dispatchProviderLabel(result.provider ?? porterQuote.winner ?? 'porter');
+      const resolvedProvider = result.provider ?? porterQuote.winner;
+      const providerLabel = resolvedProvider ? dispatchProviderLabel(resolvedProvider) : 'Courier';
       toast.success(`${providerLabel} rider ${result.riderName || 'assigned'}`, {
         description: result.trackingUrl
           ? 'Rider details and tracking were recorded on the order.'
@@ -1024,7 +1025,9 @@ export function OrderDetailPage() {
                         : quoteExpired
                           ? 'Quote expired — refresh'
                           : porterQuote?.serviceable === true
-                            ? `Dispatch via ${dispatchProviderLabel(porterQuote.winner ?? 'porter')}`
+                            ? porterQuote.winner
+                              ? `Dispatch via ${dispatchProviderLabel(porterQuote.winner)}`
+                              : 'Dispatch via Courier'
                             : 'Courier quote unavailable'}
                   </span>
                 </button>

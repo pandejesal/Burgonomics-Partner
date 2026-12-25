@@ -97,23 +97,11 @@ export function useOrder(orderId: string) {
     onError: notifyMutationError('Petpooja KOT push'),
   });
 
-  const autoDispatchPorter = useMutation({
-    mutationFn: async (staffName?: string) => {
-      return await partnerFunctionsApi.bookPorterRider(orderId, staffName);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['order', orderId] });
-      queryClient.invalidateQueries({ queryKey: ['orders'] });
-    },
-    onError: notifyMutationError('Porter dispatch'),
-  });
-
   return {
     order,
     isLoading,
     error,
     updateStatus,
     pushToPetpooja,
-    autoDispatchPorter,
   };
 }

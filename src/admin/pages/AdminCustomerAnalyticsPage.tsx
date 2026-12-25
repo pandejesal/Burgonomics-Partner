@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useMemo } from "react";
 import { Link } from "react-router-dom";
 import {
   AreaChart,
@@ -23,19 +23,26 @@ import {
 import { PageHeader } from "../components/Headers";
 import { StatCard, AdminCard } from "../components/Cards";
 import { AdminButton } from "../components/Buttons";
-import { customerStorage, CustomerProfile } from "./customersData";
 import { istDayKey } from "@/utils/analyticsMath";
 
-// M7: this console reads the browser-local customer directory
-// (customerStorage.getCustomers() → localStorage "burg_crm_customers"). It is
-// NOT connected to the live CRM, so neither the copy nor an empty chart may
-// present local/absent data as a real CRM measurement.
+// Minimal customer shape for analytics aggregation; legacy localStorage
+// CRM storage (`customersData.ts` / `burg_crm_customers`) is retired here so
+// this page never reads unbacked browser-local customer records.
+interface AnalyticsCustomerRow {
+  totalSpent: number;
+  ordersCount: number;
+  city: string;
+  joinedAt?: string | null;
+}
+
+// M7: this console is NOT connected to the live CRM, so neither the copy
+// nor an empty chart may present local/absent data as a real CRM measurement.
 export const ANALYTICS_SOURCE_LABEL =
   "Local directory analytics — not connected to the live CRM";
 
 export type DirectorySourceState = "local" | "unavailable";
 
-/** Distinguishes an unreadable source from a measured (possibly empty) one. */
+/** Distinguishes an unreadable/retired source from a measured (possibly empty) one. */
 export function resolveDirectorySourceState(canReadLocalDirectory: boolean): DirectorySourceState {
   return canReadLocalDirectory ? "local" : "unavailable";
 }
@@ -45,21 +52,12 @@ export function describeDirectorySourceState(
   customerCount: number,
 ): string {
   if (source === "unavailable") {
-    return "Customer directory unavailable — the browser-local store could not be read. Nothing was measured; the live CRM is not connected.";
+    return "Customer directory unavailable — the legacy browser-local store is retired and the live CRM is not connected. Nothing was measured.";
   }
   if (customerCount === 0) {
     return "Directory source: browser-local store, currently empty (0 records). This is a local result, not the live CRM.";
   }
   return `Directory source: browser-local store (${customerCount} record${customerCount === 1 ? "" : "s"}). Local data — not the live CRM.`;
-}
-
-function readLocalDirectoryState(): DirectorySourceState {
-  if (typeof window === "undefined") return "unavailable";
-  try {
-    return resolveDirectorySourceState(!!window.localStorage);
-  } catch {
-    return "unavailable";
-  }
 }
 
 /**
@@ -106,11 +104,11 @@ export function bucketGrowthByIstIsoWeek(
 }
 
 export const AdminCustomerAnalyticsPage: React.FC = () => {
-  const [customers] = useState<CustomerProfile[]>(customerStorage.getCustomers());
-  const [sourceState] = useState<DirectorySourceState>(readLocalDirectoryState);
+  const customers: AnalyticsCustomerRow[] = useMemo(() => [], []);
+  const sourceState: DirectorySourceState = "unavailable";
 
-  // Aggregate Metrics (derived from customerStorage — the browser-local
-  // directory in localStorage, NOT the live database/CRM)
+  // Aggregate Metrics (fail-closed empty state — legacy localStorage CRM is
+  // retired and live CRM analytics is not yet connected)
   const stats = useMemo(() => {
     const total = customers.length;
     const totalSpentSum = customers.reduce((sum, c) => sum + c.totalSpent, 0);

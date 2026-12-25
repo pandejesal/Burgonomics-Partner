@@ -64,6 +64,7 @@ vi.mock('@/services/partnerFunctionsApi', () => ({
 vi.mock('@/components/tickets/TicketEvidence', () => ({ TicketEvidence: () => null }));
 
 import { TicketDetailPage } from './TicketDetailPage';
+import { partnerFunctionsApi } from '@/services/partnerFunctionsApi';
 
 function setValue(el: HTMLInputElement | HTMLTextAreaElement, value: string): void {
   const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -209,5 +210,38 @@ describe('TicketDetailPage — double-submit & stale drafts', () => {
     } finally {
       process.env.TZ = originalTz;
     }
+  });
+
+  it('does not dispatch duplicate /tickets/resolve calls on same-frame double-click, and unlocks after settlement', async () => {
+    let resolvePending!: (val: unknown) => void;
+    vi.mocked(partnerFunctionsApi.resolveTicket).mockImplementationOnce(
+      () => new Promise((r) => { resolvePending = r; }) as Promise<any>,
+    );
+
+    const submitBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Execute Refund & Resolve'),
+    ) as HTMLButtonElement;
+    expect(submitBtn).toBeTruthy();
+
+    // Two synchronous clicks before React commits isResolving=true
+    await act(async () => {
+      submitBtn.click();
+      submitBtn.click();
+    });
+
+    expect(partnerFunctionsApi.resolveTicket).toHaveBeenCalledTimes(1);
+
+    // After settlement, lock is released in finally so a subsequent action works
+    await act(async () => {
+      resolvePending({ success: true, resolution: {} });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    vi.mocked(partnerFunctionsApi.resolveTicket).mockResolvedValueOnce({ success: true } as any);
+    await act(async () => {
+      submitBtn.click();
+    });
+    expect(partnerFunctionsApi.resolveTicket).toHaveBeenCalledTimes(2);
   });
 });

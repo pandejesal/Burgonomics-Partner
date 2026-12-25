@@ -173,7 +173,9 @@ describe('malformed threads via subscribeToThreads', () => {
     });
     expect(t.title).toBe('Surat Operations');
     expect(t.lastMessageText).toBe('ready');
-    expect(t.unreadCount).toBe(2);
+    // Client unread badge/mark-read is not implemented in rules or server;
+    // unused unreadCount is intentionally not parsed onto ChatThread.
+    expect(t.unreadCount).toBeUndefined();
     expect(t.createdAt.toMillis()).toBe(1700000000000);
     expect((t as ChatThread & { updatedAt?: { toMillis: () => number } }).updatedAt?.toMillis()).toBe(1700000000000);
   });
