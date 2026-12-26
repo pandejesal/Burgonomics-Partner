@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { HashRouter, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -52,7 +53,11 @@ afterEach(async () => {
 
 async function render() {
   await act(async () => {
-    root.render(<SystemAuditTab />);
+    root.render(
+      <MemoryRouter>
+        <SystemAuditTab />
+      </MemoryRouter>,
+    );
   });
   // let the bounded read resolve
   await act(async () => {
@@ -101,5 +106,20 @@ describe("SystemAuditTab reads admin_audit_logs", () => {
     expect(host.textContent).toContain("Audit ledger unreadable for this session");
     expect(host.textContent).toContain("brand owner and developer roles only");
     expect(host.textContent).not.toContain("currently empty");
+  });
+
+  it("links Developer Audit through the router so native HashRouter stays inside the app", async () => {
+    await act(async () => {
+      root.render(
+        <HashRouter>
+          <SystemAuditTab />
+        </HashRouter>,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const link = host.querySelector("a");
+    expect(link?.getAttribute("href")).toBe("#/admin/developer");
   });
 });

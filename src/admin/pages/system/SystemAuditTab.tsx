@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import {
   AUDIT_ROW_LIMIT,
@@ -54,12 +55,12 @@ export const SystemAuditTab: React.FC = () => {
             This console reads the newest {AUDIT_ROW_LIMIT} rows; the full CSV export
             lives on the Developer Audit page.
           </p>
-          <a
-            href="/admin/developer"
+          <Link
+            to="/admin/developer"
             className="inline-block mt-2 font-bold uppercase tracking-widest text-[10px] text-emerald-400 underline underline-offset-2"
           >
             Open Developer Audit (CSV export)
-          </a>
+          </Link>
         </div>
       </div>
 

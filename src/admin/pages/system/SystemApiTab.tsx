@@ -6,7 +6,7 @@ interface ApiEndpoint {
   route: string;
   group:
     "Auth" | "Orders" | "Stores" | "Customers" | "Payments" | "Petpooja" | "Health" | "Developer";
-  auth: boolean;
+  auth: boolean | "optional";
   rateLimit: string;
   description: string;
   requestSchema?: string;
@@ -35,7 +35,7 @@ const DISCOVERED_APIS: ApiEndpoint[] = [
     route: "/config/app",
     group: "Health",
     auth: false,
-    rateLimit: "No limit",
+    rateLimit: "General limiter (100 req / 15 min per uid/IP)",
     description:
       "Minimum native build versions (ops-seeded via app_config/native; permissive until seeded).",
     responseSchema: JSON.stringify({ iosMin: "0.0.0", androidMin: "0.0.0" }, null, 2),
@@ -44,18 +44,18 @@ const DISCOVERED_APIS: ApiEndpoint[] = [
     method: "POST",
     route: "/payments/createPaymentOrder",
     group: "Payments",
-    auth: false,
-    rateLimit: "Per-route limiter",
+    auth: "optional",
+    rateLimit: "Per-route limiter; optional auth (invalid/revoked Bearer -> 401)",
     description:
-      "Server-priced Razorpay order (catalog-validated totals, loyalty cap, idempotency key).",
+      "Server-priced Razorpay order (catalog-validated totals, coupons, idempotency key).",
     requestSchema: JSON.stringify({ items: [], orderType: "delivery", branchId: "branch_..." }, null, 2),
   },
   {
     method: "POST",
     route: "/payments/verifyPayment",
     group: "Payments",
-    auth: false,
-    rateLimit: "Per-route limiter",
+    auth: "optional",
+    rateLimit: "Per-route limiter; optional auth (invalid/revoked Bearer -> 401)",
     description: "HMAC verification + central payment capture. The 5% commission, its 18% GST and the courier fee are deducted on the month-end franchise statement.",
     requestSchema: JSON.stringify({ orderId: "...", razorpayOrderId: "...", razorpayPaymentId: "...", razorpaySignature: "..." }, null, 2),
   },
@@ -287,9 +287,13 @@ export const SystemApiTab: React.FC = () => {
                     <span className="block text-gray-500">Rate Limit:</span>
                     <span className="text-gray-400 font-bold">{api.rateLimit}</span>
                   </div>
-                  {api.auth ? (
+                  {api.auth === true ? (
                     <span title="Token Authorization needed">
                       <Lock size={12} className="text-red-400" />
+                    </span>
+                  ) : api.auth === "optional" ? (
+                    <span title="Optional auth (rejects invalid or revoked Bearer with 401)">
+                      <Lock size={12} className="text-amber-400" />
                     </span>
                   ) : (
                     <span title="Anonymous route">

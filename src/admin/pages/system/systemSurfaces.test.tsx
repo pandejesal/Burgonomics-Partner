@@ -107,3 +107,14 @@ describe("SystemCronJobsTab lists every deployed scheduler (W9-R3-F5)", () => {
     expect(bodyRows.length).toBe(DEPLOYED_SCHEDULED_JOBS.length);
   });
 });
+
+describe("SystemApiTab manifest matches backend middleware", () => {
+  it("reports /config/app throttling, optional payment auth, and no retired loyalty wording", async () => {
+    const { SystemApiTab } = await import("./SystemApiTab");
+    const html = renderToStaticMarkup(React.createElement(SystemApiTab));
+
+    expect(html).toContain("General limiter (100 req / 15 min per uid/IP)");
+    expect(html).toContain("Optional auth (rejects invalid or revoked Bearer with 401)");
+    expect(html).not.toContain("loyalty cap");
+  });
+});
