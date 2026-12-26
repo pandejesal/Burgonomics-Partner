@@ -8,7 +8,6 @@ import {
   Edit2,
   Power,
   Trash2,
-  KeyRound,
   CheckCircle2,
   XCircle,
 } from 'lucide-react';
@@ -105,12 +104,9 @@ export function StaffMemberTable({
                     )}
                   </span>
 
-                  {member.pinSet && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono bg-[#0A0A0A] text-[#4ADE80] border border-[#1E3A24]">
-                      <KeyRound className="w-3 h-3 text-[#4ADE80]" />
-                      <span>PIN Set</span>
-                    </span>
-                  )}
+                  {/* No "PIN Set" badge: PIN sign-in is disabled and no server
+                      PIN exchange exists, so legacy/demo pinSet flags must not
+                      advertise working PIN credentials. */}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-300">

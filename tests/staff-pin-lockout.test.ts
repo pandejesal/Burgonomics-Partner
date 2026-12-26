@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest';
 // Imports the REAL pin helpers — the previous file duplicated both functions
 // line-for-line, so production hash/threshold changes stayed green here.
 import {
+  exchangePinForCustomToken,
   hashPinSimple,
   verifyStaffPin,
   type StaffPinSession,
@@ -78,5 +79,14 @@ describe('Partner POS — Staff Quick PIN & Security Lockout Suite', () => {
     expect(afterLockout.isLocked).toBe(false);
     expect(afterLockout.session.failedAttempts).toBe(0);
     expect(afterLockout.session.lockedUntilTimestamp).toBeNull();
+  });
+
+  it('keeps exchangePinForCustomToken fail-closed until a server PIN exchange is approved and configured', async () => {
+    await expect(exchangePinForCustomToken('1234', 'staff_101')).rejects.toThrow(
+      /PIN sign-in is disabled/i,
+    );
+    await expect(exchangePinForCustomToken('1234')).rejects.toThrow(
+      /Use operator email login/i,
+    );
   });
 });

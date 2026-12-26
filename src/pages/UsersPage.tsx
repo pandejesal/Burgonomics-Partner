@@ -225,7 +225,7 @@ export function UsersPage() {
             </span>
           </div>
           <p className="text-xs text-zinc-400 mt-0.5">
-            Manage partner roles, multi-branch assignments, KDS kitchen staff access, and 4-digit PIN credentials
+            Manage partner roles, multi-branch assignments, and KDS kitchen staff access (PIN sign-in is disabled; staff sign in with email and password)
           </p>
         </div>
 

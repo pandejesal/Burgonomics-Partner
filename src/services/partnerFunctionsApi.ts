@@ -1858,7 +1858,7 @@ export const partnerFunctionsApi = {
    * Invites a staff member server-side (POST /staff/invite, brand-only).
    * The server mints or reuses the Auth account, applies role claims, and
    * writes the staff profile — the old direct users/ write was rules-denied
-   * by design. No PIN is ever sent: staff set their own at first sign-in.
+   * by design. No PIN is ever sent: PIN sign-in is disabled and no server PIN flow exists.
    *
    * `passwordResetLink` is minted for EVERY invite: a newly created Admin-SDK
    * account has no password at all, and a reused brand-issued account has its

@@ -300,8 +300,8 @@ export function CreateStaffModal({
               </select>
             </div>
 
-            {/* Readiness-6: no PIN collected here — staff set their own
-              POS PIN at first sign-in via the server-side flow. */}
+            {/* Readiness-6: no PIN collected here — PIN sign-in is disabled and
+              there is no server PIN setup or exchange flow. */}
             <div className="rounded-xl border border-[#1E3A24] bg-[#0A0A0A] p-3 text-[11px] text-zinc-400">
               No POS PIN is collected at invite time, and no PIN exchange is
               enabled yet: the new staff member signs in with the one-time

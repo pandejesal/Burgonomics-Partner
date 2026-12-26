@@ -63,7 +63,7 @@ export function ProtectedRoute({ allowedRoles, children }: ProtectedRouteProps) 
           <div>
             <h2 className="text-xl font-black text-white">Terminal Locked</h2>
             <p className="text-xs text-zinc-400 mt-1">
-              Sign back in to continue your shift.
+              PIN unlock is disabled. Sign out and sign back in with email and password to continue your shift.
             </p>
           </div>
 

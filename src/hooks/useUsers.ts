@@ -507,11 +507,11 @@ export function useUsers() {
     }) => {
       // Readiness-6: invites go through POST /staff/invite (brand-only).
       // The old direct users/ write was rules-denied by design and always
-      // failed. A PIN is never sent — the strict server schema 400s it;
-      // staff set their own at first sign-in.
+      // failed. A PIN is never sent — the strict server schema 400s it, and
+      // PIN sign-in is disabled (staff sign in with email and password).
       if (userData.pin) {
         throw new Error(
-          "Staff set their own POS PIN at first sign-in — remove it and retry."
+          "POS PINs cannot be set at invite time — PIN sign-in is disabled. Remove it and retry."
         );
       }
       // The server schema requires E.164 (functions/src/modules/auth/

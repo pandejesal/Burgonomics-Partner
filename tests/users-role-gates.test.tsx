@@ -198,3 +198,30 @@ describe("roster activity label", () => {
     expect(html).not.toContain(">Active:");
   });
 });
+
+/**
+ * P-70 (Wave B4): PIN sign-in stays fail-closed, so neither the Users page
+ * subtitle nor legacy/demo `pinSet` flags may advertise working PIN login.
+ */
+describe("staff PIN promises stay honest while PIN sign-in is disabled (P-70)", () => {
+  it("UsersPage subtitle does not advertise 4-digit PIN credentials", () => {
+    useUsersMock.data.users = TABLE_USERS;
+    const html = renderPage("brand_owner");
+    expect(html).not.toContain("4-digit PIN credentials");
+    expect(html).toContain("PIN sign-in is disabled");
+  });
+
+  it("StaffMemberTable omits the PIN Set badge even when a row carries pinSet: true", () => {
+    const html = renderToStaticMarkup(
+      <StaffMemberTable
+        users={TABLE_USERS as unknown as TeamUser[]}
+        branches={[]}
+        canManage={false}
+        onEdit={() => {}}
+        onToggleStatus={() => {}}
+        onRevoke={() => {}}
+      />,
+    );
+    expect(html).not.toContain("PIN Set");
+  });
+});
