@@ -996,7 +996,11 @@ export async function syncPetpoojaMenuForBranch(
  *   item.
  * - A read or sync failure is surfaced (thrown) instead of returning
  *   `false`; a failed gate must never be indistinguishable from "menu fresh,
- *   no sync needed". The single consumer (useMenu) already catches and logs.
+ *   no sync needed".
+ * - Retained as a legacy exported helper (no longer invoked by `useMenu` on
+ *   client mount): catalog refreshes follow the vendor push webhook
+ *   (`POST /petpooja/menu-sync`), the hourly server cron, and explicit manual
+ *   "Sync POS" actions.
  * - The staleness READ is awaited, so the caller's authorisation answer can go
  *   stale while this function is suspended. `guard` is therefore consulted
  *   immediately before EACH of the three sync sends, not once on entry.

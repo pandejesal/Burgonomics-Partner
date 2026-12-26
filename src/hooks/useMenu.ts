@@ -32,7 +32,6 @@ export {
 };
 import {
   syncPetpoojaMenuForBranch,
-  checkAndAutoSyncMenu,
   BURGONOMICS_63_ITEMS,
   type MenuSyncGuard,
 } from '@/services/petpoojaSync';
@@ -443,7 +442,6 @@ export function useMenu(overrideBranchId?: string | null) {
       }
 
       try {
-        const syncScope = currentMenuSyncScope(ownerRef.current);
         const fetchForBranch = (id: string) =>
           getDocs(query(collection(db, 'products'), where('branchId', '==', id)));
         const fetchScopeDocs = async () => {
@@ -471,22 +469,12 @@ export function useMenu(overrideBranchId?: string | null) {
             }
             return [];
           }
-          // RECOVERY SYNC is privileged and outlet-scoped (see maySyncMenuNow).
-          if (isSameMenuSyncScope(syncScope) && maySyncMenuNow(branchId)) {
-            try {
-              await syncPetpoojaMenuForBranch(branchId, menuSyncGuard(branchId, syncScope));
-              const freshSnap = await getDocs(
-                query(collection(db, 'products'), where('branchId', '==', branchId))
-              );
-              if (!freshSnap.empty) {
-                return freshSnap.docs.map((d) => mapProductDoc(d.id, d.data() as Record<string, any>));
-              }
-            } catch {
-              // sync denied — fall through to seeds (dev) / empty (prod)
-            }
-          }
+          // Vendor push model: mounting a menu read never auto-triggers a POS
+          // sync. Catalog updates arrive via Petpooja's inbound
+          // /petpooja/menu-sync webhook, the hourly server cron, or an
+          // explicit manual Sync POS click (useManualMenuSyncMutation).
           if (!ALLOW_SEED_CATALOG) {
-            throw new Error('Menu is empty for this outlet — sync from Petpooja.');
+            throw new Error('Menu is empty for this outlet — wait for a Petpooja menu push or click Sync POS.');
           }
           return demoSeedMenuItems();
         }
@@ -523,22 +511,9 @@ export function useMenu(overrideBranchId?: string | null) {
 
   const items = products;
 
-  // Background staleness check: privileged and outlet-scoped, so it never
-  // runs for the All Outlets (null) view.
-  useEffect(() => {
-    if (!branchId) return;
-    if (!maySyncMenuNow(branchId)) return;
-    const syncScope = currentMenuSyncScope(ownerRef.current);
-    checkAndAutoSyncMenu(branchId, menuSyncGuard(branchId, syncScope))
-      .then((didSync) => {
-        if (!didSync) return;
-        if (!isSameMenuSyncScope(syncScope) || !maySyncMenuNow(branchId)) return;
-        queryClient.invalidateQueries({ queryKey: ['menuItems', branchId] });
-      })
-      .catch((err) => {
-        console.warn('[useMenu] Background menu auto-sync failed:', err);
-      });
-  }, [branchId, queryClient]);
+  // No mount-time auto-sync: catalog refreshes follow the vendor push model
+  // (inbound POST /petpooja/menu-sync webhook + hourly server cron). Ad-hoc
+  // pulls run only on explicit operator action via syncPetpooja below.
 
   // Manual sync: null (All Outlets) fails locally with
   // ALL_OUTLETS_SYNC_DISABLED_COPY — never a silent first-outlet sync.

@@ -10,9 +10,10 @@
  *    unknown sync time and are ignored; zero valid stamps ⇒ sync) is the
  *    honest input.
  * 2. A Firestore read (or sync) failure was swallowed into `false` —
- *    indistinguishable from "menu fresh, no sync needed". The single
- *    consumer (useMenu.ts) has its own catch that logs, so the check
- *    surfaces the real error instead of a fake healthy answer.
+ *    indistinguishable from "menu fresh, no sync needed". The helper now
+ *    surfaces the real error instead of a fake healthy answer (it is retained
+ *    as a unit-tested legacy helper; `useMenu.ts` no longer invokes it on
+ *    client mount under the vendor push model).
  * 3. The gate's DECISION is pinned together with its ACTION: every path that
  *    answers "stale/empty/unknown" must have actually committed the sync
  *    batch, and every "fresh" path must not.
