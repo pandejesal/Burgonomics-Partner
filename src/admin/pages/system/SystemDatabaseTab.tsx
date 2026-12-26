@@ -44,7 +44,7 @@ export const SystemDatabaseTab: React.FC = () => {
           </span>
 
           <div className="py-16 text-center space-y-2">
-            <Database size={24} className="text-gray-700 mx-auto animate-pulse" />
+            <Database size={24} className="text-gray-700 mx-auto" />
             <p className="text-xs text-gray-500 font-mono max-w-xl mx-auto leading-relaxed">
               No collection metadata yet — no collection/table inspector is wired to
               a live data source. Firestore does not expose row counts, index counts

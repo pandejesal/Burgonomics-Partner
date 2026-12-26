@@ -227,7 +227,9 @@ export const SystemMetricsTab: React.FC = () => {
             <div className="flex items-start justify-between gap-4">
               <div>
                 <span className={HEADING}>KOT Push Outbox</span>
-                <span className={CAPTION}>Measured — gateway getQueues()</span>
+                <span className={CAPTION}>
+                  Measured — browser-local outbox (not a server queue)
+                </span>
               </div>
               <MetricButton
                 onClick={() => void runQueueRead()}

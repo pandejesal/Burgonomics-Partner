@@ -75,11 +75,6 @@ export function nextProbeLatency(result: { ok: boolean; latencyMs?: number } | n
 }
 
 export const SystemDashboardTab: React.FC = () => {
-  const [cpuVal] = useState<number | null>(null);
-  const [memVal] = useState<number | null>(null);
-  const [activeUsers] = useState<number | null>(null);
-  // Loop 30/120: latency is MEASURED (null = no successful probe yet), never
-  // the old random walk.
   const [respTime, setRespTime] = useState<number | null>(null);
   const [apiReachable, setApiReachable] = useState<boolean | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -88,11 +83,12 @@ export const SystemDashboardTab: React.FC = () => {
   // probes exist (the old fetch hit a nonexistent endpoint and left everything
   // stuck "healthy"). Unmonitored until real probes land; never claim knowledge.
   type ServiceStatus = "healthy" | "critical" | "warning" | "unmonitored";
-  const [dbStatus] = useState<ServiceStatus>("unmonitored");
-  const [cacheStatus] = useState<ServiceStatus>("unmonitored");
-  const [petpoojaStatus] = useState<ServiceStatus>("unmonitored");
-  const [razorpayStatus] = useState<ServiceStatus>("unmonitored");
-  // firebaseStatus folded into apiReachable (Firebase row derives from probe).
+  const dbStatus: ServiceStatus = "unmonitored";
+  const cacheStatus: ServiceStatus = "unmonitored";
+  const petpoojaStatus: ServiceStatus = "unmonitored";
+  const razorpayStatus: ServiceStatus = "unmonitored";
+  // Functions API row derives strictly from GET /health (it checks HTTP
+  // liveness only — not Auth, Firestore, or FCM).
 
   const fetchHealthCheck = useCallback(async () => {
     setIsLoading(true);
@@ -157,8 +153,9 @@ export const SystemDashboardTab: React.FC = () => {
     {
       name: "Database Cluster",
       status: dbStatus,
-      value: "Firestore (live reads)",
-      details: "No dedicated probe wired — Firestore reads succeed across the app.",
+      value: "Firestore (no probe wired)",
+      details:
+        "Database health telemetry is not available. No dedicated Firestore probe is wired on this tab.",
     },
     {
       name: "Cache Layer",
@@ -171,31 +168,46 @@ export const SystemDashboardTab: React.FC = () => {
       status: petpoojaStatus,
       value: "POS Sync Gateway Node",
       details:
-        petpoojaStatus === "unmonitored"
-          ? "No live probe wired — see Petpooja sync logs for sync truth."
-          : "Scraper endpoints slow or circuit-breaker open",
+        "No live probe wired — see Petpooja sync logs for sync truth.",
     },
     {
       name: "Razorpay Checkout Gateway",
       status: razorpayStatus,
       value: "Automated Checkout Ledger",
       details:
-        razorpayStatus === "unmonitored"
-          ? "No live probe wired — see payment webhooks + audits for truth."
-          : "Razorpay API handshake failure",
+        "No live probe wired — see payment webhooks + audits for truth.",
     },
     {
-      name: "Firebase Service Suite",
+      name: "Functions API Liveness",
       status: apiReachable === null ? "unmonitored" : apiReachable ? "healthy" : "critical",
-      value: "Auth + Firestore + FCM",
+      value: "GET /health only",
       details:
         apiReachable === null
           ? "API liveness probe has not run yet."
           : apiReachable
-            ? "API reachable — Firebase services responding via live reads."
-            : "API UNREACHABLE — check connectivity and Functions deployment.",
+            ? "GET /health answered healthy. Auth, Firestore, and FCM are not probed by this check."
+            : "GET /health failed — check connectivity and Functions deployment.",
     },
   ];
+
+  const probeIndicator =
+    apiReachable === null
+      ? {
+          color: "text-gray-400",
+          dot: "bg-gray-500",
+          label: isLoading ? "Checking API" : "API probe not run",
+        }
+      : apiReachable
+        ? {
+            color: "text-emerald-400",
+            dot: "bg-emerald-500",
+            label: "API reachable",
+          }
+        : {
+            color: "text-red-400",
+            dot: "bg-red-500",
+            label: "API unreachable",
+          };
 
   return (
     <div className="space-y-6">
@@ -203,24 +215,24 @@ export const SystemDashboardTab: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
         <MiniStatCard
           title="CPU Core Load"
-          value={cpuVal === null ? "—" : `${cpuVal}%`}
+          value="—"
           icon={Cpu}
-          status={cpuVal === null ? "offline" : cpuVal > 85 ? "critical" : cpuVal > 65 ? "warning" : "healthy"}
-          subtext={cpuVal === null ? "No live CPU telemetry" : "Measured CPU load"}
+          status="offline"
+          subtext="Not available — no host CPU telemetry"
         />
         <MiniStatCard
           title="Server RAM Buffer"
-          value={memVal === null ? "—" : `${memVal}%`}
+          value="—"
           icon={HardDrive}
-          status={memVal === null ? "offline" : "healthy"}
-          subtext={memVal === null ? "No live memory telemetry" : "Measured memory usage"}
+          status="offline"
+          subtext="Not available — no host memory telemetry"
         />
         <MiniStatCard
           title="Active Sessions"
-          value={activeUsers === null ? "—" : activeUsers}
+          value="—"
           icon={Users}
-          status={activeUsers === null ? "offline" : "healthy"}
-          subtext={activeUsers === null ? "No live session telemetry" : "Measured active sessions"}
+          status="offline"
+          subtext="Not available — no session telemetry"
         />
         <MiniStatCard
           title="Last API Response Time"
@@ -246,15 +258,19 @@ export const SystemDashboardTab: React.FC = () => {
           </div>
           <div className="flex items-center gap-4">
             <button
+              type="button"
               onClick={fetchHealthCheck}
-              className="p-1.5 rounded bg-black border border-gray-800 text-gray-400 hover:text-white flex items-center gap-1.5 text-xs font-mono"
+              disabled={isLoading}
+              className="p-1.5 rounded bg-black border border-gray-800 text-gray-400 hover:text-white flex items-center gap-1.5 text-xs font-mono disabled:opacity-60"
             >
               <RefreshCw size={12} className={isLoading ? "animate-spin" : ""} />
               <span>Force Poll</span>
             </button>
-            <span className="flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-emerald-400 font-mono">
-              <span className="inline-block h-2 w-2 rounded-full bg-emerald-500 animate-ping" />
-              <span>API probe active</span>
+            <span
+              className={`flex items-center gap-1 text-[10px] font-black uppercase tracking-widest font-mono ${probeIndicator.color}`}
+            >
+              <span className={`inline-block h-2 w-2 rounded-full ${probeIndicator.dot}`} />
+              <span>{probeIndicator.label}</span>
             </span>
           </div>
         </div>

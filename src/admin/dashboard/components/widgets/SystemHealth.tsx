@@ -69,6 +69,29 @@ export const SystemHealth: React.FC = () => {
     );
   }
 
+  if (isError) {
+    return (
+      <div className="rounded-[20px] border border-red-100 dark:border-red-950/20 bg-red-50/10 dark:bg-red-950/5 p-6 space-y-3">
+        <div className="flex justify-between items-center">
+          <span className="font-bold text-sm text-gray-900 dark:text-white uppercase font-sans">
+            Core Cluster Health
+          </span>
+          <AlertTriangle size={18} className="text-red-500" />
+        </div>
+        <p className="text-xs font-semibold text-gray-400">
+          Health check failed — no telemetry available.
+        </p>
+        <button
+          type="button"
+          onClick={() => refetch()}
+          className="px-4 py-2 rounded-xl bg-red-50 dark:bg-red-950/15 text-red-600 dark:text-red-400 text-xs font-bold transition-all cursor-pointer"
+        >
+          Retry Diagnostic
+        </button>
+      </div>
+    );
+  }
+
   // No live telemetry at all (no backend probes yet): show an honest
   // standby card instead of rendering default "up" statuses and fabricated
   // metric numbers as if they were measured.
@@ -139,42 +162,19 @@ export const SystemHealth: React.FC = () => {
     return `${days}d ${hours}h ${minutes}m ${seconds}s`;
   };
 
-  if (isLoading) {
-    return (
-      <div className="rounded-[20px] border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] p-6 space-y-4 animate-pulse">
-        <div className="h-5 w-40 bg-gray-100 dark:bg-gray-800 rounded" />
-        <div className="space-y-3">
-          <div className="h-14 bg-gray-50 dark:bg-gray-900 rounded-2xl" />
-          <div className="h-14 bg-gray-50 dark:bg-gray-900 rounded-2xl" />
-          <div className="h-14 bg-gray-50 dark:bg-gray-900 rounded-2xl" />
-        </div>
-      </div>
-    );
-  }
-
-  if (isError) {
-    return (
-      <div className="rounded-[20px] border border-red-100 dark:border-red-950/20 bg-red-50/10 dark:bg-red-950/5 p-6 space-y-3">
-        <div className="flex justify-between items-center">
-          <span className="font-bold text-sm text-gray-900 dark:text-white uppercase font-sans">
-            Core Cluster Health
-          </span>
-          <AlertTriangle size={18} className="text-red-500" />
-        </div>
-        <p className="text-xs font-semibold text-gray-400">
-          Health check failed — no telemetry available.
-        </p>
-        <button
-          onClick={() => refetch()}
-          className="px-4 py-2 rounded-xl bg-red-50 dark:bg-red-950/15 text-red-600 dark:text-red-400 text-xs font-bold transition-all cursor-pointer"
-        >
-          Retry Diagnostic
-        </button>
-      </div>
-    );
-  }
-
-  const overallStatus = health?.status === "ok" ? "HEALTHY" : "WARNING";
+  const reportedKeys = new Set([
+    ...Object.keys(health?.info ?? {}),
+    ...Object.keys(health?.details ?? {}),
+  ]);
+  const onlyApiReported = reportedKeys.size === 1 && reportedKeys.has("api");
+  const overallStatus =
+    health?.status === "ok"
+      ? onlyApiReported
+        ? "API UP"
+        : "HEALTHY"
+      : apiProbeStatus === "down"
+        ? "API DOWN"
+        : "WARNING";
 
   return (
     <div className="rounded-[20px] border border-gray-100 dark:border-gray-800 bg-white dark:bg-[#1A1A1A] p-6 shadow-[0_4px_20px_rgba(0,0,0,0.02)] h-full flex flex-col justify-between">
@@ -188,15 +188,15 @@ export const SystemHealth: React.FC = () => {
               API liveness is measured — per-service probes are not wired
             </p>
           </div>
-          <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black border ${
-              overallStatus === "HEALTHY"
-                ? "bg-emerald-50 text-emerald-600 border-emerald-200/40 dark:bg-emerald-950/20 dark:text-emerald-400"
-                : "bg-orange-50 text-orange-600 border-orange-200/40 dark:bg-orange-950/20 dark:text-orange-400"
-            }`}
-          >
             <span
-              className={`h-1.5 w-1.5 rounded-full ${overallStatus === "HEALTHY" ? "bg-[#10B981]" : "bg-accent"}`}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black border ${
+                overallStatus === "HEALTHY" || overallStatus === "API UP"
+                  ? "bg-emerald-50 text-emerald-600 border-emerald-200/40 dark:bg-emerald-950/20 dark:text-emerald-400"
+                  : "bg-orange-50 text-orange-600 border-orange-200/40 dark:bg-orange-950/20 dark:text-orange-400"
+              }`}
+            >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${overallStatus === "HEALTHY" || overallStatus === "API UP" ? "bg-[#10B981]" : "bg-accent"}`}
             />
             {overallStatus}
           </span>
@@ -215,7 +215,7 @@ export const SystemHealth: React.FC = () => {
                   Firestore Datastore
                 </span>
                 <span className="block text-[9px] font-mono text-gray-400">
-                  Latency {dbLatency == null ? "—" : `${dbLatency}ms`}
+                  {dbLatency == null ? "Latency not available" : `Latency ${dbLatency}ms`}
                 </span>
               </div>
             </div>
@@ -293,7 +293,7 @@ export const SystemHealth: React.FC = () => {
               <span className="text-gray-400 uppercase">Heap Memory Utilization</span>
               <span className="font-mono text-gray-700 dark:text-gray-300">
                 {ramPct == null
-                  ? "—"
+                  ? "Not available"
                   : `${(ramUsedBytes! / 1024 / 1024).toFixed(0)}MB / ${(ramLimitBytes! / 1024 / 1024).toFixed(0)}MB (${ramPct}%)`}
               </span>
             </div>
@@ -316,7 +316,7 @@ export const SystemHealth: React.FC = () => {
               <span className="text-gray-400 uppercase">Container Ephemeral Storage</span>
               <span className="font-mono text-gray-700 dark:text-gray-300">
                 {diskPct == null
-                  ? "—"
+                  ? "Not available"
                   : `${(diskUsedBytes! / 1024 / 1024 / 1024).toFixed(1)}GB / ${(diskLimitBytes! / 1024 / 1024 / 1024).toFixed(1)}GB (${diskPct}%)`}
               </span>
             </div>
@@ -342,7 +342,7 @@ export const SystemHealth: React.FC = () => {
             Continuous Uptime
           </span>
           <span className="font-black font-mono text-gray-800 dark:text-gray-200">
-            {uptimeKnown ? formatUptime(uptimeSeconds) : "—"}
+            {uptimeKnown ? formatUptime(uptimeSeconds) : "Not available"}
           </span>
         </div>
         <button
