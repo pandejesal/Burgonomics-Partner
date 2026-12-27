@@ -15,10 +15,11 @@ export interface FranchiseLead {
   id: string;
   applicantName: string;
   phone: string;
-  email: string;
+  email?: string;
   city: string;
-  investmentBudget: '25L-50L' | '50L-1Cr' | '1Cr+';
-  commercialSpace: 'owned' | 'rented' | 'searching';
+  /** Optional: a lead captured by the customer form carries only name/phone/city/message. */
+  investmentBudget?: '25L-50L' | '50L-1Cr' | '1Cr+';
+  commercialSpace?: 'owned' | 'rented' | 'searching';
   spaceAreaSqFt?: number;
   foodExperienceYears?: number;
   preferredLocation?: string;
@@ -26,6 +27,51 @@ export interface FranchiseLead {
   status: 'new' | 'contacted' | 'site_visit' | 'approved' | 'rejected';
   createdAt: any;
   updatedAt: any;
+}
+
+/**
+ * One mapping for BOTH collections this hook can meet in the wild: the
+ * customer form writes `franchise_leads` ({name, phone, city, message}), the
+ * legacy Partner seed used `franchise_inquiries` ({applicantName, email,
+ * investmentBudget, ...}). A missing band stays absent (the pipeline says
+ * "Not provided") instead of being invented.
+ */
+export function mapFranchiseLead(id: string, raw: unknown): FranchiseLead {
+  const data = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const asText = (value: unknown): string =>
+    typeof value === 'string' ? value.trim() : '';
+  const status = ['new', 'contacted', 'site_visit', 'approved', 'rejected'].includes(
+    String(data.status ?? ''),
+  )
+    ? (data.status as FranchiseLead['status'])
+    : 'new';
+  const investmentBudget = ['25L-50L', '50L-1Cr', '1Cr+'].includes(
+    String(data.investmentBudget ?? ''),
+  )
+    ? (data.investmentBudget as FranchiseLead['investmentBudget'])
+    : undefined;
+  const commercialSpace = ['owned', 'rented', 'searching'].includes(
+    String(data.commercialSpace ?? ''),
+  )
+    ? (data.commercialSpace as FranchiseLead['commercialSpace'])
+    : undefined;
+  return {
+    id,
+    applicantName: asText(data.applicantName) || asText(data.name),
+    phone: asText(data.phone),
+    email: asText(data.email) || undefined,
+    city: asText(data.city),
+    investmentBudget,
+    commercialSpace,
+    spaceAreaSqFt: typeof data.spaceAreaSqFt === 'number' ? data.spaceAreaSqFt : undefined,
+    foodExperienceYears:
+      typeof data.foodExperienceYears === 'number' ? data.foodExperienceYears : undefined,
+    preferredLocation: asText(data.preferredLocation) || undefined,
+    notes: asText(data.notes) || asText(data.message) || undefined,
+    status,
+    createdAt: data.createdAt ?? null,
+    updatedAt: data.updatedAt ?? null,
+  };
 }
 
 export function useFranchiseLeads() {
@@ -36,13 +82,10 @@ export function useFranchiseLeads() {
     queryKey: ['franchise_leads'],
     queryFn: async () => {
       try {
-        const q = query(collection(db, 'franchise_inquiries'), orderBy('createdAt', 'desc'));
+        const q = query(collection(db, 'franchise_leads'), orderBy('createdAt', 'desc'));
         const snap = await getDocs(q);
         if (!snap.empty) {
-          return snap.docs.map((d) => ({
-            id: d.id,
-            ...d.data(),
-          })) as FranchiseLead[];
+          return snap.docs.map((d) => mapFranchiseLead(d.id, d.data()));
         }
       } catch (err) {
         // A denied or failed read must never masquerade as "no leads". The
@@ -138,7 +181,9 @@ export function useFranchiseLeads() {
       notes?: string;
     }) => {
       try {
-        const docRef = doc(db, 'franchise_inquiries', leadId);
+        // The customer form writes `franchise_leads`; the staff status change
+        // must land on the SAME document the pipeline just read.
+        const docRef = doc(db, 'franchise_leads', leadId);
         const updatePayload: Record<string, any> = {
           status,
           updatedAt: Timestamp.now(),

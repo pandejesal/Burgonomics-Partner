@@ -107,10 +107,10 @@ const TYPED_TEST_LIST = [
 ];
 
 /** tests/**\/*.test.ts(x) suites on disk (recursive, matching the Vitest include) when the pin was written. */
-const TESTS_DIR_SUITE_COUNT = 291;
+const TESTS_DIR_SUITE_COUNT = 292;
 
 /** Suites under tests/ that Vitest runs without tsc compiling them. */
-const UNTYPED_SUITE_COUNT = 282;
+const UNTYPED_SUITE_COUNT = 283;
 
 const includeEntries = () =>
   TSCONFIGS.flatMap((name) => {

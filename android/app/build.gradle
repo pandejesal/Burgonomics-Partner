@@ -111,8 +111,21 @@ android {
     buildTypes {
         release {
             signingConfig signingConfigs.release
+            // R8 and resource shrinking stay OFF on every lane (debug, staging,
+            // release) on purpose, with deliberately no proguardFiles line:
+            // a proguardFiles entry with minifyEnabled false is dead config
+            // that makes the build look minified. Capacitor's bridge and
+            // plugins resolve reflectively by name, and base/dex is only
+            // ~3.45 MB compressed in the AAB, so flipping R8 on without a
+            // device-verified release smoke test risks breaking native-JS
+            // calls in the signed artifact. When a physical-device smoke test
+            // is available, flip both flags together and re-add
+            //   proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'),
+            //                 'proguard-rules.pro'
+            // (never deprecated proguard-android.txt) with the keep rules that
+            // test proves necessary.
             minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            shrinkResources false
         }
     }
 }

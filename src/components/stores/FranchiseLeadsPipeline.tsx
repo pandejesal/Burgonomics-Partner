@@ -38,13 +38,16 @@ export function FranchiseLeadsPipeline({ onConvertToBranch }: FranchiseLeadsPipe
   // band ('25L-50L'), never an exact figure. The old tile printed a constant
   // "₹2.25 Cr+" regardless of the data. Bands with no stated value are not
   // counted at all.
-  const BUDGET_FLOOR_INR: Record<FranchiseLead['investmentBudget'], number> = {
+  const BUDGET_FLOOR_INR: Record<NonNullable<FranchiseLead['investmentBudget']>, number> = {
     '25L-50L': 2_500_000,
     '50L-1Cr': 5_000_000,
     '1Cr+': 10_000_000,
   };
   const reportedInvestments = leads
-    .map((lead) => BUDGET_FLOOR_INR[lead.investmentBudget])
+    .map((lead) => {
+      const band = lead.investmentBudget;
+      return band ? BUDGET_FLOOR_INR[band] : undefined;
+    })
     .filter((value): value is number => typeof value === 'number');
   const reportedInvestmentCount = reportedInvestments.length;
   const investmentFloorInr = reportedInvestments.reduce((sum, value) => sum + value, 0);
@@ -225,14 +228,16 @@ export function FranchiseLeadsPipeline({ onConvertToBranch }: FranchiseLeadsPipe
                   <span className="font-bold text-white text-base">{lead.applicantName}</span>
                   {getStatusBadge(lead.status)}
                   <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-bg text-amber-300 border border-border">
-                    Budget: {lead.investmentBudget}
+                    Budget: {lead.investmentBudget ?? 'Not provided'}
                   </span>
                   <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-[#112415] text-zinc-300 border border-border">
                     {lead.commercialSpace === 'owned' || lead.commercialSpace === 'rented'
                       ? `${lead.commercialSpace === 'owned' ? 'Owned' : 'Rented'} Space (${
                           lead.spaceAreaSqFt ? `${lead.spaceAreaSqFt} sq.ft` : 'Area not provided'
                         })`
-                      : 'Searching for Space'}
+                      : lead.commercialSpace === 'searching'
+                        ? 'Searching for Space'
+                        : 'Space: Not provided'}
                   </span>
                 </div>
 
@@ -250,13 +255,15 @@ export function FranchiseLeadsPipeline({ onConvertToBranch }: FranchiseLeadsPipe
                     <span>{lead.phone}</span>
                   </a>
 
-                  <a
-                    href={`mailto:${lead.email}`}
-                    className="flex items-center gap-1 text-zinc-300 hover:text-white"
-                  >
-                    <Mail className="w-3.5 h-3.5 text-zinc-500" />
-                    <span>{lead.email}</span>
-                  </a>
+                  {lead.email && (
+                    <a
+                      href={`mailto:${lead.email}`}
+                      className="flex items-center gap-1 text-zinc-300 hover:text-white"
+                    >
+                      <Mail className="w-3.5 h-3.5 text-zinc-500" />
+                      <span>{lead.email}</span>
+                    </a>
+                  )}
 
                   <span className="flex items-center gap-1 text-zinc-400">
                     <Briefcase className="w-3.5 h-3.5 text-zinc-500" />

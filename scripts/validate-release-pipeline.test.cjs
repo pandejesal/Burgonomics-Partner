@@ -2359,3 +2359,75 @@ test('Python-invoking guards resolve python3 before python and fail instead of s
   }
 });
 
+// ---------------------------------------------------------------------------
+// Wave C8 (P-42, 2026-12-27): R8/minify parity with customer, shared Xcode
+// scheme, and menu-asset AAB ceiling.
+// ---------------------------------------------------------------------------
+
+test('release stays unminified with no dead proguardFiles entry and keeps starting rules', () => {
+  const code = codeLines(read('android/app/build.gradle'));
+  assert.match(code, /minifyEnabled\s+false/, 'R8 stays off until a device-verified release build exists');
+  assert.match(code, /shrinkResources\s+false/, 'resource shrinking must stay off while minifyEnabled is false');
+  assert.ok(
+    !/proguardFiles/.test(code),
+    'a proguardFiles entry with minifyEnabled false is dead config; re-add it together with R8',
+  );
+  const rules = read('android/app/proguard-rules.pro');
+  assert.match(rules, /-keep class com\.getcapacitor\.\*\* \{ \*; \}/);
+  assert.match(rules, /-keep class com\.burgonomics\.partner\.\*\* \{ \*; \}/);
+  assert.match(rules, /@android\.webkit\.JavascriptInterface/);
+  assert.match(rules, /proguard-android-optimize\.txt/);
+});
+
+test('shared iOS App.xcscheme exists and targets the PBXNativeTarget App in project.pbxproj', () => {
+  const schemeRel = 'ios/App/App.xcodeproj/xcshareddata/xcschemes/App.xcscheme';
+  assert.ok(fs.existsSync(path.join(ROOT, schemeRel)), `missing shared scheme ${schemeRel}`);
+  const scheme = read(schemeRel);
+  const pbx = read('ios/App/App.xcodeproj/project.pbxproj');
+  const targetMatch = /([0-9A-F]{24}) \/\* App \*\/ = \{\s*isa = PBXNativeTarget;/.exec(pbx);
+  assert.ok(targetMatch, 'could not locate PBXNativeTarget App in project.pbxproj');
+  const targetId = targetMatch[1];
+
+  assert.match(scheme, /^<\?xml version="1\.0" encoding="UTF-8"\?>/);
+  assert.match(scheme, /<Scheme\b[^>]*\bversion = "1\.7"/);
+  const refs = [...scheme.matchAll(/<BuildableReference\b[^>]*>/g)].map((m) => m[0]);
+  assert.ok(refs.length >= 3, `expected Build/Launch/Profile BuildableReferences, got ${refs.length}`);
+  for (const ref of refs) {
+    assert.match(ref, new RegExp(`BlueprintIdentifier = "${targetId}"`));
+    assert.match(ref, /BuildableName = "App\.app"/);
+    assert.match(ref, /BlueprintName = "App"/);
+    assert.match(ref, /ReferencedContainer = "container:App\.xcodeproj"/);
+  }
+  assert.match(scheme, /<ArchiveAction\b[^>]*\bbuildConfiguration = "Release"/);
+});
+
+test('public/images/menu stays within the AAB asset size ceiling', () => {
+  const menuDir = path.join(ROOT, 'public', 'images', 'menu');
+  let totalBytes = 0;
+  const oversized = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else {
+        const size = fs.statSync(full).size;
+        totalBytes += size;
+        if (size > 1100 * 1024) {
+          oversized.push(`${path.relative(menuDir, full)} (${size} B)`);
+        }
+      }
+    }
+  };
+  walk(menuDir);
+  assert.deepStrictEqual(
+    oversized,
+    [],
+    `menu assets exceed 1100 KiB per file: ${oversized.join(', ')}`,
+  );
+  assert.ok(
+    totalBytes <= 25 * 1024 * 1024,
+    `public/images/menu (${totalBytes} B) exceeds 25 MiB AAB asset ceiling`,
+  );
+});
+
