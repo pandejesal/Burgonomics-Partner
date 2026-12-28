@@ -84,7 +84,7 @@ export function restIDsForStoreId(petpoojaStoreId: string | null | undefined): s
   return value ? [value] : [];
 }
 
-/** Read one outlet's secrets. Denied roles get `null`, never a thrown page. */
+/** Read one outlet's secrets. Callers must gate on `canReadBranchSecrets`; read faults propagate. */
 export async function readBranchSecrets(
   branchId: string,
 ): Promise<BranchSecrets | null> {
@@ -94,15 +94,12 @@ export async function readBranchSecrets(
     if (!snap.exists()) return null;
     return { branchId, ...(snap.data() as Record<string, unknown>) } as BranchSecrets;
   } catch (err) {
-    // A denial is expected for non-brand roles; the caller already gates on
-    // `canReadBranchSecrets`, so this is a genuine read fault, not a blank id
-    // to present as "not linked".
     console.warn(`[branchSecrets] Could not read ${BRANCH_SECRETS_COLLECTION}/${branchId}:`, err);
-    return null;
+    throw err;
   }
 }
 
-/** Every outlet's secrets, keyed by branch id (brand roles only). */
+/** Every outlet's secrets, keyed by branch id (brand roles only; read faults propagate). */
 export async function readAllBranchSecrets(): Promise<Record<string, BranchSecrets>> {
   const out: Record<string, BranchSecrets> = {};
   try {
@@ -112,6 +109,7 @@ export async function readAllBranchSecrets(): Promise<Record<string, BranchSecre
     });
   } catch (err) {
     console.warn(`[branchSecrets] Could not list ${BRANCH_SECRETS_COLLECTION}:`, err);
+    throw err;
   }
   return out;
 }

@@ -38,6 +38,7 @@ export function UsersPage() {
   const canManageStaff =
     currentUser?.role === 'brand_owner' || currentUser?.role === 'developer';
   const { users, isLoading, error, inviteUser, updateUser, toggleUserStatus, revokeUser } = useUsers();
+  const profileReadFailures = users.filter((u) => u.profileReadFailed).length;
   const { branches } = useBranches();
 
   const [roleFilter, setRoleFilter] = useState<'all' | 'exec_regional' | 'store_staff' | 'support_dev'>('all');
@@ -241,6 +242,15 @@ export function UsersPage() {
         )}
       </div>
 
+      {profileReadFailures > 0 && (
+        <div
+          role="alert"
+          className="rounded-xl border border-amber-800/60 bg-amber-950/30 p-3 text-xs font-semibold text-amber-200"
+        >
+          {profileReadFailures} staff profile{profileReadFailures === 1 ? '' : 's'} could not be loaded — status shown as inactive may reflect a read error rather than a deactivated account.
+        </div>
+      )}
+
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
         <div className="bg-[#112415] p-5 rounded-2xl border border-[#1E3A24] shadow-xl">
@@ -262,7 +272,11 @@ export function UsersPage() {
           <div className="font-mono font-black text-2xl text-emerald-400 mt-2">
             {users.filter((u) => u.active !== false).length}
           </div>
-          <div className="text-[10px] text-zinc-400 mt-1">Operational Accounts</div>
+          <div className="text-[10px] text-zinc-400 mt-1">
+            {profileReadFailures > 0
+              ? `Confirmed active (${profileReadFailures} unreadable)`
+              : 'Operational Accounts'}
+          </div>
         </div>
 
         <div className="bg-[#112415] p-5 rounded-2xl border border-[#1E3A24] shadow-xl">

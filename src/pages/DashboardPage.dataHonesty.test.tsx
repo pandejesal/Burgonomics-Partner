@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const session = vi.hoisted(() => ({
   user: null as { role: string; branchIds: string[] } | null,
   dataUpdatedAt: 0,
+  aliasStoreDegraded: false,
+  aliasStoreError: null as string | null,
   setSelectedBranchId: vi.fn(),
 }));
 
@@ -33,7 +35,11 @@ vi.mock('@/hooks/useOrders', () => ({
     refetch: vi.fn(),
     dataUpdatedAt: session.dataUpdatedAt,
     windowCapped: false,
+    aliasStoreDegraded: session.aliasStoreDegraded,
+    aliasStoreError: session.aliasStoreError,
   }),
+  aliasStoreDegradedNotice: ({ degraded, error }: { degraded: boolean; error: string | null }) =>
+    degraded ? `Delivery-linked orders unavailable: ${error ?? 'unknown error'}` : null,
 }));
 
 vi.mock('@/hooks/useBranches', () => ({
@@ -105,6 +111,8 @@ afterEach(async () => {
 beforeEach(() => {
   session.user = null;
   session.dataUpdatedAt = Date.now();
+  session.aliasStoreDegraded = false;
+  session.aliasStoreError = null;
   session.setSelectedBranchId.mockClear();
 });
 
@@ -159,5 +167,14 @@ describe('DashboardPage data honesty', () => {
     expect(isOrdersDataStale(now - 30_000, now)).toBe(false);
     expect(isOrdersDataStale(now - 61_000, now)).toBe(true);
     expect(isOrdersDataStale(now + 60_000, now)).toBe(true);
+  });
+
+  it('renders an alert banner when the alias store read is degraded', async () => {
+    session.user = { role: 'brand_owner', branchIds: [] };
+    session.aliasStoreDegraded = true;
+    session.aliasStoreError = 'permission-denied';
+    await renderDashboard();
+    const alertText = container.querySelector('[role="alert"]')?.textContent ?? '';
+    expect(alertText).toContain('Delivery-linked orders unavailable: permission-denied');
   });
 });

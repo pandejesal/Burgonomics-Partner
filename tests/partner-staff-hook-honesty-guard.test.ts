@@ -118,7 +118,9 @@ describe('useTicket — a failed read is visible, never a demo ticket', () => {
     setDev(true);
     h.readDoc = missingDoc;
     useTicket('tkt_001');
-    const ticket = await h.queryFn!();
+    const result = await h.queryFn!();
+    const ticket = result.ticket;
+    expect(result.staffNotesUnavailable).toBe(false);
     expect(ticket.ticketNumber).toBe('DEMO-TICK-0001');
     expect(ticket.title.startsWith('[DEMO]')).toBe(true);
     expect(ticket).not.toHaveProperty('razorpayPaymentId');
@@ -139,8 +141,12 @@ describe('useTickets — seeds never cover a failed read', () => {
       throw new Error('unavailable');
     };
     useTickets({});
-    const tickets = await h.queryFn!();
-    expect(tickets).toEqual([]);
+    const result = await h.queryFn!();
+    expect(result.tickets).toEqual([]);
+    expect(result.warnings).toEqual([
+      'Support tickets could not be loaded.',
+      'Legacy tickets could not be loaded.',
+    ]);
     expect(h.docsCalls).toBe(2);
   });
 
@@ -148,9 +154,9 @@ describe('useTickets — seeds never cover a failed read', () => {
     setDev(true);
     h.readDocs = async () => docsSnapshot([]);
     useTickets({});
-    const tickets = await h.queryFn!();
-    expect(tickets.length).toBeGreaterThan(0);
-    for (const ticket of tickets) {
+    const result = await h.queryFn!();
+    expect(result.tickets.length).toBeGreaterThan(0);
+    for (const ticket of result.tickets) {
       expect(ticket.ticketNumber).toMatch(/^DEMO-TICK-\d{4}$/);
       expect(ticket.title.startsWith('[DEMO]')).toBe(true);
     }
@@ -160,7 +166,7 @@ describe('useTickets — seeds never cover a failed read', () => {
     setDev(false);
     h.readDocs = async () => docsSnapshot([]);
     useTickets({});
-    expect(await h.queryFn!()).toEqual([]);
+    expect(await h.queryFn!()).toEqual({ tickets: [], warnings: [] });
   });
 });
 

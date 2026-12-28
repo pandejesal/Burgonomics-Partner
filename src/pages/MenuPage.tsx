@@ -386,6 +386,17 @@ export function MenuPage() {
           shows the same rows; the device ledger only covers an outlet that
           cannot reach the server. It is a named region, not a live region: the
           rows are steady state, and the page's own toasts keep role=status/alert. */}
+      {posSyncDivergences.length === 0 && posSyncListenerError && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-warning/40 bg-[#2A1D05] p-3 text-xs text-zinc-200 flex items-start gap-2"
+        >
+          <AlertTriangle className="w-4 h-4 text-warning mt-0.5 shrink-0" aria-hidden="true" />
+          <span>
+            Outlet-wide POS sync monitoring is unavailable right now — only rows recorded on this device can be shown.
+          </span>
+        </div>
+      )}
       {posSyncDivergences.length > 0 && (
         <section
           aria-label="Petpooja POS sync pending"

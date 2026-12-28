@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useAuthStore } from '@/stores/authStore';
 import { useAppStore } from '@/stores/appStore';
-import { useOrders } from '@/hooks/useOrders';
+import { useOrders, aliasStoreDegradedNotice } from '@/hooks/useOrders';
 import { useBranches } from '@/hooks/useBranches';
 import {
   LiveStatsGrid,
@@ -98,6 +98,8 @@ export function DashboardPage() {
     refetch: refetchOrders,
     dataUpdatedAt,
     windowCapped = false,
+    aliasStoreDegraded = false,
+    aliasStoreError = null,
   } = useOrders();
   const {
     branches = [],
@@ -290,6 +292,25 @@ export function DashboardPage() {
           stale data instead of letting a frozen "Xs ago" pass as live.
           Text-only (no aria-live) so the tick never chatters to AT users. */}
       <DataAgeLabel dataUpdatedAt={dataUpdatedAt} />
+
+      {/* Degraded alias read: direct orders shown, Delivery ones missing — say so. */}
+      {aliasStoreDegradedNotice({ degraded: aliasStoreDegraded, error: aliasStoreError }) && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-amber-800/60 bg-amber-950/30 p-4 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-3"
+        >
+          <span>
+            {aliasStoreDegradedNotice({ degraded: aliasStoreDegraded, error: aliasStoreError })}
+          </span>
+          <button
+            type="button"
+            onClick={() => void refetchOrders()}
+            className="min-h-11 px-4 py-2 rounded-xl bg-[#0E4825] text-amber-200 font-bold cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* The orders feed hit its page bound: only the newest orders are loaded,
           so today's revenue/counts below are a window, not the full day. */}

@@ -11,7 +11,7 @@ import { planStaffNotesRead } from '@/utils/ticketNotesScope';
 export function useTicket(ticketId: string) {
   const queryClient = useQueryClient();
 
-  const { data: ticket, isLoading, error } = useQuery<Ticket>({
+  const { data, isLoading, error } = useQuery<{ ticket: Ticket; staffNotesUnavailable: boolean }>({
     queryKey: ['ticket', ticketId],
     queryFn: async () => {
       let fetchError: unknown = null;
@@ -34,7 +34,9 @@ export function useTicket(ticketId: string) {
           );
           // Legacy tickets have no staff_notes subcollection; keep that
           // fallback exactly as it was.
-          if (!isSupportTicket) return normalized;
+          if (!isSupportTicket) {
+            return { ticket: normalized, staffNotesUnavailable: false };
+          }
 
           // Internal note text lives in a staff-only subcollection (the parent
           // ticket document is customer-readable), so the thread is reassembled
@@ -50,6 +52,7 @@ export function useTicket(ticketId: string) {
           // outright. Brand roles keep the unfiltered estate read; a role with
           // no readable arm issues no query at all.
           let staffNotes: Record<string, any>[] = [];
+          let staffNotesUnavailable = false;
           try {
             const scope = await readOrderReadScope(useAuthStore.getState().user);
             const plan = planStaffNotesRead(
@@ -75,13 +78,17 @@ export function useTicket(ticketId: string) {
               staffNotes = [...merged.values()];
             }
           } catch (notesErr) {
+            staffNotesUnavailable = true;
             console.warn('[useTicket] staff notes could not be read:', notesErr);
           }
 
           return {
-            ...normalized,
-            timeline: mergeStaffNotes((normalized as any).timeline, staffNotes),
-          } as Ticket;
+            ticket: {
+              ...normalized,
+              timeline: mergeStaffNotes((normalized as any).timeline, staffNotes),
+            } as Ticket,
+            staffNotesUnavailable,
+          };
         }
       } catch (e) {
         fetchError = e;
@@ -162,23 +169,26 @@ export function useTicket(ticketId: string) {
         },
       };
 
-      return mockSnapshots[ticketId] || {
-        id: ticketId,
-        ticketNumber: `DEMO-TICK-${ticketId.toUpperCase()}`,
-        title: '[DEMO] Customer Support Incident',
-        branchId: 'branch_surat_01',
-        branchName: 'Surat Adajan',
-        city: 'Surat',
-        category: 'customer_escalation',
-        priority: 'medium',
-        message: 'Demo ticket: narrative fixture, not a real incident.',
-        status: 'open',
-        raisedById: 'cust_sample',
-        raisedByName: '[DEMO] Customer',
-        raisedByRole: 'customer',
-        assignedTo: { tier: 'branch' },
-        createdAt: Timestamp.now(),
-        updatedAt: Timestamp.now(),
+      return {
+        ticket: (mockSnapshots[ticketId] || {
+          id: ticketId,
+          ticketNumber: `DEMO-TICK-${ticketId.toUpperCase()}`,
+          title: '[DEMO] Customer Support Incident',
+          branchId: 'branch_surat_01',
+          branchName: 'Surat Adajan',
+          city: 'Surat',
+          category: 'customer_escalation',
+          priority: 'medium',
+          message: 'Demo ticket: narrative fixture, not a real incident.',
+          status: 'open',
+          raisedById: 'cust_sample',
+          raisedByName: '[DEMO] Customer',
+          raisedByRole: 'customer',
+          assignedTo: { tier: 'branch' },
+          createdAt: Timestamp.now(),
+          updatedAt: Timestamp.now(),
+        }) as Ticket,
+        staffNotesUnavailable: false,
       };
     },
     enabled: !!ticketId,
@@ -244,5 +254,13 @@ export function useTicket(ticketId: string) {
     },
   });
 
-  return { ticket, isLoading, error, updateTicket, addMessage };
+  return {
+    // Back-compat with test doubles that return a bare Ticket from useQuery.
+    ticket: (data as any)?.ticket ?? (data as any),
+    isLoading,
+    error,
+    staffNotesUnavailable: data?.staffNotesUnavailable ?? false,
+    updateTicket,
+    addMessage,
+  };
 }

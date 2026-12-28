@@ -474,7 +474,10 @@ export function useMenu(overrideBranchId?: string | null) {
           // /petpooja/menu-sync webhook, the hourly server cron, or an
           // explicit manual Sync POS click (useManualMenuSyncMutation).
           if (!ALLOW_SEED_CATALOG) {
-            throw new Error('Menu is empty for this outlet — wait for a Petpooja menu push or click Sync POS.');
+            // Role-neutral copy: `branch_staff` has no Sync POS control (the
+            // button is role-gated in MenuPage), so telling them to click it is
+            // a dead end. Owners can still use the button they can see.
+            throw new Error('Menu is empty for this outlet — wait for a Petpooja menu push.');
           }
           return demoSeedMenuItems();
         }

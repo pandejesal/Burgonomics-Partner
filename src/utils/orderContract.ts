@@ -562,6 +562,12 @@ export function normalizeOrderDoc(id: string, data: Record<string, any>): Order 
     ...(pricing.packagingFee === undefined && totals.packagingFee === undefined
       ? {}
       : { packagingFee: num(pricing.packagingFee ?? totals.packagingFee) }),
+    ...(data.discount === undefined &&
+    pricing.discount === undefined &&
+    totals.discount === undefined &&
+    totals.promoDiscount === undefined
+      ? {}
+      : { discount: num(data.discount ?? pricing.discount ?? totals.discount ?? totals.promoDiscount) }),
     // Backend sets this on a cash delivery order whose courier quote could not
     // be verified; the KDS card and order detail must warn staff before they
     // collect cash. Passed through verbatim, never inferred.

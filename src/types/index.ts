@@ -154,6 +154,8 @@ export interface Order {
   packagingGst?: number;
   /** SERVER-resolved pre-GST packaging fee (rupees), as charged. */
   packagingFee?: number;
+  /** SERVER-resolved discount / coupon deduction (rupees), when present. */
+  discount?: number;
   /**
    * Backend-written on a cash delivery order whose courier quote could not be
    * verified. Display-only: staff must confirm the fee before collecting cash.

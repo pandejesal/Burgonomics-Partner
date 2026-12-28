@@ -80,14 +80,21 @@ export function BranchesPage() {
   // DERIVED below, so a denied role never renders a stale map and the effect
   // does asynchronous work only.
   const [branchSecrets, setBranchSecrets] = useState<Record<string, BranchSecrets>>({});
+  const [branchSecretsFailed, setBranchSecretsFailed] = useState(false);
   const canSeeSecrets = canReadBranchSecrets(user?.role);
   const visibleSecrets = canSeeSecrets ? branchSecrets : {};
   useEffect(() => {
     if (!canSeeSecrets) return;
     let active = true;
-    void readAllBranchSecrets().then((all) => {
-      if (active) setBranchSecrets(all);
-    });
+    void readAllBranchSecrets()
+      .then((all) => {
+        if (!active) return;
+        setBranchSecretsFailed(false);
+        setBranchSecrets(all);
+      })
+      .catch(() => {
+        if (active) setBranchSecretsFailed(true);
+      });
     return () => {
       active = false;
     };
@@ -318,6 +325,15 @@ export function BranchesPage() {
   return (
     <div className="space-y-6 select-none text-white">
       {pageHeader}
+
+      {canSeeSecrets && branchSecretsFailed && (
+        <div
+          role="alert"
+          className="rounded-xl border border-amber-800/60 bg-amber-950/30 p-3 text-xs font-semibold text-amber-200"
+        >
+          Could not load Petpooja POS Store IDs right now. Missing POS bridge tags below do not mean an outlet is unlinked.
+        </div>
+      )}
 
       {/* 4-Tab Filter Bar */}
       <div className="flex items-center space-x-2 border-b border-[#1E3A24] pb-3 overflow-x-auto">

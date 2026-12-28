@@ -133,6 +133,7 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
   // for, so a branch switch never shows the previous outlet's id while the new
   // read is in flight — and no synchronous reset is needed inside an effect.
   const [secret, setSecret] = useState<{ branchId: string; petpoojaStoreId: string } | null>(null);
+  const [secretsReadErrorBranchId, setSecretsReadErrorBranchId] = useState<string | null>(null);
   const { user } = useAuthStore();
   const canReadSecrets = canReadBranchSecrets(user?.role);
   // Derived during render: the field shows a value only for the branch on
@@ -140,6 +141,7 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
   // write a collection it has no access to.
   const petpoojaStoreId =
     branch && secret?.branchId === branch.id ? secret.petpoojaStoreId : '';
+  const secretsReadFailed = Boolean(branch && secretsReadErrorBranchId === branch.id);
   const setPetpoojaStoreId = (value: string) => {
     if (!branch) return;
     setSecret({ branchId: branch.id, petpoojaStoreId: value });
@@ -148,10 +150,17 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
   useEffect(() => {
     if (!branch || !canReadSecrets) return;
     let active = true;
-    void readBranchSecrets(branch.id).then((secrets) => {
-      if (!active) return;
-      setSecret({ branchId: branch.id, petpoojaStoreId: secrets?.petpoojaStoreId ?? '' });
-    });
+    void readBranchSecrets(branch.id)
+      .then((secrets) => {
+        if (!active) return;
+        setSecretsReadErrorBranchId((cur) => (cur === branch.id ? null : cur));
+        setSecret({ branchId: branch.id, petpoojaStoreId: secrets?.petpoojaStoreId ?? '' });
+      })
+      .catch(() => {
+        if (!active) return;
+        setSecret((cur) => (cur?.branchId === branch.id ? null : cur));
+        setSecretsReadErrorBranchId(branch.id);
+      });
     return () => {
       active = false;
     };
@@ -495,14 +504,16 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
               <input
                 type="text"
                 value={petpoojaStoreId}
-                disabled={!canReadSecrets}
+                disabled={!canReadSecrets || secretsReadFailed}
                 onChange={(e) => setPetpoojaStoreId(e.target.value)}
                 className="w-full px-3.5 py-2.5 text-xs bg-bg border border-border rounded-xl text-white focus:outline-none focus:border-accent disabled:opacity-60"
               />
               <p className="text-[10px] text-zinc-500 mt-1">
-                {canReadSecrets
-                  ? 'Saved to the brand-only branch_secrets record, not the outlet directory.'
-                  : 'Brand admins only — your role cannot read or write the POS link.'}
+                {!canReadSecrets
+                  ? 'Brand admins only — your role cannot read or write the POS link.'
+                  : secretsReadFailed
+                    ? 'Could not load the POS Store ID right now. Saving other fields will keep the existing POS link unchanged.'
+                    : 'Saved to the brand-only branch_secrets record, not the outlet directory.'}
               </p>
             </div>
           </div>

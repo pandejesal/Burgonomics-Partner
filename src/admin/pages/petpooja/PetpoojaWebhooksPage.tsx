@@ -80,17 +80,23 @@ export function PetpoojaWebhooksPage() {
 
     void Promise.resolve()
       .then(() =>
-        petpoojaGateway.subscribeWebhookLogs((records) => {
-          if (cancelled) return;
-          setSubscribeError(null);
-          setWebhooks(records);
-          // Auto-select the first record only while nothing is selected;
-          // the ref keeps that check current without resubscribing.
-          if (records.length > 0 && !selectedWhRef.current) {
-            selectedWhRef.current = records[0];
-            setSelectedWh(records[0]);
-          }
-        }),
+        petpoojaGateway.subscribeWebhookLogs(
+          (records) => {
+            if (cancelled) return;
+            setSubscribeError(null);
+            setWebhooks(records);
+            // Auto-select the first record only while nothing is selected;
+            // the ref keeps that check current without resubscribing.
+            if (records.length > 0 && !selectedWhRef.current) {
+              selectedWhRef.current = records[0];
+              setSelectedWh(records[0]);
+            }
+          },
+          (error: Error) => {
+            if (cancelled) return;
+            setSubscribeError(error?.message || "Webhook subscription failed.");
+          },
+        ),
       )
       .then((sub) => {
         unsubscribe = sub;
@@ -289,6 +295,17 @@ export function PetpoojaWebhooksPage() {
                 </tr>
               </thead>
               <tbody className="text-xs divide-y divide-gray-100 dark:divide-gray-800/40 font-semibold text-gray-700 dark:text-gray-300">
+                {subscribeError && filteredWebhooks.length > 0 && (
+                  <tr>
+                    <td
+                      colSpan={5}
+                      role="alert"
+                      className="py-3 px-4 bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 font-semibold"
+                    >
+                      Live feed interrupted — showing previously loaded rows: {subscribeError}
+                    </td>
+                  </tr>
+                )}
                 {filteredWebhooks.length === 0 ? (
                   subscribeError ? (
                     <tr>

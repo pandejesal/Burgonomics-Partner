@@ -91,4 +91,34 @@ describe('petpooja webhooks page subscribe error honesty', () => {
     expect(text).toContain('No rows in petpooja_webhook_logs');
     expect(text).not.toContain('Webhook deliveries could not be loaded.');
   });
+
+  it('surfaces async onSnapshot errors even when previously loaded rows exist', async () => {
+    subscribeWebhookLogs.mockImplementation(
+      (
+        onLogs: (records: Array<Record<string, unknown>>) => void,
+        onError?: (err: Error) => void,
+      ) => {
+        onLogs([
+          {
+            id: 'wh_1',
+            timestamp: '2026-12-27T10:00:00Z',
+            storeName: 'Burgonomics HL Road',
+            type: 'order_status',
+            status: '200',
+            latency: 42,
+            payload: {},
+          },
+        ]);
+        onError?.(new Error('permission-denied'));
+        return () => undefined;
+      },
+    );
+
+    await mount();
+
+    const text = container.textContent ?? '';
+    expect(text).toContain('BROWSER FEED FAILED — subscription error');
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('permission-denied');
+    expect(text).toContain('order_status');
+  });
 });

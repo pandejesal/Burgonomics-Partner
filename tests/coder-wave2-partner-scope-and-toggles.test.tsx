@@ -313,11 +313,11 @@ describe('M4 - regional-manager scope fails closed on the registry', () => {
     };
 
     const { warnings } = useTickets({});
-    const tickets = await state.capturedQuery.queryFn();
+    const result = await state.capturedQuery.queryFn();
 
     // The session claim is ignored: the registry decides the scope.
     expect(state.registryReads).toBeGreaterThanOrEqual(1);
-    expect(tickets.map((t: any) => t.id)).toContain('tkt_b1');
+    expect(result.tickets.map((t: any) => t.id)).toContain('tkt_b1');
     const ticketQueries = state.queries.filter(
       (q) => q.__collection === 'support_tickets' || q.__collection === 'tickets'
     );
@@ -334,9 +334,7 @@ describe('M4 - regional-manager scope fails closed on the registry', () => {
         (q?.constraints ?? []).some((c: any) => c?.__where?.field === 'city')
       )
     ).toBe(false);
-    expect([...warnings, ...((state.refs[0]?.current as string[] | undefined) ?? [])].join(' ')).not.toMatch(
-      /scope not provisioned/i
-    );
+    expect([...warnings, ...result.warnings].join(' ')).not.toMatch(/scope not provisioned/i);
   });
 
   it('useTickets: an empty registry scope issues no ticket query and warns honestly', async () => {
@@ -350,14 +348,7 @@ describe('M4 - regional-manager scope fails closed on the registry', () => {
     };
 
     const { warnings } = useTickets({});
-    const tickets = await state.capturedQuery.queryFn();
-
-    // useTickets returns the ref read at render time; after the (captured)
-    // query resolves the hook's own warning list is the ref's current value.
-    const queryWarnings = [
-      ...warnings,
-      ...((state.refs[0]?.current as string[] | undefined) ?? []),
-    ];
+    const result = await state.capturedQuery.queryFn();
 
     expect(fallbackCityQueries()).toHaveLength(0);
     expect(
@@ -365,8 +356,8 @@ describe('M4 - regional-manager scope fails closed on the registry', () => {
         (q) => q.__collection === 'support_tickets' || q.__collection === 'tickets'
       )
     ).toHaveLength(0);
-    expect(tickets).toEqual([]);
-    expect(queryWarnings.join(' ')).toMatch(/scope not provisioned/i);
+    expect(result.tickets).toEqual([]);
+    expect([...warnings, ...result.warnings].join(' ')).toMatch(/scope not provisioned/i);
   });
 
   it('useAnalytics: registry branchIds drive the orders query, never a city query', async () => {

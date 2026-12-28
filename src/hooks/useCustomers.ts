@@ -117,7 +117,7 @@ export function useCustomers() {
   const { user } = useAuthStore();
   const { selectedCity, selectedBranchId } = useAppStore();
 
-  return useQuery<Customer[]>({
+  const customersQuery = useQuery<{ customers: Customer[]; lifetimeDegraded: boolean }>({
     queryKey: [
       "customers",
       user?.id,
@@ -170,7 +170,7 @@ export function useCustomers() {
                 ? null
                 : regSnap.data();
           } catch {
-            return []; // unresolved scope grants nothing — never fall through unfiltered
+            return { customers: [], lifetimeDegraded: false }; // unresolved scope grants nothing — never fall through unfiltered
           }
         }
         const scope = resolveOrderReadScope(
@@ -184,7 +184,9 @@ export function useCustomers() {
 
         let list: Customer[];
         if (branchScoped) {
-          if (assignedBranchIds.length === 0) return []; // fail closed, no fetch
+          if (assignedBranchIds.length === 0) {
+            return { customers: [], lifetimeDegraded: false }; // fail closed, no fetch
+          }
           const snaps = await Promise.all(
             assignedBranchIds.map((branchId) =>
               getDocs(
@@ -438,6 +440,7 @@ export function useCustomers() {
         // while staying provably inside the orders read rules
         // (regionalOrderRead / ownsBranch need the branch constraint in the
         // query). Results are also re-filtered by branch in memory below.
+        let lifetimeDegraded = false;
         if (!seeded && list.length > 0) {
           try {
             const byCustomer = new Map<string, Order[]>();
@@ -495,6 +498,7 @@ export function useCustomers() {
               withCountedLifetime(c, byCustomer.get(c.id) ?? []),
             );
           } catch (err) {
+            lifetimeDegraded = true;
             console.warn(
               "Customer lifetime recompute failed, keeping stored aggregates:",
               err,
@@ -502,7 +506,7 @@ export function useCustomers() {
           }
         }
 
-        return list;
+        return { customers: list, lifetimeDegraded };
       } catch (err) {
         // Production must surface the error, not mask it with fake customers
         // (Runbook §8). Dev keeps the rich seed CRM for offline work.
@@ -591,11 +595,14 @@ export function useCustomers() {
         // regional session branchIds are never trusted here, and an empty
         // scope fails closed to [].
         if (import.meta.env.DEV && branchScoped) {
-          return list.filter(
-            (c) =>
-              !!c.favoriteBranchId &&
-              assignedBranchIds.includes(c.favoriteBranchId),
-          );
+          return {
+            customers: list.filter(
+              (c) =>
+                !!c.favoriteBranchId &&
+                assignedBranchIds.includes(c.favoriteBranchId),
+            ),
+            lifetimeDegraded: false,
+          };
         }
 
         if (selectedCity && selectedCity !== "all") {
@@ -606,9 +613,15 @@ export function useCustomers() {
           );
         }
 
-        return list;
+        return { customers: list, lifetimeDegraded: false };
       }
     },
     enabled: !!user,
   });
+
+  return {
+    ...customersQuery,
+    data: customersQuery.data?.customers,
+    lifetimeDegraded: customersQuery.data?.lifetimeDegraded ?? false,
+  };
 }

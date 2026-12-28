@@ -1,4 +1,3 @@
-import { useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '@/stores/authStore';
 import { useAppStore } from '@/stores/appStore';
@@ -34,14 +33,12 @@ export function useTickets(params: UseTicketsParams = {}) {
   const { user } = useAuthStore();
   const { selectedBranchId } = useAppStore();
   const queryClient = useQueryClient();
-  // Sources that failed this fetch — surfaced in UI, never console-only.
-  const warningsRef = useRef<string[]>([]);
 
-  const { data: tickets = [], isLoading, error, refetch } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery<{ tickets: Ticket[]; warnings: string[] }>({
     queryKey: ['tickets', user?.id, user?.role, selectedBranchId, params],
-    queryFn: async (): Promise<Ticket[]> => {
+    queryFn: async (): Promise<{ tickets: Ticket[]; warnings: string[] }> => {
       if (!user) throw new Error('Not authenticated');
-      warningsRef.current = [];
+      const warnings: string[] = [];
 
       let branchIds: string[] = [];
 
@@ -65,10 +62,10 @@ export function useTickets(params: UseTicketsParams = {}) {
             const regSnap = await getDoc(doc(db, 'admins', user.id));
             registry = regSnap.exists() ? regSnap.data() : null;
           } catch {
-            warningsRef.current.push(
+            warnings.push(
               'Could not resolve your outlet scope - tickets are not shown.'
             );
-            return [];
+            return { tickets: [], warnings };
           }
           branchIds = resolveOrderReadScope(
             user.role,
@@ -91,10 +88,10 @@ export function useTickets(params: UseTicketsParams = {}) {
             const regSnap = await getDoc(doc(db, 'admins', user.id));
             registry = regSnap.exists() ? regSnap.data() : null;
           } catch {
-            warningsRef.current.push(
+            warnings.push(
               'Could not resolve your outlet scope - tickets are not shown.'
             );
-            return [];
+            return { tickets: [], warnings };
           }
           branchIds = resolveOrderReadScope(
             user.role,
@@ -114,11 +111,11 @@ export function useTickets(params: UseTicketsParams = {}) {
       if (branchIds.length === 0) {
         // An unprovisioned regional scope is a denial, not a silent empty list.
         if (user.role === 'regional_manager') {
-          warningsRef.current.push(
+          warnings.push(
             'Scope not provisioned for this account - tickets are scoped to your assigned outlets.'
           );
         }
-        return [];
+        return { tickets: [], warnings };
       }
 
       // Dual-collection fetch, fired concurrently: the old code awaited
@@ -156,7 +153,7 @@ export function useTickets(params: UseTicketsParams = {}) {
         } catch (err) {
           console.warn('[useTickets] support_tickets fetch fallback:', err);
           fetchFailed = true;
-          warningsRef.current.push('Support tickets could not be loaded.');
+          warnings.push('Support tickets could not be loaded.');
           return [];
         }
       };
@@ -174,7 +171,7 @@ export function useTickets(params: UseTicketsParams = {}) {
         } catch (err) {
           console.warn('[useTickets] tickets collection fetch fallback:', err);
           fetchFailed = true;
-          warningsRef.current.push('Legacy tickets could not be loaded.');
+          warnings.push('Legacy tickets could not be loaded.');
           return [];
         }
       };
@@ -212,14 +209,14 @@ export function useTickets(params: UseTicketsParams = {}) {
             );
           }
         }
-        return filtered;
+        return { tickets: filtered, warnings };
       }
 
       // Dev-only seed tickets (Runbook §8) — ONLY when the backend is
       // genuinely empty. A collection read failure must stay surfaced (the
       // partial-data warnings already record it and never invert into fake
       // tickets making broken wiring look like a quiet queue).
-      if (fetchFailed || !import.meta.env.DEV) return [];
+      if (fetchFailed || !import.meta.env.DEV) return { tickets: [], warnings };
 
       // Fallback rich 3-tier dataset with live timestamps
       const nowMillis = Date.now();
@@ -329,7 +326,7 @@ export function useTickets(params: UseTicketsParams = {}) {
         filtered = filtered.filter((t) => t.branchId === user.branchIds[0]);
       }
 
-      return filtered;
+      return { tickets: filtered, warnings };
     },
     enabled: !!user,
   });
@@ -426,5 +423,13 @@ export function useTickets(params: UseTicketsParams = {}) {
     },
   });
 
-  return { tickets, isLoading, error, warnings: warningsRef.current, createTicket, updateTicket, refetch };
+  return {
+    tickets: data?.tickets ?? [],
+    isLoading,
+    error,
+    warnings: data?.warnings ?? [],
+    createTicket,
+    updateTicket,
+    refetch,
+  };
 }

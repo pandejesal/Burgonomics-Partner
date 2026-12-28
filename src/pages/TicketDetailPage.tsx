@@ -128,7 +128,7 @@ export function TicketDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { user } = useAuthStore();
-  const { ticket, isLoading, error, addMessage } = useTicket(id || '');
+  const { ticket, isLoading, error, staffNotesUnavailable, addMessage } = useTicket(id || '');
   const queryClient = useQueryClient();
   // E5 (session 20261129): what the linked order can still have refunded, so
   // the partial-refund form bounds by it instead of learning it from a 400.
@@ -547,6 +547,15 @@ export function TicketDetailPage() {
           </span>
         </div>
       </div>
+
+      {staffNotesUnavailable && (
+        <div
+          role="alert"
+          className="rounded-xl border border-amber-800/60 bg-amber-950/30 p-3 text-xs font-semibold text-amber-200"
+        >
+          Internal staff notes could not be loaded right now — the timeline below may be missing staff-only notes.
+        </div>
+      )}
 
       {/* 3-Tier Progression Stepper */}
       <div className="bg-[#112415] border border-border rounded-2xl p-4 flex flex-col md:flex-row items-center justify-between gap-4">

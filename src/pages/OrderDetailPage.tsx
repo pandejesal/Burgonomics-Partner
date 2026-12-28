@@ -854,8 +854,24 @@ export function OrderDetailPage() {
             <div className="p-4 rounded-xl bg-neutral-950 border border-neutral-800 space-y-2 text-xs text-neutral-400">
               <div className="flex justify-between">
                 <span>Subtotal</span>
-                <span className="font-mono text-white">₹{order.subtotal || order.total}</span>
+                <span className="font-mono text-white">
+                  {typeof order.subtotal === 'number' && Number.isFinite(order.subtotal)
+                    ? `₹${order.subtotal}`
+                    : '—'}
+                </span>
               </div>
+              {order.packagingFee ? (
+                <div className="flex justify-between">
+                  <span>Packaging Fee</span>
+                  <span className="font-mono text-white">₹{order.packagingFee}</span>
+                </div>
+              ) : null}
+              {order.discount ? (
+                <div className="flex justify-between text-emerald-400">
+                  <span>Discount</span>
+                  <span className="font-mono">-₹{order.discount}</span>
+                </div>
+              ) : null}
               <div className="flex justify-between">
                 <span>{gstDisplay.label}</span>
                 <span className="font-mono text-white">₹{gstDisplay.amount}</span>

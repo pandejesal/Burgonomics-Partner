@@ -133,6 +133,8 @@ export interface TeamUser {
   branchIds?: string[];
   cityIds?: string[];
   active?: boolean;
+  /** True when reading users/{uid} failed (distinct from an absent/inactive profile). */
+  profileReadFailed?: boolean;
   pin?: string;
   hashedPin?: string;
   pinSet?: boolean;
@@ -479,16 +481,19 @@ export function useUsers() {
       return Promise.all(
         staffRows.map(async (row) => {
           let profile: Record<string, unknown> | null = null;
+          let profileReadFailed = false;
           try {
             const snap = await getDoc(doc(db, 'users', row.id));
             profile = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
           } catch (err) {
+            profileReadFailed = true;
             console.error(
               `[useUsers] Profile read failed for ${row.id}; showing registry fields only:`,
               err,
             );
           }
-          return mergeStaffRegistryRow(row.id, row.data, profile);
+          const merged = mergeStaffRegistryRow(row.id, row.data, profile);
+          return profileReadFailed ? { ...merged, profileReadFailed: true } : merged;
         }),
       );
     },

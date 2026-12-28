@@ -26,7 +26,14 @@ export function CustomersPage() {
   const { selectedCity, selectedBranchId } = useAppStore();
   // Loop 40/120: surface query failure loudly — an erroring directory must
   // never render as a confident empty list.
-  const { data: rawCustomers = [], isLoading, isError, error, refetch } = useCustomers();
+  const {
+    data: rawCustomers = [],
+    isLoading,
+    isError,
+    error,
+    refetch,
+    lifetimeDegraded = false,
+  } = useCustomers();
   // KPIs and export are gated on a successful load: a failed/pending read
   // must never render confident zeroes or export an empty directory as truth.
   const directoryReady = !isLoading && !isError;
@@ -149,6 +156,15 @@ export function CustomersPage() {
         </button>
       </div>
 
+      {directoryReady && lifetimeDegraded && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-amber-800/60 bg-amber-950/30 p-3.5 text-xs font-semibold text-amber-200"
+        >
+          Order history could not be recomputed right now. Lifetime spend and order counts below fall back to stored aggregates and may include unpaid, cancelled, or refunded orders.
+        </div>
+      )}
+
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
         <div className="bg-[#090909] border border-neutral-800 rounded-3xl p-4 space-y-1">
@@ -166,7 +182,9 @@ export function CustomersPage() {
             <TrendingUp className="w-4 h-4 text-emerald-400" />
           </div>
           <p className="text-2xl font-black text-white">{directoryReady ? `₹${totalRevenue.toLocaleString('en-IN')}` : '—'}</p>
-          <p className="text-[11px] text-neutral-500">Aggregated customer spend</p>
+          <p className="text-[11px] text-neutral-500">
+            {lifetimeDegraded ? 'Stored aggregates (recompute unavailable)' : 'Aggregated customer spend'}
+          </p>
         </div>
 
         <div className="bg-[#090909] border border-neutral-800 rounded-3xl p-4 space-y-1">
