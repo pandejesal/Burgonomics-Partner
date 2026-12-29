@@ -106,7 +106,12 @@ async function mountAndTriggerStatusBump() {
       </QueryClientProvider>,
     );
   });
-  await flush(10);
+  // The barrel mock awaits `vi.importActual`, which can take real transform I/O
+  // time on a cold CI cache — poll with real timers instead of fixed microtasks.
+  await vi.waitFor(
+    () => expect(container.querySelector('[data-testid="trigger-status-advance"]')).not.toBeNull(),
+    { timeout: 10_000, interval: 25 },
+  );
   const trigger = container.querySelector(
     '[data-testid="trigger-status-advance"]',
   ) as HTMLButtonElement | null;
@@ -114,7 +119,14 @@ async function mountAndTriggerStatusBump() {
   await act(async () => {
     trigger!.click();
   });
-  await flush(12);
+  await vi.waitFor(() => expect(h.bumpOrderStatus).toHaveBeenCalledTimes(1), {
+    timeout: 5_000,
+    interval: 20,
+  });
+  // Let the rejection's onError + mutation catch microtask chain fully settle.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  });
 }
 
 beforeEach(() => {
