@@ -109,6 +109,7 @@ vi.mock('@/features/menu/components/ComboBuilderDrawer', () => ({ ComboBuilderDr
 import { MenuPage } from '../src/pages/MenuPage';
 import { MenuItemToggleRow } from '../src/features/menu/components/MenuItemToggleRow';
 import { Instant86ingModal } from '../src/features/menu/components/Instant86ingModal';
+import { isItemInStock } from '../src/features/kds/components/KDSQuick86Drawer';
 
 // A real in-memory localStorage: the POS divergence fallback ledger persists
 // there, and the panel's "this device only" copy is driven by those rows.
@@ -305,7 +306,6 @@ describe('menu feedback', () => {
     );
 
     // The reader that gates the 86 drawer now agrees: sellable.
-    const { isItemInStock } = await import('../src/features/kds/components/KDSQuick86Drawer');
     expect(
       isItemInStock({
         ...legacy,

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { act } from 'react';
-import { createRequire } from 'node:module';
+import { JSDOM } from 'jsdom';
 
 /**
  * Review finding (BLOCKING): OrderCancelRefundModal passed `onEscape: onClose`
@@ -14,21 +14,6 @@ import { createRequire } from 'node:module';
  *  - while the submit is in flight, the header X does NOT close;
  *  - once it settles (success path calls onClose itself), Escape closes again.
  */
-type JSDOMCtor = new (html: string, options?: Record<string, unknown>) => {
-  window: Record<string, unknown> & { document: Document };
-};
-
-function resolveJSDOM(): JSDOMCtor | null {
-  const requireFromTest = createRequire(import.meta.url);
-  try {
-    const mod = requireFromTest('jsdom') as { JSDOM?: JSDOMCtor };
-    return mod?.JSDOM ?? null;
-  } catch {
-    return null;
-  }
-}
-
-const JSDOM = resolveJSDOM();
 
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: () => ({ user: { id: 'user_test_operator', role: 'brand_owner' } }),
@@ -56,15 +41,14 @@ const order = {
   status: 'preparing',
 } as never;
 
-describe.skipIf(!JSDOM)('OrderCancelRefundModal in-flight close guard', () => {
+describe('OrderCancelRefundModal in-flight close guard', () => {
   let dom: { window: Record<string, unknown> & { document: Document } };
   let createRoot: (el: Element) => { render: (node: unknown) => void; unmount: () => void };
   let container: HTMLElement;
   let root: { render: (node: unknown) => void; unmount: () => void } | null = null;
 
   beforeAll(async () => {
-    const JSDOMClass = JSDOM as unknown as JSDOMCtor;
-    dom = new JSDOMClass('<!doctype html><html><body></body></html>', {
+    dom = new JSDOM('<!doctype html><html><body></body></html>', {
       url: 'http://localhost/',
       pretendToBeVisual: true,
     }) as unknown as { window: Record<string, unknown> & { document: Document } };

@@ -8,23 +8,28 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 
 import { getAllByRole, getByRole } from "../src/test/a11yQueries";
+import { AdminCampaignsPage } from "../src/admin/pages/AdminCampaignsPage";
 
 const NAME = "Zero Delivery Blast";
-const campaign = {
-  id: "CAM-9001", name: NAME, description: "Undelivered run", objective: "Sales Conversion",
-  channels: ["Push"], status: "Active", audienceType: "Entire Base", messageTitle: "T",
-  messageBody: "B", createdAt: "2026-01-01", createdBy: "Admin",
-  stats: { sent: 10, delivered: 0, clicked: 2, failed: 10, revenue: 0 },
-};
+// Seed localStorage in a hoisted block so marketingStorage's module-load
+// constructor (static import above) reads the fixture campaign without needing
+// vi.resetModules() + a dynamic import inside beforeAll.
+const campaign = vi.hoisted(() => {
+  const fixture = {
+    id: "CAM-9001", name: "Zero Delivery Blast", description: "Undelivered run", objective: "Sales Conversion",
+    channels: ["Push"], status: "Active", audienceType: "Entire Base", messageTitle: "T",
+    messageBody: "B", createdAt: "2026-01-01", createdBy: "Admin",
+    stats: { sent: 10, delivered: 0, clicked: 2, failed: 10, revenue: 0 },
+  };
+  localStorage.setItem("burg_mkt_campaigns", JSON.stringify([fixture]));
+  return fixture;
+});
 
-let AdminCampaignsPage: React.ComponentType;
 let container: HTMLDivElement;
 let root: Root;
 
-beforeAll(async () => {
+beforeAll(() => {
   localStorage.setItem("burg_mkt_campaigns", JSON.stringify([campaign]));
-  vi.resetModules();
-  ({ AdminCampaignsPage } = await import("../src/admin/pages/AdminCampaignsPage"));
 });
 
 beforeEach(() => {

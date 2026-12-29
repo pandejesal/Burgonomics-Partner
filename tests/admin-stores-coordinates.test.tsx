@@ -43,7 +43,7 @@ vi.mock("firebase/firestore", () => ({
   })),
 }));
 
-import { buildNewStore, parseCoord } from "../src/admin/pages/AdminStoresPage";
+import { buildNewStore, parseCoord, AdminStoresPage } from "../src/admin/pages/AdminStoresPage";
 
 describe("store creation never persists NaN coordinates", () => {
   beforeEach(() => {
@@ -81,7 +81,7 @@ describe("store creation never persists NaN coordinates", () => {
     expect(Number.isNaN(store.lat as number)).toBe(false);
   });
 
-  it("renders 'not pinned' rather than NaN in the radar list", async () => {
+  it("renders 'not pinned' rather than NaN in the radar list", () => {
     storeFixtures.rows.push({
       id: "str_nopin",
       name: "Burgonomics Unpinned",
@@ -93,7 +93,6 @@ describe("store creation never persists NaN coordinates", () => {
       staff: [],
       documents: [],
     });
-    const { AdminStoresPage } = await import("../src/admin/pages/AdminStoresPage");
     const html = renderToStaticMarkup(
       React.createElement(MemoryRouter, null, React.createElement(AdminStoresPage, null)),
     );

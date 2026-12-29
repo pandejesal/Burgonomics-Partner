@@ -1,30 +1,14 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import { act } from 'react';
-import { createRequire } from 'node:module';
+import { JSDOM } from 'jsdom';
 
 /**
  * A11Y-05: modal dialogs must trap Tab inside the dialog and leave on Escape.
  * This exercises the shared `useDialogFocusTrap` hook that the order
  * cancel/refund modal and the admin reject-refund modal both use.
  *
- * jsdom is the declared devDependency; if it cannot be resolved the file is
- * skipped rather than failing the suite (same policy as the sidebar tests).
+ * jsdom is a declared devDependency of this package, so this suite always runs.
  */
-type JSDOMCtor = new (html: string, options?: Record<string, unknown>) => {
-  window: Record<string, unknown> & { document: Document };
-};
-
-function resolveJSDOM(): JSDOMCtor | null {
-  const requireFromTest = createRequire(import.meta.url);
-  try {
-    const mod = requireFromTest('jsdom') as { JSDOM?: JSDOMCtor };
-    return mod?.JSDOM ?? null;
-  } catch {
-    return null;
-  }
-}
-
-const JSDOM = resolveJSDOM();
 
 import { useDialogFocusTrap } from '../src/components/ui/useDialogFocusTrap';
 
@@ -41,7 +25,7 @@ const EVENT_KEYS = [
   'MutationObserver',
 ] as const;
 
-describe.skipIf(!JSDOM)('useDialogFocusTrap (A11Y-05)', () => {
+describe('useDialogFocusTrap (A11Y-05)', () => {
   let dom: { window: Record<string, unknown> & { document: Document } };
   let createRoot: (el: Element) => { render: (node: unknown) => void; unmount: () => void };
   let container: HTMLElement;
@@ -50,8 +34,7 @@ describe.skipIf(!JSDOM)('useDialogFocusTrap (A11Y-05)', () => {
   const innerEscapes: number[] = [];
 
   beforeAll(async () => {
-    const JSDOMClass = JSDOM as unknown as JSDOMCtor;
-    dom = new JSDOMClass('<!doctype html><html><body></body></html>', {
+    dom = new JSDOM('<!doctype html><html><body></body></html>', {
       url: 'http://localhost/',
       pretendToBeVisual: true,
     }) as unknown as { window: Record<string, unknown> & { document: Document } };

@@ -76,8 +76,6 @@ function Harness(): React.ReactElement {
   return <div data-testid="age">{stream.lastRefreshAt}</div>;
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 describe('KDS board data age is owned by the makeline snapshot', () => {
   let root: Root;
   let container: HTMLDivElement;
@@ -101,6 +99,7 @@ describe('KDS board data age is owned by the makeline snapshot', () => {
   });
 
   beforeEach(() => {
+    vi.useFakeTimers();
     h.snapshots.length = 0;
     h.ordersHolder.orders = [];
     h.ordersHolder.isLoading = false;
@@ -111,6 +110,10 @@ describe('KDS board data age is owned by the makeline snapshot', () => {
     await act(async () => root?.unmount());
     container?.remove();
     latest = null;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   afterAll(() => {
@@ -144,10 +147,16 @@ describe('KDS board data age is owned by the makeline snapshot', () => {
     });
   }
 
+  async function advance(ms: number) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  }
+
   it('stamps the age when the makeline stream ingests a snapshot', async () => {
     await mount();
     const mountedAt = latest!.lastRefreshAt;
-    await sleep(20);
+    await advance(20);
     await act(async () => {
       h.snapshots[0].next({ docs: [] });
     });
@@ -156,7 +165,7 @@ describe('KDS board data age is owned by the makeline snapshot', () => {
 
   it('does NOT stamp the age when the 30s HTTP poll returns rows but the stream delivered nothing new', async () => {
     await mount();
-    await sleep(20);
+    await advance(20);
     await act(async () => {
       h.snapshots[0].next({ docs: [] });
     });
@@ -165,7 +174,7 @@ describe('KDS board data age is owned by the makeline snapshot', () => {
 
     // Simulate useOrders' background refetch succeeding while the onSnapshot
     // listener stays quiet: new `orders` identity, no snapshot delivery.
-    await sleep(20);
+    await advance(20);
     h.ordersHolder.orders = [
       {
         id: 'ord_poll',
@@ -184,13 +193,13 @@ describe('KDS board data age is owned by the makeline snapshot', () => {
 
   it('does NOT stamp the age on a Refresh tap before a snapshot arrives', async () => {
     await mount();
-    await sleep(20);
+    await advance(20);
     await act(async () => {
       h.snapshots[0].next({ docs: [] });
     });
     const streamStamp = latest!.lastRefreshAt;
 
-    await sleep(20);
+    await advance(20);
     await act(async () => {
       latest!.refresh();
     });

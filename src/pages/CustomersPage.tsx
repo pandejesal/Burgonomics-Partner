@@ -7,9 +7,8 @@ import {
 } from '@/hooks/useCustomers';
 import { useAuthStore } from '@/stores/authStore';
 import { useAppStore } from '@/stores/appStore';
-import { exportToCsv } from '@/utils/exportCsv';
 import { CustomerTable } from '@/features/customers';
-import { Users, Download, Search, TrendingUp, Sparkles } from 'lucide-react';
+import { Users, Search, TrendingUp, Sparkles } from 'lucide-react';
 
 /**
  * Customer directory (Customer 360).
@@ -30,12 +29,12 @@ export function CustomersPage() {
     data: rawCustomers = [],
     isLoading,
     isError,
-    error,
     refetch,
     lifetimeDegraded = false,
   } = useCustomers();
-  // KPIs and export are gated on a successful load: a failed/pending read
-  // must never render confident zeroes or export an empty directory as truth.
+  // KPIs are gated on a successful load: a failed/pending read must never
+  // render confident zeroes as truth. Customer CSV export is intentionally
+  // absent (Stage 06 policy bars it pending data-minimisation/consent review).
   const directoryReady = !isLoading && !isError;
   // F9: the "newest 500" wording is only true on the unfiltered brand-wide
   // path; a filtered/outlet-scoped read caps each query before sorting.
@@ -86,38 +85,6 @@ export function CustomersPage() {
   const totalRevenue = customers.reduce((sum, c) => sum + (c.totalSpend || 0), 0);
   const vipCount = customers.filter((c) => c.segment === 'VIP').length;
 
-  const handleExportCsv = () => {
-    if (!directoryReady) return;
-    exportToCsv('Burgonomics_Customers_CRM', filteredCustomers, [
-      { header: 'Customer ID', accessor: (c) => c.id },
-      { header: 'Name', accessor: (c) => c.name },
-      { header: 'Phone', accessor: (c) => c.phone },
-      { header: 'Email', accessor: (c) => c.email || 'N/A' },
-      { header: 'Segment', accessor: (c) => c.segment || 'Regular' },
-      { header: 'Total Orders', accessor: (c) => c.totalOrders || 0 },
-      { header: 'Total Spend (INR)', accessor: (c) => c.totalSpend || 0 },
-      {
-        header: 'Average Order Value (INR)',
-        accessor: (c) =>
-          c.totalOrders && c.totalOrders > 0
-            ? Math.round((c.totalSpend || 0) / c.totalOrders)
-            : 0,
-      },
-      { header: 'Favorite Branch', accessor: (c) => c.favoriteBranchName || c.favoriteBranchId || 'N/A' },
-      {
-        header: 'Last Order Date',
-        accessor: (c) => {
-          const value: any = c.lastOrderDate;
-          if (value && typeof value === 'object' && typeof value.toDate === 'function') {
-            return value.toDate().toISOString();
-          }
-          if (value instanceof Date) return value.toISOString();
-          return value ? String(value) : 'N/A';
-        },
-      },
-    ]);
-  };
-
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-16 select-none">
       {/* Top Header */}
@@ -143,17 +110,6 @@ export function CustomersPage() {
             </p>
           )}
         </div>
-
-        <button
-          type="button"
-          onClick={handleExportCsv}
-          disabled={!directoryReady}
-          aria-disabled={!directoryReady}
-          className="flex min-h-11 items-center gap-2 px-4 py-2.5 bg-[#0E4825] hover:bg-[#135d30] border border-emerald-500/40 text-emerald-300 rounded-xl font-bold text-xs transition-colors shadow-md cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          <Download className="w-4 h-4" />
-          <span>Export CRM (.csv)</span>
-        </button>
       </div>
 
       {directoryReady && lifetimeDegraded && (
@@ -237,7 +193,7 @@ export function CustomersPage() {
         <div role="alert" className="p-4 rounded-3xl bg-red-950/40 border border-red-800 text-xs text-red-300 font-semibold space-y-3">
           <p>
             Couldn't load the customer directory. Check your connection and branch access, then
-            reload. KPIs and export are paused until fresh data arrives.
+            reload. KPIs are paused until fresh data arrives.
           </p>
           <button
             type="button"

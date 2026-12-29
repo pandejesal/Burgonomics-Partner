@@ -45,7 +45,7 @@ const DISCOVERED_APIS: ApiEndpoint[] = [
     route: "/payments/createPaymentOrder",
     group: "Payments",
     auth: "optional",
-    rateLimit: "Per-route limiter; optional auth (invalid/revoked Bearer -> 401)",
+    rateLimit: "General limiter (100 req / 15 min per uid/IP); optional auth (invalid/revoked Bearer -> 401)",
     description:
       "Server-priced Razorpay order (catalog-validated totals, coupons, idempotency key).",
     requestSchema: JSON.stringify({ items: [], orderType: "delivery", branchId: "branch_..." }, null, 2),
@@ -55,7 +55,7 @@ const DISCOVERED_APIS: ApiEndpoint[] = [
     route: "/payments/verifyPayment",
     group: "Payments",
     auth: "optional",
-    rateLimit: "Per-route limiter; optional auth (invalid/revoked Bearer -> 401)",
+    rateLimit: "General limiter (100 req / 15 min per uid/IP); optional auth (invalid/revoked Bearer -> 401)",
     description: "HMAC verification + central payment capture. The 5% commission, its 18% GST and the courier fee are deducted on the month-end franchise statement.",
     requestSchema: JSON.stringify({ orderId: "...", razorpayOrderId: "...", razorpayPaymentId: "...", razorpaySignature: "..." }, null, 2),
   },

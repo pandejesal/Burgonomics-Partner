@@ -1,9 +1,9 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useAuthContext } from './AuthContext';
 import type { UserRole } from '@/types';
 import { Spinner } from '@/components/ui/Spinner';
-import { Lock, ShieldAlert, KeyRound } from 'lucide-react';
+import { Lock } from 'lucide-react';
 import { canAccessRoute } from './routePolicy';
 
 export interface ProtectedRouteProps {
@@ -12,11 +12,8 @@ export interface ProtectedRouteProps {
 }
 
 export function ProtectedRoute({ allowedRoles, children }: ProtectedRouteProps) {
-  const { user, loading, isAuthenticated, isSessionLocked, unlockSession, signOut } = useAuthContext();
+  const { user, loading, isAuthenticated, isSessionLocked, signOut } = useAuthContext();
   const location = useLocation();
-  const [unlockPin, setUnlockPin] = useState('');
-  const [unlockError, setUnlockError] = useState<string | null>(null);
-  const [isUnlocking, setIsUnlocking] = useState(false);
 
   if (loading) {
     return (
@@ -33,26 +30,9 @@ export function ProtectedRoute({ allowedRoles, children }: ProtectedRouteProps) 
     return <Navigate to="/login" replace state={{ from: location }} />;
   }
 
-  // Session Inactivity Lock Screen Overlay
+  // Session lock screen: staff PIN sign-in is retired (P-70, fail-closed), so
+  // the only recovery path is signing out and back in with email + password.
   if (isSessionLocked) {
-    const handleUnlockSubmit = async (e: React.FormEvent) => {
-      e.preventDefault();
-      setUnlockError(null);
-      if (unlockPin.length !== 4) {
-        setUnlockError('Please enter your 4-digit staff PIN.');
-        return;
-      }
-
-      setIsUnlocking(true);
-      const res = await unlockSession(unlockPin);
-      setIsUnlocking(false);
-
-      if (!res.success) {
-        setUnlockError(res.error || 'Incorrect PIN.');
-        setUnlockPin('');
-      }
-    };
-
     return (
       <div className="min-h-screen bg-[#0A0A0A] flex items-center justify-center p-4 text-white z-50">
         <div className="w-full max-w-sm bg-[#112415] border border-[#1E3A24] rounded-3xl p-6 shadow-2xl space-y-6 text-center">
@@ -63,47 +43,17 @@ export function ProtectedRoute({ allowedRoles, children }: ProtectedRouteProps) 
           <div>
             <h2 className="text-xl font-black text-white">Terminal Locked</h2>
             <p className="text-xs text-zinc-400 mt-1">
-              PIN unlock is disabled. Sign out and sign back in with email and password to continue your shift.
+              Sign out and sign back in with email and password to continue your shift.
             </p>
           </div>
 
-          <form onSubmit={handleUnlockSubmit} className="space-y-4">
-            <div className="relative">
-              <KeyRound className="w-4 h-4 text-zinc-500 absolute left-3.5 top-3.5" />
-              <input
-                type="password"
-                maxLength={4}
-                value={unlockPin}
-                onChange={(e) => setUnlockPin(e.target.value.replace(/\D/g, ''))}
-                placeholder="Enter 4-digit PIN"
-                className="w-full pl-10 pr-3.5 py-3 bg-[#0A0A0A] border border-[#1E3A24] rounded-xl text-center tracking-[0.5em] text-lg font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-[#4ADE80]"
-                autoFocus
-              />
-            </div>
-
-            {unlockError && (
-              <div role="alert" className="p-3 rounded-xl bg-rose-950/60 border border-rose-800/60 text-rose-300 text-xs flex items-center justify-center gap-1.5">
-                <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
-                <span>{unlockError}</span>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={unlockPin.length !== 4 || isUnlocking}
-              className="w-full py-3 bg-accent hover:bg-accent-hover disabled:opacity-50 text-white rounded-xl font-bold transition-all shadow-lg text-xs cursor-pointer"
-            >
-              {isUnlocking ? 'Unlocking...' : 'Unlock Terminal'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void signOut()}
-              className="w-full py-2.5 text-zinc-400 hover:text-white text-xs font-semibold transition-colors cursor-pointer"
-            >
-              Sign out instead
-            </button>
-          </form>
+          <button
+            type="button"
+            onClick={() => void signOut()}
+            className="w-full py-2.5 text-zinc-400 hover:text-white text-xs font-semibold transition-colors cursor-pointer"
+          >
+            Sign out
+          </button>
         </div>
       </div>
     );

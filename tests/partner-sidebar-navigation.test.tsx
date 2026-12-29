@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest
 import { act } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
-import { createRequire } from 'node:module';
+import { JSDOM } from 'jsdom';
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -26,9 +26,8 @@ import { fileURLToPath } from 'node:url';
  *     for mobile / desktop breakpoints (no CSS engine needed).
  *  2. Real DOM client render (createRoot + jsdom) — asserts focus movement,
  *     Escape, click-to-close, and inert toggling across a viewport change.
- *     jsdom is not part of this package (network/install is out of scope for
- *     the audit), so it is resolved from this repo's sibling app install; the
- *     layer reports itself as skipped when no DOM implementation exists.
+ *     jsdom is a declared devDependency of this package, so this layer always
+ *     runs.
  *
  * Honest limit: jsdom has no CSS cascade and no sequential-focus navigation
  * ("TODO: Exclude inert elements" in jsdom's focusing.js), so *browser* tab
@@ -244,31 +243,7 @@ describe('Sidebar/Header markup contract (ReactDOM server render)', () => {
 /* 2. live focus / keyboard / responsive behaviour (real DOM)                  */
 /* -------------------------------------------------------------------------- */
 
-type JSDOMCtor = new (html: string, options?: Record<string, unknown>) => {
-  window: (Record<string, unknown> & { document: Document }) | never;
-};
-
-function resolveJSDOM(): JSDOMCtor | null {
-  const requireFromTest = createRequire(import.meta.url);
-  // TEST-B: package resolution only. The sibling app's node_modules is not
-  // this package's dependency graph and must never be read at test time.
-  try {
-    const mod = requireFromTest('jsdom') as { JSDOM?: JSDOMCtor };
-    return mod?.JSDOM ?? null;
-  } catch {
-    return null;
-  }
-}
-
-const JSDOM = resolveJSDOM();
-if (!JSDOM) {
-  console.warn(
-    '[B03] No jsdom available (neither this package nor the sibling app has it installed) — ' +
-      'live focus/keyboard tests are skipped; the markup-contract layer above still runs.'
-  );
-}
-
-describe.skipIf(!JSDOM)('Sidebar live focus/keyboard/responsive behaviour (real DOM)', () => {
+describe('Sidebar live focus/keyboard/responsive behaviour (real DOM)', () => {
   let dom: { window: Record<string, unknown> & { document: Document } };
   let doc: Document;
   let createRoot: (el: Element) => { render: (node: unknown) => void; unmount: () => void };
@@ -277,8 +252,7 @@ describe.skipIf(!JSDOM)('Sidebar live focus/keyboard/responsive behaviour (real 
   let viewport: ReturnType<typeof patchMatchMedia> | null = null;
 
   beforeAll(async () => {
-    const JSDOMClass = JSDOM as unknown as JSDOMCtor;
-    dom = new JSDOMClass('<!doctype html><html><body></body></html>', {
+    dom = new JSDOM('<!doctype html><html><body></body></html>', {
       url: 'http://localhost/',
       pretendToBeVisual: true,
     }) as unknown as { window: Record<string, unknown> & { document: Document } };
