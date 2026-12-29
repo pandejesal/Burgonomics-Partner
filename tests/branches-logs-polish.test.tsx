@@ -28,6 +28,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { BranchesPage } from '../src/pages/BranchesPage';
 import { SystemLogsTab } from '../src/admin/pages/system/SystemLogsTab';
+import { MemoryRouter } from 'react-router-dom';
 
 // TEST-B: resolve jsdom as a package (declared devDependency), never by
 // reaching into a sibling app's node_modules.
@@ -90,7 +91,7 @@ describe('branch counts and local log console polish', () => {
 
   it.each([true, false])('names log controls and exposes severity pressed state (DEV=%s)', async (dev) => {
     vi.stubEnv('DEV', dev);
-    await mount(<SystemLogsTab />);
+    await mount(<MemoryRouter><SystemLogsTab /></MemoryRouter>);
     expect(container.querySelector('button[aria-label="Download local log buffer"]')).not.toBeNull();
     expect(container.querySelector('button[aria-label="Clear local log buffer"]')).not.toBeNull();
     expect(container.querySelector('input[aria-label="Filter log text"]')).not.toBeNull();

@@ -17,7 +17,8 @@ import { SystemMetricsTab } from '../src/admin/pages/system/SystemMetricsTab';
  * execute the components through ReactDOM server with `import.meta.env.DEV`
  * stubbed via `vi.stubEnv`, so only rendered output is treated as evidence.
  */
-const renderTab = (Tab: ComponentType) => renderToStaticMarkup(createElement(Tab));
+const renderTab = (Tab: ComponentType) =>
+  renderToStaticMarkup(createElement(MemoryRouter, null, createElement(Tab)));
 
 // `import.meta.env.DEV` is a boolean; the vitest `stubEnv` type only accepts a
 // string, so pass the boolean through a cast (verified to land as boolean).

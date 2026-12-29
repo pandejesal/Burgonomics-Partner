@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { Link } from "react-router-dom";
 import { Terminal, Search, Download, Play, Pause, Trash2, UserCheck } from "lucide-react";
 import { toast } from "sonner";
 
@@ -329,12 +330,12 @@ export const SystemLogsTab: React.FC = () => {
               are read on the Audits &amp; Events tab. This panel is the local
               console buffer only — it is not the audit ledger.
             </p>
-            <a
-              href="/admin/system/audit"
+            <Link
+              to="/admin/system/audit"
               className="text-[10px] font-black uppercase tracking-widest text-emerald-400 underline underline-offset-2 font-mono"
             >
               Open Audits &amp; Events
-            </a>
+            </Link>
           </div>
         </div>
       </div>
