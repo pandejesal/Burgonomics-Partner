@@ -4,7 +4,8 @@
  * Calls the REAL `chatService` with only the Firebase boundary faked. The
  * regional scope must come from the server-owned `admins/{uid}` registry —
  * never from session `cityIds`, a forged `branchIds` argument, or a cached
- * registry snapshot — and must be chunked to Firestore's 10-value `in` cap.
+ * registry snapshot — and must read one deterministic `channel_<branchId>` doc
+ * per assigned branch (rules deny a `branchId in` collection LIST for this role).
  * Message reads stay room-path listeners: once the parent is readable, no
  * client-side membership gate may block the regional caller.
  */
@@ -58,12 +59,24 @@ function refKind(ref: unknown): string {
   return '';
 }
 
+function refPath(ref: unknown): string {
+  if (typeof ref === 'object' && ref !== null && 'path' in ref) {
+    const value = (ref as { path?: unknown }).path;
+    return typeof value === 'string' ? value : '';
+  }
+  return '';
+}
+
 function registryListeners(): Listener[] {
-  return listeners.filter((listener) => refKind(listener.ref) === 'doc');
+  return listeners.filter(
+    (listener) => refKind(listener.ref) === 'doc' && refPath(listener.ref).includes('/admins/')
+  );
 }
 
 function branchListeners(): Listener[] {
-  return listeners.filter((listener) => refKind(listener.ref) === 'query');
+  return listeners.filter(
+    (listener) => refKind(listener.ref) === 'doc' && refPath(listener.ref).includes('/chats/')
+  );
 }
 
 function fireRegistry(
@@ -78,10 +91,21 @@ function fireRegistry(
   listener.next({ exists: () => data !== null, data: () => data, metadata });
 }
 
-function fireThreads(rows: Array<{ id: string; data: Record<string, unknown> }>): void {
-  const listener = branchListeners().at(-1);
-  if (!listener) throw new Error('Expected a branchId-in listener');
-  listener.next({ docs: rows.map((row) => ({ id: row.id, data: () => row.data })) });
+function fireChannel(
+  branchId: string,
+  data: Record<string, unknown> | null,
+  listenerIndex?: number
+): void {
+  const listener =
+    listenerIndex !== undefined
+      ? branchListeners()[listenerIndex]
+      : branchListeners().find((entry) => refPath(entry.ref).endsWith(`/channel_${branchId}`));
+  if (!listener) throw new Error(`Expected a channel_${branchId} doc listener`);
+  listener.next({
+    id: `channel_${branchId}`,
+    exists: () => data !== null,
+    data: () => data ?? undefined,
+  });
 }
 
 function fireMessages(rows: Array<{ id: string; data: Record<string, unknown> }>): void {
@@ -114,14 +138,14 @@ beforeEach(() => {
 describe('subscribeToThreads regional_manager registry scope', () => {
   const branches = Array.from({ length: 12 }, (_, index) => `branch_${index + 1}`);
 
-  it('reads admins/{uid}, queries branchId in chunks of 10 ordered by updatedAt, and never filters by participant', () => {
+  it('reads admins/{uid}, subscribes one doc listener per channel_<branchId> and never filters by participant or branchId-in', () => {
     const onThreads = vi.fn<(threads: ChatThread[]) => void>();
     const onError = vi.fn<(message: string, code?: string) => void>();
 
     chatService.subscribeToThreads(
       'usr_regional',
       'regional_manager' as UserRole,
-      // Forged/session values must never become the query scope.
+      // Forged/session values must never become the subscription scope.
       ['forged_session_branch'],
       onThreads,
       onError
@@ -133,25 +157,25 @@ describe('subscribeToThreads regional_manager registry scope', () => {
 
     fireRegistry({ role: 'regional_manager', branchIds: branches });
 
-    expect(firestore.where).toHaveBeenCalledTimes(2);
-    expect(firestore.where).toHaveBeenNthCalledWith(1, 'branchId', 'in', branches.slice(0, 10));
-    expect(firestore.where).toHaveBeenNthCalledWith(2, 'branchId', 'in', branches.slice(10));
-    expect(firestore.where).not.toHaveBeenCalledWith('participantIds', expect.anything(), expect.anything());
-    expect(firestore.where).not.toHaveBeenCalledWith(
-      'branchId',
-      'in',
-      expect.arrayContaining(['forged_session_branch'])
+    expect(firestore.where).not.toHaveBeenCalled();
+    expect(firestore.query).not.toHaveBeenCalled();
+    expect(firestore.orderBy).not.toHaveBeenCalled();
+    expect(firestore.limit).not.toHaveBeenCalled();
+    for (const branchId of branches) {
+      expect(firestore.doc).toHaveBeenCalledWith(expect.anything(), 'chats', `channel_${branchId}`);
+    }
+    expect(firestore.doc).not.toHaveBeenCalledWith(
+      expect.anything(),
+      'chats',
+      expect.stringContaining('forged_session_branch')
     );
-    expect(firestore.orderBy).toHaveBeenCalledWith('updatedAt', 'desc');
-    expect(firestore.orderBy).not.toHaveBeenCalledWith('lastMessageAt', expect.anything());
-    expect(firestore.orderBy).toHaveBeenCalledTimes(2);
-    expect(firestore.limit).toHaveBeenCalledWith(50);
-    expect(firestore.query).toHaveBeenCalledTimes(2);
-    expect(branchListeners()).toHaveLength(2);
+    const subscribedPaths = branchListeners().map((listener) => refPath(listener.ref).split('/chats/')[1]);
+    expect(branchListeners()).toHaveLength(12);
+    expect(subscribedPaths).toEqual(branches.map((branchId) => `channel_${branchId}`));
     expect(onError).not.toHaveBeenCalled();
   });
 
-  it('also tears down the registry listener when the returned unsubscribe is called', () => {
+  it('also tears down the registry listener and all branch doc listeners when the returned unsubscribe is called', () => {
     const unsubscribe = chatService.subscribeToThreads(
       'usr_regional',
       'regional_manager' as UserRole,
@@ -161,13 +185,14 @@ describe('subscribeToThreads regional_manager registry scope', () => {
     );
 
     fireRegistry({ role: 'regional_manager', branchIds: branches });
-    expect(listeners).toHaveLength(3);
+    expect(listeners).toHaveLength(13);
 
+    unsubscribe();
     unsubscribe();
     expect(listeners.every((listener) => listener.unsubscribe.mock.calls.length === 1)).toBe(true);
   });
 
-  it('merges chunk snapshots by chat id, dedupes overlaps and sorts client-side', () => {
+  it('merges per-branch doc snapshots, excludes missing docs and sorts client-side', () => {
     const onThreads = vi.fn<(threads: ChatThread[]) => void>();
     chatService.subscribeToThreads(
       'usr_regional',
@@ -178,36 +203,46 @@ describe('subscribeToThreads regional_manager registry scope', () => {
     );
     fireRegistry({ role: 'regional_manager', branchIds: branches });
 
-    const chunkListeners = branchListeners();
-    expect(chunkListeners).toHaveLength(2);
-    chunkListeners[0].next({
-      docs: [
-        { id: 'channel_b1', data: () => ({ branchId: 'branch_1', lastMessageAt: timestamp(100) }) },
-        { id: 'channel_b2', data: () => ({ branchId: 'branch_2', lastMessageAt: timestamp(200) }) },
-      ],
-    });
+    expect(branchListeners()).toHaveLength(12);
+
+    // Only branch_2 has emitted so far: deliver it immediately, before other branches fire.
+    fireChannel('branch_2', { branchId: 'branch_2', lastMessageAt: timestamp(200) });
     expect(onThreads).toHaveBeenCalledTimes(1);
-    expect(onThreads.mock.calls[0][0].map((thread) => thread.id)).toEqual([
-      'channel_b2',
-      'channel_b1',
+    expect(onThreads.mock.calls[0][0].map((thread) => thread.id)).toEqual(['channel_branch_2']);
+
+    fireChannel('branch_1', { branchId: 'branch_1', lastMessageAt: timestamp(100) });
+    expect(onThreads).toHaveBeenCalledTimes(2);
+    expect(onThreads.mock.calls[1][0].map((thread) => thread.id)).toEqual([
+      'channel_branch_2',
+      'channel_branch_1',
     ]);
 
-    // Deliberately emit the SAME chat id from the other chunk with a newer
-    // timestamp: the merged list must carry one row, at its newest sort key.
-    chunkListeners[1].next({
-      docs: [
-        { id: 'channel_b1', data: () => ({ branchId: 'branch_1', lastMessageAt: timestamp(300) }) },
-        { id: 'channel_b11', data: () => ({ branchId: 'branch_11', lastMessageAt: timestamp(0) }) },
-      ],
-    });
-    const merged = onThreads.mock.calls[1][0];
-    expect(merged.map((thread) => thread.id)).toEqual([
-      'channel_b1',
-      'channel_b2',
-      'channel_b11',
+    // A branch whose `channel_<branchId>` doc does not exist contributes nothing — never a fake row.
+    fireChannel('branch_11', null);
+    expect(onThreads.mock.calls.at(-1)?.[0].map((thread) => thread.id)).toEqual([
+      'channel_branch_2',
+      'channel_branch_1',
     ]);
-    expect(new Set(merged.map((thread) => thread.id)).size).toBe(3);
-    expect(merged[0].lastMessageAt?.toMillis()).toBe(300);
+
+    // Re-emitting an existing branch doc with a newer timestamp re-sorts the merged list in place.
+    fireChannel('branch_1', {
+      branchId: 'branch_1',
+      lastMessageAt: timestamp(100),
+      updatedAt: timestamp(300),
+    });
+    const merged = onThreads.mock.calls.at(-1)?.[0] ?? [];
+    expect(merged.map((thread) => thread.id)).toEqual([
+      'channel_branch_1',
+      'channel_branch_2',
+    ]);
+    expect(new Set(merged.map((thread) => thread.id)).size).toBe(2);
+    expect(merged[0].lastMessageAt?.toMillis()).toBe(100);
+
+    // A previously present channel doc being deleted drops it from the merged list.
+    fireChannel('branch_1', null);
+    expect(onThreads.mock.calls.at(-1)?.[0].map((thread) => thread.id)).toEqual([
+      'channel_branch_2',
+    ]);
   });
 
   it.each([
@@ -237,7 +272,7 @@ describe('subscribeToThreads regional_manager registry scope', () => {
       data: { role: 'regional_manager', branchIds: ['branch_1', 7] },
       metadata: { fromCache: false, hasPendingWrites: false },
     },
-  ])('fails closed with an empty list and no query for $label', ({ data, metadata }) => {
+  ])('fails closed with an empty list and no branch listener for $label', ({ data, metadata }) => {
     const onThreads = vi.fn<(threads: ChatThread[]) => void>();
     const onError = vi.fn<(message: string, code?: string) => void>();
 
@@ -255,6 +290,8 @@ describe('subscribeToThreads regional_manager registry scope', () => {
     expect(firestore.query).not.toHaveBeenCalled();
     expect(firestore.where).not.toHaveBeenCalled();
     expect(firestore.orderBy).not.toHaveBeenCalled();
+    expect(firestore.doc).toHaveBeenCalledTimes(1);
+    expect(firestore.doc).toHaveBeenCalledWith(expect.anything(), 'admins', 'usr_regional');
     expect(branchListeners()).toHaveLength(0);
     // Fail closed, but the UI must NOT be told this is a verified empty hub:
     // the registry may still be pending.

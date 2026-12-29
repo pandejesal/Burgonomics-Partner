@@ -12,12 +12,11 @@ import {
   updateDoc,
   getDoc,
   Timestamp,
-  type CollectionReference,
   type DocumentReference,
   type Unsubscribe,
 } from 'firebase/firestore';
 import type { ChatMessage, ChatThread, UserRole } from '@/types';
-import { chunkOrderBranchIds, resolveOrderReadScope, resolveScopedBranchIds } from '@/utils/branchScope';
+import { resolveOrderReadScope, resolveScopedBranchIds } from '@/utils/branchScope';
 import { resolveChatDisplayName } from '@/utils/chatSenderName';
 import { isSafeImageUrl } from '@/utils/urlSafety';
 
@@ -392,15 +391,20 @@ function sortThreadsByRecency(threads: readonly ChatThread[]): ChatThread[] {
  * the ONLY scope authority (the same contract as useOrders/useTickets): a
  * session's `branchIds`/`cityIds` are stale-local and never widen the read.
  *
- * Firestore caps `in` at 10 values, so each chunk gets its own listener; each
- * snapshot is merged into one id-keyed map (a chat cannot appear twice) and
- * sorted before delivery. A missing/cached/pending registry, a malformed
- * scope or an empty assignment fails closed: one empty callback, zero queries.
+ * Channel docs have deterministic ids (`channel_<branchId>`) and rules admit
+ * a regional manager on a single-document `get` when `resource.data.branchId`
+ * is assigned. A collection LIST with `where('branchId', 'in', ...)` cannot
+ * prove `chatId == 'channel_' + branchId` (unbound `{chatId}` path variable),
+ * so Firestore rejects it with `permission-denied`. Fan out one document
+ * listener per unique assigned branch instead: each snapshot is stored in a
+ * per-branch slot (missing docs contribute `null`), merged into one id-keyed
+ * map and sorted by recency before delivery. A missing/cached/pending
+ * registry, a malformed scope or an empty assignment fails closed: one empty
+ * callback, zero branch listeners.
  */
 function subscribeToRegionalThreads(
   userId: string,
   sessionBranchIds: readonly string[],
-  chatsRef: CollectionReference,
   callback: (threads: ChatThread[]) => void,
   onError?: (message: string, code?: string) => void
 ): Unsubscribe {
@@ -421,18 +425,26 @@ function subscribeToRegionalThreads(
   const startBranchListeners = (registry: unknown): void => {
     if (disposed) return;
     stopChatListeners();
-    const { global, branchIds } = resolveOrderReadScope(
+    const { global, branchIds: resolvedBranchIds } = resolveOrderReadScope(
       'regional_manager',
       sessionBranchIds,
       null,
       registry
     );
+    const branchIds = [
+      ...new Set(
+        resolvedBranchIds.filter(
+          (branchId): branchId is string =>
+            typeof branchId === 'string' && branchId.trim().length > 0
+        )
+      ),
+    ];
     // `global` is unreachable for this role, but never let a resolver change
     // turn a scoped read into an unfiltered all-threads listener. An EMPTY
     // scope is not "no conversations": the registry may still be pending, so
     // say so instead of presenting a verified empty hub.
     if (global || branchIds.length === 0) {
-      // Fail closed (no query) but never present this as a verified empty hub:
+      // Fail closed (no listener) but never present this as a verified empty hub:
       // the registry may still be pending, so the page must say so.
       callback([]);
       onError?.(
@@ -442,26 +454,28 @@ function subscribeToRegionalThreads(
       return;
     }
 
-    const pages = new Map<number, ChatThread[]>();
-    chunkOrderBranchIds(branchIds).forEach((chunk, index) => {
+    const latestByBranch = new Map<string, ChatThread | null>();
+    for (const branchId of branchIds) latestByBranch.set(branchId, null);
+
+    for (const branchId of branchIds) {
       const unsubscribe = onSnapshot(
-        query(chatsRef, where('branchId', 'in', chunk), orderBy('updatedAt', 'desc'), limit(50)),
-        (snapshot) => {
+        doc(db, 'chats', `channel_${branchId}`),
+        (docSnap) => {
           if (disposed) return;
-          pages.set(
-            index,
-            snapshot.docs.map((docSnap) => sanitizeChatThread(docSnap.id, docSnap.data()))
+          latestByBranch.set(
+            branchId,
+            docSnap.exists() ? sanitizeChatThread(docSnap.id, docSnap.data()) : null
           );
           const merged = new Map<string, ChatThread>();
-          for (const page of pages.values()) {
-            for (const thread of page) merged.set(thread.id, thread);
+          for (const thread of latestByBranch.values()) {
+            if (thread) merged.set(thread.id, thread);
           }
           callback(sortThreadsByRecency([...merged.values()]));
         },
         fail
       );
       chatUnsubscribers.push(unsubscribe);
-    });
+    }
   };
 
   const unsubscribeRegistry = onSnapshot(
@@ -480,6 +494,7 @@ function subscribeToRegionalThreads(
   );
 
   return () => {
+    if (disposed) return;
     disposed = true;
     unsubscribeRegistry();
     stopChatListeners();
@@ -869,7 +884,7 @@ export const chatService = {
     // passed in by useChats; it owns several listeners and returns a composite
     // unsubscribe. Every other role keeps the single bounded listener below.
     if (userRole === 'regional_manager') {
-      return subscribeToRegionalThreads(userId, branchIds, chatsRef, callback, onError);
+      return subscribeToRegionalThreads(userId, branchIds, callback, onError);
     }
 
     // Brand Owner and Developer see all threads; Support sees threads that

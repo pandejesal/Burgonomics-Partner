@@ -81,8 +81,10 @@ export interface SettlementStatement {
   /** Courier quote the brand absorbed on free-delivery orders. */
   deliverySubsidyPaise?: number;
   onlineOrders: number;
-  /** Cash the branch already collected. Its 5% + GST commission is billed in the statement. */
+  /** Gross cash collected by the branch; its 5% + GST commission is billed in the statement. */
   cashCollectedPaise: number;
+  /** COD cash handed back to customers from the drawer. Missing on legacy statements (= 0). */
+  cashRefundedTotalPaise?: number;
   cashOrders: number;
   cashPendingOrders: number;
   /** Walk-in counter UPI the branch took itself: reported apart from cash. */

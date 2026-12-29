@@ -574,6 +574,11 @@ export function SettlementsPage({
                 // stays the server's outstanding (cash courier is already in it).
                 const courierFeePaise = Number(statement.courierFeePaise ?? 0);
                 const cashCourierFeePaise = Number(statement.cashCourierFeePaise ?? 0);
+                const cashRefundedTotalPaise = Number(statement.cashRefundedTotalPaise ?? 0);
+                const netCashHeldPaise = Math.max(
+                  0,
+                  (statement.cashCollectedPaise ?? 0) - cashRefundedTotalPaise,
+                );
                 return (
                   <React.Fragment key={statement.id}>
                     <tr className="align-top">
@@ -589,7 +594,7 @@ export function SettlementsPage({
                             : ''}
                         </div>
                         <div className="mt-1 text-[11px] text-zinc-400">
-                          Cash the branch holds: {settlementMoney(statement.cashCollectedPaise)}
+                          Cash the branch holds: {settlementMoney(netCashHeldPaise)}
                           {` (${statement.cashOrders} completed`}
                           {statement.cashPendingOrders > 0
                             ? `, ${statement.cashPendingOrders} still open)`
@@ -699,8 +704,18 @@ export function SettlementsPage({
                               </p>
                               <ul className="mt-2 space-y-1 text-zinc-200">
                                 <li className="flex justify-between gap-3">
-                                  <span>Completed cash orders</span>
+                                  <span>Cash collected (gross)</span>
                                   <span className="font-semibold">{settlementMoney(statement.cashCollectedPaise)}</span>
+                                </li>
+                                {cashRefundedTotalPaise > 0 && (
+                                  <li className="flex justify-between gap-3">
+                                    <span>Cash handed back to customers</span>
+                                    <span className="font-semibold">-{settlementMoney(cashRefundedTotalPaise)}</span>
+                                  </li>
+                                )}
+                                <li className="flex justify-between gap-3">
+                                  <span>Cash the branch holds</span>
+                                  <span className="font-semibold">{settlementMoney(netCashHeldPaise)}</span>
                                 </li>
                                 <li className="flex justify-between gap-3">
                                   <span>Orders count</span>
