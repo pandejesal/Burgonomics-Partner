@@ -36,6 +36,8 @@ const BRANCH_DENIED_UPDATE_KEYS = [
   'royaltyPercentage',
   'brandRoyaltyPercent',
   'servicedRadiusKm',
+  'freeDeliveryThresholdPaise',
+  'pricing',
 ] as const;
 
 /**

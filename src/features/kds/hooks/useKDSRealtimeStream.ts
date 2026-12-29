@@ -143,6 +143,9 @@ export function withKdsOutboxLock<T>(fn: () => T | Promise<T>): Promise<T> {
 /** Silence beyond this while online forces a listener refresh (watchdog). */
 export const KDS_SNAPSHOT_WATCHDOG_MS = 90_000;
 
+/** One-shot cache older than this is never adopted onto the KDS makeline. */
+export const KDS_SEED_CACHE_MAX_AGE_MS = 60_000;
+
 /**
  * Shape-validates the persisted outbox and drops entries past the TTL.
  * Entries written by older builds carry no `queuedAt` — those are treated as
@@ -419,6 +422,9 @@ export { isStaleOrderConflict } from "@/utils/orderConflict";
 
 /** Delay before a drain with leftover failures re-runs itself. */
 export const KDS_DRAIN_RETRY_DELAY_MS = 5000;
+
+/** Fallback unlock when a confirmed HTTP bump's Firestore echo never lands. */
+export const KDS_BUMP_ECHO_TIMEOUT_MS = 5000;
 
 /**
  * Stable identity of one queued bump. Used to quarantine rows whose server
@@ -1105,19 +1111,39 @@ export function useKDSRealtimeStream() {
 
     // The operator this drain runs for. Anything else in the queue is foreign.
     const drainScope = authScopeKey;
-    let raw: string | null = null;
-    try {
-      raw = window.localStorage.getItem(PENDING_BUMPS_KEY);
-    } catch {
-      raw = null;
-    }
-    const { fresh, stale } = readPendingKdsBumps(raw);
+
+    // Fail closed, never guess: only rows stamped with THIS scope are replayed.
+    // Unscoped (legacy) and foreign rows are retained untouched. Rows already
+    // quarantined this session (server applied, local cleanup failed) stay on
+    // disk but are never sent again automatically; first retry ONLY the local
+    // retirement so recovered storage can clear them without a server call.
+    let cancelled = false;
+    void (async () => {
+    // TTL prune runs INSIDE the cross-tab outbox lock and re-reads storage
+    // there: writing back a pre-lock snapshot would overwrite a concurrent
+    // tab's locked enqueue/retirement (losing a bump already toasted queued).
+    const pruned = await withKdsOutboxLock(() => {
+      let raw: string | null = null;
+      try {
+        raw = window.localStorage.getItem(PENDING_BUMPS_KEY);
+      } catch {
+        raw = null;
+      }
+      const { fresh: liveRows, stale: expiredRows } = readPendingKdsBumps(raw);
+      return {
+        fresh: liveRows,
+        stale: expiredRows,
+        persisted:
+          expiredRows.length === 0 ? true : writePendingKdsBumps(liveRows),
+      };
+    });
+    if (cancelled) return;
+    const fresh = pruned.fresh;
+    const stale = pruned.stale;
     if (stale.length > 0) {
-      // Existing TTL policy: expired rows are dropped, loudly, once. Only the
-      // expired rows are removed — every still-fresh row (owned, foreign or
-      // legacy) is written back untouched. Only claim they were discarded if
-      // the write actually persisted.
-      if (writePendingKdsBumps(fresh)) {
+      // Only the expired rows are removed — every still-fresh row is written
+      // back untouched. Only claim discarded when the write actually persisted.
+      if (pruned.persisted) {
         // The expired rows left storage; drop any quarantine keys they held so
         // an aged-out row cannot leak a stale set entry for the session.
         for (const row of stale)
@@ -1136,13 +1162,6 @@ export function useKDSRealtimeStream() {
       }
     }
 
-    // Fail closed, never guess: only rows stamped with THIS scope are replayed.
-    // Unscoped (legacy) and foreign rows are retained untouched. Rows already
-    // quarantined this session (server applied, local cleanup failed) stay on
-    // disk but are never sent again automatically; first retry ONLY the local
-    // retirement so recovered storage can clear them without a server call.
-    let cancelled = false;
-    void (async () => {
     const ownedRows = fresh.filter((item) => item.scopeKey === drainScope);
     const { rows: replayRows } = await retryQuarantinedKdsRetirement(
       ownedRows,
@@ -1271,7 +1290,9 @@ export function useKDSRealtimeStream() {
           }
         }, KDS_DRAIN_RETRY_DELAY_MS);
       }
-    })().finally(() => {
+    })().catch((err: any) => {
+      logger.warn("kds.bump_drain_lock_failed", { message: err?.message });
+    }).finally(() => {
       drainingRef.current = false;
       // The OLD effect's cleanup already set `cancelled`, so `!cancelled` here
       // was never satisfiable after a scope change — that is why OB5 stranded.
@@ -1314,6 +1335,15 @@ export function useKDSRealtimeStream() {
     if (streamHydratedRef.current) return;
     if (orders.length === 0) return;
     if (!oneShotOwnedByScope) return;
+    // A cached one-shot older than the seed freshness window is not shown as
+    // current work. It still never verifies the board or arms audio on its own
+    // (see `dataVerified` / `dataReady`); its `dataUpdatedAt` is surfaced via
+    // `lastRefreshAt` below so the age chip reports the read's real age.
+    if (
+      dataUpdatedAt <= 0 ||
+      Date.now() - dataUpdatedAt > KDS_SEED_CACHE_MAX_AGE_MS
+    )
+      return;
     setLiveOrders(orders);
     setLiveOrdersScope(authScopeKey);
   }, [
@@ -1323,6 +1353,7 @@ export function useKDSRealtimeStream() {
     scopeRole,
     authScopeKey,
     oneShotOwnedByScope,
+    dataUpdatedAt,
     regional,
   ]);
 
@@ -1461,12 +1492,13 @@ export function useKDSRealtimeStream() {
     // hydrated) recorded an EMPTY set, so every pre-existing ticket then
     // counted as "new" and a plain page refresh chime-blasted — and started
     // the 10s repeating alarm in — a kitchen that had done nothing wrong.
-    // `streamHydratedRef` flips on the first snapshot even when it is empty;
-    // a settled one-shot query covers listener startup failures.
+    // `streamHydrated` flips only on a live server snapshot (including empty).
+    // A settled one-shot query NEVER arms audio: cached tickets may already be
+    // bumped elsewhere and must not start the repeating alarm.
     if (!scopeUserId) return;
     const dataReady = regional
       ? regionalFeedVerified
-      : streamHydratedRef.current || !isLoading;
+      : streamHydrated;
     if (!dataReady) return;
 
     // Demo seeds never sound: arrival detection and the alarm both run on the
@@ -1553,6 +1585,7 @@ export function useKDSRealtimeStream() {
     regionalFeedVerified,
     datasetOwnedForAudio,
     isLoading,
+    streamHydrated,
   ]);
 
   // Clean up timer on recall-stack expiration (60s) + 1s tick while any
@@ -1586,6 +1619,48 @@ export function useKDSRealtimeStream() {
   // re-render both passed the bumpingIds check and double-bumped (each bump
   // now pushes its own recall entry, so both stay undoable).
   const bumpingRef = useRef<Set<string>>(new Set());
+  // Confirmed bumps awaiting their Firestore status echo (with fallback timers).
+  const bumpEchoRef = useRef<
+    Map<
+      string,
+      { preStatus: OrderStatus | undefined; timer: ReturnType<typeof setTimeout> }
+    >
+  >(new Map());
+
+  const releaseBumpEchoLock = (orderId: string): void => {
+    const entry = bumpEchoRef.current.get(orderId);
+    if (entry) {
+      bumpEchoRef.current.delete(orderId);
+      clearTimeout(entry.timer);
+    }
+    bumpingRef.current.delete(orderId);
+    setBumpingIds((prev) => {
+      if (!prev[orderId]) return prev;
+      const next = { ...prev };
+      delete next[orderId];
+      return next;
+    });
+  };
+
+  // Unlock an echo-held card once its status moves off the pre-bump value.
+  useEffect(() => {
+    for (const [orderId, entry] of Array.from(bumpEchoRef.current.entries())) {
+      const current = displayedOrders.find((o) => o.id === orderId);
+      if (!current || current.status !== entry.preStatus) {
+        releaseBumpEchoLock(orderId);
+      }
+    }
+  }, [displayedOrders]);
+
+  // Clear every echo timer/lock on scope change or unmount so none can outlive it.
+  useEffect(() => {
+    return () => {
+      for (const entry of bumpEchoRef.current.values()) clearTimeout(entry.timer);
+      bumpEchoRef.current.clear();
+      bumpingRef.current.clear();
+      setBumpingIds({});
+    };
+  }, [authScopeKey]);
 
   // Offline bump outbox: a bump that fails for connectivity reasons is
   // queued in localStorage (shape-validated + TTL-filtered on read by
@@ -1616,6 +1691,7 @@ export function useKDSRealtimeStream() {
       const currentStatus = displayedOrders.find(
         (o) => o.id === orderId,
       )?.status;
+      let confirmedHttpBump = false;
       try {
         if (
           updateOrderStatus &&
@@ -1626,6 +1702,7 @@ export function useKDSRealtimeStream() {
             status: targetStatus,
             ...(currentStatus ? { expectedStatus: currentStatus } : {}),
           });
+          confirmedHttpBump = true;
         }
         const targetOrder = displayedOrders.find((o) => o.id === orderId);
         // A late success from an abandoned scope must not publish a recall
@@ -1773,12 +1850,28 @@ export function useKDSRealtimeStream() {
           });
         }
       } finally {
-        bumpingRef.current.delete(orderId);
-        setBumpingIds((prev) => {
-          const next = { ...prev };
-          delete next[orderId];
-          return next;
-        });
+        // Confirmed HTTP bumps stay locked until displayedOrders moves off currentStatus
+        // (or the 5s echo timeout fires), so rapid taps never POST a stale expectedStatus.
+        const shownAfter = displayedOrders.find((o) => o.id === orderId);
+        const awaitEcho =
+          confirmedHttpBump &&
+          latestAuthScopeKeyRef.current === callScope &&
+          (!shownAfter ||
+            currentStatus === undefined ||
+            shownAfter.status === currentStatus);
+        if (awaitEcho) {
+          const existing = bumpEchoRef.current.get(orderId);
+          if (existing) clearTimeout(existing.timer);
+          bumpEchoRef.current.set(orderId, {
+            preStatus: currentStatus,
+            timer: setTimeout(
+              () => releaseBumpEchoLock(orderId),
+              KDS_BUMP_ECHO_TIMEOUT_MS,
+            ),
+          });
+        } else {
+          releaseBumpEchoLock(orderId);
+        }
       }
     },
     [activeOrders, displayedOrders, updateOrderStatus, refresh, authScopeKey],
@@ -1867,6 +1960,8 @@ export function useKDSRealtimeStream() {
   // header claim "last good data 0s old" (and keeps counting) beside a
   // Connecting… badge before any data was received; a scope switch already resets
   // it to 0, so mount now matches that honest state.
+  // (Pre-hydration only, an adopted fresh seed surfaces `dataUpdatedAt` in the
+  // returned `lastRefreshAt` below; state itself is only stamped by snapshots.)
   const [lastRefreshAt, setLastRefreshAt] = useState<number>(0);
   /** Last watchdog-forced refresh (throttles a dead feed to one per window). */
   const lastWatchdogAttemptRef = useRef<number>(0);
@@ -2707,14 +2802,24 @@ export function useKDSRealtimeStream() {
     hasVerifiedLiveData: regional ? regionalFeedVerified : verifiedForScope,
     isOnline,
   });
-  // Column state uses HISTORICAL verification plus a successful one-shot read.
-  // Using per-generation `streamHydrated` here would flip a same-scope refresh
-  // from "orders" to "error" even though the displayed dataset was verified.
-  // The one-shot arm is gated on PROVENANCE too: a scope-mismatched fallback
-  // must not verify a foreign dataset.
+  // Column state uses HISTORICAL live verification: a dataset verified by a
+  // server snapshot stays on screen across a same-scope refresh. A one-shot
+  // query/seed alone NEVER verifies the makeline — cached rows may pre-date
+  // bumps made elsewhere and must not render as live-verified cards.
   const dataVerified = regional
     ? regionalFeedVerified
-    : verifiedForScope || (!isLoading && !ordersError && oneShotOwnedByScope);
+    : verifiedForScope;
+
+  // Seed age chip stamp: only when a fresh, scope-owned seed was actually
+  // adopted (`datasetOwnedByScope`) and no live snapshot has stamped this
+  // scope yet. Never overrides a real snapshot stamp.
+  const seedFresh =
+    !regional &&
+    !verifiedForScope &&
+    datasetOwnedByScope &&
+    oneShotOwnedByScope &&
+    dataUpdatedAt > 0 &&
+    Date.now() - dataUpdatedAt <= KDS_SEED_CACHE_MAX_AGE_MS;
 
   // A7 #2 / r2 finding 1 honesty copy. The regional makeline reads through
   // `useOrders`, whose 500-row page bound this hook does not own — so the
@@ -2757,7 +2862,9 @@ export function useKDSRealtimeStream() {
     lastRefreshAt:
       regional && regionalFeedVerified && dataUpdatedAt > 0
         ? dataUpdatedAt
-        : lastRefreshAt,
+        : seedFresh && lastRefreshAt === 0
+          ? dataUpdatedAt
+          : lastRefreshAt,
     /** Branch scope this stream reads (F6: render truncation honestly). */
     scopeBranchIds,
     /**
