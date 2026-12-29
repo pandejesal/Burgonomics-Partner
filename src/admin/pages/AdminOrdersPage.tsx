@@ -856,6 +856,20 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
    * Settings test print already use this pattern; state alone is too slow.
    */
   const printReceiptInFlightRef = useRef(false);
+  // Per-order in-flight status lock: two taps on Prepare / Ready for the same
+  // order must not send two concurrent bumps with the same expectedStatus
+  // (the loser 409s and toasts "Another terminal already moved this order").
+  // Keyed by order id so two DIFFERENT orders can still update independently.
+  const [pendingStatusIds, setPendingStatusIds] = useState<ReadonlySet<string>>(
+    () => new Set<string>(),
+  );
+  const pendingStatusIdsRef = useRef<Set<string>>(new Set<string>());
+  useEffect(() => {
+    const pendingIds = pendingStatusIdsRef.current;
+    return () => {
+      pendingIds.clear();
+    };
+  }, []);
   useEffect(() => {
     if (!defaultOrderId) return;
     if (consumedDefaultOrderIdRef.current === defaultOrderId) return;
@@ -1029,6 +1043,9 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
     actor: string = operatorLabel,
     descOverride?: string,
   ): Promise<boolean> => {
+    if (pendingStatusIdsRef.current.has(orderId)) return false;
+    pendingStatusIdsRef.current.add(orderId);
+    setPendingStatusIds(new Set(pendingStatusIdsRef.current));
     try {
       // A7 #8: the status the acting button was rendered from is the
       // precondition. Without it two terminals could reverse each other's
@@ -1091,6 +1108,9 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
         });
       }
       return false;
+    } finally {
+      pendingStatusIdsRef.current.delete(orderId);
+      setPendingStatusIds(new Set(pendingStatusIdsRef.current));
     }
   };
 
@@ -1754,7 +1774,8 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                                     e.stopPropagation();
                                     handleUpdateStatus(order.id, "Preparing");
                                   }}
-                                  className="px-2.5 py-1 rounded-lg bg-accent hover:bg-accent-hover text-white text-[10px] font-black uppercase flex items-center gap-1"
+                                  disabled={pendingStatusIds.has(order.id)}
+                                  className="px-2.5 py-1 rounded-lg bg-accent hover:bg-accent-hover text-white text-[10px] font-black uppercase flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
                                 >
                                   <Play size={11} />
                                   <span>Prepare</span>
@@ -1766,7 +1787,8 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                                     e.stopPropagation();
                                     handleUpdateStatus(order.id, "Ready");
                                   }}
-                                  className="px-2.5 py-1 rounded-lg bg-[#F59E0B] hover:bg-[#d98b09] text-white text-[10px] font-black uppercase flex items-center gap-1"
+                                  disabled={pendingStatusIds.has(order.id)}
+                                  className="px-2.5 py-1 rounded-lg bg-[#F59E0B] hover:bg-[#d98b09] text-white text-[10px] font-black uppercase flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
                                 >
                                   <CheckCircle2 size={11} />
                                   <span>Ready</span>
@@ -2441,7 +2463,8 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                 {canWriteOrders && selectedOrder.orderStatus === "Accepted" && (
                   <button
                     onClick={() => handleUpdateStatus(selectedOrder.id, "Preparing")}
-                    className="flex-1 py-3 px-4 bg-accent hover:bg-accent-hover text-white font-black text-xs uppercase tracking-wider rounded-2xl shadow-md transition-all flex items-center justify-center gap-1.5"
+                    disabled={pendingStatusIds.has(selectedOrder.id)}
+                    className="flex-1 py-3 px-4 bg-accent hover:bg-accent-hover text-white font-black text-xs uppercase tracking-wider rounded-2xl shadow-md transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Play size={14} />
                     <span>Send to Kitchen (Prepare)</span>
@@ -2452,7 +2475,8 @@ export const AdminOrdersPage: React.FC<AdminOrdersPageProps> = ({
                 {canWriteOrders && selectedOrder.orderStatus === "Preparing" && (
                   <button
                     onClick={() => handleUpdateStatus(selectedOrder.id, "Ready")}
-                    className="flex-1 py-3 px-4 bg-[#F59E0B] hover:bg-[#da8c0a] text-white font-black text-xs uppercase tracking-wider rounded-2xl shadow-md transition-all flex items-center justify-center gap-1.5"
+                    disabled={pendingStatusIds.has(selectedOrder.id)}
+                    className="flex-1 py-3 px-4 bg-[#F59E0B] hover:bg-[#da8c0a] text-white font-black text-xs uppercase tracking-wider rounded-2xl shadow-md transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <CheckCircle2 size={14} />
                     <span>Mark Ready (Packed)</span>

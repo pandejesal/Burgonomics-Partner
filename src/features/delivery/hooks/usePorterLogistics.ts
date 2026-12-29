@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useOrders } from '@/hooks/useOrders';
 import { useBranches } from '@/hooks/useBranches';
 import { useAppStore } from '@/stores/appStore';
@@ -75,6 +75,15 @@ export function dispatchRefusalCopy(err: unknown): {
   };
 }
 
+function isAlreadyCancelledDispatchError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const candidate = err as { status?: unknown; statusCode?: unknown; code?: unknown };
+  return (
+    (candidate.status === 409 || candidate.statusCode === 409) &&
+    candidate.code === 'NOTHING_TO_CANCEL'
+  );
+}
+
 export function deriveDeliveryFeedState(input: {
   isLoading: boolean;
   error: unknown;
@@ -112,6 +121,33 @@ export function usePorterLogistics() {
   const [loadingQuotes, setLoadingQuotes] = useState<Record<string, boolean>>({});
   const [dispatchingOrderIds, setDispatchingOrderIds] = useState<Record<string, boolean>>({});
   const [rebookingOrderIds, setRebookingOrderIds] = useState<Record<string, boolean>>({});
+  // Synchronous guards run before React state commits, so double-taps within
+  // one tick cannot pass a state-only check. Keep state mirrors for the cards.
+  const rebookingRef = useRef<Record<string, boolean>>({});
+  const cancellingRef = useRef<Set<string>>(new Set());
+  const [cancellingOrderIds, setCancellingOrderIds] = useState<Record<string, boolean>>({});
+  const cancelScopeGenerationRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    // Branch scope changes abandon the visible busy state for the old scope;
+    // its late-finishing requests must not clear a newer scope's busy flag.
+    const mounted = mountedRef;
+    const scopeGeneration = cancelScopeGenerationRef;
+    const cancelling = cancellingRef;
+    return () => {
+      scopeGeneration.current += 1;
+      cancelling.current.clear();
+      if (mounted.current) setCancellingOrderIds({});
+    };
+  }, [selectedBranchId]);
   // DR7: the server refused to book because the fare drifted past the
   // threshold — stored here so the card can ask staff to confirm the NEW fare.
   const [fareConfirms, setFareConfirms] = useState<Record<string, PendingFareConfirm>>({});
@@ -527,80 +563,128 @@ export function usePorterLogistics() {
   // failed cancellation, which would hide a real cancellation and leave the
   // board showing a dispatched order with no live courier.
   const cancelPorter = useCallback(
-    async (orderId: string) => {
+    async (orderId: string): Promise<void> => {
       if (!canWriteDispatch) {
         denyDispatchWrite();
         return;
       }
-      let res: DispatchCancelResult | undefined;
-      try {
-        res = await partnerFunctionsApi.dispatchCancel({ orderId, staffName });
-      } catch (err) {
-        // No cancellation was confirmed: the booking may still be live, so
-        // this is the only path that may report a cancellation failure.
-        toast.error('Failed to cancel courier booking', {
-          description: err instanceof Error ? err.message : 'Could not reach the dispatcher.',
-        });
+      // Ref guard is synchronous; state alone still reads stale during a
+      // double-tap or during the synchronous start of rebookPorter/rebookOverdue.
+      if (
+        cancellingRef.current.has(orderId) ||
+        rebookingRef.current[orderId] ||
+        rebookingOrderIds[orderId]
+      ) {
         return;
       }
-      if (!res) return;
+      const scopeGeneration = cancelScopeGenerationRef.current;
+      cancellingRef.current.add(orderId);
+      setCancellingOrderIds((prev) => ({ ...prev, [orderId]: true }));
 
-      // The server confirmed the cancellation. Everything below is separate:
-      // the booking is already released even if the status reset fails.
-      setManualLanes((prev) => {
-        const next = { ...prev };
-        delete next[orderId];
-        return next;
-      });
-
-      if (updateOrderStatus && typeof updateOrderStatus.mutateAsync === 'function') {
+      try {
+        let res: DispatchCancelResult | undefined;
         try {
-          const expectedStatus = currentStatusOf(orderId);
-          await updateOrderStatus.mutateAsync({
-            orderId,
-            status: 'ready',
-            ...(expectedStatus ? { expectedStatus } : {}),
-          });
+          res = await partnerFunctionsApi.dispatchCancel({ orderId, staffName });
         } catch (err) {
-          // Booking cancelled, status reset rejected. Say exactly that and
-          // refresh the board so the stale dispatched card is replaced by the
-          // server's real status instead of being acted on again.
-          const detail =
-            err instanceof Error && err.message
-              ? err.message
-              : 'Could not reset the order status.';
-          logger.warn('dispatch.cancel_status_reset_failed', err);
-          toast.warning('Courier booking cancelled, but the order status was not reset to Ready', {
-            description: `${detail} The order may still show as dispatched — refresh the board before retrying.`,
+          if (isAlreadyCancelledDispatchError(err)) {
+            // Another tab/staff member (or the first tap's request) already
+            // cancelled it. Do NOT reset status to Ready (it may be a cancelled
+            // or delivered order); just refresh the board's stale projection.
+            try {
+              await refetchOrders();
+            } catch (refreshErr) {
+              logger.warn('dispatch.cancel_already_cancelled_refresh_failed', refreshErr);
+            }
+            return;
+          }
+          // No cancellation was confirmed: the booking may still be live, so
+          // this is the only path that may report a cancellation failure.
+          toast.error('Failed to cancel courier booking', {
+            description: err instanceof Error ? err.message : 'Could not reach the dispatcher.',
           });
-          try {
-            await refetchOrders();
-          } catch (refreshErr) {
-            logger.warn('dispatch.cancel_status_refresh_failed', refreshErr);
-          }
-          if (res.staffActionRequired) {
-            toast.warning('Confirm the cancellation with the courier', {
-              description: res.staffActionRequired,
-            });
-          }
           return;
         }
-      }
+        if (!res) return;
 
-      toast.success(
-        `${providerLabel(res.provider)} booking cancelled for order #${orderId.slice(-6).toUpperCase()}`,
-        { description: res.message }
-      );
-      // P1-D: a provider without a cancel API only released the booking
-      // locally. Say so, and point at the confirm step — the queue's own
-      // card is what releases the block.
-      if (res.staffActionRequired) {
-        toast.warning('Confirm the cancellation with the courier', {
-          description: res.staffActionRequired,
+        // The server confirmed the cancellation. Everything below is separate:
+        // the booking is already released even if the status reset fails.
+        setManualLanes((prev) => {
+          const next = { ...prev };
+          delete next[orderId];
+          return next;
         });
+
+        if (updateOrderStatus && typeof updateOrderStatus.mutateAsync === 'function') {
+          try {
+            const expectedStatus = currentStatusOf(orderId);
+            await updateOrderStatus.mutateAsync({
+              orderId,
+              status: 'ready',
+              ...(expectedStatus ? { expectedStatus } : {}),
+            });
+          } catch (err) {
+            // Booking cancelled, status reset rejected. Say exactly that and
+            // refresh the board so the stale dispatched card is replaced by the
+            // server's real status instead of being acted on again.
+            const detail =
+              err instanceof Error && err.message
+                ? err.message
+                : 'Could not reset the order status.';
+            logger.warn('dispatch.cancel_status_reset_failed', err);
+            toast.warning('Courier booking cancelled, but the order status was not reset to Ready', {
+              description: `${detail} The order may still show as dispatched — refresh the board before retrying.`,
+            });
+            try {
+              await refetchOrders();
+            } catch (refreshErr) {
+              logger.warn('dispatch.cancel_status_refresh_failed', refreshErr);
+            }
+            if (res.staffActionRequired) {
+              toast.warning('Confirm the cancellation with the courier', {
+                description: res.staffActionRequired,
+              });
+            }
+            return;
+          }
+        }
+
+        toast.success(
+          `${providerLabel(res.provider)} booking cancelled for order #${orderId.slice(-6).toUpperCase()}`,
+          { description: res.message }
+        );
+        // P1-D: a provider without a cancel API only released the booking
+        // locally. Say so, and point at the confirm step — the queue's own
+        // card is what releases the block.
+        if (res.staffActionRequired) {
+          toast.warning('Confirm the cancellation with the courier', {
+            description: res.staffActionRequired,
+          });
+        }
+      } finally {
+        // On scope change cleanup already cleared both ref and state; a late
+        // completion from that old scope must not clear a new scope's entry.
+        if (cancelScopeGenerationRef.current === scopeGeneration) {
+          cancellingRef.current.delete(orderId);
+          if (mountedRef.current) {
+            setCancellingOrderIds((prev) => {
+              if (!prev[orderId]) return prev;
+              const next = { ...prev };
+              delete next[orderId];
+              return next;
+            });
+          }
+        }
       }
     },
-    [updateOrderStatus, staffName, currentStatusOf, refetchOrders, canWriteDispatch, denyDispatchWrite],
+    [
+      updateOrderStatus,
+      staffName,
+      currentStatusOf,
+      refetchOrders,
+      canWriteDispatch,
+      denyDispatchWrite,
+      rebookingOrderIds,
+    ],
   );
 
   // P1-D: staff confirm the dashboard cancellation, releasing the block on a
@@ -646,6 +730,7 @@ export function usePorterLogistics() {
         denyDispatchWrite();
         return;
       }
+      rebookingRef.current[order.id] = true;
       setRebookingOrderIds((prev) => ({ ...prev, [order.id]: true }));
       try {
         const res = await partnerFunctionsApi.dispatchRebook({
@@ -657,6 +742,7 @@ export function usePorterLogistics() {
         const refusal = dispatchRefusalCopy(err);
         toast.error(refusal.title, { description: refusal.description });
       } finally {
+        delete rebookingRef.current[order.id];
         setRebookingOrderIds((prev) => {
           const next = { ...prev };
           delete next[order.id];
@@ -678,6 +764,7 @@ export function usePorterLogistics() {
         denyDispatchWrite();
         return;
       }
+      rebookingRef.current[order.id] = true;
       setRebookingOrderIds((prev) => ({ ...prev, [order.id]: true }));
       try {
         const cancel = await partnerFunctionsApi.dispatchCancel({
@@ -700,6 +787,7 @@ export function usePorterLogistics() {
         const refusal = dispatchRefusalCopy(err);
         toast.error(refusal.title, { description: refusal.description });
       } finally {
+        delete rebookingRef.current[order.id];
         setRebookingOrderIds((prev) => {
           const next = { ...prev };
           delete next[order.id];
@@ -722,6 +810,7 @@ export function usePorterLogistics() {
     loadingQuotes,
     dispatchingOrderIds,
     rebookingOrderIds,
+    cancellingOrderIds,
     fareConfirms,
     manualLanes,
     pastingOrderIds,

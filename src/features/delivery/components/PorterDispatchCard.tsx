@@ -39,6 +39,8 @@ interface PorterDispatchCardProps {
   loadingQuote?: boolean;
   isDispatching?: boolean;
   isRebooking?: boolean;
+  /** True while POST /dispatch/cancel (and any local status reset) is in flight. */
+  isCancelling?: boolean;
   /** DR7 fare drift the server refused to book without staff sign-off. */
   fareConfirm?: DispatchFareConfirm | null;
   /** DR8 Porter manual lane — book in the Porter app, paste details back. */
@@ -61,7 +63,7 @@ interface PorterDispatchCardProps {
    * re-enable the manual path; a branch with its own riders opts in explicitly.
    */
   allowInHouse?: boolean;
-  onCancelPorter: (orderId: string) => void;
+  onCancelPorter: (orderId: string) => void | Promise<unknown>;
   onRebookPorter?: (order: Order) => void;
   /** 8-minute no-acceptance: cancel the overdue booking and rebook via a chosen provider. */
   onRebookOverdue?: (order: Order, preferredProvider?: DispatchProviderId) => void;
@@ -269,6 +271,7 @@ export function PorterDispatchCard({
   loadingQuote = false,
   isDispatching = false,
   isRebooking = false,
+  isCancelling = false,
   fareConfirm = null,
   manualLane = null,
   isPasting = false,
@@ -292,6 +295,7 @@ export function PorterDispatchCard({
   // Loop: cancelling kills a live courier booking (rider may be en route) —
   // require explicit confirm, same as dispatch.
   const [confirmCancel, setConfirmCancel] = React.useState(false);
+  const cancelConfirmBusyRef = React.useRef(false);
   // P1-D: confirming a dashboard cancellation is a statement that the rider is
   // gone — it needs its own confirm step and an optional dashboard reference.
   const [confirmDashboardCancel, setConfirmDashboardCancel] = React.useState(false);
@@ -1043,8 +1047,12 @@ export function PorterDispatchCard({
           {/* Cancel / Re-dispatch button (confirmed — kills a live booking) */}
           <button
             type="button"
-            onClick={() => setConfirmCancel(true)}
-            className="w-full py-2 rounded-xl bg-rose-950/40 hover:bg-rose-950/80 border border-rose-800/60 text-rose-300 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer min-h-[44px]"
+            disabled={isRebooking || isDispatching || isCancelling}
+            onClick={() => {
+              if (isRebooking || isDispatching || isCancelling) return;
+              setConfirmCancel(true);
+            }}
+            className="w-full py-2 rounded-xl bg-rose-950/40 hover:bg-rose-950/80 border border-rose-800/60 text-rose-300 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed min-h-[44px]"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Cancel {activeProviderLabel} / Re-assign</span>
@@ -1052,10 +1060,25 @@ export function PorterDispatchCard({
           {confirmCancel && (
             <ConfirmDialog
               isOpen={true}
-              onClose={() => setConfirmCancel(false)}
-              onConfirm={() => {
-                setConfirmCancel(false);
-                onCancelPorter(order.id);
+              onClose={() => {
+                if (!cancelConfirmBusyRef.current) setConfirmCancel(false);
+              }}
+              onConfirm={async () => {
+                if (
+                  cancelConfirmBusyRef.current ||
+                  isRebooking ||
+                  isDispatching ||
+                  isCancelling
+                ) {
+                  return;
+                }
+                cancelConfirmBusyRef.current = true;
+                try {
+                  await onCancelPorter(order.id);
+                  setConfirmCancel(false);
+                } finally {
+                  cancelConfirmBusyRef.current = false;
+                }
               }}
               title={`Cancel ${activeProviderLabel} booking?`}
               description={`This cancels the live courier for order ${shortCode} and reverts it to the Ready queue. The rider may already be en route.`}

@@ -6,6 +6,7 @@ import type { Order, OrderStatus } from '@/types';
 import { normalizeOrderDoc } from '@/utils/orderContract';
 import { partnerFunctionsApi } from '@/services/partnerFunctionsApi';
 import { logger } from '@/core/logging/logger';
+import { isStaleOrderConflict } from '@/utils/orderConflict';
 import { toast } from 'sonner';
 
 function notifyMutationError(action: string) {
@@ -83,7 +84,16 @@ export function useOrder(orderId: string) {
       queryClient.invalidateQueries({ queryKey: ['order', orderId] });
       queryClient.invalidateQueries({ queryKey: ['orders'] });
     },
-    onError: notifyMutationError('Status update'),
+    onError: (error) => {
+      // Stale screen (409 conflict): refresh the single order and board feed so
+      // staff see the server's current status. Toast stays single-sourced here
+      // (callers must not emit a second generic status-update toast).
+      if (isStaleOrderConflict(error)) {
+        queryClient.invalidateQueries({ queryKey: ['order', orderId] });
+        queryClient.invalidateQueries({ queryKey: ['orders'] });
+      }
+      notifyMutationError('Status update')(error);
+    },
   });
 
   const pushToPetpooja = useMutation({

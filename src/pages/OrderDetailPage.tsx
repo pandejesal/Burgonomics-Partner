@@ -27,14 +27,19 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/authStore';
-import { canCancelOrder, canWriteOrderStatus } from '@/features/orders/orderCancelRoles';
+import {
+  canCancelOrder,
+  canReleaseOrderRefund,
+  canWriteOrderStatus,
+} from '@/features/orders/orderCancelRoles';
 import { canRunPetpoojaTestRunner } from '@/features/orders/services/petpoojaTestRunnerService';
 import { canReadBranchSecrets, readBranchSecrets } from '@/utils/branchSecrets';
 import type { OrderStatus } from '@/types';
 import { ConfirmDialog } from '../admin/components/Utilities';
 import { DeliveryOtpModal } from '@/components/DeliveryOtpModal';
-import { orderStatusWriteErrorMessage } from '@/utils/orderErrors';
 import { useQueryClient } from '@tanstack/react-query';
+import { db } from '@/config/firebase';
+import { doc, getDoc } from 'firebase/firestore';
 import { partnerFunctionsApi, dispatchProviderLabel } from '@/services/partnerFunctionsApi';
 import { buildCancelRefundRequest, getRemainingRefundablePaise } from '@/utils/refundRequestIdentity';
 import type { DispatchQuoteResult } from '@/services/partnerFunctionsApi';
@@ -80,6 +85,11 @@ export function isUncertainRefundError(err: unknown): boolean {
       text,
     )
   );
+}
+
+/** Case-insensitive terminal-cancelled check (`cancelled` or `CANCELLED`). */
+function isCancelledOrderStatus(status: unknown): boolean {
+  return typeof status === 'string' && status.toLowerCase() === 'cancelled';
 }
 
 export function OrderDetailPage() {
@@ -363,10 +373,9 @@ export function OrderDetailPage() {
         });
       }
       toast.success(`Order status advanced to ${nextStatus.toUpperCase()}`);
-    } catch (err) {
-      toast.error('Failed to update status', {
-        description: orderStatusWriteErrorMessage(err),
-      });
+    } catch {
+      // useOrder's updateStatus onError already emits the single error toast
+      // (and refreshes stale 409 conflicts); never double-toast here.
     } finally {
       setIsUpdatingStatus(false);
     }
@@ -384,10 +393,13 @@ export function OrderDetailPage() {
     // only the refund leg failed. Re-running the cancel bump now answers 409
     // (the order is terminal), and the old copy ("no changes were made") was
     // false AND returned before the refund, so the refund could never be
-    // retried from this screen. Once this handler has cancelled THIS order, a
-    // retry goes straight to the refund leg.
+    // retried from this screen. Once this handler has cancelled THIS order —
+    // or the order already reads cancelled on the server — a retry goes
+    // straight to the refund leg.
     const cancelKey = order?.id ?? '';
-    const alreadyCancelled = cancelCompletedRef.current === cancelKey;
+    const alreadyCancelled =
+      cancelCompletedRef.current === cancelKey || isCancelledOrderStatus(order?.status);
+    let orderCancelledBeforeRefund = alreadyCancelled;
     if (!alreadyCancelled) {
       try {
         await updateStatus.mutateAsync({
@@ -398,8 +410,25 @@ export function OrderDetailPage() {
         });
         cancelCompletedRef.current = cancelKey;
       } catch (err) {
-        toast.error('Failed to cancel order - cancellation was not confirmed.');
-        throw err;
+        // Timeout-after-commit: the cancel POST can commit server-side even
+        // though the response timed out (a blind retry then 409s). Verify the
+        // authoritative Firestore doc before declaring cancellation failed —
+        // never strand the refund leg when the server already cancelled it.
+        let confirmedCancelled = false;
+        try {
+          const freshSnap = await getDoc(doc(db, 'orders', order.id));
+          confirmedCancelled =
+            freshSnap.exists() &&
+            isCancelledOrderStatus((freshSnap.data() as Record<string, unknown>)?.status);
+        } catch {
+          confirmedCancelled = false;
+        }
+        if (!confirmedCancelled) {
+          toast.error('Failed to cancel order - cancellation was not confirmed.');
+          throw err;
+        }
+        cancelCompletedRef.current = cancelKey;
+        orderCancelledBeforeRefund = true;
       }
     }
 
@@ -437,8 +466,11 @@ export function OrderDetailPage() {
 
     try {
       const res = await partnerFunctionsApi.releaseRefund(request);
+      if (orderCancelledBeforeRefund) {
+        toast.info('Order was already cancelled — refund is now being processed.');
+      }
       toast.success(
-        `Order cancelled and refund released via Razorpay${
+        `${orderCancelledBeforeRefund ? 'Refund released via Razorpay (order was already cancelled)' : 'Order cancelled and refund released via Razorpay'}${
           (res as any)?.reused ? ' (already processed — idempotent replay)' : ''
         }.`,
         { description: `Refund ID: ${(res as any)?.id ?? 'confirmed'}` }
@@ -729,9 +761,17 @@ export function OrderDetailPage() {
               enforces: support/regional_manager can open /orders but the
               server refuses their cancel, so offering the button only led to
               a dead-end authorization wall. Unauthorized roles see a truthful
-              read-only view with no destructive option. */}
-          {order.status !== 'cancelled' &&
-            order.status !== 'delivered' &&
+              read-only view with no destructive option.
+              Exception: an ALREADY-cancelled order with a remaining refundable
+              gateway balance stays reachable so a cancelled order whose refund
+              failed (or timed out) can retry the refund leg — only for roles
+              the modal and server both admit to cancel/refund. */}
+          {((!isCancelledOrderStatus(order.status) && order.status !== 'delivered') ||
+            (isCancelledOrderStatus(order.status) &&
+              remainingRefundablePaise !== null &&
+              remainingRefundablePaise > 0 &&
+              !refundFullyUsed &&
+              canReleaseOrderRefund(user?.role))) &&
             canCancelOrder(user?.role) && (
               <>
                 <button

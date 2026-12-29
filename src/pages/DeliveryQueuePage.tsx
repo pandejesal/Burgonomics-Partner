@@ -175,6 +175,7 @@ export function DeliveryQueuePage() {
     loadingQuotes,
     dispatchingOrderIds,
     rebookingOrderIds,
+    cancellingOrderIds,
     fareConfirms,
     manualLanes,
     pastingOrderIds,
@@ -452,6 +453,7 @@ export function DeliveryQueuePage() {
                   loadingQuote={loadingQuotes[order.id]}
                   isDispatching={dispatchingOrderIds[order.id]}
                   isRebooking={rebookingOrderIds[order.id]}
+                  isCancelling={!!cancellingOrderIds?.[order.id]}
                   fareConfirm={fareConfirms[order.id]}
                   manualLane={manualLanes[order.id]}
                   isPasting={pastingOrderIds[order.id]}
