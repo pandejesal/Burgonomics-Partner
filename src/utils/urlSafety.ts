@@ -6,8 +6,9 @@
  */
 
 const APP_DEEP_LINK = /^burgonomics:\/\/(menu|offers|stores|orders|profile)([/?#][\w\-/?=&%#]*)?$/;
+// Netlify is retired (ledger P-85): never treat its host as a campaign link.
 const WEB_DEEP_LINK =
-  /^https:\/\/(burgonomics\.com|partner\.burgonomics\.com|burgonomics\.netlify\.app)(\/[\w\-/?=&%#]*)?$/;
+  /^https:\/\/(burgonomics\.com|partner\.burgonomics\.com)(\/[\w\-/?=&%#]*)?$/;
 
 /** Marketing deep links: app scheme or owned https hosts only. */
 export function isSafeDeepLink(url: string): boolean {

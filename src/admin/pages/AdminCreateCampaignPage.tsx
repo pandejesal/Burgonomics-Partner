@@ -132,7 +132,7 @@ export const AdminCreateCampaignPage: React.FC = () => {
     // Deep links + images persist into push payloads: reject non-allowlisted
     // schemes/hosts here, not at tap time on a customer's phone.
     if (deepLink.trim() && !isSafeDeepLink(deepLink)) {
-      setLinkError("Deep link must be burgonomics://menu|offers|stores|orders|profile or an https://burgonomics.com (or partner/netlify) URL.");
+      setLinkError("Deep link must be burgonomics://menu|offers|stores|orders|profile or an https://burgonomics.com (or partner) URL.");
       return;
     }
     if (msgImage.trim() && !isSafeImageUrl(msgImage)) {

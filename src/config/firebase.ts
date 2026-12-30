@@ -167,25 +167,67 @@ async function ensureAppCheckReady(): Promise<boolean> {
   return isAppCheckReady();
 }
 
-/** Current App Check token for the X-Firebase-AppCheck header, or null when uninitialized. */
+/**
+ * Hard ceiling on a single App Check token fetch (init wait + native Play
+ * Integrity / web reCAPTCHA bridge). App Check runs in monitor mode on prod,
+ * so a wedged bridge must degrade to a missing header instead of hanging
+ * every HTTP caller forever.
+ */
+export const APP_CHECK_TOKEN_TIMEOUT_MS = 4000;
+
+const APP_CHECK_TIMEOUT_WARN_INTERVAL_MS = 60_000;
+let lastAppCheckTimeoutWarnAtMs = Number.NEGATIVE_INFINITY;
+
+function warnAppCheckTimeoutThrottled(): void {
+  const now = Date.now();
+  if (now - lastAppCheckTimeoutWarnAtMs < APP_CHECK_TIMEOUT_WARN_INTERVAL_MS) return;
+  lastAppCheckTimeoutWarnAtMs = now;
+  console.warn(
+    `[Firebase] App Check token fetch exceeded ${APP_CHECK_TOKEN_TIMEOUT_MS}ms; omitting X-Firebase-AppCheck header.`,
+  );
+}
+
+/**
+ * Current App Check token for the X-Firebase-AppCheck header, or null when
+ * uninitialized or when init/token retrieval exceeds APP_CHECK_TOKEN_TIMEOUT_MS.
+ * A timed-out underlying attempt is not cancelled; its late settlement is
+ * swallowed so it can never surface as an unhandled rejection.
+ */
 export async function getAppCheckToken(): Promise<string | null> {
-  if (!(await ensureAppCheckReady())) return null;
-  if (nativeAppCheckReady) {
+  const underlying = (async (): Promise<string | null> => {
+    if (!(await ensureAppCheckReady())) return null;
+    if (nativeAppCheckReady) {
+      try {
+        const { FirebaseAppCheck } = await import('@capacitor-firebase/app-check');
+        const { token } = await FirebaseAppCheck.getToken({ forceRefresh: false });
+        return token || null;
+      } catch {
+        return null;
+      }
+    }
+    if (!appCheckInstance) return null;
     try {
-      const { FirebaseAppCheck } = await import('@capacitor-firebase/app-check');
-      const { token } = await FirebaseAppCheck.getToken({ forceRefresh: false });
-      return token || null;
+      const { getToken } = await import('firebase/app-check');
+      const res = await getToken(appCheckInstance, false);
+      return res.token;
     } catch {
       return null;
     }
-  }
-  if (!appCheckInstance) return null;
+  })();
+  void underlying.catch(() => {});
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      warnAppCheckTimeoutThrottled();
+      resolve(null);
+    }, APP_CHECK_TOKEN_TIMEOUT_MS);
+  });
+
   try {
-    const { getToken } = await import('firebase/app-check');
-    const res = await getToken(appCheckInstance, false);
-    return res.token;
-  } catch {
-    return null;
+    return await Promise.race([underlying, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 

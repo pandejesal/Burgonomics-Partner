@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useTickets } from "@/hooks/useTickets";
+import { useTickets, TICKETS_LIST_LIMIT } from "@/hooks/useTickets";
 import { useAuthStore } from "@/stores/authStore";
 import { useBranches } from "@/hooks/useBranches";
 import { RaiseTicketModal } from "@/components/tickets/RaiseTicketModal";
@@ -58,6 +58,7 @@ export function TicketsPage({
   const isLoading = initialTickets ? false : hookResult.isLoading;
   const error = initialTickets ? null : hookResult.error;
   const warnings = initialTickets ? [] : hookResult.warnings;
+  const ticketsWindowCapped = initialTickets ? false : hookResult.ticketsWindowCapped === true;
   const createTicket = hookResult.createTicket;
 
   const handleRaiseTicket = async (ticketData: any) => {
@@ -350,7 +351,9 @@ export function TicketsPage({
       {/* Announce filter results: without this, screen-reader (and sighted)
           users cannot tell an empty filtered view from an empty queue. */}
       <p role="status" aria-live="polite" className="text-xs text-neutral-400">
-        {`Showing ${filteredTickets.length} of ${tickets.length} tickets`}
+        {ticketsWindowCapped
+          ? `Showing ${filteredTickets.length} of ${tickets.length} loaded tickets — window limited to newest ${TICKETS_LIST_LIMIT}, older tickets not loaded`
+          : `Showing ${filteredTickets.length} of ${tickets.length} tickets`}
       </p>
 
       {/* Ticket Queue Table */}

@@ -9,6 +9,7 @@ import {
   query,
   where,
   orderBy,
+  limit,
   getDocs,
   Timestamp,
 } from 'firebase/firestore';
@@ -29,14 +30,28 @@ interface UseTicketsParams {
   tier?: 'all' | 'branch' | 'brand_support' | 'developer_team' | 'resolved';
 }
 
+/** Bounded newest-first window for ticket list reads (matches OPEN_ORDER_PAGE_SIZE). */
+export const TICKETS_LIST_LIMIT = 500;
+
+function ticketCreatedAtMs(ticket: Ticket): number {
+  const value: unknown = (ticket as { createdAt?: unknown }).createdAt;
+  if (value && typeof value === 'object' && 'toMillis' in value) {
+    const toMillis = (value as { toMillis?: unknown }).toMillis;
+    if (typeof toMillis === 'function') return (toMillis as () => number).call(value);
+  }
+  if (typeof value === 'number') return value;
+  if (typeof value === 'string') return Date.parse(value) || 0;
+  return 0;
+}
+
 export function useTickets(params: UseTicketsParams = {}) {
   const { user } = useAuthStore();
   const { selectedBranchId } = useAppStore();
   const queryClient = useQueryClient();
 
-  const { data, isLoading, error, refetch } = useQuery<{ tickets: Ticket[]; warnings: string[] }>({
+  const { data, isLoading, error, refetch } = useQuery<{ tickets: Ticket[]; warnings: string[]; ticketsWindowCapped?: boolean }>({
     queryKey: ['tickets', user?.id, user?.role, selectedBranchId, params],
-    queryFn: async (): Promise<{ tickets: Ticket[]; warnings: string[] }> => {
+    queryFn: async (): Promise<{ tickets: Ticket[]; warnings: string[]; ticketsWindowCapped?: boolean }> => {
       if (!user) throw new Error('Not authenticated');
       const warnings: string[] = [];
 
@@ -126,19 +141,20 @@ export function useTickets(params: UseTicketsParams = {}) {
       // two chunks, never a silent first-10 slice.
       const ticketChunks = chunkOrderBranchIds(branchIds);
       const buildConstraints = (chunk: string[]): any[] => {
-        const constraints: any[] = [
-          where("branchId", "in", chunk),
-          orderBy("createdAt", "desc"),
-        ];
+        const constraints: any[] = [where("branchId", "in", chunk)];
         if (params.status && params.status !== "all") {
-          // Firestore requires inequality filters before sort fields;
-          // pushing keeps createdAt last so the composite index is used.
+          // Equality filters sit before sort fields so existing
+          // (status, branchId, createdAt desc) / (branchId, createdAt desc)
+          // composite indexes serve the query; limit follows orderBy and
+          // requires no additional index.
           constraints.push(where("status", "==", params.status));
         }
+        constraints.push(orderBy("createdAt", "desc"), limit(TICKETS_LIST_LIMIT));
         return constraints;
       };
 
       let fetchFailed = false;
+      let chunkLimitHit = false;
 
       const fetchSupportTickets = async (chunk: string[]): Promise<Ticket[]> => {
         try {
@@ -149,6 +165,7 @@ export function useTickets(params: UseTicketsParams = {}) {
           supportSnap.forEach((d) => {
             out.push(normalizeSupportTicketDoc(d.id, d.data() as Record<string, any>));
           });
+          if (out.length >= TICKETS_LIST_LIMIT) chunkLimitHit = true;
           return out;
         } catch (err) {
           console.warn('[useTickets] support_tickets fetch fallback:', err);
@@ -167,6 +184,7 @@ export function useTickets(params: UseTicketsParams = {}) {
           ticketsSnap.forEach((d) => {
             out.push(normalizeTicketDoc(d.id, d.data() as Record<string, any>));
           });
+          if (out.length >= TICKETS_LIST_LIMIT) chunkLimitHit = true;
           return out;
         } catch (err) {
           console.warn('[useTickets] tickets collection fetch fallback:', err);
@@ -180,14 +198,20 @@ export function useTickets(params: UseTicketsParams = {}) {
         Promise.all(ticketChunks.map(fetchSupportTickets)).then((pages) => pages.flat()),
         Promise.all(ticketChunks.map(fetchLegacyTickets)).then((pages) => pages.flat()),
       ]);
-      const list: Ticket[] = [...supportList];
+      const merged: Ticket[] = [...supportList];
       const seenIds = new Set(supportList.map((t) => t.id));
       for (const t of legacyList) {
         if (!seenIds.has(t.id)) {
           seenIds.add(t.id);
-          list.push(t);
+          merged.push(t);
         }
       }
+      // Both bounds are disclosed: a full chunk page proves that chunk has
+      // older rows outside the window, and a merged dedupe larger than the
+      // page limit is sliced newest-first to the same disclosed window.
+      merged.sort((a, b) => ticketCreatedAtMs(b) - ticketCreatedAtMs(a));
+      const ticketsWindowCapped = chunkLimitHit || merged.length > TICKETS_LIST_LIMIT;
+      const list: Ticket[] = merged.slice(0, TICKETS_LIST_LIMIT);
 
       if (list.length > 0) {
         let filtered = list;
@@ -209,14 +233,25 @@ export function useTickets(params: UseTicketsParams = {}) {
             );
           }
         }
-        return { tickets: filtered, warnings };
+        // Only attach the flag when true so exact `{ tickets, warnings }`
+        // shape assertions on uncapped results keep passing.
+        return {
+          tickets: filtered,
+          warnings,
+          ...(ticketsWindowCapped ? { ticketsWindowCapped: true } : {}),
+        };
       }
 
       // Dev-only seed tickets (Runbook §8) — ONLY when the backend is
       // genuinely empty. A collection read failure must stay surfaced (the
       // partial-data warnings already record it and never invert into fake
       // tickets making broken wiring look like a quiet queue).
-      if (fetchFailed || !import.meta.env.DEV) return { tickets: [], warnings };
+      if (fetchFailed || !import.meta.env.DEV)
+        return {
+          tickets: [],
+          warnings,
+          ...(ticketsWindowCapped ? { ticketsWindowCapped: true } : {}),
+        };
 
       // Fallback rich 3-tier dataset with live timestamps
       const nowMillis = Date.now();
@@ -428,6 +463,7 @@ export function useTickets(params: UseTicketsParams = {}) {
     isLoading,
     error,
     warnings: data?.warnings ?? [],
+    ticketsWindowCapped: data?.ticketsWindowCapped ?? false,
     createTicket,
     updateTicket,
     refetch,

@@ -143,6 +143,9 @@ export function withKdsOutboxLock<T>(fn: () => T | Promise<T>): Promise<T> {
 /** Silence beyond this while online forces a listener refresh (watchdog). */
 export const KDS_SNAPSHOT_WATCHDOG_MS = 90_000;
 
+/** Minimum gap between window `online` reconnect resubscriptions. */
+export const KDS_RECONNECT_THROTTLE_MS = 5_000;
+
 /** One-shot cache older than this is never adopted onto the KDS makeline. */
 export const KDS_SEED_CACHE_MAX_AGE_MS = 60_000;
 
@@ -770,6 +773,10 @@ export function useKDSRealtimeStream() {
   const [liveOrdersScope, setLiveOrdersScope] = useState<string | null>(null);
   const [liveError, setLiveError] = useState<Error | null>(null);
   const [listenerEpoch, setListenerEpoch] = useState(0);
+  // Bumped on window `online` (throttled) to resubscribe even when a stream
+  // failed BEFORE `streamHydrated` (watchdog only runs once hydrated).
+  const [reconnectNonce, setReconnectNonce] = useState(0);
+  const lastReconnectAtRef = useRef<number>(Number.NEGATIVE_INFINITY);
   const streamHydratedRef = useRef<boolean>(false);
   // Render-time mirror of streamHydratedRef: the header badge and the
   // column state must re-render the moment the listener's first snapshot
@@ -920,6 +927,13 @@ export function useKDSRealtimeStream() {
       }
     >
   >(new Map());
+  // Last successfully resolved alias store page for this scope. A failed alias
+  // `getDocs` on a later burst must never wipe previously shown Delivery tickets
+  // back to direct-only rows — fall back to this last-good list instead. Reset
+  // only on an authorisation scope change.
+  const lastGoodAliasedDocsRef = useRef<
+    Array<{ id: string; data: Record<string, any> }>
+  >([]);
   const pageScopeRef = useRef<string | null>(null);
   // Latch: a fully server-sourced merged global board has been displayed in
   // the current scope. Deliberately separate from `verifiedScope` /
@@ -2021,6 +2035,7 @@ export function useKDSRealtimeStream() {
     if (pageScopeRef.current !== authScopeKey) {
       pageScopeRef.current = authScopeKey;
       globalPagesRef.current = new Map();
+      lastGoodAliasedDocsRef.current = [];
       globalServerFreshRef.current = false;
       // Scoped freshness is per-SCOPE (not per resubscribe): a cache page from
       // a resubscribed generation must not overwrite a board a server-fresh
@@ -2126,6 +2141,35 @@ export function useKDSRealtimeStream() {
     ];
 
     let alive = true;
+    // Reconnect recovery: a Firestore error callback is terminal for its
+    // generation, and a pre-hydration failure latches `liveError` forever. A
+    // window `online` event bumps `reconnectNonce`, re-running this effect with
+    // a fresh generation (`feedFailures` is per-run), new listeners and the
+    // retained last-good board (scope-key check above skips board reset).
+    const onWindowOnline = (): void => {
+      if (
+        typeof navigator !== "undefined" &&
+        navigator.onLine === false
+      ) {
+        return;
+      }
+      const now = Date.now();
+      if (now - lastReconnectAtRef.current < KDS_RECONNECT_THROTTLE_MS) return;
+      lastReconnectAtRef.current = now;
+      setReconnectNonce((nonce) => nonce + 1);
+    };
+    const hasWindowListeners =
+      typeof window !== "undefined" &&
+      typeof window.addEventListener === "function";
+    if (hasWindowListeners) {
+      window.addEventListener("online", onWindowOnline);
+    }
+    const removeWindowOnline = (): void => {
+      if (hasWindowListeners) {
+        window.removeEventListener("online", onWindowOnline);
+      }
+    };
+
     // H1 sweep fix: every merge into state checks in through the generation
     // gate — a slower earlier alias-fetch must never overwrite a newer
     // snapshot's makeline.
@@ -2277,7 +2321,12 @@ export function useKDSRealtimeStream() {
     const ingest = (
       rawDocs: Array<{ id: string; data: Record<string, any> }>,
       from: KdsFeedId = "primary",
-      options?: { fromCache?: boolean; ownFromCache?: boolean; scoped?: boolean },
+      options?: {
+        fromCache?: boolean;
+        ownFromCache?: boolean;
+        scoped?: boolean;
+        aliasFallback?: boolean;
+      },
     ): void => {
       if (!alive) return;
       // A feed that errored in this generation is terminal: a late snapshot or
@@ -2288,9 +2337,12 @@ export function useKDSRealtimeStream() {
       // has the same guard in `ingestGlobalPage`). Without it a Retry/
       // resubscribe could resurrect bumped tickets, regress the pending count,
       // re-arm the alarm and prune checklists from a stale cache page.
+      // `aliasFallback` is exempt: its direct half IS the arriving snapshot and
+      // only its aliased half is retained last-good data.
       if (
         options?.scoped &&
         options.fromCache &&
+        !options.aliasFallback &&
         scopedServerFreshRef.current
       ) {
         deliveredFeeds.delete(from);
@@ -2533,6 +2585,7 @@ export function useKDSRealtimeStream() {
           // (`aliasResolved` false) proves nothing, so it keeps the last state.
           aliasPageCapped = pageWasCapped(aliased.length);
           refreshChunkedCapped();
+          lastGoodAliasedDocsRef.current = aliased;
         }
         const seen = new Set<string>();
         const merged: Array<{ id: string; data: Record<string, any> }> = [];
@@ -2557,9 +2610,12 @@ export function useKDSRealtimeStream() {
         const anyChunkFromCache = [...chunkFromCache.values()].some(Boolean);
         lastScopedPrimaryFromCache = anyChunkFromCache;
         ingest(mergeScopedDeliveryPage(merged), "primary", {
-          fromCache: anyChunkFromCache || scopedDeliveryFromCache,
+          fromCache: aliasResolved
+            ? anyChunkFromCache || scopedDeliveryFromCache
+            : true,
           ownFromCache: anyChunkFromCache,
           scoped: true,
+          aliasFallback: !aliasResolved,
         });
       };
 
@@ -2612,7 +2668,9 @@ export function useKDSRealtimeStream() {
                   if (!ingestionGate.isCurrent(mergeToken)) return;
                   if (latestAuthScopeKeyRef.current !== mergeScope) return;
                   setAliasStoreDegraded(true);
-                  publishChunkedMerge([], false);
+                  // Keep the last known good aliased Delivery rows visible
+                  // alongside the fresh chunk rows instead of dropping them.
+                  publishChunkedMerge(lastGoodAliasedDocsRef.current, false);
                 });
             },
             (err) => {
@@ -2630,6 +2688,7 @@ export function useKDSRealtimeStream() {
         // Generation fence: unsubscribe ALL chunk listeners and ignore late
         // callbacks from this generation (every snapshot/merge checks `alive`).
         alive = false;
+        removeWindowOnline();
         unsubscribeScopedDelivery?.();
         for (const unsubscribeChunk of chunkUnsubscribers) unsubscribeChunk();
         // Resubscribing is keyed by the primitive authorisation key, not the raw
@@ -2709,6 +2768,7 @@ export function useKDSRealtimeStream() {
             merged.sort(
               (a, b) => orderDocTimeMs(b.data) - orderDocTimeMs(a.data),
             );
+            lastGoodAliasedDocsRef.current = aliased;
             lastScopedPrimaryDocs = merged;
             lastScopedPrimaryFromCache = snapFromCache;
             ingest(mergeScopedDeliveryPage(merged), "primary", {
@@ -2725,12 +2785,29 @@ export function useKDSRealtimeStream() {
             if (!ingestionGate.isCurrent(mergeToken)) return;
             if (latestAuthScopeKeyRef.current !== mergeScope) return;
             setAliasStoreDegraded(true);
-            lastScopedPrimaryDocs = direct;
+            // Merge fresh direct rows with LAST KNOWN GOOD aliased rows rather
+            // than direct-only: direct-only wiped visible Delivery tickets and
+            // also poisoned `lastScopedPrimaryDocs` for the next Delivery
+            // snapshot. `fromCache: true` withholds a fresh verification stamp
+            // (and `lastRefreshAt` advance) for the degraded merge.
+            const seen = new Set(direct.map((d) => d.id));
+            const fallbackMerged = [...direct];
+            for (const doc of lastGoodAliasedDocsRef.current) {
+              if (!seen.has(doc.id)) {
+                seen.add(doc.id);
+                fallbackMerged.push(doc);
+              }
+            }
+            fallbackMerged.sort(
+              (a, b) => orderDocTimeMs(b.data) - orderDocTimeMs(a.data),
+            );
+            lastScopedPrimaryDocs = fallbackMerged;
             lastScopedPrimaryFromCache = snapFromCache;
-            ingest(mergeScopedDeliveryPage(direct), "primary", {
-              fromCache: snapFromCache || scopedDeliveryFromCache,
+            ingest(mergeScopedDeliveryPage(fallbackMerged), "primary", {
+              fromCache: true,
               ownFromCache: snapFromCache,
               scoped: true,
+              aliasFallback: true,
             });
           });
       },
@@ -2770,6 +2847,7 @@ export function useKDSRealtimeStream() {
 
     return () => {
       alive = false;
+      removeWindowOnline();
       unsubscribe();
       unsubscribeDelivery?.();
       unsubscribeScopedDelivery?.();
@@ -2780,6 +2858,7 @@ export function useKDSRealtimeStream() {
   }, [
     authScopeKey,
     listenerEpoch,
+    reconnectNonce,
     scopeBranchIds,
     scopeUserId,
     scopeRole,

@@ -36,6 +36,196 @@ export const KDS_ALARM_REPEAT_MS = 10000;
 const CHIME_GAIN_A5 = 0.3;
 const CHIME_GAIN_D6 = 0.35;
 
+/**
+ * Cross-tab audio coordination: two KDS tabs on the same device share speakers.
+ * - The tab that plays an arrival cue / starts an audible alarm broadcasts a
+ *   `kds-sound` event; other tabs that see one inside this window suppress
+ *   their own duplicate immediate arrival cue (silent chase loop still arms).
+ * - Acknowledging the alarm broadcasts a `kds-ack` event; other tabs run the
+ *   same local stop/latch routine with `broadcast = false` so an acknowledgement
+ *   never bounces back and forth between tabs. `origin === audioTabId` also
+ *   drops looped-back self messages (and same-window `storage` replays).
+ */
+export const KDS_CROSS_TAB_SOUND_DEDUPE_MS = 4000;
+const KDS_CROSS_TAB_CHANNEL_NAME = 'burgonomics-kds-audio';
+const KDS_CROSS_TAB_STORAGE_KEY = 'kds-audio-cross-tab:v1';
+
+interface KdsCrossTabAudioMessage {
+  type: 'kds-sound' | 'kds-ack';
+  ts: number;
+  origin: string;
+  id: string;
+  pendingCount?: number;
+}
+
+interface KdsBroadcastChannelLike {
+  postMessage: (message: unknown) => void;
+  close: () => void;
+  addEventListener?: (type: string, listener: (event: { data?: unknown }) => void) => void;
+  onmessage?: ((event: { data?: unknown }) => void) | null;
+  unref?: () => void;
+}
+
+const audioTabId = `kds_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
+let crossTabSeq = 0;
+let crossTabChannel: KdsBroadcastChannelLike | null = null;
+let crossTabWindow: Window | null = null;
+let lastRemoteSoundAtMs: number | null = null;
+const handledCrossTabIds = new Set<string>();
+
+function getCrossTabStorage(): Storage | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+    if (typeof localStorage !== 'undefined') return localStorage;
+  } catch {
+    /* storage disabled / SecurityError */
+  }
+  return null;
+}
+
+function isRecentRemoteSound(nowMs: number = Date.now()): boolean {
+  if (lastRemoteSoundAtMs === null) return false;
+  const age = nowMs - lastRemoteSoundAtMs;
+  return age >= 0 && age < KDS_CROSS_TAB_SOUND_DEDUPE_MS;
+}
+
+function handleCrossTabAudioMessage(raw: unknown): void {
+  if (!raw || typeof raw !== 'object') return;
+  const msg = raw as Partial<KdsCrossTabAudioMessage>;
+  if (msg.type !== 'kds-sound' && msg.type !== 'kds-ack') return;
+  if (typeof msg.origin !== 'string' || msg.origin === audioTabId) return;
+  const dedupeKey =
+    typeof msg.id === 'string' && msg.id
+      ? msg.id
+      : `${msg.origin}:${msg.type}:${String(msg.ts)}`;
+  if (handledCrossTabIds.has(dedupeKey)) return;
+  handledCrossTabIds.add(dedupeKey);
+  if (handledCrossTabIds.size > 128) {
+    const oldest = handledCrossTabIds.values().next().value;
+    if (oldest !== undefined) handledCrossTabIds.delete(oldest);
+  }
+
+  if (msg.type === 'kds-sound') {
+    lastRemoteSoundAtMs = Date.now();
+    return;
+  }
+
+  // Remote acknowledge: silence the loop, latch against tab B's current count
+  // (so later `syncKDSAlarmState` calls stay silent until a NEW ticket arrives)
+  // and stop any chime already in flight — without rebroadcasting.
+  const latchCount =
+    currentPendingCount > 0
+      ? currentPendingCount
+      : typeof msg.pendingCount === 'number' && Number.isFinite(msg.pendingCount)
+        ? msg.pendingCount
+        : 0;
+  applyAcknowledgeKDSAlarm(latchCount, false);
+}
+
+function handleCrossTabStorageEvent(event: StorageEvent): void {
+  if (event.key !== KDS_CROSS_TAB_STORAGE_KEY || !event.newValue) return;
+  try {
+    handleCrossTabAudioMessage(JSON.parse(event.newValue));
+  } catch {
+    /* malformed storage payload — ignore */
+  }
+}
+
+function handleCrossTabChannelEvent(event: { data?: unknown }): void {
+  handleCrossTabAudioMessage(event?.data);
+}
+
+function ensureCrossTabAudio(): void {
+  const win = typeof window !== 'undefined' ? (window as Window) : null;
+
+  if (crossTabWindow && crossTabWindow !== win) {
+    try {
+      crossTabWindow.removeEventListener('storage', handleCrossTabStorageEvent);
+    } catch {
+      /* window already gone */
+    }
+    crossTabWindow = null;
+  }
+  if (
+    win &&
+    crossTabWindow !== win &&
+    typeof win.addEventListener === 'function'
+  ) {
+    try {
+      win.addEventListener('storage', handleCrossTabStorageEvent);
+      crossTabWindow = win;
+    } catch {
+      crossTabWindow = null;
+    }
+  }
+
+  if (!crossTabChannel && typeof BroadcastChannel !== 'undefined') {
+    try {
+      const channel = new BroadcastChannel(
+        KDS_CROSS_TAB_CHANNEL_NAME,
+      ) as unknown as KdsBroadcastChannelLike;
+      if (typeof channel.addEventListener === 'function') {
+        channel.addEventListener('message', handleCrossTabChannelEvent);
+      } else {
+        channel.onmessage = handleCrossTabChannelEvent;
+      }
+      if (typeof channel.unref === 'function') channel.unref();
+      crossTabChannel = channel;
+    } catch {
+      crossTabChannel = null;
+    }
+  }
+}
+
+function teardownCrossTabAudio(): void {
+  if (crossTabWindow) {
+    try {
+      crossTabWindow.removeEventListener('storage', handleCrossTabStorageEvent);
+    } catch {
+      /* ignore */
+    }
+    crossTabWindow = null;
+  }
+  if (crossTabChannel) {
+    try {
+      crossTabChannel.close();
+    } catch {
+      /* ignore */
+    }
+    crossTabChannel = null;
+  }
+  lastRemoteSoundAtMs = null;
+  handledCrossTabIds.clear();
+}
+
+function publishCrossTabAudio(
+  partial: Pick<KdsCrossTabAudioMessage, 'type' | 'ts' | 'pendingCount'>,
+): void {
+  ensureCrossTabAudio();
+  const message: KdsCrossTabAudioMessage = {
+    ...partial,
+    origin: audioTabId,
+    id: `${audioTabId}:${++crossTabSeq}`,
+  };
+  if (crossTabChannel) {
+    try {
+      crossTabChannel.postMessage(message);
+    } catch {
+      /* channel closed/unavailable — storage fallback still runs */
+    }
+  }
+  const storage = getCrossTabStorage();
+  if (storage) {
+    try {
+      storage.setItem(KDS_CROSS_TAB_STORAGE_KEY, JSON.stringify(message));
+    } catch {
+      /* quota / disabled storage — BroadcastChannel still ran */
+    }
+  }
+}
+
 /** Clamp a caller-supplied multiplier into the range that is actually audible. */
 function clampGainMultiplier(multiplier: number | undefined): number {
   if (multiplier === undefined || !Number.isFinite(multiplier)) return 1;
@@ -353,6 +543,7 @@ export function syncKDSAlarmState(
   pendingCount: number,
   options?: { silent?: boolean },
 ): void {
+  ensureCrossTabAudio();
   // Keep the latest backend truth so the alarm loop follows Firestore, not a
   // standalone front-end clock.
   currentPendingCount = pendingCount;
@@ -384,7 +575,15 @@ export function syncKDSAlarmState(
   // cue so pre-existing tickets still get the repeating reminder.
   if (!repeatIntervalId) {
     if (!options?.silent) {
+      if (isRecentRemoteSound()) {
+        // Another KDS tab on this device already sounded for this burst:
+        // arm the repeating chase loop silently rather than double-ringing
+        // the room. That tab's `kds-ack` will silence this loop on acknowledge.
+        startRepeatingAlarmLoop();
+        return;
+      }
       playKDSChime();
+      publishCrossTabAudio({ type: 'kds-sound', ts: Date.now() });
       void triggerKDSHaptic();
     }
     startRepeatingAlarmLoop();
@@ -428,8 +627,20 @@ function startRepeatingAlarmLoop(): void {
  */
 export function playKDSArrivalCue(hasNewOrder: boolean, pendingCount: number): void {
   if (!hasNewOrder) return;
+  ensureCrossTabAudio();
   const silencedByAcknowledge =
     acknowledgedPendingCount !== null && pendingCount <= acknowledgedPendingCount;
+  if (isRecentRemoteSound()) {
+    // Another tab already played this arrival's cue on the shared speakers.
+    // Suppress the duplicate chime; mirror a released ack latch via a silent
+    // loop arm so this tab's follow-up `syncKDSAlarmState` also stays quiet.
+    if (silencedByAcknowledge) {
+      setAcknowledgedPendingCount(null);
+    }
+    startRepeatingAlarmLoop();
+    return;
+  }
+  publishCrossTabAudio({ type: 'kds-sound', ts: Date.now() });
   if (isKDSAlarmRepeating() || silencedByAcknowledge) {
     playKDSChime();
   }
@@ -450,8 +661,17 @@ export function playKDSArrivalCue(hasNewOrder: boolean, pendingCount: number): v
  * rises above the acknowledged value.
  */
 export function acknowledgeKDSAlarm(pendingCount: number): void {
+  ensureCrossTabAudio();
+  applyAcknowledgeKDSAlarm(pendingCount, true);
+}
+
+function applyAcknowledgeKDSAlarm(pendingCount: number, broadcast: boolean): void {
   setAcknowledgedPendingCount(pendingCount);
   stopRepeatingKDSAlarm();
+  stopActiveChimes();
+  if (broadcast) {
+    publishCrossTabAudio({ type: 'kds-ack', ts: Date.now(), pendingCount });
+  }
 }
 
 /** True while the 10s repeating alarm loop is armed. */
@@ -489,6 +709,7 @@ export function resetKDSAlarmState(): void {
 /** Test-only alias kept for existing suites. */
 export function __resetKDSAudioStateForTests(): void {
   resetKDSAlarmState();
+  teardownCrossTabAudio();
 }
 
 async function triggerKDSHaptic(): Promise<void> {

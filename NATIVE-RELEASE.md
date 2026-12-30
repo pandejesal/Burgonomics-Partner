@@ -76,8 +76,9 @@ Claimed hosts, identical on both platforms and pinned by
   `App.addListener('appUrlOpen')`, registered once by `initAppLinkRouting` from
   `nativeBootstrap.ts`; `<DeepLinkRouter />` inside the router in `App.tsx`
   performs the in-app navigation. It accepts only `https:` on an exact host
-  from the set above (`burgonomics.com`, `partner.burgonomics.com`,
-  `burgonomics.netlify.app`) with a single `/orders/<id>` or `/tickets/<id>`
+  from `APP_LINK_HOSTS` (`burgonomics.com`, `partner.burgonomics.com`;
+  `burgonomics.netlify.app` is retired under ledger P-85 and refused in-app
+  even where legacy native manifests still declare it) with a single `/orders/<id>` or `/tickets/<id>`
   path (id: letters, digits, `_`, `-`, at most 128 chars, deny-by-default);
   anything else navigates nowhere. Push-payload routing is a separate path and
   still lives in `deepLinkRouter.ts`.

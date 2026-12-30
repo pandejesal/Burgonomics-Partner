@@ -23,7 +23,7 @@ export const AttachReferenceModal: React.FC<AttachReferenceModalProps> = ({
 
   const { orders, isLoading: loadingOrders, error: ordersError, windowCapped, refetch: refetchOrders } =
     useOrders();
-  const { tickets, isLoading: loadingTickets, error: ticketsError, refetch: refetchTickets } =
+  const { tickets, isLoading: loadingTickets, error: ticketsError, ticketsWindowCapped, refetch: refetchTickets } =
     useTickets();
   // Modal a11y contract: focus moves in, Tab wraps, Escape closes, focus
   // returns to the composer's Attach button. Hook must run before the early
@@ -191,7 +191,11 @@ export const AttachReferenceModal: React.FC<AttachReferenceModalProps> = ({
               </button>
             </div>
           ) : filteredTickets.length === 0 ? (
-            <div className="p-8 text-center text-xs text-zinc-400">No matching tickets found.</div>
+            <div className="p-8 text-center text-xs text-zinc-400">
+              {ticketsWindowCapped
+                ? 'No match in the loaded ticket window - older tickets are outside it.'
+                : 'No matching tickets found.'}
+            </div>
           ) : (
             filteredTickets.map((ticket) => (
               <button

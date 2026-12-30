@@ -1266,9 +1266,11 @@ test('NATIVE-RELEASE documents verified app-link routing instead of a dead URL',
   assert.match(router, /addListener\('appUrlOpen'/);
   assert.match(router, /getLaunchUrl/);
   assert.match(router, /APP_LINK_SECTIONS = \['orders', 'tickets'\]/);
-  for (const host of ['burgonomics.com', 'partner.burgonomics.com', 'burgonomics.netlify.app']) {
+  for (const host of ['burgonomics.com', 'partner.burgonomics.com']) {
     assert.ok(router.includes(`'${host}'`), `${host} must stay a claimed host in appLinkRouter.tsx`);
   }
+  // Netlify is retired (ledger P-85): appLinkRouter must never trust it again.
+  assert.ok(!router.includes(`'burgonomics.netlify.app'`), 'retired Netlify must not be an app-link host');
   assert.match(read('src/shared/platform/nativeBootstrap.ts'), /initAppLinkRouting/);
   assert.match(read('src/App.tsx'), /<DeepLinkRouter \/>/);
 });

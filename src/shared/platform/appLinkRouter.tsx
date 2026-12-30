@@ -5,7 +5,7 @@ import { Capacitor } from '@capacitor/core';
 /**
  * Verified-app-link routing for the Partner console.
  *
- * The native shells claim three https hosts (Android `autoVerify` filter in
+ * The router accepts verified https hosts (Android `autoVerify` filter in
  * `AndroidManifest.xml`, iOS `applinks:` in `App.entitlements`, paths
  * `/orders/*` and `/tickets/*` in `generate-aasa.mjs`) but nothing ever
  * listened for the link: a verified tap opened the console at whatever route
@@ -27,11 +27,14 @@ import { Capacitor } from '@capacitor/core';
  * charset/length gated and the in-app path is CONSTRUCTED, never the raw URL.
  */
 
-/** Hosts claimed by both native shells — exact match only, never suffix. */
+/**
+ * Trusted https hosts for in-app app-link navigation — exact match only,
+ * never suffix. Netlify is retired (ledger P-85), so its old host is NOT
+ * trusted here even if an older native binary still declares it.
+ */
 export const APP_LINK_HOSTS: readonly string[] = Object.freeze([
   'burgonomics.com',
   'partner.burgonomics.com',
-  'burgonomics.netlify.app',
 ]);
 
 /** Claimed path sections — mirrors the AASA `paths` and the in-app routes. */

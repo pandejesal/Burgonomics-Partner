@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useCustomer } from '@/hooks/useCustomer';
+import { useCustomer, CUSTOMER_RECENT_ORDERS_LIMIT } from '@/hooks/useCustomer';
 import { summarizeCountedSales } from '@/utils/analyticsMath';
 import { CustomerOrderHistoryCard } from '@/features/customers';
 import { ArrowLeft, Phone, ShoppingBag } from 'lucide-react';
@@ -85,6 +85,7 @@ export function CustomerDetailPage() {
   const totalSpend = lifetime.revenue;
   const totalOrdersCount = lifetime.orderCount;
   const aov = lifetime.averageOrderValue;
+  const recentOrdersCapped = customer.recentOrdersCapped === true;
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-16 select-none">
@@ -114,15 +115,27 @@ export function CustomerDetailPage() {
       {/* Customer 360 KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="p-4 rounded-3xl bg-[#090909] border border-neutral-800 space-y-1">
-          <span className="text-[10px] font-bold text-neutral-400 uppercase block">Lifetime Spend</span>
+          <span className="text-[10px] font-bold text-neutral-400 uppercase block">
+            {recentOrdersCapped ? 'Recent Spend' : 'Lifetime Spend'}
+          </span>
           <p className="font-mono text-xl font-black text-emerald-400">₹{totalSpend.toLocaleString('en-IN')}</p>
-          <span className="text-[10px] text-neutral-500">Counted paid orders only</span>
+          <span className="text-[10px] text-neutral-500">
+            {recentOrdersCapped
+              ? `Counted paid orders in newest ${CUSTOMER_RECENT_ORDERS_LIMIT} loaded`
+              : 'Counted paid orders only'}
+          </span>
         </div>
 
         <div className="p-4 rounded-3xl bg-[#090909] border border-neutral-800 space-y-1">
-          <span className="text-[10px] font-bold text-neutral-400 uppercase block">Total Orders</span>
+          <span className="text-[10px] font-bold text-neutral-400 uppercase block">
+            {recentOrdersCapped ? 'Recent Orders' : 'Total Orders'}
+          </span>
           <p className="font-mono text-xl font-black text-white">{totalOrdersCount}</p>
-          <span className="text-[10px] text-neutral-500">Excl. unpaid, cancelled &amp; refunded</span>
+          <span className="text-[10px] text-neutral-500">
+            {recentOrdersCapped
+              ? `Newest ${CUSTOMER_RECENT_ORDERS_LIMIT} loaded · excl. unpaid/cancelled/refunded`
+              : 'Excl. unpaid, cancelled & refunded'}
+          </span>
         </div>
 
         <div className="p-4 rounded-3xl bg-[#090909] border border-neutral-800 space-y-1">
@@ -196,6 +209,12 @@ export function CustomerDetailPage() {
                 <span>Customer Order Stream ({customerOrders.length})</span>
               </h2>
             </div>
+
+            {recentOrdersCapped && (
+              <p className="text-[11px] text-neutral-400">
+                Showing the newest {CUSTOMER_RECENT_ORDERS_LIMIT} orders — older order history is not loaded.
+              </p>
+            )}
 
             {customerOrders.length === 0 ? (
               <div className="text-center py-10 text-neutral-500 text-xs">

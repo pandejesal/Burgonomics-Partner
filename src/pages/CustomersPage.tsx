@@ -3,6 +3,7 @@ import {
   useCustomers,
   CUSTOMER_DIRECTORY_CAP,
   CUSTOMER_DIRECTORY_CAP_NOTICE,
+  CUSTOMER_ORDER_CHUNK_LIMIT,
   customerDirectoryIsFiltered,
 } from '@/hooks/useCustomers';
 import { useAuthStore } from '@/stores/authStore';
@@ -31,6 +32,7 @@ export function CustomersPage() {
     isError,
     refetch,
     lifetimeDegraded = false,
+    ordersWindowCapped = false,
   } = useCustomers();
   // KPIs are gated on a successful load: a failed/pending read must never
   // render confident zeroes as truth. Customer CSV export is intentionally
@@ -139,7 +141,11 @@ export function CustomersPage() {
           </div>
           <p className="text-2xl font-black text-white">{directoryReady ? `₹${totalRevenue.toLocaleString('en-IN')}` : '—'}</p>
           <p className="text-[11px] text-neutral-500">
-            {lifetimeDegraded ? 'Stored aggregates (recompute unavailable)' : 'Aggregated customer spend'}
+            {lifetimeDegraded
+              ? 'Stored aggregates (recompute unavailable)'
+              : ordersWindowCapped
+                ? 'Spend across a bounded order sample (not lifetime)'
+                : 'Aggregated customer spend'}
           </p>
         </div>
 
@@ -208,7 +214,15 @@ export function CustomersPage() {
       {isLoading ? (
         <p className="text-xs text-neutral-400">Loading customer directory…</p>
       ) : (
-        <CustomerTable customers={filteredCustomers} />
+        <>
+          {ordersWindowCapped && !lifetimeDegraded && (
+            <p className="text-xs text-amber-200/90">
+              Spend and order figures below are computed from a bounded sample of up to{' '}
+              {CUSTOMER_ORDER_CHUNK_LIMIT} orders per 10-customer batch — they are not complete lifetime totals.
+            </p>
+          )}
+          <CustomerTable customers={filteredCustomers} />
+        </>
       )}
     </div>
   );

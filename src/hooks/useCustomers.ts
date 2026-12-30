@@ -66,6 +66,18 @@ export function shouldSeedDirectory(
  */
 export const CUSTOMER_DIRECTORY_CAP = 500;
 
+/**
+ * Per-query bound for the CRM order recompute fan-out. A single `in` chunk of
+ * 10 customer ids never downloads more than 250 order documents. No `orderBy`
+ * is added: `where(field, 'in', chunk)` (+ optional `branchId ==`) with `limit`
+ * needs NO composite index, and branch-scoped readers lack a
+ * branchId+customerId+createdAt index.
+ */
+export const CUSTOMER_ORDER_CHUNK_LIMIT = 250;
+
+/** Max concurrent chunk `getDocs` calls during the CRM order fan-out. */
+export const CUSTOMER_ORDER_QUERY_CONCURRENCY = 8;
+
 /** Disclosure copy for the cap above; CustomersPage should render this. */
 export const CUSTOMER_DIRECTORY_CAP_NOTICE =
   "Shows up to 500 profiles. No outlet/city filter: the newest 500 by " +
@@ -117,7 +129,11 @@ export function useCustomers() {
   const { user } = useAuthStore();
   const { selectedCity, selectedBranchId } = useAppStore();
 
-  const customersQuery = useQuery<{ customers: Customer[]; lifetimeDegraded: boolean }>({
+  const customersQuery = useQuery<{
+    customers: Customer[];
+    lifetimeDegraded: boolean;
+    ordersWindowCapped: boolean;
+  }>({
     queryKey: [
       "customers",
       user?.id,
@@ -170,7 +186,7 @@ export function useCustomers() {
                 ? null
                 : regSnap.data();
           } catch {
-            return { customers: [], lifetimeDegraded: false }; // unresolved scope grants nothing — never fall through unfiltered
+            return { customers: [], lifetimeDegraded: false, ordersWindowCapped: false }; // unresolved scope grants nothing — never fall through unfiltered
           }
         }
         const scope = resolveOrderReadScope(
@@ -185,7 +201,7 @@ export function useCustomers() {
         let list: Customer[];
         if (branchScoped) {
           if (assignedBranchIds.length === 0) {
-            return { customers: [], lifetimeDegraded: false }; // fail closed, no fetch
+            return { customers: [], lifetimeDegraded: false, ordersWindowCapped: false }; // fail closed, no fetch
           }
           const snaps = await Promise.all(
             assignedBranchIds.map((branchId) =>
@@ -419,14 +435,21 @@ export function useCustomers() {
           }
         }
 
-        // Recompute lifetime from each listed customer's orders under the
-        // counted-sale rule (see withCountedLifetime) — never the stored
-        // aggregates, which nothing maintains on order events. One `in`
-        // query per ten customers (Firestore's per-query cap), no page
-        // limit: a capped window would silently understate lifetime. The
-        // DEV seed above keeps its fixture aggregates. On failure the
-        // stored fields are kept and the failure is logged, not hidden
-        // behind zeroes.
+        // Recompute spend / order count from each listed customer's fetched
+        // orders under the counted-sale rule (see withCountedLifetime) —
+        // never the stored aggregates, which nothing maintains on order
+        // events. One `in` query per ten customers (Firestore's per-query
+        // cap), bounded at CUSTOMER_ORDER_CHUNK_LIMIT (250) docs per query
+        // and capped at CUSTOMER_ORDER_QUERY_CONCURRENCY (8) in-flight
+        // requests so a 500-profile visit never pulls unbounded all-time
+        // order PII or fires 100 simultaneous reads. Without `orderBy` the
+        // per-chunk window is document-id order (Firestore's default), not
+        // strictly the newest; when ANY chunk fills its 250-doc bound,
+        // `ordersWindowCapped` is set so the UI discloses that spend/counts
+        // reflect a bounded sample, not complete lifetime totals. The DEV
+        // seed above keeps its fixture aggregates. On failure the stored
+        // fields are kept and the failure is logged, not hidden behind
+        // zeroes.
         // Legacy orders carry `userId` instead of `customerId`, so both
         // fields are queried (normalizeOrderDoc maps userId→customerId);
         // an order matching both queries is counted once via `seen`.
@@ -441,6 +464,7 @@ export function useCustomers() {
         // (regionalOrderRead / ownsBranch need the branch constraint in the
         // query). Results are also re-filtered by branch in memory below.
         let lifetimeDegraded = false;
+        let ordersWindowCapped = false;
         if (!seeded && list.length > 0) {
           try {
             const byCustomer = new Map<string, Order[]>();
@@ -454,21 +478,42 @@ export function useCustomers() {
             const outletFilters: (string | null)[] = branchScoped
               ? [...assignedBranchIds]
               : [null];
-            const snaps = await Promise.all(
-              chunks.flatMap((chunk) =>
-                (["customerId", "userId"] as const).flatMap((field) =>
-                  outletFilters.map((branchId) =>
+            // Lazy task thunks: nothing fires until its concurrency batch runs.
+            const readTasks: Array<() => ReturnType<typeof getDocs>> = [];
+            for (const chunk of chunks) {
+              for (const field of ["customerId", "userId"] as const) {
+                for (const branchId of outletFilters) {
+                  readTasks.push(() =>
                     getDocs(
                       query(
                         collection(db, "orders"),
                         where(field, "in", chunk),
                         ...(branchId ? [where("branchId", "==", branchId)] : []),
+                        limit(CUSTOMER_ORDER_CHUNK_LIMIT),
                       ),
                     ),
-                  ),
-                ),
-              ),
-            );
+                  );
+                }
+              }
+            }
+            const snaps: Array<Awaited<ReturnType<typeof getDocs>>> = [];
+            for (
+              let i = 0;
+              i < readTasks.length;
+              i += CUSTOMER_ORDER_QUERY_CONCURRENCY
+            ) {
+              const batch = await Promise.all(
+                readTasks
+                  .slice(i, i + CUSTOMER_ORDER_QUERY_CONCURRENCY)
+                  .map((run) => run()),
+              );
+              for (const snap of batch) {
+                if (snap.docs.length >= CUSTOMER_ORDER_CHUNK_LIMIT) {
+                  ordersWindowCapped = true;
+                }
+                snaps.push(snap);
+              }
+            }
             const seen = new Set<string>();
             for (const snap of snaps) {
               for (const d of snap.docs) {
@@ -506,7 +551,7 @@ export function useCustomers() {
           }
         }
 
-        return { customers: list, lifetimeDegraded };
+        return { customers: list, lifetimeDegraded, ordersWindowCapped };
       } catch (err) {
         // Production must surface the error, not mask it with fake customers
         // (Runbook §8). Dev keeps the rich seed CRM for offline work.
@@ -602,6 +647,7 @@ export function useCustomers() {
                 assignedBranchIds.includes(c.favoriteBranchId),
             ),
             lifetimeDegraded: false,
+            ordersWindowCapped: false,
           };
         }
 
@@ -613,7 +659,7 @@ export function useCustomers() {
           );
         }
 
-        return { customers: list, lifetimeDegraded: false };
+        return { customers: list, lifetimeDegraded: false, ordersWindowCapped: false };
       }
     },
     enabled: !!user,
@@ -623,5 +669,6 @@ export function useCustomers() {
     ...customersQuery,
     data: customersQuery.data?.customers,
     lifetimeDegraded: customersQuery.data?.lifetimeDegraded ?? false,
+    ordersWindowCapped: customersQuery.data?.ordersWindowCapped ?? false,
   };
 }

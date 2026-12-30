@@ -567,14 +567,25 @@ export function OrderDetailPage() {
         orderId: order.id,
         staffName: user?.name || user?.email || 'Branch Staff',
         quotedFare: porterQuote.estimatedFare,
+        ...(porterQuote.winner ? { preferredProvider: porterQuote.winner } : {}),
       });
       if (result.needsFareConfirm) {
         // The fare moved since the quote. Show the new number on the card and
-        // make staff tap again: the retry sends it as quotedFare, so the
-        // confirmation is against the fare actually displayed.
+        // make staff tap again: the retry sends it as quotedFare (and the gate
+        // provider as preferredProvider via porterQuote.winner), so the
+        // confirmation is against the fare and provider actually displayed.
         if (typeof result.newFare === 'number') {
+          const gateProvider =
+            result.provider ??
+            (result as { winner?: DispatchQuoteResult['winner'] }).winner;
           setPorterQuote((prev) =>
-            prev ? { ...prev, estimatedFare: result.newFare as number } : prev,
+            prev
+              ? {
+                  ...prev,
+                  estimatedFare: result.newFare as number,
+                  ...(gateProvider ? { winner: gateProvider } : {}),
+                }
+              : prev,
           );
         }
         toast.warning(

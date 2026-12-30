@@ -207,7 +207,8 @@ export function toInAppPath(link: string): string | null {
   }
   try {
     const u = new URL(trimmed);
-    if (/^(burgonomics\.com|partner\.burgonomics\.com|burgonomics\.netlify\.app)$/.test(u.hostname)) {
+    // Netlify is retired (ledger P-85): only live brand hosts route in-app.
+    if (/^(burgonomics\.com|partner\.burgonomics\.com)$/.test(u.hostname)) {
       // URL parsing resolves dot segments (`/%2e%2e/x` → `/x`), so also
       // validate the raw path text — deny-by-default on any dot-segment form.
       const rawPath = /^https:\/\/[^/?#]+([^?#]*)/i.exec(trimmed)?.[1] ?? u.pathname;

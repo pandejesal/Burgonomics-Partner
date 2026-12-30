@@ -376,6 +376,9 @@ export function usePorterLogistics() {
           orderId: order.id,
           staffName,
           quotedFare,
+          // The button names quote.winner — ask the server to try that provider
+          // first (it still fails over to the next-ranked quote on failure).
+          ...(q.winner ? { preferredProvider: q.winner } : {}),
         });
         await applyDispatchResult(order.id, res);
       } catch (err) {

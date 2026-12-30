@@ -304,6 +304,12 @@ describe('pushNotifications — toInAppPath rejects protocol-relative derived pa
     expect(push.toInAppPath('https://partner.burgonomics.com/tickets/t1')).toBe('/tickets/t1');
   });
 
+  it('rejects retired Netlify push deep links (Netlify retired, ledger P-85)', async () => {
+    const push = await freshPushModule();
+    expect(push.toInAppPath('https://burgonomics.netlify.app/orders/ord_1')).toBeNull();
+    expect(push.toInAppPath('https://burgonomics.netlify.app/tickets/t1?x=1')).toBeNull();
+  });
+
   it.each([
     'https://burgonomics.com//evil%2ecom',
     'https://burgonomics.com//evil.com',

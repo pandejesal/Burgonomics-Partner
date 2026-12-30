@@ -1,10 +1,9 @@
 /** @vitest-environment jsdom */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-// The partner shells claim app links (Android autoVerify + iOS applinks for
-// burgonomics.com, partner.burgonomics.com, burgonomics.netlify.app,
-// /orders/* + /tickets/*) but nothing listened for them. These tests pin the
-// routing contract that closes the gap.
+// App-link routing handles verified /orders/* and /tickets/* links on trusted
+// Burgonomics https hosts. Netlify is retired (ledger P-85) and is NOT a
+// trusted in-app host; these tests pin the routing contract.
 
 const native = vi.fn(() => false);
 vi.mock('@capacitor/core', () => ({
@@ -60,6 +59,15 @@ describe('parseAppLinkToInAppPath — deny by default', () => {
     expect(parseAppLinkToInAppPath('https://sub.burgonomics.com/orders/ord_1')).toBeNull();
   });
 
+  // Netlify is retired (ledger P-85): links to the dead host must never be
+  // treated as trusted in-app navigation targets.
+  it('rejects the retired Netlify host in APP_LINK_HOSTS, parsing and routing', () => {
+    expect(APP_LINK_HOSTS.some((host) => host.includes('netlify.app'))).toBe(false);
+    expect(parseAppLinkToInAppPath('https://burgonomics.netlify.app/orders/ord_1')).toBeNull();
+    expect(handleAppLinkUrl('https://burgonomics.netlify.app/orders/ord_1')).toBeNull();
+    expect(getPendingAppLinkPath()).toBeNull();
+  });
+
   it('rejects non-https schemes', () => {
     expect(parseAppLinkToInAppPath('http://burgonomics.com/orders/ord_1')).toBeNull();
     expect(parseAppLinkToInAppPath('javascript://burgonomics.com/orders/ord_1')).toBeNull();
@@ -113,7 +121,7 @@ describe('handleAppLinkUrl — singleton store + event', () => {
     window.addEventListener('burg:app-link-navigate', (event) => {
       seen.push((event as CustomEvent<string>).detail);
     });
-    expect(handleAppLinkUrl('https://burgonomics.netlify.app/tickets/t_7?x=1')).toBe(
+    expect(handleAppLinkUrl('https://partner.burgonomics.com/tickets/t_7?x=1')).toBe(
       '/tickets/t_7',
     );
     expect(getPendingAppLinkPath()).toBe('/tickets/t_7');

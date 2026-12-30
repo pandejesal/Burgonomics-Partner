@@ -44,6 +44,7 @@ vi.mock('firebase/firestore', () => ({
   query: (base: unknown, ...constraints: unknown[]) => ({ base, constraints }),
   where: (...args: unknown[]) => ({ kind: 'where', args }),
   orderBy: (...args: unknown[]) => ({ kind: 'orderBy', args }),
+  limit: (n: number) => ({ kind: 'limit', count: n }),
   getDocs: async () => ({ docs: [], forEach: () => {} }),
   Timestamp: {
     fromMillis: (ms: number) => ({ toMillis: () => ms }),

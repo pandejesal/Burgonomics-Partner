@@ -1,21 +1,25 @@
-import { describe, expect, it } from 'vitest';
-import { appConfig, parseEnabledFlag, requireConfiguredEnv } from './env';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { appConfig, DEV_API_BASE_FALLBACK, parseEnabledFlag, requireConfiguredEnv } from './env';
 
 /**
  * Production builds must not guess a backend.
  *
- * Defect: `appConfig.api.baseUrl` / `integrations.paymentsApiBaseUrl` read
- * `VITE_API_BASE` with a hardcoded `https://burgonomics.netlify.app` fallback,
- * so a production bundle built without the variable silently targeted a host
- * nobody configured. The DEV fallback stays (local dev needs no `.env`), but a
- * missing variable in a production build now throws and names itself.
+ * `appConfig.api.baseUrl` / `integrations.paymentsApiBaseUrl` route through
+ * `requireConfiguredEnv`: a production build without `VITE_API_BASE` throws and
+ * names itself, while non-prod dev falls back to the real staging Cloud
+ * Functions API (`https://asia-south1-burgonomics-7faa8.cloudfunctions.net/api`,
+ * pinned by `.env.staging` and deploy-staging.yml).
+ *
+ * Netlify is retired (ledger P-85). The previous hardcoded
+ * `https://burgonomics.netlify.app` dev fallback was removed; these tests pin
+ * the staging fallback and assert Netlify never reappears as a fallback host.
  *
  * The production flag is passed explicitly here: this lane runs in DEV, and
  * Vite statically inlines `import.meta.env.PROD` in a real production build.
  */
 
 const ENV_KEY = 'VITE_API_BASE';
-const DEV_FALLBACK = 'https://burgonomics.netlify.app';
+const STAGING_FALLBACK = 'https://asia-south1-burgonomics-7faa8.cloudfunctions.net/api';
 
 const captureThrow = (run: () => string): Error | string => {
   try {
@@ -25,51 +29,72 @@ const captureThrow = (run: () => string): Error | string => {
   }
 };
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.resetModules();
+});
+
 describe('requireConfiguredEnv', () => {
   it('returns the configured value in both build modes', () => {
-    expect(requireConfiguredEnv(ENV_KEY, 'https://api.burgonomics.test', DEV_FALLBACK, false)).toBe(
+    expect(requireConfiguredEnv(ENV_KEY, 'https://api.burgonomics.test', STAGING_FALLBACK, false)).toBe(
       'https://api.burgonomics.test',
     );
-    expect(requireConfiguredEnv(ENV_KEY, 'https://api.burgonomics.test', DEV_FALLBACK, true)).toBe(
+    expect(requireConfiguredEnv(ENV_KEY, 'https://api.burgonomics.test', STAGING_FALLBACK, true)).toBe(
       'https://api.burgonomics.test',
     );
   });
 
   it('trims the configured value', () => {
-    expect(requireConfiguredEnv(ENV_KEY, '  https://api.burgonomics.test  ', DEV_FALLBACK, true)).toBe(
+    expect(requireConfiguredEnv(ENV_KEY, '  https://api.burgonomics.test  ', STAGING_FALLBACK, true)).toBe(
       'https://api.burgonomics.test',
     );
   });
 
-  it('keeps the dev fallback when unset outside a production build', () => {
-    expect(requireConfiguredEnv(ENV_KEY, undefined, DEV_FALLBACK, false)).toBe(DEV_FALLBACK);
-    expect(requireConfiguredEnv(ENV_KEY, '', DEV_FALLBACK, false)).toBe(DEV_FALLBACK);
+  it('keeps the staging dev fallback when unset outside a production build', () => {
+    expect(DEV_API_BASE_FALLBACK).toBe(STAGING_FALLBACK);
+    expect(requireConfiguredEnv(ENV_KEY, undefined, DEV_API_BASE_FALLBACK, false)).toBe(STAGING_FALLBACK);
+    expect(requireConfiguredEnv(ENV_KEY, '', DEV_API_BASE_FALLBACK, false)).toBe(STAGING_FALLBACK);
     // A whitespace-only value is unset everywhere.
-    expect(requireConfiguredEnv(ENV_KEY, '   ', DEV_FALLBACK, false)).toBe(DEV_FALLBACK);
+    expect(requireConfiguredEnv(ENV_KEY, '   ', DEV_API_BASE_FALLBACK, false)).toBe(STAGING_FALLBACK);
   });
 
   it('throws an error naming the variable in a production build', () => {
     for (const unset of [undefined, '', '   ']) {
       const caught = captureThrow(() =>
-        requireConfiguredEnv(ENV_KEY, unset, DEV_FALLBACK, true),
+        requireConfiguredEnv(ENV_KEY, unset, DEV_API_BASE_FALLBACK, true),
       );
 
       expect(caught).toBeInstanceOf(Error);
       const message = (caught as Error).message;
       expect(message).toContain(ENV_KEY);
       expect(message).toContain('Production builds');
-      // The guessed host must never leak out of the production branch.
+      // No guessed host may leak out of the production branch.
       expect(message).not.toContain('netlify');
     }
   });
 });
 
 describe('appConfig wiring', () => {
-  it('routes both API base fields through the guarded reader', () => {
-    // The unit lane runs DEV with VITE_API_BASE unset, so the dev fallback is
-    // the only acceptable value for both fields — and they must agree.
-    expect(appConfig.api.baseUrl).toBe(DEV_FALLBACK);
-    expect(appConfig.integrations.paymentsApiBaseUrl).toBe(appConfig.api.baseUrl);
+  it('falls back to the staging Firebase API (never Netlify) when VITE_API_BASE is unset', async () => {
+    vi.stubEnv('VITE_API_BASE', '');
+    vi.resetModules();
+    const mod = await import('./env');
+
+    expect(mod.appConfig.api.baseUrl).toBe(STAGING_FALLBACK);
+    expect(mod.appConfig.integrations.paymentsApiBaseUrl).toBe(`${STAGING_FALLBACK}/payments`);
+    expect(mod.appConfig.api.baseUrl).not.toContain('netlify.app');
+    expect(mod.appConfig.integrations.paymentsApiBaseUrl).not.toContain('netlify.app');
+  });
+
+  it('keeps configured bases out of Netlify and scopes the payments base under /payments', async () => {
+    vi.stubEnv('VITE_API_BASE', `${STAGING_FALLBACK}/`);
+    vi.resetModules();
+    const mod = await import('./env');
+
+    expect(mod.appConfig.api.baseUrl).toBe(`${STAGING_FALLBACK}/`);
+    expect(mod.appConfig.integrations.paymentsApiBaseUrl).toBe(`${STAGING_FALLBACK}/payments`);
+    // Module-level singleton was evaluated with a non-Netlify value in the test lane.
+    expect(appConfig.api.baseUrl).not.toContain('netlify.app');
   });
 });
 

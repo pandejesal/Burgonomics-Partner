@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { isSafeTelNumber, isSafeTrackingUrl, toWhatsAppNumber } from './urlSafety';
+import { isSafeDeepLink, isSafeTelNumber, isSafeTrackingUrl, toWhatsAppNumber } from './urlSafety';
+
+describe('isSafeDeepLink', () => {
+  it('allows the custom app scheme and live Burgonomics https hosts', () => {
+    expect(isSafeDeepLink('burgonomics://orders/ord_1')).toBe(true);
+    expect(isSafeDeepLink('https://burgonomics.com/offers')).toBe(true);
+    expect(isSafeDeepLink('https://partner.burgonomics.com/orders/ord_1')).toBe(true);
+  });
+
+  it('rejects the retired Netlify host (Netlify retired, ledger P-85)', () => {
+    expect(isSafeDeepLink('https://burgonomics.netlify.app')).toBe(false);
+    expect(isSafeDeepLink('https://burgonomics.netlify.app/offers')).toBe(false);
+    expect(isSafeDeepLink('https://burgonomics.netlify.app.evil.example/offers')).toBe(false);
+  });
+});
 
 describe('isSafeTrackingUrl', () => {
   it.each([

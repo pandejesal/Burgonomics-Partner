@@ -60,38 +60,45 @@ export const RaiseTicketModal: React.FC<RaiseTicketModalProps> = ({
 
   if (!isOpen) return null;
 
+  // Category templates only — never prefill fabricated customer names, payment
+  // references, order ids or rupee amounts into a live support ticket. Staff
+  // replace the bracketed placeholders with the real order's facts.
   const presets = [
     {
       label: 'Missing Item in Delivery Bag',
-      title: 'Missing Peri-Peri Fries in Delivery Bag',
+      title: 'Missing item in delivery bag — [item name]',
       category: 'wrong_item' as TicketCategory,
       priority: 'high' as TicketPriority,
       tier: 'branch' as const,
-      message: 'Customer Aarav received burger order #ord_901 but the French Fries pack was missing from the sealed bag. Customer is asking for ₹99 refund or replacement.',
+      message:
+        'Issue: An item was missing from the delivery bag.\nOrder ID: [enter order ID]\nCustomer name / phone: [enter customer details]\nMissing item(s): [enter item name(s)]\nCustomer request (refund or replacement, with amount if stated): [enter request]\nPacking / sealing check notes: [enter notes]',
     },
     {
       label: 'UPI Paid but Order Pending (API Timeout)',
-      title: 'Razorpay UPI Captured but verifyPayment Gateway Timeout',
+      title: 'Online payment debited but order pending — [order ID]',
       category: 'payment_refund' as TicketCategory,
       priority: 'urgent' as TicketPriority,
       tier: 'developer_team' as const,
-      message: 'Customer paid ₹552 on GPay (pay_Rzp99214). Bank debited funds but Cloud Function verifyPayment returned 504 gateway timeout. POS did not print KOT.',
+      message:
+        'Issue: Payment was deducted or marked captured, but the order was not confirmed.\nOrder ID: [enter order ID]\nPayment reference (if known): [enter payment reference]\nAmount debited: [enter amount]\nGateway / app error observed (if any): [enter error message or timeout]\nPOS / KOT print status: [enter what POS shows]',
     },
     {
       label: 'Thermal Printer 2 Driver Jammed',
-      title: 'Burger Station Thermal Printer Not Printing KOT',
+      title: 'Kitchen thermal printer not printing KOT — [station]',
       category: 'hardware_printer' as TicketCategory,
       priority: 'urgent' as TicketPriority,
       tier: 'branch' as const,
-      message: 'Thermal printer 2 in burger station is offline or paper roll jammed. Online orders are accumulating in KDS without paper KOT back-up.',
+      message:
+        'Issue: Kitchen thermal printer is offline, jammed, or failing to print KOTs.\nPrinter / station location: [enter printer or station]\nAffected order ID(s): [enter order IDs]\nObserved symptom / error: [enter offline, paper jam, driver error, etc.]\nOrders accumulating in KDS without paper KOT backup: [enter count / yes-no]',
     },
     {
       label: 'Delivery SLA Delay > 45 Mins',
-      title: 'Porter Courier Rider Delayed by 40 Minutes',
+      title: 'Delivery pickup / drop delayed — [order ID]',
       category: 'late_delivery' as any,
       priority: 'high' as TicketPriority,
       tier: 'brand_support' as const,
-      message: 'Porter rider has not reached store for pickup. Customer calling for cancellation or ₹150 goodwill voucher compensation.',
+      message:
+        'Issue: Courier pickup or delivery is running past the expected SLA.\nOrder ID: [enter order ID]\nCourier provider: [enter provider]\nDelay duration so far: [enter minutes]\nCustomer request: [enter cancellation, refund, or other request — do not promise compensation here]\nNotes: [enter details]',
     },
   ];
 
@@ -184,7 +191,7 @@ export const RaiseTicketModal: React.FC<RaiseTicketModalProps> = ({
         <div className="px-5 pt-4 pb-2 bg-bg border-b border-border">
           <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1 mb-2">
             <Sparkles className="w-3 h-3 text-accent-light" />
-            <span>Quick QSR Scenario Presets (1-Click Fill)</span>
+            <span>Quick Scenario Templates (Fill &amp; Replace Bracketed Fields)</span>
           </span>
           <div className="grid grid-cols-2 gap-2">
             {presets.map((p, idx) => (
@@ -236,7 +243,7 @@ export const RaiseTicketModal: React.FC<RaiseTicketModalProps> = ({
             <input
               type="text"
               required
-              placeholder="e.g. Missing Fries in Delivery Bag #ord_901"
+              placeholder="e.g. Missing Fries in Delivery Bag"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               className="w-full px-3.5 py-2.5 text-xs bg-bg border border-border rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-accent"

@@ -32,7 +32,7 @@ export const parseEnabledFlag = (value: string | undefined | null): boolean =>
  *
  * A production bundle must never guess one: silently falling back to a
  * hardcoded host means the app talks to an endpoint nobody configured, which is
- * worse than a loud startup failure. DEV keeps the historical fallback so local
+ * worse than a loud startup failure. DEV keeps a staging fallback so local
  * development needs no `.env`.
  *
  * `value` is passed in (rather than looked up by `key`) so callers can use the
@@ -61,8 +61,15 @@ export const requireConfiguredEnv = (
 
 const ENV_NAME: AppEnvironment = normalizeAppEnvironment(readEnv("VITE_APP_ENV", "development"));
 
-/** Local-development only: keeps `npm run dev` usable without a `.env` file. */
-const DEV_API_BASE_FALLBACK = "https://burgonomics.netlify.app";
+/**
+ * Local-development only: keeps `npm run dev` usable without a `.env` file by
+ * targeting the real staging Cloud Functions API (matches `.env.staging` and
+ * `.env.example`). Netlify hosting is retired (ledger P-85), so its host must
+ * never be a fallback. Production never uses this (`requireConfiguredEnv`
+ * throws when unset in a prod build).
+ */
+export const DEV_API_BASE_FALLBACK =
+  "https://asia-south1-burgonomics-7faa8.cloudfunctions.net/api";
 
 export interface AppConfig {
   env: AppEnvironment;
@@ -104,16 +111,18 @@ export interface AppConfig {
   };
 }
 
+const resolvedApiBaseUrl = requireConfiguredEnv(
+  "VITE_API_BASE",
+  import.meta.env.VITE_API_BASE,
+  DEV_API_BASE_FALLBACK,
+);
+
 export const appConfig: AppConfig = {
   env: ENV_NAME,
   appName: readEnv("VITE_APP_NAME", "Burgonomics Partner"),
   appVersion: readEnv("VITE_APP_VERSION", "1.0.0"),
   api: {
-    baseUrl: requireConfiguredEnv(
-      "VITE_API_BASE",
-      import.meta.env.VITE_API_BASE,
-      DEV_API_BASE_FALLBACK,
-    ),
+    baseUrl: resolvedApiBaseUrl,
     timeoutMs: readPositiveInt("VITE_API_TIMEOUT_MS", 15000),
     retry: { attempts: 2, backoffMs: 500 },
   },
@@ -134,11 +143,9 @@ export const appConfig: AppConfig = {
   },
   integrations: {
     razorpayKeyId: readEnv("VITE_RAZORPAY_KEY_ID", ""),
-    paymentsApiBaseUrl: requireConfiguredEnv(
-      "VITE_API_BASE",
-      import.meta.env.VITE_API_BASE,
-      DEV_API_BASE_FALLBACK,
-    ),
+    // Payments routes mount at `${apiBase}/payments` on the Cloud Functions
+    // Express app (see functions/src/index.ts `/payments/createPaymentOrder`).
+    paymentsApiBaseUrl: `${resolvedApiBaseUrl.replace(/\/+$/, "")}/payments`,
     petpoojaEnabled: readEnv("VITE_PETPOOJA_ENABLED", "false") === "true",
     mapsApiKey: readEnv("VITE_MAPS_API_KEY", ""),
     firebaseConfig: "",
