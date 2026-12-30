@@ -10,7 +10,7 @@ import { LegalLinks } from '../components/LegalLinks';
  * merchant agreement controls them, and inventing a number on this page would
  * create a promise nobody signed. Legal identity and contact facts match the
  * published Customer legal pages (PANCHTATVA FOODS trading as Burgonomics,
- * support@burgonomics.com, Ahmedabad, Gujarat jurisdiction).
+ * tech@burgonomics.com, Ahmedabad, Gujarat jurisdiction).
  */
 
 export const PARTNER_TERMS_EFFECTIVE_DATE = '16 December 2026';
@@ -68,7 +68,7 @@ export function TermsPage() {
           <p className={bodyClass}>
             You are responsible for your account credentials and for all activity under your account.
             Keep credentials private, do not share them or use another person&apos;s login, and tell us
-            promptly at <a className="underline" href="mailto:support@burgonomics.com">support@burgonomics.com</a>{' '}
+            promptly at <a className="underline" href="mailto:tech@burgonomics.com">tech@burgonomics.com</a>{' '}
             if you believe your account is compromised. Operational actions and audit records may be
             attributed to the signed-in account.
           </p>
@@ -110,7 +110,7 @@ export function TermsPage() {
             required for operations, audit or legal compliance. Retain records only for the period the
             applicable agreement and law require. If you suspect unauthorized access, disclosure or loss
             of personal data, notify us promptly at{' '}
-            <a className="underline" href="mailto:support@burgonomics.com">support@burgonomics.com</a>.
+            <a className="underline" href="mailto:tech@burgonomics.com">tech@burgonomics.com</a>.
             Our partner privacy policy explains what this application processes and how to make a privacy
             request.
           </p>
@@ -267,7 +267,7 @@ export function TermsPage() {
           <h2 className={h2Class}>14. Contact</h2>
           <p className={bodyClass}>
             Questions about these terms or the application: email{' '}
-            <a className="underline" href="mailto:support@burgonomics.com">support@burgonomics.com</a>.
+            <a className="underline" href="mailto:tech@burgonomics.com">tech@burgonomics.com</a>.
             Include your operator account, outlet and a description of the issue; never send your
             password or payment credentials. Privacy and data requests follow the partner privacy
             policy.

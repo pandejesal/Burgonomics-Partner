@@ -39,7 +39,7 @@ describe('partner Terms of Use / EULA', () => {
     expect(html).toContain('Effective date: 16 December 2026');
     expect(html).toContain('PANCHTATVA FOODS');
     expect(html).toContain('Ahmedabad, Gujarat, India');
-    expect(html).toContain('mailto:support@burgonomics.com');
+    expect(html).toContain('mailto:tech@burgonomics.com');
   });
 
   it('leaves commercial terms to the franchise or merchant agreement instead of inventing rates', () => {

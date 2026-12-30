@@ -15,7 +15,7 @@ export function PrivacyPage() {
     <h2 className="text-xl font-semibold">Retention, security and your choices</h2>
     <p>Order, invoice, ticket and audit records are kept as long as the business needs them and as required by Indian tax, accounting and legal obligations, including statutory GST invoice retention, and are then deleted or anonymised. Access is restricted by role and branch permissions and secured in transit with HTTPS. Notification permission is optional and can be changed in device settings. You can delete your own staff account in the app from Settings → Delete my account (you will be asked to confirm your password), or ask your organization administrator for access changes.</p>
     <h2 className="text-xl font-semibold">Account and privacy requests</h2>
-    <p>For privacy, access, correction or deletion requests, email <a className="underline" href="mailto:support@burgonomics.com">support@burgonomics.com</a> and identify your operator account and organization; do not send your password. You may also use the in-app account deletion option or contact your organization administrator. We may need to verify your identity before completing a request.</p>
+    <p>For privacy, access, correction or deletion requests, email <a className="underline" href="mailto:tech@burgonomics.com">tech@burgonomics.com</a> and identify your operator account and organization; do not send your password. You may also use the in-app account deletion option or contact your organization administrator. We may need to verify your identity before completing a request.</p>
     <LegalLinks />
     <Link className="inline-flex min-h-11 items-center underline focus-visible:outline-2 focus-visible:outline-white" to="/login">Back to sign in</Link>
   </article></main>;
@@ -24,7 +24,7 @@ export function PrivacyPage() {
 export function SupportPage() {
   return <main className={pageClass}><section className="mx-auto max-w-2xl space-y-6 leading-relaxed">
     <h1 className="text-2xl font-bold">Partner support</h1>
-    <p>For account access or operational help, contact your organization administrator or email <a className="underline" href="mailto:support@burgonomics.com">support@burgonomics.com</a>. Include your branch and a description of the issue, never your password or payment credentials.</p>
+    <p>For account access or operational help, contact your organization administrator or email <a className="underline" href="mailto:tech@burgonomics.com">tech@burgonomics.com</a>. Include your branch and a description of the issue, never your password or payment credentials.</p>
     <Link className="inline-flex min-h-11 items-center underline focus-visible:outline-2 focus-visible:outline-white" to="/tickets">Open support tickets (sign-in required)</Link>
     <LegalLinks />
     <Link className="inline-flex min-h-11 items-center underline focus-visible:outline-2 focus-visible:outline-white" to="/login">Back to sign in</Link>

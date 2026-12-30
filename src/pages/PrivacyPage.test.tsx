@@ -10,12 +10,12 @@ describe('public partner policy and support', () => {
  });
  it('policy describes operator data without made-up retention deadlines', () => {
   const html = renderToStaticMarkup(<MemoryRouter><PrivacyPage /></MemoryRouter>);
-  expect(html).toContain('email'); expect(html).toContain('notification'); expect(html).toContain('support@burgonomics.com');
+  expect(html).toContain('email'); expect(html).toContain('notification'); expect(html).toContain('tech@burgonomics.com');
   expect(html).not.toContain('privacy@burgonomics.com');
   expect(html).toContain('Delete my account');
  });
  it('support is reachable without credentials', () => {
   const html = renderToStaticMarkup(<MemoryRouter><SupportPage /></MemoryRouter>);
-  expect(html).toContain('mailto:support@burgonomics.com');
+  expect(html).toContain('mailto:tech@burgonomics.com');
  });
 });
