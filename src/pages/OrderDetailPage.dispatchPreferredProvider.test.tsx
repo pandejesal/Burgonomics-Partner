@@ -237,13 +237,14 @@ describe('OrderDetailPage initial dispatch preferredProvider + fare gate winner'
     expect(findButton('Dispatch via borzo')).toBeUndefined();
     expect(container.textContent).toContain('₹85 via shadowfax');
 
-    // Retry sends the displayed fare AND the displayed provider.
+    // Retry sends the displayed fare, the displayed provider, AND confirmFare: true.
     await tapDispatchAndConfirm('Dispatch via shadowfax');
     expect(h.dispatchBook).toHaveBeenCalledTimes(2);
     expect(h.dispatchBook.mock.calls[1][0]).toEqual({
       orderId: 'ord_dispatch_pref_1',
       staffName: 'Owner',
       quotedFare: 85,
+      confirmFare: true,
       preferredProvider: 'shadowfax',
     });
   });

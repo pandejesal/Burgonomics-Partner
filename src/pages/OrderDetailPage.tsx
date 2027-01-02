@@ -41,6 +41,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { db } from '@/config/firebase';
 import { doc, getDoc } from 'firebase/firestore';
 import { partnerFunctionsApi, dispatchProviderLabel } from '@/services/partnerFunctionsApi';
+import { formatDispatchFailureMessage } from '@/features/delivery/utils/formatDispatchFailure';
 import { buildCancelRefundRequest, getRemainingRefundablePaise } from '@/utils/refundRequestIdentity';
 import type { DispatchQuoteResult } from '@/services/partnerFunctionsApi';
 import {
@@ -128,6 +129,10 @@ export function OrderDetailPage() {
   // client-side rate card, which fabricated a fare (₹40 base + ₹10/km) and
   // presented it as a live Porter quote.
   const [porterQuote, setPorterQuote] = useState<DispatchQuoteResult | null>(null);
+  const [pendingFareConfirm, setPendingFareConfirm] = useState<{
+    fare: number;
+    provider?: DispatchQuoteResult['winner'];
+  } | null>(null);
   const [loadingQuote, setLoadingQuote] = useState(false);
   // Bumped by the explicit "Refresh quote" action; part of the quote effect's
   // dependencies so a failed or expired fetch can be retried on demand.
@@ -217,6 +222,7 @@ export function OrderDetailPage() {
     // the fabricated client rate card has been removed.
     if (![pickupLat, pickupLng, dropLat, dropLng].every((c) => typeof c === 'number' && Number.isFinite(c))) {
       setPorterQuote(null);
+    setPendingFareConfirm(null);
       setLoadingQuote(false);
       return;
     }
@@ -234,11 +240,13 @@ export function OrderDetailPage() {
       .then((q) => {
         if (stale) return;
         setPorterQuote(q);
+        setPendingFareConfirm(null);
         setLoadingQuote(false);
       })
       .catch((err) => {
         if (stale) return;
         setPorterQuote(null);
+    setPendingFareConfirm(null);
         setLoadingQuote(false);
         // Never swallow: a missing quote looks identical to "free delivery".
         toast.error('Delivery quote failed', {
@@ -562,22 +570,32 @@ export function OrderDetailPage() {
     // The confirmation dialog shows the multi-provider quote; book that same
     // quote (cheapest serviceable provider), not the legacy Porter-only rail.
     setIsDispatchingPorter(true);
+    const matchesPendingConfirm =
+      pendingFareConfirm !== null &&
+      pendingFareConfirm.fare === porterQuote.estimatedFare &&
+      (pendingFareConfirm.provider ?? undefined) === (porterQuote.winner ?? undefined);
+    if (matchesPendingConfirm) {
+      setPendingFareConfirm(null);
+    }
     try {
       const result = await partnerFunctionsApi.dispatchBook({
         orderId: order.id,
         staffName: user?.name || user?.email || 'Branch Staff',
         quotedFare: porterQuote.estimatedFare,
+        ...(matchesPendingConfirm ? { confirmFare: true } : {}),
         ...(porterQuote.winner ? { preferredProvider: porterQuote.winner } : {}),
       });
       if (result.needsFareConfirm) {
         // The fare moved since the quote. Show the new number on the card and
-        // make staff tap again: the retry sends it as quotedFare (and the gate
-        // provider as preferredProvider via porterQuote.winner), so the
-        // confirmation is against the fare and provider actually displayed.
+        // make staff tap again: the retry sends it as quotedFare with
+        // confirmFare: true (and the gate provider as preferredProvider via
+        // porterQuote.winner), so the confirmation is against the fare and
+        // provider actually displayed.
         if (typeof result.newFare === 'number') {
           const gateProvider =
             result.provider ??
             (result as { winner?: DispatchQuoteResult['winner'] }).winner;
+          const resolvedProvider = gateProvider ?? porterQuote.winner;
           setPorterQuote((prev) =>
             prev
               ? {
@@ -587,6 +605,10 @@ export function OrderDetailPage() {
                 }
               : prev,
           );
+          setPendingFareConfirm({
+            fare: result.newFare,
+            ...(resolvedProvider ? { provider: resolvedProvider } : {}),
+          });
         }
         toast.warning(
           `Fare changed to ₹${result.newFare ?? '—'} (was ₹${result.quotedFare ?? porterQuote.estimatedFare}). Review the new fare and tap Dispatch again.`,
@@ -611,7 +633,7 @@ export function OrderDetailPage() {
       void queryClient.invalidateQueries({ queryKey: ['order', order.id] });
       void queryClient.invalidateQueries({ queryKey: ['orders'] });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Courier dispatch failed — no rider was booked.');
+      toast.error(formatDispatchFailureMessage(err, 'Courier dispatch failed — no rider was booked.'));
     } finally {
       setIsDispatchingPorter(false);
     }

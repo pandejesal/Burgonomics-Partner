@@ -18,6 +18,7 @@ import {
 import { toast } from 'sonner';
 import { logger } from '@/core/logging/logger';
 import { isActiveDeliveryOrder, isDispatchQuoteExpired } from '@/features/delivery/utils/dispatchability';
+import { formatDispatchFailureMessage } from '@/features/delivery/utils/formatDispatchFailure';
 import { canWriteOrderStatusRole } from '@/features/orders/orderWriteRoles';
 import type { Order } from '@/types';
 
@@ -383,7 +384,7 @@ export function usePorterLogistics() {
         await applyDispatchResult(order.id, res);
       } catch (err) {
         toast.error('Dispatch failed — no courier booked.', {
-          description: err instanceof Error ? err.message : 'Could not reach the dispatcher.',
+          description: formatDispatchFailureMessage(err, 'Could not reach the dispatcher.'),
         });
       } finally {
         setDispatchingOrderIds((prev) => ({ ...prev, [order.id]: false }));
@@ -427,7 +428,7 @@ export function usePorterLogistics() {
         await applyDispatchResult(order.id, res);
       } catch (err) {
         toast.error('Booking failed at the confirmed fare.', {
-          description: err instanceof Error ? err.message : 'Could not reach the dispatcher.',
+          description: formatDispatchFailureMessage(err, 'Could not reach the dispatcher.'),
         });
       } finally {
         setDispatchingOrderIds((prev) => ({ ...prev, [order.id]: false }));
