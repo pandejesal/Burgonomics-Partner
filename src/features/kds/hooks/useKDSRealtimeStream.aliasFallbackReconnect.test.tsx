@@ -362,4 +362,101 @@ describe('useKDSRealtimeStream — alias fallback retention & online reconnect',
     expect(latest?.streamStatus).toBe('live');
     expect(renderedOrderIds()).toEqual(['kept_1', 'kept_2']);
   });
+
+  it('scoped: a fromCache snapshot after refresh() keeps dataVerified and rendered tickets instead of blanking to error', async () => {
+    signInAs({ id: 'staff_1', role: 'branch_staff', branchIds: ['b01'] });
+    await mount();
+
+    await deliver(0, [orderDoc('live_1', 'b01')]);
+    expect(latest?.dataVerified).toBe(true);
+    expect(latest?.streamStatus).toBe('live');
+    expect(renderedOrderIds()).toEqual(['live_1']);
+
+    // Simulate watchdog / manual refresh / 409 conflict resubscribe.
+    await act(async () => {
+      latest?.refresh();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(h.listeners).toHaveLength(2);
+
+    // Resubscribed listener emits a cached initial snapshot first.
+    await act(async () => {
+      h.listeners[1].onNext({
+        docs: [],
+        size: 0,
+        metadata: { fromCache: true },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    // Verified tickets and dataVerified MUST persist; streamStatus reports connecting,
+    // never live_unavailable / unverified error state.
+    expect(latest?.dataVerified).toBe(true);
+    expect(latest?.streamStatus).toBe('connecting');
+    expect(renderedOrderIds()).toEqual(['live_1']);
+
+    // Once the server snapshot lands, stream returns to live.
+    await deliver(1, [orderDoc('live_1', 'b01'), orderDoc('live_2', 'b01')]);
+    expect(latest?.dataVerified).toBe(true);
+    expect(latest?.streamStatus).toBe('live');
+    expect(renderedOrderIds()).toEqual(['live_1', 'live_2']);
+  });
+
+  it('global: a fromCache snapshot after refresh() keeps dataVerified and rendered tickets without poisoning retained pages', async () => {
+    signInAs({ id: 'owner_1', role: 'brand_owner', branchIds: [] });
+    await mount();
+
+    // Global scope subscribes primary (createdAt, listener 0) + delivery (placedAt, listener 1).
+    expect(h.listeners).toHaveLength(2);
+    await deliver(0, [orderDoc('global_direct_1', 'b01')]);
+    await deliver(1, [
+      {
+        id: 'global_del_1',
+        data: {
+          ...orderDoc('global_del_1', 'b01').data,
+          createdAt: undefined,
+          placedAt: '2026-12-30T08:01:00.000Z',
+        },
+      },
+    ]);
+    expect(latest?.dataVerified).toBe(true);
+    expect(latest?.streamStatus).toBe('live');
+    expect(renderedOrderIds()).toEqual(['global_del_1', 'global_direct_1']);
+
+    await act(async () => {
+      latest?.refresh();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(h.listeners).toHaveLength(4);
+
+    // Resubscribed primary emits a stale cached empty snapshot.
+    await act(async () => {
+      h.listeners[2].onNext({
+        docs: [],
+        size: 0,
+        metadata: { fromCache: true },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(latest?.dataVerified).toBe(true);
+    expect(latest?.streamStatus).toBe('connecting');
+    expect(renderedOrderIds()).toEqual(['global_del_1', 'global_direct_1']);
+
+    // Server snapshots arrive on both feeds and restore live.
+    await deliver(2, [orderDoc('global_direct_1', 'b01')]);
+    await deliver(3, [
+      {
+        id: 'global_del_1',
+        data: {
+          ...orderDoc('global_del_1', 'b01').data,
+          createdAt: undefined,
+          placedAt: '2026-12-30T08:01:00.000Z',
+        },
+      },
+    ]);
+    expect(latest?.dataVerified).toBe(true);
+    expect(latest?.streamStatus).toBe('live');
+    expect(renderedOrderIds()).toEqual(['global_del_1', 'global_direct_1']);
+  });
 });

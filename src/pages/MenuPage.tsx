@@ -20,7 +20,10 @@ import {
   type PetpoojaBadgeStatus,
   type PetpoojaManualSyncResultLike,
 } from '@/components/ui/PetpoojaStatusBadge';
-import { isManualMenuSyncCurrent } from '@/hooks/useMenu';
+import {
+  ALL_OUTLETS_SYNC_DISABLED_COPY,
+  isManualMenuSyncCurrent,
+} from '@/hooks/useMenu';
 import { canSyncPetpoojaMenu, MENU_SYNC_DENIED_COPY } from '@/services/petpoojaMenuSyncRoles';
 import { canWriteOrderStatusRole } from '@/features/orders/orderWriteRoles';
 import type { MenuItem } from '@/types';
@@ -122,6 +125,7 @@ export function describeManualMenuSyncOutcome(
 export function MenuPage() {
   const { user } = useAuthStore();
   const {
+    branchId,
     categories,
     items,
     isLoading,
@@ -154,10 +158,15 @@ export function MenuPage() {
     syncOutcome ?? (syncHealth?.connected ? 'online' : 'unknown');
   const petpoojaChip = petpoojaBadgeMeta(petpoojaStatus);
 
+  // `branchId === null` is the hook's explicit All Outlets scope; a mocked or
+  // legacy consumer that omits the field is treated as a single-outlet view.
+  const isAllOutlets = branchId === null;
+  const hasSelectedBranch = !isAllOutlets;
   const canCreateCombos =
-    user?.role === 'brand_owner' ||
-    user?.role === 'developer' ||
-    user?.role === 'branch_owner';
+    (user?.role === 'brand_owner' ||
+      user?.role === 'developer' ||
+      user?.role === 'branch_owner') &&
+    hasSelectedBranch;
   const canToggleStock = canWriteOrderStatusRole(user?.role);
 
   // POST /petpooja/syncMenu accepts brand_owner/developer/regional_manager/
@@ -179,6 +188,10 @@ export function MenuPage() {
   };
 
   const handleManualSync = async () => {
+    if (!hasSelectedBranch) {
+      showToast(ALL_OUTLETS_SYNC_DISABLED_COPY, 'warning');
+      return;
+    }
     try {
       const outcome = await syncPetpooja.mutateAsync();
       // A retired outcome means the request finished for an outlet or a session
@@ -220,6 +233,10 @@ export function MenuPage() {
   };
 
   const handleToggleStock = async (item: MenuItem) => {
+    if (!hasSelectedBranch) {
+      showToast('Select a single outlet before updating item stock.', 'warning');
+      return;
+    }
     const isCurrentlyAvailable = item.isAvailable ?? item.inStock ?? true;
     if (isCurrentlyAvailable) {
       // Opening 86ing modal to configure duration
@@ -252,6 +269,10 @@ export function MenuPage() {
   };
 
   const handleConfirm86 = async (itemId: string, duration: EightSixDuration, reason: string) => {
+    if (!hasSelectedBranch) {
+      showToast('Select a single outlet before updating item stock.', 'warning');
+      return;
+    }
     try {
       const res = await markItem86.mutateAsync({ itemId, duration, reason, notifyError: false });
       // Loop 6: success toast ONLY on success — the old fall-through toasted
@@ -349,8 +370,9 @@ export function MenuPage() {
           {canSyncPos ? (
             <button
               onClick={handleManualSync}
-              disabled={syncPetpooja.isPending}
-              className={`flex min-h-11 items-center gap-2 px-4 py-2 rounded-xl font-bold text-xs transition-all border cursor-pointer ${
+              disabled={syncPetpooja.isPending || isAllOutlets}
+              title={isAllOutlets ? ALL_OUTLETS_SYNC_DISABLED_COPY : undefined}
+              className={`flex min-h-11 items-center gap-2 px-4 py-2 rounded-xl font-bold text-xs transition-all border cursor-pointer disabled:cursor-not-allowed ${
                 syncSuccess
                   ? 'bg-[#0E4825] text-[#4ADE80] border-[#4ADE80]'
                   : 'bg-[#0E4825] hover:bg-[#155e32] text-white border-[#4ADE80]/30 disabled:opacity-50'
@@ -380,6 +402,18 @@ export function MenuPage() {
           )}
         </div>
       </div>
+
+      {isAllOutlets && (
+        <div
+          data-testid="all-outlets-menu-banner"
+          className="rounded-2xl border border-amber-800/60 bg-amber-950/30 p-3.5 text-xs text-amber-200 flex items-center gap-2.5"
+        >
+          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+          <span>
+            Viewing All Outlets — select a single outlet in the header to toggle 86 stock, build combos, or sync POS.
+          </span>
+        </div>
+      )}
 
       {/* Sticky POS divergence panel: the app truth landed, the physical POS
           did not. The record is SERVER-side, so every device at this outlet
@@ -584,7 +618,7 @@ export function MenuPage() {
             <MenuItemToggleRow
               key={item.id}
               item={item}
-              canEdit={canToggleStock}
+              canEdit={canToggleStock && hasSelectedBranch}
               onToggleStock={handleToggleStock}
               disabledUntilText={
                 item.eightSixDuration === '2_hours'

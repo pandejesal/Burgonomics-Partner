@@ -16,6 +16,7 @@ interface BranchSwitcherProps {
   isSuperadmin: boolean;
   onSelectBranch: (branchId: string) => void;
   onToggleStoreStatus?: (branchId: string, isAccepting: boolean) => Promise<void> | void;
+  canToggleStoreStatus?: boolean;
 }
 
 export function BranchSwitcher({
@@ -24,9 +25,12 @@ export function BranchSwitcher({
   isSuperadmin,
   onSelectBranch,
   onToggleStoreStatus,
+  canToggleStoreStatus,
 }: BranchSwitcherProps) {
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [isToggling, setIsToggling] = useState(false);
+  const allowStoreToggle =
+    (canToggleStoreStatus ?? Boolean(onToggleStoreStatus)) && Boolean(onToggleStoreStatus);
 
   // "All Outlets" is not an outlet. The old fallback to branches[0] let the
   // master switch pause/reopen an arbitrary store while the selector still
@@ -51,6 +55,7 @@ export function BranchSwitcher({
   });
 
   const handleToggleClick = () => {
+    if (!allowStoreToggle) return;
     if (!selectedBranch) {
       toast.error('Select a single outlet before changing its status.');
       return;
@@ -59,7 +64,7 @@ export function BranchSwitcher({
   };
 
   const handleConfirmToggle = async () => {
-    if (!selectedBranch) {
+    if (!allowStoreToggle || !selectedBranch) {
       setShowConfirmModal(false);
       return;
     }
@@ -143,23 +148,46 @@ export function BranchSwitcher({
 
         {/* Master Store Online / Offline Toggle */}
         <div className="flex w-full shrink-0 items-center sm:w-auto">
-          <button
-            type="button"
-            onClick={handleToggleClick}
-            disabled={!selectedBranch}
-            className={`flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-black uppercase tracking-wider shadow-md transition-all cursor-pointer active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed sm:w-auto ${
-              !selectedBranch
-                ? 'border border-neutral-700 bg-neutral-900 text-neutral-400'
-                : isAccepting
-                  ? 'border border-emerald-500/40 bg-[#0E4825] text-emerald-300 hover:bg-[#135d30]'
-                  : 'border border-rose-500/40 bg-rose-950 text-rose-300 hover:bg-rose-900'
-            }`}
-          >
-            <Power className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">
-              {!selectedBranch ? 'Select Outlet' : isAccepting ? 'Store Online' : 'Store Paused'}
-            </span>
-          </button>
+          {allowStoreToggle ? (
+            <button
+              type="button"
+              onClick={handleToggleClick}
+              disabled={!selectedBranch}
+              className={`flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-black uppercase tracking-wider shadow-md transition-all cursor-pointer active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed sm:w-auto ${
+                !selectedBranch
+                  ? 'border border-neutral-700 bg-neutral-900 text-neutral-400'
+                  : isAccepting
+                    ? 'border border-emerald-500/40 bg-[#0E4825] text-emerald-300 hover:bg-[#135d30]'
+                    : 'border border-rose-500/40 bg-rose-950 text-rose-300 hover:bg-rose-900'
+              }`}
+            >
+              <Power className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                {!selectedBranch ? 'Select Outlet' : isAccepting ? 'Store Online' : 'Store Paused'}
+              </span>
+            </button>
+          ) : (
+            <div
+              data-testid="store-status-readonly"
+              title="View only — outlet staff, branch owners, or brand admins can open or close an outlet"
+              className={`flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-black uppercase tracking-wider sm:w-auto ${
+                !selectedBranch
+                  ? 'border border-neutral-700 bg-neutral-900 text-neutral-400'
+                  : isAccepting
+                    ? 'border border-emerald-500/30 bg-[#0E4825]/60 text-emerald-300'
+                    : 'border border-rose-500/30 bg-rose-950/60 text-rose-300'
+              }`}
+            >
+              <Power className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                {!selectedBranch
+                  ? 'All Outlets'
+                  : isAccepting
+                    ? 'Store Online (View only)'
+                    : 'Store Paused (View only)'}
+              </span>
+            </div>
+          )}
         </div>
       </div>
 

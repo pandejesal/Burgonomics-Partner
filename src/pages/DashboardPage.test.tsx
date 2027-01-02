@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { Order } from '@/types';
 import { summarizeCountedSales } from '@/utils/analyticsMath';
+import { summarizeDashboardKitchenCounts } from './DashboardPage';
 
 describe('Prompt 32: Partner Executive Dashboard & Live Stats Cockpit Suite', () => {
   describe('1. Revenue & Metric Aggregations', () => {
@@ -37,20 +38,23 @@ describe('Prompt 32: Partner Executive Dashboard & Live Stats Cockpit Suite', ()
       expect(sales.averageOrderValue).toBe(550);
     });
 
-    it('identifies in-kitchen active grilling orders and in-transit orders', () => {
+    it('counts accepted and placed orders under Pending KOTs and only preparing/in_progress under In Kitchen', () => {
       const mockOrders: Order[] = [
-        { id: 'o1', status: 'preparing' } as unknown as Order,
-        { id: 'o2', status: 'accepted' } as unknown as Order,
-        { id: 'o3', status: 'out_for_delivery' } as unknown as Order,
-        { id: 'o4', status: 'delivered' } as unknown as Order,
+        { id: 'o1', status: 'preparing', paymentChannel: 'razorpay' } as unknown as Order,
+        { id: 'o2', status: 'accepted', paymentChannel: 'razorpay' } as unknown as Order,
+        { id: 'o3', status: 'placed', paymentChannel: 'razorpay' } as unknown as Order,
+        { id: 'o4', status: 'pending', paymentChannel: 'razorpay' } as unknown as Order,
+        // Unpaid online draft is excluded from Pending KOTs
+        { id: 'o5', status: 'pending', paymentMethod: 'razorpay', paymentStatus: 'pending' } as unknown as Order,
+        { id: 'o6', status: 'out_for_delivery' } as unknown as Order,
+        { id: 'o7', status: 'delivered' } as unknown as Order,
       ];
 
-      const inKitchen = mockOrders.filter(
-        (o) => o.status === 'preparing' || o.status === 'accepted'
-      ).length;
+      const { pendingKotCount, inKitchenCount } = summarizeDashboardKitchenCounts(mockOrders);
       const inTransit = mockOrders.filter((o) => o.status === 'out_for_delivery').length;
 
-      expect(inKitchen).toBe(2);
+      expect(inKitchenCount).toBe(1);
+      expect(pendingKotCount).toBe(3);
       expect(inTransit).toBe(1);
     });
   });

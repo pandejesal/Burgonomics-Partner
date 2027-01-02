@@ -19,7 +19,48 @@ import {
 } from '@/features/stores/services/storeOperatingStatus';
 import { isStoreClosedByStaff } from '@/features/stores/services/operatingGate';
 import { BranchListUnavailable } from '@/features/branches/components/BranchListUnavailable';
+import { canWriteOrderStatusRole } from '@/features/orders/orderWriteRoles';
+import type { Order } from '@/types';
 import { AlertTriangle } from 'lucide-react';
+
+/**
+ * Kitchen board summary counts aligned with `useKDSRealtimeStream`:
+ * - `pendingKotCount`: `pending`, `new`, `placed`, `accepted` (excluding unpaid online drafts)
+ * - `inKitchenCount`: `preparing`, `in_progress` only (`accepted` has not started prep yet)
+ */
+export function summarizeDashboardKitchenCounts(
+  orders: readonly Pick<
+    Order,
+    'status' | 'paymentStatus' | 'customerId' | 'paymentChannel' | 'paymentMethod'
+  >[],
+): { pendingKotCount: number; inKitchenCount: number } {
+  let pendingKotCount = 0;
+  let inKitchenCount = 0;
+
+  for (const o of orders) {
+    const status = o.status as string;
+    if (status === 'preparing' || status === 'in_progress') {
+      inKitchenCount += 1;
+      continue;
+    }
+
+    const isPendingKot =
+      status === 'pending' ||
+      status === 'new' ||
+      status === 'placed' ||
+      status === 'accepted';
+    if (!isPendingKot) continue;
+
+    // An unpaid online draft is not kitchen work: the server refuses the
+    // bump and the stepper blocks it, so counting it as an awaiting-KOT
+    // ticket sends staff hunting for a ticket they cannot start.
+    const unpaidOnline =
+      orderPaymentChannel(o) === 'unpaid' && o.paymentStatus !== 'completed';
+    if (!unpaidOnline) pendingKotCount += 1;
+  }
+
+  return { pendingKotCount, inKitchenCount };
+}
 
 /** Orders refetch cadence is 30s (useOrders); 2 missed cycles = stale. */
 export const STALE_DATA_AFTER_MS = 60_000;
@@ -111,6 +152,7 @@ export function DashboardPage() {
   } = useBranches();
 
   const isSuperadmin = user?.role === 'brand_owner' || user?.role === 'developer';
+  const canToggleStoreStatus = canWriteOrderStatusRole(user?.role);
 
   const [activeBranchId, setActiveBranchId] = useState<string>(
     // Loop 49/120: no hardcoded fallback branch — staff without an assigned
@@ -152,6 +194,11 @@ export function DashboardPage() {
     return orders.filter((o) => o.branchId === activeBranchId);
   }, [orders, activeBranchId]);
 
+  const { pendingKotCount: pendingKots, inKitchenCount } = useMemo(
+    () => summarizeDashboardKitchenCounts(branchOrders),
+    [branchOrders],
+  );
+
   // Compute live metrics scoped to today (Asia/Kolkata local date).
   // Money and order counts come from the SAME shared rule Analytics uses
   // (summarizeIstDaySales): a paid Razorpay order counts, cash counts only
@@ -159,13 +206,6 @@ export function DashboardPage() {
   // or refunded orders never count. AOV divides by counted orders only.
   const metrics: DashboardMetrics = useMemo(() => {
     const sales = summarizeIstDaySales(branchOrders);
-
-    const inKitchen = branchOrders.filter(
-      (o) =>
-        o.status === 'preparing' ||
-        (o.status as string) === 'in_progress' ||
-        o.status === 'accepted'
-    ).length;
 
     const inTransit = branchOrders.filter(
       (o) =>
@@ -177,24 +217,11 @@ export function DashboardPage() {
     return {
       todayRevenue: sales.revenue,
       todayOrdersCount: sales.orderCount,
-      activeKitchenCount: inKitchen,
+      activeKitchenCount: inKitchenCount,
       inTransitCount: inTransit,
       averageOrderValue: sales.averageOrderValue,
     };
-  }, [branchOrders]);
-
-  const pendingKots = useMemo(() => {
-    return branchOrders.filter((o) => {
-      const isNew = o.status === 'pending' || (o.status as string) === 'new';
-      if (!isNew) return false;
-      // An unpaid online draft is not kitchen work: the server refuses the
-      // bump and the stepper blocks it, so counting it as an awaiting-KOT
-      // ticket sends staff hunting for a ticket they cannot start.
-      const unpaidOnline =
-        orderPaymentChannel(o) === 'unpaid' && o.paymentStatus !== 'completed';
-      return !unpaidOnline;
-    }).length;
-  }, [branchOrders]);
+  }, [branchOrders, inKitchenCount]);
 
   const quarantined = useMemo(() => {
     return branchOrders.filter((o) => o.status === 'quarantine');
@@ -263,28 +290,33 @@ export function DashboardPage() {
           }))}
           selectedBranchId={activeBranchId}
           isSuperadmin={isSuperadmin}
+          canToggleStoreStatus={canToggleStoreStatus}
           onSelectBranch={(id) => {
             hasManuallySelectedBranchRef.current = true;
             setActiveBranchId(id);
             setSelectedBranchId(id);
           }}
-          onToggleStoreStatus={async (branchId, isAccepting) => {
-            // Rule C (fix wave 2026-11-20): the dashboard master switch is the
-            // second open/close entry point, so it takes the SAME server gate as
-            // Settings — `acceptingOrdersStatus` alone stops nobody, and a staff
-            // close must outrank a later Petpooja "open". A refusal throws, so
-            // the switcher cannot toast success on it.
-            if (branchId === 'all') {
-              throw new Error('Select a single outlet before changing its status.');
-            }
-            await applyStaffStoreStatus({
-              branchId,
-              status: isAccepting ? 'open' : 'closed',
-            });
-            // The switch renders from the ['branches'] cache; without this the
-            // button keeps showing the pre-toggle state until a remount.
-            void refreshBranchCache();
-          }}
+          onToggleStoreStatus={
+            canToggleStoreStatus
+              ? async (branchId, isAccepting) => {
+                  // Rule C (fix wave 2026-11-20): the dashboard master switch is the
+                  // second open/close entry point, so it takes the SAME server gate as
+                  // Settings — `acceptingOrdersStatus` alone stops nobody, and a staff
+                  // close must outrank a later Petpooja "open". A refusal throws, so
+                  // the switcher cannot toast success on it.
+                  if (branchId === 'all') {
+                    throw new Error('Select a single outlet before changing its status.');
+                  }
+                  await applyStaffStoreStatus({
+                    branchId,
+                    status: isAccepting ? 'open' : 'closed',
+                  });
+                  // The switch renders from the ['branches'] cache; without this the
+                  // button keeps showing the pre-toggle state until a remount.
+                  void refreshBranchCache();
+                }
+              : undefined
+          }
         />
       )}
 

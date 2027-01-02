@@ -896,13 +896,24 @@ export async function syncPetpoojaMenuForBranch(
   simulated?: boolean | null;
   error?: string | null;
 }> {
-  const { petpoojaGateway } = await import("@/core/integrations/petpooja");
-  // P0-2: defer the Proxy flag-check — this async fn already turned the sync
-  // throw into a rejection, so semantics are unchanged (off ⇒ still rejects
-  // fail-closed), it just can never be a bare synchronous access.
-  const implementation = await Promise.resolve().then(
-    () => petpoojaGateway.implementation,
-  );
+  let implementation: "live" | "mock" = "live";
+  try {
+    const { petpoojaGateway } = await import("@/core/integrations/petpooja");
+    implementation = await Promise.resolve().then(
+      () => petpoojaGateway.implementation,
+    );
+  } catch (err) {
+    // VITE_PETPOOJA_ENABLED gates the Control Room HttpPetpoojaGateway proxy,
+    // not Cloud Functions endpoints like POST /petpooja/syncMenu (which
+    // check server-side PETPOOJA_ENABLED, matching getPetpoojaStatus and
+    // toggle86Item). When the client flag is false, gateway.ts throws locally;
+    // delegate to partnerFunctionsApi instead of failing client-side.
+    const message = err instanceof Error ? err.message : String(err);
+    if (!message.includes("VITE_PETPOOJA_ENABLED")) {
+      throw err;
+    }
+    implementation = "live";
+  }
   if (implementation === "live") {
     const { partnerFunctionsApi } = await import("./partnerFunctionsApi");
     // LAST decision before the request leaves the client. Everything above is

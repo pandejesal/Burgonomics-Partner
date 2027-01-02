@@ -2349,8 +2349,6 @@ export function useKDSRealtimeStream() {
         publishReadiness();
         streamHydratedRef.current = false;
         setStreamHydrated(false);
-        setHasVerifiedLiveData(false);
-        setVerifiedScope(null);
         return;
       }
       // Latest-first is restored here, never in Firestore: ordering the
@@ -2476,7 +2474,21 @@ export function useKDSRealtimeStream() {
       fromCache = false,
     ) => {
       if (!alive) return;
-      noteFeedPage(field === "placedAt" ? "delivery" : "primary", pageSize);
+      const feed: KdsFeedId = field === "placedAt" ? "delivery" : "primary";
+      // A CACHE-sourced snapshot must not overwrite a board that a
+      // server-fresh generation already put on screen, nor poison the retained
+      // page map with stale cached rows, nor revoke prior live verification.
+      // Only `streamHydrated` is cleared so the header reflects connecting
+      // while the fresh generation proves itself; `verifiedScope` stays intact
+      // so already-verified tickets stay rendered in the makeline columns.
+      if (fromCache && globalServerFreshRef.current) {
+        deliveredFeeds.delete(feed);
+        publishReadiness();
+        streamHydratedRef.current = false;
+        setStreamHydrated(false);
+        return;
+      }
+      noteFeedPage(feed, pageSize);
       // The secondary date feed owns only documents missing createdAt; it
       // must never overwrite the primary feed with a delayed older snapshot.
       // Provenance is stored WITH the page it describes, so a retained page
@@ -2505,23 +2517,6 @@ export function useKDSRealtimeStream() {
       const mergedFromCache = retainedPages.some(
         (retained) => retained.fromCache,
       );
-      const feed: KdsFeedId = field === "placedAt" ? "delivery" : "primary";
-      // A CACHE-sourced snapshot must not overwrite a board that a
-      // server-fresh generation already put on screen: `ingest` withholds the
-      // verified stamp for such merges but still published the (cached) rows.
-      // Gate on the ARRIVING feed's provenance (`fromCache`), not the merged
-      // aggregate: one stale sibling page must never block healthy server
-      // snapshots from the other feed (that would freeze new KOTs and the
-      // chime). The merged stamp still stays withheld via `mergedFromCache`.
-      if (fromCache && globalServerFreshRef.current) {
-        deliveredFeeds.delete(feed);
-        publishReadiness();
-        streamHydratedRef.current = false;
-        setStreamHydrated(false);
-        setHasVerifiedLiveData(false);
-        setVerifiedScope(null);
-        return;
-      }
       if (!mergedFromCache) {
         globalServerFreshRef.current = true;
       }

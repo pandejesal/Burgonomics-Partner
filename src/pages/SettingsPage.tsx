@@ -19,6 +19,7 @@ import {
 import { auth } from '@/config/firebase';
 import { reauthenticateWithCredential, EmailAuthProvider } from 'firebase/auth';
 import { partnerFunctionsApi } from '@/services/partnerFunctionsApi';
+import { canWriteOrderStatusRole } from '@/features/orders/orderWriteRoles';
 
 const roleLabels: Record<string, string> = {
   brand_owner: 'Brand Owner / Global Admin',
@@ -146,7 +147,10 @@ export function SettingsPage() {
           not be read, so the current store state is unknown (not closed).
         </BranchListUnavailable>
       ) : (
-        <StoreOperatingToggle branch={myBranch} />
+        <StoreOperatingToggle
+          branch={myBranch}
+          canManageStatus={canWriteOrderStatusRole(user?.role)}
+        />
       )}
 
       {/* 2. Thermal KOT Printer Setup */}

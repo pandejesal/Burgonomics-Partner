@@ -11,6 +11,10 @@ const session = vi.hoisted(() => ({
   aliasStoreDegraded: false,
   aliasStoreError: null as string | null,
   setSelectedBranchId: vi.fn(),
+  orders: [
+    { id: 'o-b1', branchId: 'b1', status: 'pending', paymentStatus: 'completed' },
+    { id: 'o-b2', branchId: 'b2', status: 'pending', paymentStatus: 'completed' },
+  ] as Array<Record<string, unknown>>,
 }));
 
 vi.mock('@/stores/authStore', () => ({
@@ -26,10 +30,7 @@ vi.mock('@/stores/appStore', () => ({
 
 vi.mock('@/hooks/useOrders', () => ({
   useOrders: () => ({
-    orders: [
-      { id: 'o-b1', branchId: 'b1', status: 'pending', paymentStatus: 'completed' },
-      { id: 'o-b2', branchId: 'b2', status: 'pending', paymentStatus: 'completed' },
-    ],
+    orders: session.orders,
     isLoading: false,
     error: null,
     refetch: vi.fn(),
@@ -56,7 +57,19 @@ vi.mock('@/features/dashboard', () => ({
   BranchSwitcher: ({ selectedBranchId }: { selectedBranchId: string }) => (
     <div data-testid="active-branch">{selectedBranchId}</div>
   ),
-  ActiveOrdersPulse: () => null,
+  ActiveOrdersPulse: ({
+    pendingKotCount,
+    inPrepCount,
+  }: {
+    pendingKotCount: number;
+    inPrepCount: number;
+  }) => (
+    <div
+      data-testid="active-orders-pulse"
+      data-pending={String(pendingKotCount)}
+      data-in-prep={String(inPrepCount)}
+    />
+  ),
   LiveStatsGrid: () => null,
   QuickActionsBar: () => null,
 }));
@@ -113,6 +126,10 @@ beforeEach(() => {
   session.dataUpdatedAt = Date.now();
   session.aliasStoreDegraded = false;
   session.aliasStoreError = null;
+  session.orders = [
+    { id: 'o-b1', branchId: 'b1', status: 'pending', paymentStatus: 'completed' },
+    { id: 'o-b2', branchId: 'b2', status: 'pending', paymentStatus: 'completed' },
+  ];
   session.setSelectedBranchId.mockClear();
 });
 
@@ -176,5 +193,19 @@ describe('DashboardPage data honesty', () => {
     await renderDashboard();
     const alertText = container.querySelector('[role="alert"]')?.textContent ?? '';
     expect(alertText).toContain('Delivery-linked orders unavailable: permission-denied');
+  });
+
+  it('passes accepted and placed orders to Pending KOTs and only preparing to In Kitchen', async () => {
+    session.user = { role: 'brand_owner', branchIds: [] };
+    session.orders = [
+      { id: 'o-pending', branchId: 'b1', status: 'pending', paymentStatus: 'completed' },
+      { id: 'o-accepted', branchId: 'b1', status: 'accepted', paymentStatus: 'completed' },
+      { id: 'o-placed', branchId: 'b1', status: 'placed', paymentStatus: 'completed' },
+      { id: 'o-preparing', branchId: 'b1', status: 'preparing', paymentStatus: 'completed' },
+    ];
+    await renderDashboard();
+    const pulse = container.querySelector('[data-testid="active-orders-pulse"]');
+    expect(pulse?.getAttribute('data-pending')).toBe('3');
+    expect(pulse?.getAttribute('data-in-prep')).toBe('1');
   });
 });

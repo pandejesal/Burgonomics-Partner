@@ -4,6 +4,8 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { useBranches } from '@/hooks/useBranches';
+import { useAuthStore } from '@/stores/authStore';
+import { canWriteOrderStatusRole } from '@/features/orders/orderWriteRoles';
 import {
   applyStaffStoreStatus,
   refreshBranchCache,
@@ -14,9 +16,17 @@ import type { Branch, AcceptingOrdersStatus } from '@/types';
 
 interface StoreOperatingToggleProps {
   branch?: Branch | null;
+  canManageStatus?: boolean;
 }
 
-export function StoreOperatingToggle({ branch }: StoreOperatingToggleProps) {
+export function StoreOperatingToggle({ branch, canManageStatus }: StoreOperatingToggleProps) {
+  const authUser = useAuthStore((s) => s.user);
+  const effectiveCanManageStatus =
+    canManageStatus !== undefined
+      ? canManageStatus
+      : authUser
+        ? canWriteOrderStatusRole(authUser.role)
+        : true;
   const { updateBranchSettings } = useBranches();
   const [status, setStatus] = useState<AcceptingOrdersStatus>(
     branch?.acceptingOrdersStatus || (branch?.active ? 'open' : 'closed')
@@ -54,6 +64,10 @@ export function StoreOperatingToggle({ branch }: StoreOperatingToggleProps) {
   // 6g: prep-time has its own save path — awaited Firestore write first,
   // success toast only after it resolves.
   const savePrepTime = async () => {
+    if (!effectiveCanManageStatus) {
+      toast.error('View only — your role cannot change store operating settings.');
+      return;
+    }
     if (!branch?.id) {
       toast.error('No outlet linked — prep time was not saved.');
       return;
@@ -80,6 +94,10 @@ export function StoreOperatingToggle({ branch }: StoreOperatingToggleProps) {
     reasonText?: string,
     bufferMins?: number
   ) => {
+    if (!effectiveCanManageStatus) {
+      toast.error('View only — your role cannot change store operating status.');
+      return;
+    }
     // A5: a surge on a closed store is NOT a reopen. Change only the prep buffer
     // and say plainly that the outlet is still closed — never write `active:true`
     // or `acceptingOrdersStatus:'busy'`, and never toast that orders are accepted.
@@ -224,12 +242,22 @@ export function StoreOperatingToggle({ branch }: StoreOperatingToggleProps) {
         )}
       </div>
 
+      {!effectiveCanManageStatus && (
+        <p
+          data-testid="store-toggle-readonly-notice"
+          className="text-xs text-amber-300 bg-amber-950/40 border border-amber-800/50 rounded-2xl px-3.5 py-2.5 font-semibold"
+        >
+          View only — only outlet staff, branch owners, or brand admins can change store operating status or prep buffer.
+        </p>
+      )}
+
       {/* Main Status Tri-State Selector */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <button
           type="button"
+          disabled={!effectiveCanManageStatus}
           onClick={() => handleUpdateStatus('open', undefined, 20)}
-          className={`p-4 rounded-2xl border text-left transition-colors cursor-pointer ${
+          className={`p-4 rounded-2xl border text-left transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
             shownStatus === 'open'
               ? 'bg-[#0E4825] border-emerald-500 text-white shadow-xs'
               : 'bg-neutral-900 border-neutral-800 text-neutral-400 hover:text-white'
@@ -245,11 +273,13 @@ export function StoreOperatingToggle({ branch }: StoreOperatingToggleProps) {
         <button
           type="button"
           onClick={() => handleUpdateStatus('busy', 'Kitchen busy (+15m buffer)', 35)}
-          disabled={closedByStaff || !branch?.id}
+          disabled={!effectiveCanManageStatus || closedByStaff || !branch?.id}
           title={
-            closedByStaff
-              ? 'Reopen the outlet before setting the kitchen to busy'
-              : 'Adds 15m prep buffer to customer ETA'
+            !effectiveCanManageStatus
+              ? 'View only — your role cannot change store operating status'
+              : closedByStaff
+                ? 'Reopen the outlet before setting the kitchen to busy'
+                : 'Adds 15m prep buffer to customer ETA'
           }
           className={`p-4 rounded-2xl border text-left transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
             shownStatus === 'busy'
@@ -266,8 +296,9 @@ export function StoreOperatingToggle({ branch }: StoreOperatingToggleProps) {
 
         <button
           type="button"
+          disabled={!effectiveCanManageStatus}
           onClick={() => handleUpdateStatus('closed', 'Manually Paused', 0)}
-          className={`p-4 rounded-2xl border text-left transition-colors cursor-pointer ${
+          className={`p-4 rounded-2xl border text-left transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
             shownStatus === 'closed'
               ? 'bg-rose-950 border-rose-500 text-white shadow-xs'
               : 'bg-neutral-900 border-neutral-800 text-neutral-400 hover:text-white'
@@ -307,7 +338,7 @@ export function StoreOperatingToggle({ branch }: StoreOperatingToggleProps) {
               <button
                 type="button"
                 onClick={savePrepTime}
-                disabled={!prepDirty || updateBranchSettings.isPending}
+                disabled={!effectiveCanManageStatus || !prepDirty || updateBranchSettings.isPending}
                 className="min-h-11 px-3 py-1.5 rounded-lg bg-[#0E4825] text-white text-[11px] font-black disabled:opacity-50 cursor-pointer min-w-0 max-w-full break-words"
               >
                 {updateBranchSettings.isPending ? 'Saving…' : 'Save prep time'}
@@ -323,7 +354,7 @@ export function StoreOperatingToggle({ branch }: StoreOperatingToggleProps) {
             step="5"
             value={prepTime}
             onChange={(e) => setPrepTime(Number(e.target.value))}
-            disabled={!branch?.id}
+            disabled={!effectiveCanManageStatus || !branch?.id}
             className="min-h-11 w-full accent-[#FF6600] bg-transparent cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed min-w-0"
           />
           {!branch?.id && (
